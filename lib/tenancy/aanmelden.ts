@@ -4,8 +4,9 @@
 // inlog ook een account kan aanmaken als je die nog niet hebt (en meteen alleen op uitnodiging weg)."
 //
 // De stappen:
-//   1. /login, "Account aanmaken": supabase.auth.signUp met e-mail, wachtwoord en in user_metadata de
-//      naam van het bureau, zelf_aangemeld: true en de aanvaarde versie van de voorwaarden. Supabase
+//   1. /login, "Account aanmaken": supabase.auth.signUp met e-mail, wachtwoord en in user_metadata
+//      zelf_aangemeld: true en de aanvaarde versie van de voorwaarden (sinds 10 december 2026 geen bureaunaam
+//      meer: die vraagt /auth/welkom, alleen als het logisch is; lib/tenancy/aansluiten.ts). Supabase
 //      stuurt de bevestigingsmail; zonder bevestiging geen sessie (Confirm email staat aan in Supabase).
 //   2. Na de bevestiging (/auth/bevestigd) of bij de eerste login roept de browser
 //      POST /api/aanmelden/bureau aan. Die route roept richtBureauIn hieronder aan, met de service-rol.
@@ -48,9 +49,11 @@
 // Staat het uit, dan zet GoTrue email_confirmed_at meteen bij de signUp en is "bevestigd" hierboven geen
 // bevestiging meer; de code kan dat verschil niet zien.
 //
-// Een adres dat zich zelf aanmeldt en dat een bestaand bureau later wil uitnodigen, heeft dan al een eigen
-// bureau: /api/admin/users weigert een bestaand account zonder dat bureau ("alleen van het platform").
-// Oplossing: het platform nodigt uit, of verplaatst het lidmaatschap (AGENTS.md, "Zelf een account aanmaken").
+// Wat er vóór richtBureauIn gebeurt (een open uitnodiging aannemen, de vraag "Hoor je bij <bureau>?", de vraag
+// "Hoe heet je bureau?") staat sinds 10 december 2026 in lib/tenancy/aansluiten.ts (beslisAanmelding); de route
+// roept richtBureauIn alleen nog aan als er een eigen bureau moet komen, met de naam uit dat scherm. Een adres met
+// een eigen bureau kan met migratie 139 gewoon door een ander bureau worden uitgenodigd: het wordt lid van een
+// tweede bureau (lib/tenancy/lidmaatschap.ts). Zonder 139 geldt de oude weigering nog (AGENTS.md).
 //
 // Migratie 138 (voorwaarden_aanvaardingen) is nodig: GEDRAAID op 10 december 2026. agencies.slug is uniek
 // (migratie 035), created_at bestaat; user_agencies en user_roles bestaan. De quotumremmen
@@ -67,6 +70,22 @@ export const AANMELD_SLUG_PREFIX = "aanmelding-";
 export const MAX_AANMELDINGEN_PER_DAG = 10;
 /** Hoogstens zoveel Google-klanten voegt google-automatisch toe aan een zelf aangemeld bureau (quotum, A6). */
 export const MAX_GOOGLE_KLANTEN_AANMELDBUREAU = 25;
+
+/**
+ * Kwam dit account via "Account aanmaken" (signUp), en niet via een uitnodiging? Tweede controle (10 december 2026):
+ * zelf_aangemeld staat in user_metadata, en die kan de gebruiker zelf zetten (supabase.auth.updateUser). Een account
+ * uit inviteUserByEmail (een uitnodiging, ook een die later werd ingetrokken) kon zich zo "zelf aangemeld" noemen
+ * en daarna een eigen bureau inrichten of toegang vragen. invited_at zet Supabase Auth zelf bij een uitnodiging; de
+ * gebruiker kan hem niet wissen. Dus: de vlag uit de aanmelding EN geen invited_at.
+ *
+ * De aanvaarde versie van de voorwaarden (user_metadata.voorwaarden_versie) blijft wat de gebruiker zelf verklaart:
+ * bij "Account aanmaken" zet de browser hem na het vinkje, en een gebruiker die hem later met updateUser zet,
+ * verklaart hetzelfde. Dat is de aanvaarding zelf, geen slot; de server legt hem vast (migratie 138).
+ */
+export function isZelfAangemeld(user: { user_metadata?: unknown; invited_at?: string | null }): boolean {
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  return meta.zelf_aangemeld === true && !user.invited_at;
+}
 
 /** Is dit de slug van een zelf aangemeld bureau? */
 export function isAanmeldBureau(slug: string | null | undefined): boolean {
@@ -129,7 +148,7 @@ export interface AanmeldInvoer {
   userId: string;
   /** email_confirmed_at van Supabase Auth is gezet. */
   emailBevestigd: boolean;
-  /** user_metadata.zelf_aangemeld === true: het account kwam via "Account aanmaken", niet via een uitnodiging. */
+  /** isZelfAangemeld(user): het account kwam via "Account aanmaken", niet via een uitnodiging (geen invited_at). */
   zelfAangemeld: boolean;
   /** user_metadata.bureau_naam, ongecontroleerd. */
   bureaunaam: unknown;

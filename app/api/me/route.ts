@@ -58,6 +58,15 @@ async function whitelabelActief(agencyIds: string[]): Promise<boolean> {
   return (data ?? []).some((r) => (r as { whitelabel_actief: boolean }).whitelabel_actief);
 }
 
+// De naam van elk eigen bureau, voor de bureauwissel bovenin. Alleen de bureaus waar deze gebruiker lid van is.
+async function bureauNamen(ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const admin = getSupabaseAdmin();
+  if (!admin) return new Map();
+  const { data } = await admin.from("agencies").select("id, name").in("id", ids);
+  return new Map((data ?? []).map((r) => [String((r as { id: unknown }).id), String((r as { name: unknown }).name)]));
+}
+
 export async function GET() {
   const auth = await getAuthUser();
 
@@ -66,7 +75,7 @@ export async function GET() {
     if (!enforced()) {
       return Response.json({
         enforced: false, id: null, email: null, role: null, capabilities: [], scope: [],
-        agencyId: null, whitelabelActief: false, isPlatform: false,
+        agencyId: null, whitelabelActief: false, isPlatform: false, bureaus: [],
       });
     }
     return Response.json({ enforced: true, error: "Niet ingelogd" }, { status: 401 });
@@ -83,9 +92,15 @@ export async function GET() {
     // "all" of een lijst. Dat onderscheid moet bewaard blijven: bij een nieuwe beurs is
     // "alle beurzen" iets anders dan "toevallig deze beurzen".
     scope: auth.scope,
-    // Voor de white-label-logoresolutie in de zijbalk. Bij lidmaatschap van meerdere bureaus
-    // wint het eerste -- in de praktijk heeft een gebruiker er precies één.
+    // Het actieve bureau (lib/auth/scope.ts): bij één bureau dat bureau, bij meer het gekozen bureau
+    // (cookie, POST /api/bureau/actief) of anders het eerst gekoppelde. Ook voor het white-label-logo.
     agencyId: auth.agencyIds[0] ?? null,
+    // Alle eigen bureaus met de rol per bureau, voor de bureauwissel bovenin (alleen zichtbaar bij meer dan één).
+    bureaus: await (async () => {
+      const namen = await bureauNamen(auth.lidmaatschappen.map((l) => l.agencyId));
+      return auth.lidmaatschappen.map((l) => ({ id: l.agencyId, naam: namen.get(l.agencyId) ?? "", rol: l.rol }));
+    })(),
+    // Alleen het actieve bureau (voor wie geen platformbeheerder is, is agencyIds precies dat bureau).
     whitelabelActief: await whitelabelActief(auth.agencyIds),
     // Voor de gebruikersbeheer-UI: alleen een platformbeheerder mag iemand tot admin maken
     // (zie app/api/admin/users/route.ts). Geen gevoelige data — alleen of DIT de platformbeheerder

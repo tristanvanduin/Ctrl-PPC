@@ -53,6 +53,10 @@ import { uitDeSyncPerBureau } from "./google-geheugen";
 //   3. Ieder ander: alleen accounts van zijn eigen bureau(s), en daarbinnen zijn scope uit
 //      bepaalScope (organisatiebreed = alles van zijn bureaus; beperkte rol of viewer =
 //      user_clients). Een user_clients-rij naar een klant van een ANDER bureau geeft niets.
+//      Sinds 10 december 2026 (uitnodigen en aansluiten) is "zijn bureau" het ACTIEVE bureau: wie lid is van
+//      meer dan één bureau, ziet de klanten van het bureau dat hij bovenin koos (lib/auth/scope.ts zet
+//      agencyIds op dat ene bureau, met de rol in dat bureau). Niet de vereniging over al zijn bureaus: zijn rol
+//      kan per bureau verschillen. Bij één bureau (iedereen op 10 december 2026) verandert er niets.
 //
 // De route leest met de service-role, net als /api/data: de regel staat hier, in één pure functie die
 // met twee bureaus en een viewer getest is (lib/tenancy/__klantenlijst_test.ts). De RLS van 118 is het

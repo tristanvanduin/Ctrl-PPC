@@ -13,7 +13,7 @@ import {
   can, canAccessClient, capabilitiesOf,
   type Capability, type ClientScope, type Role,
 } from "./roles";
-import { bepaalScope } from "./scope";
+import { ACTIEF_BUREAU_COOKIE, bepaalScope } from "./scope";
 import { authAfgedwongen } from "./afdwingen";
 import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
 
@@ -23,8 +23,13 @@ export interface AuthUser {
   role: Role | null;
   scope: ClientScope;
   capabilities: readonly Capability[];
-  /** De bureaus waar deze gebruiker lid van is. Meestal precies één. */
+  /**
+   * De bureaus waarin deze gebruiker nu werkt: voor wie geen platformbeheerder is precies het actieve bureau
+   * (of geen), voor de platformbeheerder het actieve voorop en dan de rest. Zie lib/auth/scope.ts.
+   */
   agencyIds: string[];
+  /** Alle lidmaatschappen met de rol per bureau, voor de bureauwissel. */
+  lidmaatschappen: { agencyId: string; rol: Role | null }[];
   /** Staat in platform_beheerders? Het enige recht dat de bureaugrens opheft (migratie 057). */
   isPlatform: boolean;
 }
@@ -35,12 +40,12 @@ export interface AuthUser {
 export async function getAuthUser(): Promise<AuthUser | null> {
   const sessie = await sessieUitCookies();
   if (!sessie) return null;
-  const { supabase, user } = sessie;
+  const { supabase, user, actiefBureau } = sessie;
 
   // De scope is BUREAU-GEBONDEN, en de afleiding staat in lib/auth/scope.ts — één plek, gedeeld
   // met middleware.ts. Die twee liepen uit elkaar: hier was de bureaugrens wél doorgevoerd en in
   // de middleware niet, waardoor de poortwachter ruimer stond dan de routes erachter.
-  const { role, scope, agencyIds, isPlatform } = await bepaalScope(supabase as never, user.id);
+  const { role, scope, agencyIds, isPlatform, lidmaatschappen } = await bepaalScope(supabase as never, user.id, actiefBureau);
 
   return {
     id: user.id,
@@ -49,6 +54,7 @@ export async function getAuthUser(): Promise<AuthUser | null> {
     scope,
     capabilities: capabilitiesOf(role),
     agencyIds,
+    lidmaatschappen,
     isPlatform,
   };
 }
@@ -62,7 +68,7 @@ export async function getSessieGebruiker(): Promise<User | null> {
   return (await sessieUitCookies())?.user ?? null;
 }
 
-async function sessieUitCookies(): Promise<{ supabase: ReturnType<typeof createServerClient>; user: User } | null> {
+async function sessieUitCookies(): Promise<{ supabase: ReturnType<typeof createServerClient>; user: User; actiefBureau: string | null } | null> {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!supabaseUrl || !supabaseAnonKey) return null;
@@ -82,7 +88,8 @@ async function sessieUitCookies(): Promise<{ supabase: ReturnType<typeof createS
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  return user ? { supabase, user } : null;
+  // De voorkeur voor het actieve bureau; bepaalScope legt hem tegen de eigen lidmaatschappen.
+  return user ? { supabase, user, actiefBureau: cookieStore.get(ACTIEF_BUREAU_COOKIE)?.value ?? null } : null;
 }
 
 // Geeft de gebruiker terug, of een 401-Response die de route direct kan returnen.

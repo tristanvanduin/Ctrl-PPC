@@ -6,7 +6,9 @@
 import { juridischePublicatie } from "@/lib/juridisch/documenten";
 import { LoginFormulier } from "./login-formulier";
 
-export default function LoginPage() {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const aanmeldenOpen = juridischePublicatie().voorwaarden;
-  return <LoginFormulier aanmeldenOpen={aanmeldenOpen} />;
+  // ?aanmelden=1 opent meteen het aanmeldformulier (een directe link naar aanmelden).
+  const beginAanmelden = (await searchParams).aanmelden === "1";
+  return <LoginFormulier aanmeldenOpen={aanmeldenOpen} beginAanmelden={beginAanmelden} />;
 }

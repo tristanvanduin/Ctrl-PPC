@@ -245,10 +245,12 @@ Uitleg, afwijkingen en open vragen: `docs/klantenlijst-per-bureau.md`.
 ## Zelf een account aanmaken
 
 Sinds 10 december 2026 (besluit eigenaar: "meteen alleen op uitnodiging weg") kan iemand op `/login` zelf een
-account aanmaken: bureaunaam, e-mail en wachtwoord (`supabase.auth.signUp`, met e-mailbevestiging; de bureaunaam,
-`zelf_aangemeld` en de aanvaarde versie van de voorwaarden in `user_metadata`). Na de bevestiging (`/auth/bevestigd`)
-of bij de eerste login richt `POST /api/aanmelden/bureau` een EIGEN bureau in met de gebruiker als admin
-(`richtBureauIn` in `lib/tenancy/aanmelden.ts`), en landt hij op Instellingen bij Google Ads; Vandaag toont een
+account aanmaken: e-mail en wachtwoord en het vinkje voor de voorwaarden (`supabase.auth.signUp`, met
+e-mailbevestiging; `zelf_aangemeld` en de aanvaarde versie van de voorwaarden in `user_metadata`; de bureaunaam niet
+meer, zie "Uitnodigen en aansluiten"). Na de bevestiging (`/auth/bevestigd`) of bij de eerste login beslist
+`POST /api/aanmelden/bureau` (`beslisAanmelding`, `lib/tenancy/aansluiten.ts`) wat er nodig is; komt er een eigen
+bureau, dan richt `richtBureauIn` (`lib/tenancy/aanmelden.ts`) het in met de gebruiker als admin, en landt hij op
+Instellingen bij Google Ads; Vandaag toont een
 bureau zonder klanten die eerste stap (de knop alleen met `connection:manage`). Regels: alleen met een bevestigd
 adres; alleen als de voorwaarden live staan (anders staat "Account aanmaken" er niet en weigert de server); de
 aanvaarde versie moet `VOORWAARDEN.versie` zijn en wordt server-side vastgelegd in `voorwaarden_aanvaardingen`
@@ -259,15 +261,16 @@ alleen slug en name (licentie `basis`); niet boven de Foundation-limiet (`FOUNDA
 tellen en aanmaken zijn twee stappen, gelijktijdig kan het er één meer worden). Bij een aanmeldbureau staan de
 AI-analyses dicht tot het platform het vrijgeeft (`lib/tenancy/ai-vrijgave.ts`, in `requireCapability` bij
 `analysis:run` en in de rapportroute; vrijgeven = de licentie omzetten), en voegt google-automatisch hoogstens
-`MAX_GOOGLE_KLANTEN_AANMELDBUREAU` klanten toe. De route is de enige die de middleware met alleen een sessie
-doorlaat (`SESSIE_ZONDER_ROL_API`). Toets: `lib/tenancy/__aanmelden_test.ts`, `__ai_vrijgave_test.ts`.
+`MAX_GOOGLE_KLANTEN_AANMELDBUREAU` klanten toe. De middleware laat alleen de vier paden van `SESSIE_ZONDER_ROL_API`
+met alleen een sessie door (deze, `/api/aanmelden/aansluiten`, `/api/uitnodiging`, `/api/bureau/actief`). Toets:
+`lib/tenancy/__aanmelden_test.ts`, `__ai_vrijgave_test.ts`, `__lidmaatschap_test.ts`.
 
 **Harde voorwaarde in Supabase: "Confirm email" AAN.** Staat het uit, dan zet GoTrue `email_confirmed_at` meteen
 en is "bevestigd" geen bevestiging meer; de code kan dat niet zien.
 
-**Een adres dat zich zelf aanmeldt, kan daarna niet door een ander bureau worden uitgenodigd**: het heeft al een
-eigen bureau, en `/api/admin/users` weigert een bestaand account zonder dat bureau ("alleen van het platform").
-Oplossing: het platform nodigt uit (of verplaatst het lidmaatschap).
+**Een adres met een eigen bureau kan met migratie 139 gewoon door een ander bureau worden uitgenodigd** (het wordt lid
+van een tweede bureau, zie hieronder). Zonder 139 geldt de oude weigering nog: `/api/admin/users` weigert dan een
+bestaand account zonder dat bureau ("alleen van het platform").
 
 **Stand op 10 december 2026.** In de code staat alles klaar: migratie 123 en 138 zijn GEDRAAID (10 december 2026,
 met akkoord), en de eigenaar keurde de waarden in de voorwaarden goed (`openPuntenBevestigd` op true; niet door
@@ -289,6 +292,92 @@ draaien met een vers aangemelde gebruiker zonder klanten.
 
 Voor de demovideo van de Google-verificatie hoeft signup niet open: het platform nodigt een nieuwe gebruiker uit voor
 een nieuw bureau, en de koppelflow is daarna dezelfde.
+
+## Uitnodigen en aansluiten bij een bureau
+
+Besluit eigenaar (10 december 2026), het ontwerp dat hij goedkeurde. Regels in `lib/tenancy/lidmaatschap.ts`
+(uitnodigingen, aansluitverzoeken, de productie-`LidDb`) en `lib/tenancy/aansluiten.ts` (wat er na het bevestigen
+gebeurt); opslag in **migratie 139 (NIET GEDRAAID)**. Zonder 139 (`LidDb.beschikbaar()` false) werkt alles zoals
+vóór deze bouw: uitnodigen met `inviteUserByEmail` en meteen rol en bureau, geen link, geen aansluitverzoek, geen
+rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
+
+- **Uitnodigen** (Beheer, `POST /api/admin/users`, hetzelfde formulier en dezelfde rollen): met 139 maakt de route
+  een uitnodiging (rol, klanten bij een rol per klant, wie, 7 dagen geldig) en geeft hij de link
+  `/auth/uitnodiging?t=<token>` terug, één keer (in de database alleen `sha256(token)`). Een nieuw adres krijgt ook
+  de uitnodigingsmail van Supabase (redirect naar die link; het account bestaat dan, zonder wachtwoord, rol of
+  bureau); een bestaand account krijgt geen mail (Supabase stuurt die niet) maar ziet de uitnodiging na het inloggen
+  (`naSessie` stuurt naar `/auth/uitnodiging`). Het antwoord is voor beide gelijk: de beheerder leert niet of een
+  adres elders een account heeft. Een bestaand account met een eigen bureau mag nu ook: het wordt lid van een tweede
+  bureau. Admin toekennen blijft alleen het platform (`magAdminToekennen`, ongewijzigd).
+- **Accepteren** (`POST /api/uitnodiging`, token of id): alleen met een sessie waarvan het BEVESTIGDE adres gelijk
+  is aan dat van de uitnodiging; eenmalig (EERST `geaccepteerd_op` voorwaardelijk, dan het lidmaatschap: intrekken
+  wint), niet verlopen, niet ingetrokken, en alleen zolang wie uitnodigde dat bureau nog beheert. Het lidmaatschap krijgt de rol in `user_agencies.rol`, met `uitgenodigd_door` en `via`; `user_roles` alleen als
+  die nog leeg is; klanten alleen die nu bij dat bureau horen. Intrekken: `DELETE /api/admin/uitnodigingen`. Het
+  scherm noemt wie uitnodigde (zijn adres, ook bij de link) met een waarschuwing, en accepteren maakt het bureau NIET
+  het actieve (geen cookie; wie al ergens werkt, wisselt zelf bovenin).
+- **Een bureau dat het platform nog niet vrijgaf** (zelf aangemeld, licentie `basis`, `nietVrijgegeven`) haalt geen
+  BESTAAND account binnen: een account dat al bestond toen de uitnodiging werd gemaakt (`created_at`, met
+  `ACCOUNT_KLOK_MARGE_MS`), krijgt die uitnodiging niet voorgelegd en kan hem niet accepteren (403). Tweede controle
+  10 december 2026: iemand meldt zich aan als "Ctrl PPC Ondersteuning", nodigt een bestaand account als IT uit, en
+  een Google-koppeling daarna zette diens accounts in zijn bureau. Bij het uitnodigen verandert niets (het antwoord
+  blijft voor nieuw en bestaand gelijk); nieuwe collega's (account uit de uitnodigingsmail) kunnen wel. Vrijgeven =
+  de licentie omzetten.
+- **Aanmelden met een open uitnodiging**: `beslisAanmelding` stuurt een vers account (geen rol, geen bureau) met een
+  open uitnodiging naar `/auth/uitnodiging` (`uitnodiging_open`): bureau en rol, Accepteren met één klik, geen
+  domeinvraag en geen naamvraag. NIET stil aangenomen (review 10 december 2026: iedereen kan zelf een bureau starten
+  en elk adres uitnodigen); een zelf aangemaakt account kan daar ook "eigen bureau maken" kiezen. Ter bevestiging
+  van de eigenaar: het besluit zei "wordt gekoppeld", dit is die koppeling met één klik ervoor. Een bestaand account
+  neemt niets vanzelf aan; de route telt ze (`openUitnodigingen`). "Nee, nieuw bureau" en "eigen bureau maken"
+  onthoudt de route in `app_metadata.nieuw_bureau_gekozen` (de vraag komt niet terug).
+- **Aansluitverzoek op e-maildomein**: bij een zakelijk domein (`lib/tenancy/maildomein.ts`, `GRATIS_DOMEINEN`;
+  gratis aanbieders nooit) en precies één bureau met een beheerder (rol admin in dat bureau, bevestigd adres, geen
+  platformbeheerder) op EXACT dat domein, vraagt `/auth/welkom` "Hoor je bij <bureau>? Vraag toegang aan" of "Nee,
+  nieuw bureau". Het bureau rekent de server uit (`POST /api/aanmelden/aansluiten` leest geen body). De beheerder
+  ziet het in de meldingenbel en in Beheer (`/api/admin/aansluitverzoeken`) en keurt goed met een rol uit
+  `ROLLEN_VIA_VERZOEK` (geen meekijker, geen admin) of af; de bel en Beheer tonen de verzoeken en uitnodigingen
+  van ALLE bureaus waar hij beheerder is (`beheerBureaus`). Toegang vragen kan alleen een zelf aangemaakt account met
+  de voorwaarden van nu. "Zelf aangemaakt" is `isZelfAangemeld` (`lib/tenancy/aanmelden.ts`): de vlag in
+  `user_metadata` EN geen `invited_at` (die zet Supabase bij een uitnodiging; `user_metadata` zet de gebruiker zelf).
+  Gedeactiveerde of verwijderde beheerders tellen niet voor het domein. Het domein vergelijkt de database (`app_bureaus_op_beheerdersdomein`, alleen service-rol). Nooit automatisch; tot goedkeuring geen lidmaatschap. Na
+  een afwijzing komt dat bureau niet meer als vraag terug.
+- **Meekijkers** (klanten van een bureau) komen alleen via een uitnodiging (`ROLLEN_VIA_VERZOEK` zonder viewer; open
+  aanmelden geeft een eigen bureau als admin). `user_clients` blijft de grens binnen het bureau.
+- **Bureaunaam** (`/auth/welkom`): alleen als er een eigen bureau komt en de naam nog niet bekend is (een account van
+  vóór deze bouw heeft hem in `user_metadata`). Voorgevuld uit het domein (`bureaunaamUitDomein`: naam@bureauxyz.nl
+  -> "Bureauxyz"; gratis domein leeg), één klik Verder; te wijzigen in Instellingen (`/api/agency/naam`, alleen
+  `user:manage`, alleen de kolom name). Niet bij een uitnodiging, een open uitnodiging of een aansluitverzoek.
+- **Meer bureaus, één actief** (`lib/auth/scope.ts`): rol, klanten en `agencyIds` volgen het ACTIEVE bureau (cookie
+  `ctrl_bureau`, alleen gezet door `POST /api/bureau/actief` (Secure op https), bij elk verzoek tegen de eigen
+  lidmaatschappen gelegd; zonder cookie het eerst gekoppelde). Gekozen boven "over alle eigen bureaus": de rol kan
+  per bureau verschillen, en een vereniging gaf een beheerder van A in B (waar hij meekijker is) beheerdersrechten.
+  Voor wie geen platformbeheerder is, is `agencyIds` dus precies één bureau; elke lezing die `agencyIds[0]` of
+  `klantenlijstVoor` gebruikt, volgt de wissel vanzelf. De wissel staat in het gebruikersmenu, alleen bij meer dan
+  één bureau. De database (139) toetst per lidmaatschap: `app_bureaus_heel()`, `app_bureaus_beheer()`; de
+  bureau-loze `app_ziet_hele_bureau()` is bij gemengde rollen streng (false).
+- **Rol wijzigen in Beheer** (`PATCH /api/admin/users`): het doel moet helemaal binnen je eigen bureaus vallen, OOK
+  als je het zelf bent (`doelHeelBinnenEigenBureaus`; review B1: admin in A en lid van B kon zich anders in B admin
+  maken). De rol geldt in één bureau (`rolBureau`, uit GET); `user_roles` alleen bij hoogstens één lidmaatschap, of
+  als hij daar admin is en na de wijziging in geen bureau meer (dan de nieuwe rol: anders bleef `app_role()` admin).
+  Deactiveren toetst de laatste admin in elk bureau waar hij admin is, ook per lidmaatschap (`bureausWaarAdmin`). Het
+  scherm stuurt `agencyId` alleen vanuit de bureau-kiezer, en die verwijdert nooit een lidmaatschap van een ander
+  bureau en laat een bestaand lidmaatschap met zijn herkomst staan (B2); alleen het platform verplaatst iemand met
+  precies één bureau. GET geeft van een collega alleen de klanten en bureaus binnen je eigen bureau.
+- **Klantscope**: met een bureau altijd alleen de toegewezen klanten (`user_clients`) van het ACTIEVE bureau, ook bij
+  één lidmaatschap (`bepaalScope`).
+- **Grenzen**: `MAX_UITNODIGINGEN_PER_BUREAU_PER_DAG` (30; een zelf aangemeld bureau dat het platform nog niet
+  vrijgaf: `MAX_UITNODIGINGEN_AANMELDBUREAU_PER_DAG`, 5), `MAX_VERZOEKEN_PER_GEBRUIKER_PER_DAG` (3); een token is
+  32 willekeurige bytes (raden is geen aanval, dus geen teller op foute tokens).
+- **Privacy** 1.3 (NL en EN, 2.1, 7, 10) noemt de uitnodigingen, de verzoeken, de domeinvergelijking en de cookie van
+  het gekozen bureau.
+
+**De SQL-proef**: `bash scripts/proef-139/proef.sh` (wegwerp-Postgres 16, niet in `scripts/gates.sh`; 0 geslaagd, 1
+gefaald, 3 geen Postgres). 139 twee keer, dezelfde zichtbaarheid vóór en na voor wie één bureau heeft (op het bedoelde
+verschil na), de eisen per lidmaatschap en voor de domeinfunctie, en een zelftest die twee bekende fouten terugzet.
+Draai hem na elke wijziging aan 139 of de RLS-functies.
+
+**Wat de eigenaar zet**: migratie 139 draaien (akkoord); in Supabase `https://www.ctrlppc.com/auth/uitnodiging` bij
+de Redirect URLs (anders landt de uitnodigingsmail op de Site URL en ziet de gebruiker de uitnodiging pas na het
+inloggen); eventueel de tekst van de uitnodigingsmail in Supabase (Authentication, Email Templates, Invite user).
 
 ## Google-accounts automatisch
 

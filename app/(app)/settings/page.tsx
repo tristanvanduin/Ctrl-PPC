@@ -9,6 +9,7 @@ import { AgencyBrandingSection } from "@/components/dashboard/agency-branding-se
 import { KoppelingKaart, type KoppelingWeergave } from "@/components/settings/koppeling-kaart";
 import { KanaalKoppelingenSectie } from "@/components/settings/kanaal-koppelingen-sectie";
 import { GoogleAccountsSectie } from "@/components/settings/google-accounts-sectie";
+import { BureaunaamSectie } from "@/components/settings/bureaunaam-sectie";
 import { leesMccUitkomst, mccBanner, mccKeuzeOpenNaKoppelen, moetAutomatischNaKoppelen } from "@/lib/tenancy/google-accountkeuze-tekst";
 import type { Provider } from "@/lib/tenancy/koppelingen";
 import { useKlanten, zichtbareIdsUit } from "@/lib/clients";
@@ -800,6 +801,9 @@ export default function SettingsPage() {
           </p>
         </div>
       )}
+
+      {/* ── De naam van het bureau (te wijzigen door de beheerder) ───────────── */}
+      <BureaunaamSectie />
 
       {/* ── Huisstijl (alleen zichtbaar met whitelabel_actief) ──────────────── */}
       <AgencyBrandingSection />

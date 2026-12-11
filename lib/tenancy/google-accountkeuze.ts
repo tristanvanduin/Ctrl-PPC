@@ -44,7 +44,9 @@ export type { MccReden } from "./google-geheugen";
 // brand_strateeg en performance_marketeer niet. Het bureau is user.agencyIds[0] uit de sessie, nooit
 // uit het verzoek. Een gebruiker met MEER dan één bureau krijgt 409: bepaalScope leest user_agencies
 // zonder volgorde, dus "het eerste" bureau kan per verzoek een ander zijn, en hier volgen blijvende
-// inserts uit. (Live op 8 december 2026: geen enkele gebruiker in meer dan één bureau.)
+// inserts uit. (Live op 8 december 2026: geen enkele gebruiker in meer dan één bureau.) Sinds het actieve
+// bureau (10 december 2026, lib/auth/scope.ts) is agencyIds voor wie geen platformbeheerder is precies het
+// gekozen bureau; de 409 geldt dan alleen nog voor een platformbeheerder met meer dan één bureau.
 //
 // Credentials (bureauGoogleCredentials): alleen die van de BUREAUKOPPELING, via googleToegangVoorBureau
 // (geen terugval op de omgeving sinds 8 december 2026, docs/google-bureautoken.md): een bureaulijst

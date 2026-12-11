@@ -239,15 +239,16 @@ async function main() {
   check("H1 witruimte samengevoegd", valideerBureaunaam("  Mijn   Bureau ") === "Mijn Bureau");
   check("H2 vervolg: alleen een eigen pad", veiligVervolg("//kwaad.example") === "/vandaag" && veiligVervolg("https://x.y") === "/vandaag" && veiligVervolg("/client/x") === "/client/x" && veiligVervolg(null) === "/vandaag");
 
-  // I. De poortwachter: precies deze ene route zonder rol, exact pad.
-  check("I1 één pad zonder rol", JSON.stringify(SESSIE_ZONDER_ROL_API) === JSON.stringify(["/api/aanmelden/bureau"]));
+  // I. De poortwachter: alleen deze routes zonder rol, exacte paden. Sinds uitnodigen en aansluiten (10 december
+  // 2026) vier; de andere drie toetst lib/tenancy/__lidmaatschap_test.ts (L1).
+  check("I1 de paden zonder rol, met deze voorop", SESSIE_ZONDER_ROL_API[0] === "/api/aanmelden/bureau" && SESSIE_ZONDER_ROL_API.length === 4);
   check("I2 exact, geen prefix", alleenSessieNodig("/api/aanmelden/bureau") && !alleenSessieNodig("/api/aanmelden/bureau/x") && !alleenSessieNodig("/api/aanmelden"));
   check("I3 zonder die uitzondering zou een gebruiker zonder rol een 403 krijgen", !can(null, capabilityForApi("/api/aanmelden/bureau", "POST")));
   const mw = lees("middleware.ts");
   const sessieRegel = mw.indexOf("if (isApi && alleenSessieNodig(pathname)) return response;");
   check("I4 de middleware gebruikt de uitzondering pas na de sessiecheck", sessieRegel > mw.indexOf("if (!user) {") && mw.indexOf("if (!user) {") > 0);
   const route = zonderCommentaar(lees("app/api/aanmelden/bureau/route.ts"));
-  check("I5 de route leest de sessie en het bevestigde adres", route.includes("getSessieGebruiker()") && route.includes("email_confirmed_at") && route.includes("richtBureauIn("));
+  check("I5 de route leest de sessie en het bevestigde adres", route.includes("getSessieGebruiker()") && route.includes("email_confirmed_at") && route.includes("beslisAanmelding("));
   check("I6 de route heeft alleen POST", /export async function POST\b/.test(route) && !/export async function (GET|PUT|PATCH|DELETE)\b/.test(route));
 
   // J. De loginpagina.
@@ -256,13 +257,15 @@ async function main() {
   const loginCode = zonderCommentaar(login);
   check("J1 niet meer 'op uitnodiging'", !/op uitnodiging/i.test(loginCode));
   check("J2 de aanmeldweg staat er", loginCode.includes("Nog geen account?") && loginCode.includes("Account aanmaken"));
-  check("J3 signUp met bevestigingslink naar /auth/bevestigd en de bureaunaam in de metadata",
-    /auth\.signUp\(/.test(loginCode) && loginCode.includes("/auth/bevestigd") && loginCode.includes("bureau_naam") && loginCode.includes("zelf_aangemeld: true"));
+  // Sinds 10 december 2026 (besluit eigenaar) geen bureaunaam meer in het formulier: die vraagt /auth/welkom, alleen als het logisch is.
+  check("J3 signUp met bevestigingslink naar /auth/bevestigd, zonder bureaunaam in de metadata",
+    /auth\.signUp\(/.test(loginCode) && loginCode.includes("/auth/bevestigd") && !loginCode.includes("bureau_naam") && loginCode.includes("zelf_aangemeld: true"));
   check("J4 akkoord met voorwaarden en privacy, met links", loginCode.includes('href="/voorwaarden"') && loginCode.includes('href="/privacy"'));
   check("J5 na inloggen richt de pagina het bureau in", loginCode.includes("naSessie("));
   check("J7 Account aanmaken alleen als de voorwaarden live staan", loginPagina.includes("juridischePublicatie()") && loginPagina.includes("aanmeldenOpen") &&
     loginCode.includes("aanmeldenOpen &&"));
-  check("J8 naSessie alleen voor een zelf aangemeld account", loginCode.includes("zelf_aangemeld === true") && zonderCommentaar(lees("app/(marketing)/auth/bevestigd/page.tsx")).includes("zelf_aangemeld === true"));
+  // Sinds uitnodigen en aansluiten vraagt naSessie het voor ELK account: ook een bestaand account kan een open uitnodiging hebben.
+  check("J8 naSessie voor elk account (de route beslist)", loginCode.includes("naSessie(vervolg)") && zonderCommentaar(lees("app/(marketing)/auth/bevestigd/page.tsx")).includes('naSessie("/vandaag")'));
   const bevestigd = zonderCommentaar(lees("app/(marketing)/auth/bevestigd/page.tsx"));
   check("J6 /auth/bevestigd richt het bureau in met de sessie", bevestigd.includes("getSession()") && bevestigd.includes("naSessie("));
 

@@ -15,8 +15,9 @@
 //   GET     alleen gebruikers die een bureau met hem delen (geen platformbeheerders);
 //   POST    alleen in een eigen bureau, alleen klanten uit zijn scope; een bestaand account alleen
 //           als het helemaal binnen zijn bureaus valt, en dat VOOR de uitnodiging getoetst;
-//   PATCH   alleen een gebruiker die helemaal binnen zijn bureaus valt, naar een eigen bureau;
-//           toegevoegde klanten uit zijn scope (weghalen mag altijd);
+//   PATCH   alleen een gebruiker die helemaal binnen zijn bureaus valt, ook als hij het zelf is (B1, review
+//           10 december 2026); de rol alleen in het rolbureau; toegevoegde klanten uit zijn scope, en weghalen
+//           alleen binnen zijn scope; nooit een lidmaatschap van een ander bureau weg (B2);
 //   DELETE  alleen een gebruiker die helemaal binnen zijn bureaus valt.
 // "Helemaal binnen" en niet "deelt een bureau": een wijziging raakt de hele gebruiker (al zijn
 // bureaus, al zijn klanten, de ban geldt overal), zie gebruikerInEigenBureau.
@@ -27,9 +28,11 @@ import { requireCapability, type AuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { ALL_CLIENTS, canAccessClient, isRole, normalizeRole, ROLES, scopeFor } from "@/lib/auth/roles";
 import {
-  alleAuthGebruikers, bureausZonderAndereAdmin, doelBinnenEigenBureaus, gebruikerInEigenBureau,
+  alleAuthGebruikers, bureausWaarAdmin, bureausZonderAndereAdmin, doelBinnenEigenBureaus, doelHeelBinnenEigenBureaus, gebruikerInEigenBureau,
   leesDoelgebruiker, magBureau, toegevoegdeKlanten, uitnodigingZonderBureau, zichtbaarInLijst,
 } from "@/lib/auth/bureaugrens";
+import { maakLidDb, maakUitnodiging } from "@/lib/tenancy/lidmaatschap";
+import { planRolwijziging } from "@/lib/auth/rolwijziging";
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
 
@@ -50,17 +53,22 @@ function adminUnavailable(): Response {
 // verandert er voor de huidige gebruikers (allemaal platformbeheerder, elk de enige admin van
 // zijn bureau) niets aan wat ze vandaag kunnen.
 //
+// Met migratie 139 telt per bureau de rol IN dat bureau (user_agencies.rol, leeg = user_roles).
+//
+// @param verloren   de bureaus waar deze gebruiker na de wijziging geen admin meer is ("alle": al zijn bureaus)
+// @param globaalWeg verliest hij de rol admin in user_roles (het platformbrede slot)?
 // Geeft de foutmelding terug, of null als het mag.
 async function laatsteAdminFout(
   admin: Admin,
   auth: AuthUser,
   userId: string,
   verloren: readonly string[] | "alle",
+  globaalWeg: boolean,
   wat: string,
 ): Promise<string | null> {
   const { data: adminRijen } = await admin.from("user_roles").select("user_id").eq("role", "admin");
   const admins = new Set((adminRijen ?? []).map((r) => String(r.user_id)));
-  if (verloren === "alle" && [...admins].every((id) => id === userId)) {
+  if (globaalWeg && [...admins].every((id) => id === userId)) {
     return `De laatste admin kan niet ${wat} worden`;
   }
   if (auth.isPlatform) return null;
@@ -68,16 +76,11 @@ async function laatsteAdminFout(
   const huidige = (eigen ?? []).map((r) => String(r.agency_id));
   const weg = verloren === "alle" ? huidige : huidige.filter((b) => verloren.includes(b));
   if (weg.length === 0) return null;
-  const { data: leden } = await admin.from("user_agencies").select("user_id, agency_id").in("agency_id", weg);
-  return bureausZonderAndereAdmin(userId, weg, leden ?? [], admins).length > 0
+  // "*": met 139 komt de rol per bureau mee; zonder bestaat de kolom niet.
+  const { data: leden } = await admin.from("user_agencies").select("*").in("agency_id", weg);
+  return bureausZonderAndereAdmin(userId, weg, (leden ?? []) as Array<{ user_id: unknown; agency_id: unknown; rol?: unknown }>, admins).length > 0
     ? `De laatste admin van een bureau kan niet ${wat} worden`
     : null;
-}
-
-// De huidige bureaus van een gebruiker behalve het opgegeven bureau: wat hij verlaat bij een wissel.
-async function bureausBehalve(admin: Admin, userId: string, behalve: string): Promise<string[]> {
-  const { data } = await admin.from("user_agencies").select("agency_id").eq("user_id", userId);
-  return (data ?? []).map((r) => String(r.agency_id)).filter((b) => b !== behalve);
 }
 
 export async function GET() {
@@ -92,7 +95,8 @@ export async function GET() {
   const [{ data: roleRows }, { data: clientRows }, { data: agencyRows }] = await Promise.all([
     admin.from("user_roles").select("user_id, role"),
     admin.from("user_clients").select("user_id, client_id"),
-    admin.from("user_agencies").select("user_id, agency_id"),
+    // "*": met migratie 139 komt de rol per bureau mee (rol), zonder 139 bestaat die kolom niet.
+    admin.from("user_agencies").select("*"),
   ]);
   const roleByUser = new Map((roleRows ?? []).map((row) => [String(row.user_id), String(row.role)]));
   const clientsByUser = new Map<string, string[]>();
@@ -101,9 +105,12 @@ export async function GET() {
     clientsByUser.set(key, [...(clientsByUser.get(key) ?? []), String(row.client_id)]);
   }
   const agenciesByUser = new Map<string, string[]>();
-  for (const row of agencyRows ?? []) {
+  // De rol per lidmaatschap (migratie 139): gebruiker -> bureau -> rol. Leeg of zonder 139: die uit user_roles.
+  const rolPerBureau = new Map<string, Map<string, string>>();
+  for (const row of (agencyRows ?? []) as Array<{ user_id: unknown; agency_id: unknown; rol?: unknown }>) {
     const key = String(row.user_id);
     agenciesByUser.set(key, [...(agenciesByUser.get(key) ?? []), String(row.agency_id)]);
+    if (row.rol) rolPerBureau.set(key, (rolPerBureau.get(key) ?? new Map()).set(String(row.agency_id), String(row.rol)));
   }
 
   // Voor wie geen platformbeheerder is: alleen de gebruikers uit zijn eigen bureaus. De lijst van
@@ -114,19 +121,27 @@ export async function GET() {
   const zichtbaar = alle.filter((user) => filter.toon(user.id));
 
   const users = zichtbaar.map((user) => {
-    const role = normalizeRole(roleByUser.get(user.id));
+    // Alleen wat binnen de eigen bureaus valt (review 10 december 2026): van een collega die ook lid is van een
+    // ander bureau, gaan de klanten en het bureau-id van dat andere bureau niet naar deze beheerder.
+    const bureaus = (agenciesByUser.get(user.id) ?? []).filter((a) => magBureau(auth, a));
+    const clients = (clientsByUser.get(user.id) ?? []).filter((c) => auth.isPlatform || canAccessClient(auth.scope, c));
+    // De rol die het scherm toont en wijzigt, geldt in rolBureau: het actieve bureau van de beheerder als de
+    // gebruiker daar lid is, anders zijn eerste zichtbare bureau. De PATCH krijgt hetzelfde bureau mee.
+    const rolBureau = bureaus.includes(auth.agencyIds[0] ?? "") ? auth.agencyIds[0] : (bureaus[0] ?? null);
+    const role = normalizeRole((rolBureau ? rolPerBureau.get(user.id)?.get(rolBureau) : undefined) ?? roleByUser.get(user.id));
     return {
       id: user.id,
       email: user.email ?? null,
       role,
-      clients: clientsByUser.get(user.id) ?? [],
+      rolBureau,
+      clients,
       // Zodat de UI "alle beurzen" niet als een lege lijst toont: bij deze rollen zegt de
       // toewijzing niets, de rol dekt per definitie alles.
       seesAllClients: scopeFor(role, []) === ALL_CLIENTS,
       // Een organisatiebrede rol ZONDER user_agencies-koppeling ziet in werkelijkheid niets
       // (bepaalScope() in lib/auth/scope.ts valt terug op scope: [] zonder bureau) -- dus
       // "alle beurzen" hierboven is dan een leugen zonder deze lijst. Leeg is dat geval.
-      agencyIds: agenciesByUser.get(user.id) ?? [],
+      agencyIds: bureaus,
       deactivated: Boolean((user as { banned_until?: string | null }).banned_until),
       lastSignIn: user.last_sign_in_at ?? null,
     };
@@ -137,18 +152,30 @@ export async function GET() {
 // De beurs-toewijzing van een gebruiker vervangen. Bewust vervangen en niet samenvoegen:
 // een beurs afnemen moet net zo makkelijk zijn als er een geven, en een PATCH die alleen
 // kan toevoegen levert scope die stilletjes blijft groeien.
+//
+// Binnen = welke klanten deze wijziging mag weghalen: voor de platformbeheerder alles, voor een bureau-admin alleen
+// de klanten in zijn scope (zijn actieve bureau). De lijst die het scherm meestuurt, bevat alleen die klanten
+// (GET filtert), dus wat erbuiten valt, blijft staan in plaats van stil te verdwijnen.
 async function replaceClients(
   admin: Admin,
   userId: string,
   clients: string[],
+  binnen: (clientId: string) => boolean = () => true,
 ): Promise<string | null> {
   const gewenst = [...new Set(clients.map((c) => c.trim()).filter(Boolean))];
-  const { error: delError } = await admin.from("user_clients").delete().eq("user_id", userId);
-  if (delError) return delError.message;
-  if (gewenst.length === 0) return null;
+  const { data: huidigRows, error: leesFout } = await admin.from("user_clients").select("client_id").eq("user_id", userId);
+  if (leesFout) return leesFout.message;
+  const huidig = (huidigRows ?? []).map((r) => String(r.client_id));
+  const weg = huidig.filter((c) => binnen(c) && !gewenst.includes(c));
+  const erbij = gewenst.filter((c) => !huidig.includes(c));
+  if (weg.length > 0) {
+    const { error: delError } = await admin.from("user_clients").delete().eq("user_id", userId).in("client_id", weg);
+    if (delError) return delError.message;
+  }
+  if (erbij.length === 0) return null;
   const { error } = await admin
     .from("user_clients")
-    .insert(gewenst.map((client_id) => ({ user_id: userId, client_id })));
+    .insert(erbij.map((client_id) => ({ user_id: userId, client_id })));
   return error?.message ?? null;
 }
 
@@ -177,20 +204,32 @@ async function ensureAgencyLink(
   return error?.message ?? null;
 }
 
-// Vervangt de bureaus van de gebruiker door precies dit ene bureau. Voor de expliciete
-// bureau-kiezer in het scherm: in tegenstelling tot ensureAgencyLink (puur additief, alleen de
-// stille val-terug-op-eigen-bureau hierboven) is dit een bewuste keuze van de handelende
-// beheerder, dus mag hij ook een foute koppeling herstellen -- niet alleen een ontbrekende
-// aanvullen. "Meestal precies één" bureau per gebruiker (zie AuthUser.agencyIds), dus vervangen
-// in plaats van toevoegen.
+// De expliciete bureau-kiezer in het scherm. Review 10 december 2026 (B2): de oude versie verwijderde ELK
+// lidmaatschap en zette er één nieuw neer, bij elke rol- of klantwijziging (het scherm stuurde het bureau altijd
+// mee). Daarmee verdween de vastlegging van punt 5 (rol, uitgenodigd_door, via, created_at), en bij iemand met meer
+// bureaus verdwenen de andere lidmaatschappen. Nu:
+//   - al lid van dat bureau: niets (de rij met zijn herkomst blijft precies staan);
+//   - geen bureau: lid worden van dat bureau;
+//   - precies één ANDER bureau, en de handelende is platformbeheerder: verplaatsen (de bewuste reparatie van een
+//     foute koppeling, waar deze kiezer voor bedoeld was); een bureau-admin komt hier nooit (het doel valt helemaal
+//     binnen zijn ene bureau, en hij kan alleen naar dat bureau kiezen);
+//   - meer bureaus: toevoegen, nooit iets weghalen. Een lidmaatschap beëindigen is hier geen bijwerking.
 async function setAgency(
   admin: Admin,
+  auth: AuthUser,
   userId: string,
   agencyId: string,
+  huidige: readonly string[],
 ): Promise<string | null> {
-  const { error: delError } = await admin.from("user_agencies").delete().eq("user_id", userId);
-  if (delError) return delError.message;
-  const { error } = await admin.from("user_agencies").insert({ user_id: userId, agency_id: agencyId });
+  if (huidige.includes(agencyId)) return null;
+  if (huidige.length === 1 && auth.isPlatform) {
+    // Verplaatsen: de oude rij weg (zijn rol en herkomst horen bij het oude bureau), een nieuwe erbij.
+    const { error: delError } = await admin.from("user_agencies").delete().eq("user_id", userId).eq("agency_id", huidige[0]);
+    if (delError) return delError.message;
+  }
+  const { error } = await admin
+    .from("user_agencies")
+    .upsert({ user_id: userId, agency_id: agencyId }, { onConflict: "user_id,agency_id", ignoreDuplicates: true });
   return error?.message ?? null;
 }
 
@@ -259,6 +298,50 @@ export async function POST(request: Request) {
     return Response.json({ error: "Kies een bureau: zonder bureau ziet de nieuwe gebruiker geen enkele klant" }, { status: 400 });
   }
 
+  // UITNODIGEN MET EEN LINK (migratie 139, besluit eigenaar 10 december 2026). De uitnodiging is een aanbod: er
+  // komt pas een lidmaatschap als de uitgenodigde hem met precies dit (bevestigde) adres accepteert
+  // (lib/tenancy/lidmaatschap.ts). Daarom mag het ook een BESTAAND account zijn, ook een dat al een eigen bureau
+  // heeft: het wordt dan lid van een tweede bureau, met deze rol in dat bureau, en raakt niets van zijn andere
+  // bureaus. De oude weigering ("een bestaand account zonder dat bureau is alleen van het platform") geldt hier
+  // dus niet meer; die hoorde bij het oude pad, dat meteen een rol en bureau zette.
+  //
+  // Het antwoord is voor een nieuw en een bestaand adres hetzelfde (de link, en dat er bij een nieuw adres ook
+  // een mail gaat): de beheerder leert niet of een adres elders een account heeft. De mail voor een nieuw adres
+  // is de uitnodigingsmail van Supabase, met de link als vervolg; een bestaand account krijgt geen mail (Supabase
+  // stuurt die niet voor een bestaand account), maar ziet de uitnodiging bij de volgende login.
+  const lid = maakLidDb(admin);
+  let metLink = false;
+  try {
+    metLink = await lid.beschikbaar();
+  } catch (e) {
+    console.error("[admin/users] uitnodigingen lezen mislukt", e instanceof Error ? e.message : e);
+    return Response.json({ error: "Uitnodigen lukte nu niet." }, { status: 500 });
+  }
+  if (metLink) {
+    const doelBureau = agencyId ?? auth.agencyIds[0];
+    const { users: alle, error: lijstFout } = await alleAuthGebruikers(admin);
+    if (lijstFout) return Response.json({ error: "Uitnodigen lukte nu niet." }, { status: 500 });
+    const bestaand = alle.find((u) => (u.email ?? "").trim().toLowerCase() === email.toLowerCase()) ?? null;
+    try {
+      const uit = await maakUitnodiging(lid, {
+        agencyId: doelBureau, email, rol: role, klanten: clients, door: auth.id, bestaandeGebruikerId: bestaand?.id ?? null,
+      });
+      if ("error" in uit) return Response.json({ error: uit.error }, { status: uit.status });
+      const link = `${new URL(request.url).origin}/auth/uitnodiging?t=${uit.token}`;
+      if (!bestaand) {
+        // De mail van Supabase maakt het account aan (nog zonder wachtwoord en zonder bureau) en stuurt naar de
+        // link; daar kiest hij een wachtwoord en accepteert. Mislukt de mail, dan blijft de link geldig.
+        const { error: mailFout } = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: link, data: { uitgenodigd: true } });
+        if (mailFout) console.error("[admin/users] uitnodigingsmail mislukt", mailFout.message);
+      }
+      return Response.json({ ok: true, link, verlooptOp: uit.verlooptOp });
+    } catch (e) {
+      console.error("[admin/users] uitnodiging maken mislukt", e instanceof Error ? e.message : e);
+      return Response.json({ error: "Uitnodigen lukte nu niet." }, { status: 500 });
+    }
+  }
+
+  // ── Het oude pad, zonder migratie 139 ──
   // Bestaat het adres al, dan toetsen we VOOR de uitnodiging: anders gaat de mail al de deur uit
   // voordat de grens weigert, en of Supabase een bestaand (nog niet bevestigd) account bij een
   // uitnodiging teruggeeft, hangt van GoTrue af. Een bestaand account zonder bureau is van niemand
@@ -289,7 +372,7 @@ export async function POST(request: Request) {
     const clientError = await replaceClients(admin, userId, clients);
     if (clientError) return Response.json({ error: clientError }, { status: 500 });
     const agencyError = agencyId
-      ? await setAgency(admin, userId, agencyId)
+      ? await setAgency(admin, auth, userId, agencyId, doel.agencyIds)
       : await ensureAgencyLink(admin, userId, auth.agencyIds);
     if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
   }
@@ -302,17 +385,22 @@ export async function PATCH(request: Request) {
   const admin = getSupabaseAdmin();
   if (!admin) return adminUnavailable();
 
+  // agencyId: ALLEEN van de bureau-kiezer (lid maken van / verplaatsen naar dat bureau). rolBureau: het bureau
+  // waarin de rol geldt (het scherm stuurt het bureau mee dat GET als rolBureau gaf). Rol- en klantwijzigingen
+  // sturen geen agencyId meer mee (review 10 december 2026, B2).
   const body = (await request.json().catch(() => null)) as
-    | { userId?: string; role?: string; clients?: string[]; agencyId?: string }
+    | { userId?: string; role?: string; clients?: string[]; agencyId?: string; rolBureau?: string }
     | null;
   const userId = body?.userId;
   const role = body?.role;
   if (!userId || !isRole(role)) {
     return Response.json({ error: "userId en een geldige rol zijn verplicht" }, { status: 400 });
   }
-  if (!(await gebruikerInEigenBureau(admin, auth, userId))) return weiger();
-  const agencyId = body?.agencyId?.trim();
-  if (agencyId && !magBureau(auth, agencyId)) return weiger();
+  // De beslissing staat in lib/auth/rolwijziging.ts (planRolwijziging), met de aanvallen van de review als test.
+  // B1: helemaal binnen de eigen bureaus, OOK als het om jezelf gaat. B2: de rol alleen in het rolbureau, en de
+  // bureau-kiezer haalt nooit een lidmaatschap van een ander bureau weg.
+  const doel = await leesDoelgebruiker(admin, userId);
+  if (!doelHeelBinnenEigenBureaus(auth, doel)) return weiger();
   if (body?.clients && !auth.isPlatform) {
     // Alleen wat erbij komt hoeft in de scope te vallen (toegevoegdeKlanten).
     const { data: huidigRows, error: klantFout } = await admin.from("user_clients").select("client_id").eq("user_id", userId);
@@ -321,39 +409,49 @@ export async function PATCH(request: Request) {
     if (klantenBuitenScope(auth, toegevoegdeKlanten(huidig, body.clients))) return weiger();
   }
 
+  // De lidmaatschappen van het doel, met de rol per bureau als migratie 139 er is ("*": zonder 139 geen kolom rol).
+  const { data: lidRijen, error: lidFout } = await admin.from("user_agencies").select("*").eq("user_id", userId);
+  if (lidFout) return Response.json({ error: lidFout.message }, { status: 500 });
+  const rijen = (lidRijen ?? []) as Array<{ agency_id: unknown; rol?: unknown }>;
   const { data: current } = await admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle();
-  const huidigeRol = current?.role ?? null;
+  const plan = planRolwijziging(auth, { rol: role, agencyId: body?.agencyId, rolBureau: body?.rolBureau }, {
+    doel,
+    leden: rijen.map((r) => ({ agencyId: String(r.agency_id), rol: normalizeRole(r.rol) })),
+    metRolPerBureau: rijen.some((r) => "rol" in r),
+    globaleRol: normalizeRole(current?.role),
+  });
+  if (plan.fout) return Response.json({ error: plan.fout.error }, { status: plan.fout.status });
 
-  if (!magAdminToekennen(auth, role, huidigeRol)) {
-    return Response.json({ error: "Alleen een platformbeheerder mag adminrechten toekennen" }, { status: 403 });
-  }
-
-  // Een admin verlaat een bureau als admin door degradatie (alle bureaus) of door een
-  // bureauwissel (alle bureaus behalve het nieuwe; setAgency vervangt).
-  if (huidigeRol === "admin" && (role !== "admin" || agencyId)) {
-    const verloren = role !== "admin" ? "alle" as const : await bureausBehalve(admin, userId, agencyId!);
-    const fout = await laatsteAdminFout(admin, auth, userId, verloren, role !== "admin" ? "gedegradeerd" : "verplaatst");
+  if (plan.verloren.length > 0 || plan.globaalWeg) {
+    const fout = await laatsteAdminFout(admin, auth, userId, plan.verloren, plan.globaalWeg, role !== "admin" ? "gedegradeerd" : "verplaatst");
     if (fout) return Response.json({ error: fout }, { status: 400 });
   }
 
-  const { error } = await admin.from("user_roles").upsert({ user_id: userId, role });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (plan.bureau.soort !== "niets") {
+    const naar = plan.bureau.soort === "verplaatsen" ? plan.bureau.naar : plan.bureau.agencyId;
+    const agencyError = await setAgency(admin, auth, userId, naar, rijen.map((r) => String(r.agency_id)));
+    if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
+  } else if (plan.koppelAanEigen) {
+    const agencyError = await ensureAgencyLink(admin, userId, auth.agencyIds.slice(0, 1));
+    if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
+  }
 
-  // Het bureau alleen aanraken als het is meegestuurd -- zelfde principe als clients hieronder.
-  // De kiezer in het scherm stuurt hem altijd mee (ook ongewijzigd), dus dit raakt in de praktijk
-  // alleen callers buiten die UI om.
-  if (agencyId) {
-    const agencyError = await setAgency(admin, userId, agencyId);
-    if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
-  } else {
-    const agencyError = await ensureAgencyLink(admin, userId, auth.agencyIds);
-    if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
+  // user_roles alleen voor wie (na de wijziging) hoogstens één bureau heeft, of zonder migratie 139: dan is het zijn
+  // enige rol. Met meer bureaus staat de rol per bureau in user_agencies.rol en blijft user_roles zoals hij was.
+  if (plan.globaal) {
+    const { error } = await admin.from("user_roles").upsert({ user_id: userId, role });
+    if (error) return Response.json({ error: error.message }, { status: 500 });
+  }
+  // De rol per bureau (139): ALLEEN in het rolbureau, nooit in al zijn lidmaatschappen.
+  if (plan.lidRolIn) {
+    const { error: lidRolFout } = await admin.from("user_agencies").update({ rol: role }).eq("user_id", userId).eq("agency_id", plan.lidRolIn);
+    if (lidRolFout) return Response.json({ error: lidRolFout.message }, { status: 500 });
   }
 
   // De scope alleen aanraken als hij is meegestuurd: een rolwijziging zonder clients-veld
   // hoort de bestaande beurs-toewijzing niet weg te gooien.
   if (body?.clients) {
-    const clientError = await replaceClients(admin, userId, body.clients);
+    const clientError = await replaceClients(admin, userId, body.clients, (c) => auth.isPlatform || canAccessClient(auth.scope, c));
     if (clientError) return Response.json({ error: clientError }, { status: 500 });
   }
   return Response.json({ ok: true });
@@ -374,9 +472,14 @@ export async function DELETE(request: Request) {
 
   if (!(await gebruikerInEigenBureau(admin, auth, userId))) return weiger();
 
+  // Admin in user_roles OF in een bureau (user_agencies.rol, migratie 139): ook wie in user_roles iets anders is maar
+  // in een bureau admin, mag dat bureau niet zonder admin achterlaten (tweede controle, 10 december 2026).
   const { data: current } = await admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle();
-  if (current?.role === "admin") {
-    const fout = await laatsteAdminFout(admin, auth, userId, "alle", "gedeactiveerd");
+  const { data: lidRijen, error: lidFout } = await admin.from("user_agencies").select("*").eq("user_id", userId);
+  if (lidFout) return Response.json({ error: lidFout.message }, { status: 500 });
+  const adminIn = bureausWaarAdmin((lidRijen ?? []) as Array<{ agency_id: unknown; rol?: unknown }>, current?.role);
+  if (current?.role === "admin" || adminIn.length > 0) {
+    const fout = await laatsteAdminFout(admin, auth, userId, adminIn, current?.role === "admin", "gedeactiveerd");
     if (fout) return Response.json({ error: fout }, { status: 400 });
   }
 

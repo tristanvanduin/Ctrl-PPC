@@ -19,6 +19,7 @@ import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
 import { MacroTrendsPreview } from "@/components/dashboard/macrotrends-preview";
 import { Uitleg } from "@/components/ui/uitleg";
 import { DatastandPerKlant } from "@/components/beheer/datastand-per-klant";
+import { UitnodigingenSectie } from "@/components/beheer/uitnodigingen-sectie";
 
 interface AdminUser {
   id: string;
@@ -26,6 +27,8 @@ interface AdminUser {
   role: Role | null;
   clients: string[];
   seesAllClients: boolean;
+  /** Het bureau waarin de getoonde rol geldt (GET); gaat mee met elke rol- of klantwijziging. */
+  rolBureau: string | null;
   agencyIds: string[];
   deactivated: boolean;
   lastSignIn: string | null;
@@ -627,6 +630,9 @@ export default function AdminPage() {
   const [inviteClients, setInviteClients] = useState<string[]>([]);
   const [inviteAgencyId, setInviteAgencyId] = useState("");
   const [bezig, setBezig] = useState(false);
+  // De link van de laatste uitnodiging (migratie 139): alleen nu te zien, daarna staat hij gehasht.
+  const [nieuweLink, setNieuweLink] = useState<{ email: string; link: string } | null>(null);
+  const [uitnodigingenVersie, setUitnodigingenVersie] = useState(0);
 
   // Rollen die deze kijker mag toekennen: admin alleen voor een platformbeheerder (zie
   // magAdminToekennen in app/api/admin/users/route.ts -- dit verbergt de optie alleen, de
@@ -699,13 +705,20 @@ export default function AdminPage() {
         email: inviteEmail, role: inviteRole, clients: inviteClients, agencyId: inviteAgencyId,
       }),
     });
-    const data = (await res.json().catch(() => null)) as { error?: string } | null;
+    const data = (await res.json().catch(() => null)) as { error?: string; link?: string } | null;
     setBezig(false);
     if (!res.ok) {
       setMelding(data?.error ?? "Uitnodigen mislukt.");
       return;
     }
-    setMelding(`Uitnodiging verstuurd naar ${inviteEmail}.`);
+    if (data?.link) {
+      // Met migratie 139: een link, en de gebruiker wordt pas lid als hij accepteert.
+      setNieuweLink({ email: inviteEmail, link: data.link });
+      setUitnodigingenVersie((v) => v + 1);
+      setMelding(null);
+    } else {
+      setMelding(`Uitnodiging verstuurd naar ${inviteEmail}.`);
+    }
     setInviteEmail("");
     setInviteClients([]);
     void laad();
@@ -713,11 +726,14 @@ export default function AdminPage() {
 
   // Rol, bureau en beurzen lopen via dezelfde PATCH: een rolwijziging kan de beurs-eis raken, dus
   // ze horen in een verzoek thuis en niet in twee die elkaar kunnen kruisen.
-  async function wijzig(userId: string, role: Role, clients: string[], agencyId: string) {
+  // agencyId alleen vanuit de bureau-kiezer (lid maken van dat bureau); anders het bureau waarin de rol geldt
+  // (rolBureau). Review 10 december 2026: het scherm stuurde het bureau altijd mee, en dat wiste bij elke
+  // rolwijziging de vastlegging van het lidmaatschap.
+  async function wijzig(userId: string, role: Role, clients: string[], bureau: { agencyId: string } | { rolBureau: string | null }) {
     const res = await fetch("/api/admin/users", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, role, clients, agencyId }),
+      body: JSON.stringify({ userId, role, clients, ...bureau }),
     });
     const data = (await res.json().catch(() => null)) as { error?: string } | null;
     if (!res.ok) {
@@ -876,6 +892,8 @@ export default function AdminPage() {
         </fieldset>
       </form>
 
+      <UitnodigingenSectie nieuweLink={nieuweLink} ververs={uitnodigingenVersie} />
+
       {melding && (
         <p className={`mb-4 rounded-lg border px-3 py-2 text-body ${
           meldingIsFout
@@ -905,14 +923,14 @@ export default function AdminPage() {
             </Kop>
             <Body>
               {users.map((user) => {
-                const agencyId = user.agencyIds[0] ?? "";
+                const agencyId = user.rolBureau ?? user.agencyIds[0] ?? "";
                 return (
                 <Rij key={user.id} className="align-top">
                   <NaamCel>{user.email ?? user.id}</NaamCel>
                   <Cel>
                     <select
                       value={user.role ?? ""}
-                      onChange={(e) => void wijzig(user.id, e.target.value as Role, user.clients, agencyId)}
+                      onChange={(e) => void wijzig(user.id, e.target.value as Role, user.clients, { rolBureau: user.rolBureau })}
                       className="rounded-md border border-border px-2 py-1 text-body focus:border-brand-blue focus:outline-none"
                     >
                       {user.role === null && <option value="">geen rol</option>}
@@ -932,7 +950,7 @@ export default function AdminPage() {
                   <Cel>
                     <select
                       value={agencyId}
-                      onChange={(e) => user.role && void wijzig(user.id, user.role, user.clients, e.target.value)}
+                      onChange={(e) => user.role && void wijzig(user.id, user.role, user.clients, { agencyId: e.target.value })}
                       className="rounded-md border border-border px-2 py-1 text-body focus:border-brand-blue focus:outline-none"
                     >
                       <option value="" disabled>geen bureau</option>
@@ -962,7 +980,7 @@ export default function AdminPage() {
                               type="button"
                               onClick={() =>
                                 user.role &&
-                                void wijzig(user.id, user.role, toggleBeurs(user.clients, beurs.id), agencyId)
+                                void wijzig(user.id, user.role, toggleBeurs(user.clients, beurs.id), { rolBureau: user.rolBureau })
                               }
                               className={`rounded-full border px-2.5 py-0.5 text-meta ${
                                 aan

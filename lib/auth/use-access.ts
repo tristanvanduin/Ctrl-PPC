@@ -53,6 +53,8 @@ export interface Access {
   whitelabelActief: boolean;
   /** Staat deze gebruiker in platform_beheerders? Bepaalt o.a. of hij adminrechten mag toekennen. */
   isPlatform: boolean;
+  /** Alle eigen bureaus met de rol per bureau; de bureauwissel toont zich alleen bij meer dan één. */
+  bureaus: { id: string; naam: string; rol: Role | null }[];
 }
 
 interface MeResponse {
@@ -65,6 +67,7 @@ interface MeResponse {
   agencyId?: string | null;
   whitelabelActief?: boolean;
   isPlatform?: boolean;
+  bureaus?: { id: string; naam: string; rol: Role | null }[];
 }
 
 // Het ene verzoek, met zijn vertrektijd. Vijf minuten, zoals de datacaches: een rol die een
@@ -136,6 +139,7 @@ export function useAccess(): Access {
     agencyId: me?.agencyId ?? null,
     whitelabelActief: me?.whitelabelActief ?? false,
     isPlatform: me?.isPlatform ?? false,
+    bureaus: sessie ? (me.bureaus ?? []) : [],
     can: (capability) => unrestricted || capabilities.includes(capability),
     canAccessClient: (clientId) => unrestricted || canAccessClient(scope, clientId),
   };

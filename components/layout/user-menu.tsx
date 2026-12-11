@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { UserCircle2, Settings, LogOut } from "lucide-react";
+import { UserCircle2, Settings, LogOut, Check } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { useAccess, vergeetToegang } from "@/lib/auth/use-access";
 import { vergeetKlanten } from "@/lib/clients";
@@ -11,9 +11,31 @@ import { vergeetKlanten } from "@/lib/clients";
 // ene gedeelde /api/me-antwoord van de zijbalk en het logo -- een eigen fetch hier was het derde
 // identieke verzoek bij elke paginalaad. Zonder sessie/enforcement: gewoon geen e-mail, geen
 // foutmelding.
+//
+// De bureauwissel (besluit eigenaar 10 december 2026: "Iemand kan lid zijn van meerdere bureaus en wisselt
+// bovenin"): staat er alleen bij meer dan één bureau. Kiezen zet het actieve bureau (POST /api/bureau/actief, die
+// toetst dat het een eigen bureau is) en laadt Vandaag opnieuw: rol, klantenlijst en elke bureau-lezing volgen dan
+// dat bureau (lib/auth/scope.ts). Volledig herladen, omdat /api/me en de klantenlijst in het geheugen staan.
 
 export function UserMenu() {
-  const { email } = useAccess();
+  const { email, bureaus, agencyId } = useAccess();
+  const [wisselFout, setWisselFout] = useState<string | null>(null);
+  const actief = bureaus.find((b) => b.id === agencyId) ?? null;
+
+  async function wissel(id: string) {
+    if (id === agencyId) return;
+    setWisselFout(null);
+    const res = await fetch("/api/bureau/actief", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agencyId: id }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      setWisselFout("Wisselen lukte niet. Probeer het opnieuw.");
+      return;
+    }
+    vergeetToegang();
+    vergeetKlanten();
+    window.location.assign("/vandaag");
+  }
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
@@ -45,6 +67,9 @@ export function UserMenu() {
         title={email ?? "Account"}
       >
         <UserCircle2 className="h-5 w-5" />
+        {bureaus.length > 1 && actief && (
+          <span data-actief-bureau className="hidden max-w-[10rem] truncate text-meta font-medium text-brand-gray md:inline">{actief.naam}</span>
+        )}
       </button>
 
       {open && (
@@ -52,6 +77,22 @@ export function UserMenu() {
           <div className="border-b border-border px-4 py-3">
             <p className="truncate text-meta font-medium text-brand-gray">{email ?? "Niet ingelogd"}</p>
           </div>
+          {bureaus.length > 1 && (
+            <div data-bureauwissel className="border-b border-border py-1">
+              <p className="px-4 pb-1 pt-2 text-micro font-medium uppercase tracking-wide text-muted-foreground">Bureau</p>
+              {bureaus.map((b) => (
+                <button
+                  key={b.id}
+                  onClick={() => wissel(b.id)}
+                  className="flex w-full items-center gap-2 px-4 py-2 text-left text-body text-brand-gray hover:bg-gray-50"
+                >
+                  <Check className={`h-3.5 w-3.5 shrink-0 ${b.id === agencyId ? "text-brand-blue-ink" : "invisible"}`} />
+                  <span className="truncate">{b.naam || "Bureau"}</span>
+                </button>
+              ))}
+              {wisselFout && <p className="px-4 py-1 text-meta text-red-600">{wisselFout}</p>}
+            </div>
+          )}
           <a
             href="/settings"
             className="flex items-center gap-2 px-4 py-2.5 text-body text-brand-gray hover:bg-gray-50"

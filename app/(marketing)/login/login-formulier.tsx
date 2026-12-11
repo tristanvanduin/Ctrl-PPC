@@ -4,23 +4,22 @@
 // eigenaar: "Zorg dat je op de marketing pagina bij inlog ook een account kan aanmaken als je die nog niet
 // hebt (en meteen alleen op uitnodiging weg)").
 //
-// Account aanmaken: supabase.auth.signUp met e-mail, wachtwoord en in user_metadata de naam van het
-// bureau, zelf_aangemeld en de aanvaarde versie van de voorwaarden. Supabase stuurt een bevestigingsmail
-// met een link naar /auth/bevestigd. Na de bevestiging, of bij de eerste login, richt
-// POST /api/aanmelden/bureau een EIGEN bureau in met de gebruiker als admin (lib/tenancy/aanmelden.ts), en
-// landt hij op Instellingen bij Google Ads. Uitgenodigde gebruikers merken daar niets van: wie al een rol
-// heeft, krijgt geen bureau bij.
+// Account aanmaken: alleen e-mail, wachtwoord en het vinkje voor de voorwaarden (besluit eigenaar 10 december
+// 2026: de bureaunaam "uit het aanmeldformulier"). supabase.auth.signUp met in user_metadata zelf_aangemeld en de
+// aanvaarde versie van de voorwaarden. Supabase stuurt een bevestigingsmail met een link naar /auth/bevestigd.
+// Daarna beslist POST /api/aanmelden/bureau (lib/tenancy/aansluiten.ts): een open uitnodiging aannemen (geen
+// eigen bureau), de vraag "Hoor je bij <bureau>?" bij een bureau op hetzelfde e-maildomein, de vraag "Hoe heet je
+// bureau?" (/auth/welkom, alleen als dat logisch is), of het eigen bureau inrichten.
 //
 // "Account aanmaken" staat er alleen als de voorwaarden live staan (aanmeldenOpen, van page.tsx): zonder
 // gepubliceerde voorwaarden is er niets te aanvaarden, en de server weigert het bureau dan ook
-// (richtBureauIn). Na het inloggen vraagt de pagina alleen voor een zelf aangemeld account om het bureau
-// in te richten; een uitgenodigde gebruiker gaat meteen door.
+// (richtBureauIn). Na het inloggen vraagt de pagina de route wat er nodig is (naSessie), voor elk account: ook
+// een bestaand account kan een open uitnodiging hebben.
 //
 // Wachtwoord-vergeten stuurt de standaard Supabase-resetmail.
 
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { BUREAUNAAM_MAX, BUREAUNAAM_MIN, valideerBureaunaam } from "@/lib/tenancy/aanmelden";
 import { naSessie, veiligVervolg } from "@/lib/tenancy/aanmelden-browser";
 import { BEDRIJF, VOORWAARDEN } from "@/lib/juridisch/bedrijfsgegevens";
 
@@ -31,11 +30,11 @@ const INVOER =
 const LABEL = "mb-1 block text-sm font-medium text-off-white/70";
 const KNOP = "w-full rounded-[6px] px-3 py-2 text-sm font-medium text-midnight-slate disabled:opacity-60";
 
-export function LoginFormulier({ aanmeldenOpen }: { aanmeldenOpen: boolean }) {
-  const [modus, setModus] = useState<Modus>("inloggen");
+export function LoginFormulier({ aanmeldenOpen, beginAanmelden = false }: { aanmeldenOpen: boolean; beginAanmelden?: boolean }) {
+  // beginAanmelden: ?aanmelden=1 (een directe link naar aanmelden) opent meteen het aanmeldformulier.
+  const [modus, setModus] = useState<Modus>(beginAanmelden && aanmeldenOpen ? "aanmelden" : "inloggen");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [bureau, setBureau] = useState("");
   const [akkoord, setAkkoord] = useState(false);
   const [melding, setMelding] = useState<string | null>(null);
   const [verstuurd, setVerstuurd] = useState(false);
@@ -57,7 +56,7 @@ export function LoginFormulier({ aanmeldenOpen }: { aanmeldenOpen: boolean }) {
     }
     setBezig(true);
     setMelding(null);
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       setBezig(false);
       setMelding(/confirm/i.test(error.message)
@@ -66,7 +65,7 @@ export function LoginFormulier({ aanmeldenOpen }: { aanmeldenOpen: boolean }) {
       return;
     }
     const vervolg = veiligVervolg(new URLSearchParams(window.location.search).get("next"));
-    const { naar, melding: m } = await naSessie(vervolg, data.user?.user_metadata?.zelf_aangemeld === true);
+    const { naar, melding: m } = await naSessie(vervolg);
     setBezig(false);
     if (m) {
       setMelding(m);
@@ -80,11 +79,6 @@ export function LoginFormulier({ aanmeldenOpen }: { aanmeldenOpen: boolean }) {
     e.preventDefault();
     if (!supabase) {
       setMelding("Supabase is niet geconfigureerd.");
-      return;
-    }
-    const naam = valideerBureaunaam(bureau);
-    if (!naam) {
-      setMelding(`Geef je bureau een naam van ${BUREAUNAAM_MIN} tot ${BUREAUNAAM_MAX} tekens.`);
       return;
     }
     if (password.length < 8) {
@@ -103,7 +97,6 @@ export function LoginFormulier({ aanmeldenOpen }: { aanmeldenOpen: boolean }) {
       options: {
         emailRedirectTo: `${window.location.origin}/auth/bevestigd`,
         data: {
-          bureau_naam: naam,
           zelf_aangemeld: true,
           voorwaarden_versie: VOORWAARDEN.versie,
           voorwaarden_aanvaard_op: new Date().toISOString(),
@@ -184,7 +177,7 @@ export function LoginFormulier({ aanmeldenOpen }: { aanmeldenOpen: boolean }) {
             <h1 className="mb-2 text-lg font-semibold text-off-white">Bevestig je e-mailadres</h1>
             <p className="text-sm text-off-white/60">
               Als {email} nog geen account heeft, staat er nu een mail met een bevestigingslink in je inbox. Open die
-              link in deze browser; daarna richten we je bureau in en kun je Google Ads koppelen.
+              link in deze browser; daarna zetten we je account klaar en kun je Google Ads koppelen.
             </p>
             <button type="button" onClick={() => wissel("inloggen")} className="mt-5 text-sm text-off-white/70 underline hover:text-off-white">
               Naar inloggen
@@ -195,10 +188,6 @@ export function LoginFormulier({ aanmeldenOpen }: { aanmeldenOpen: boolean }) {
             <h1 className="mb-1 text-lg font-semibold text-off-white">Account aanmaken</h1>
             <p className="mb-5 text-sm text-off-white/50">Een eigen omgeving voor je bureau. Daarna koppel je Google Ads.</p>
             <form onSubmit={aanmelden} className="space-y-4">
-              <div>
-                <label htmlFor="bureau" className={LABEL}>Naam van je bureau</label>
-                <input id="bureau" type="text" autoComplete="organization" required maxLength={BUREAUNAAM_MAX} value={bureau} onChange={(e) => setBureau(e.target.value)} className={INVOER} />
-              </div>
               <div>
                 <label htmlFor="email" className={LABEL}>Zakelijk e-mailadres</label>
                 <input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className={INVOER} />
