@@ -1,0 +1,78 @@
+/**
+ * De duiding van een pacing-verhouding: welk woord en welke kleur bij "nu tegen toen".
+ *
+ * Waarom een eigen module (visuele ronde 11 december 2026, #34 en #51): blended-pacing en
+ * channel-pacing hadden elk een eigen `kleurVan` en `tekstVan`, en daarin las
+ * - conversies -8% tegen vorig jaar als GROEN "Gelijk aan vorig jaar" (de band 85-115% heette gelijk);
+ * - "Loopt achter" groen bij spend en oranje bij conversies: hetzelfde woord, twee tonen.
+ *
+ * De regels hier:
+ * - Eén label heeft één toon, wat de grootheid ook is (de test legt dat over alle verhoudingen).
+ * - "Vrijwel gelijk" alleen binnen ±5%; daarbuiten "iets" (5-15%) of zonder bijwoord (>15%).
+ * - Meer of minder uitgeven is geen oordeel: kosten zijn neutraal, behalve ruim meer dan toen
+ *   (amber: daar hoort een blik op het budget bij). Groen is voorbehouden aan conversies die
+ *   gelijk blijven of stijgen. Rood bestaat hier niet (dat is voor kosten zonder conversie).
+ */
+
+export type PacingGrootheid = "kosten" | "conversies";
+export type PacingVergelijking = "jaar" | "maand";
+export type PacingToon = "goed" | "let_op" | "neutraal" | "geen";
+
+/** De kleuren als hex: de pacing tekent ze ook in een SVG-ring (stroke), waar een klasse niet werkt. */
+export const PACING_KLEUR: Record<PacingToon, string> = {
+  goed: "#22c55e",
+  let_op: "#f59e0b",
+  neutraal: "#64748b",
+  geen: "#9ca3af",
+};
+
+export const VRIJWEL_GELIJK = 0.05;
+export const DUIDELIJK = 0.15;
+
+export interface PacingDuiding {
+  tekst: string;
+  toon: PacingToon;
+  kleur: string;
+}
+
+function maak(tekst: string, toon: PacingToon): PacingDuiding {
+  return { tekst, toon, kleur: PACING_KLEUR[toon] };
+}
+
+export function pacingDuiding(
+  ratio: number | null | undefined,
+  grootheid: PacingGrootheid,
+  vergelijking: PacingVergelijking,
+): PacingDuiding {
+  if (ratio == null || !Number.isFinite(ratio)) {
+    return maak(vergelijking === "jaar" ? "Geen vergelijking" : "Geen vorige maand", "geen");
+  }
+  const d = ratio - 1;
+
+  if (vergelijking === "maand") {
+    // Op dezelfde dag van de vorige maand: het tempo. Binnen ±15% heet dat "in de pas".
+    if (grootheid === "conversies") {
+      if (d >= DUIDELIJK) return maak("Loopt voor", "goed");
+      if (d > -DUIDELIJK) return maak("In de pas", "goed");
+      return maak("Loopt achter", "let_op");
+    }
+    if (d >= DUIDELIJK) return maak("Besteedt meer dan vorige maand", "let_op");
+    if (d > -DUIDELIJK) return maak("In de pas", "goed");
+    return maak("Besteedt minder dan vorige maand", "neutraal");
+  }
+
+  // Jaar tot nu tegen dezelfde maanden vorig jaar.
+  if (Math.abs(d) < VRIJWEL_GELIJK) {
+    return maak("Vrijwel gelijk aan vorig jaar", "neutraal");
+  }
+  if (grootheid === "conversies") {
+    if (d >= DUIDELIJK) return maak("Hoger dan vorig jaar", "goed");
+    if (d > 0) return maak("Iets hoger dan vorig jaar", "goed");
+    if (d > -DUIDELIJK) return maak("Iets lager dan vorig jaar", "let_op");
+    return maak("Lager dan vorig jaar", "let_op");
+  }
+  if (d >= DUIDELIJK) return maak("Meer besteed dan vorig jaar", "let_op");
+  if (d > 0) return maak("Iets meer besteed dan vorig jaar", "neutraal");
+  if (d > -DUIDELIJK) return maak("Iets minder besteed dan vorig jaar", "neutraal");
+  return maak("Minder besteed dan vorig jaar", "neutraal");
+}

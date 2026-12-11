@@ -17,6 +17,7 @@ import { useCampagnePeriode } from "@/lib/campagnes/use-campagne-periode";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { CampagneStatusCel, heeftVerandering, redenGeenVerandering } from "./campagne-verandering";
 import { StilleRijenKnop, splitsStil, useStilleRijen } from "./stille-rijen";
+import { formatConversies } from "@/lib/format/conversies";
 
 // De campagnetabel voor Meta/LinkedIn op de Campagnes-tab -- verhuisd uit channel-performance.tsx
 // (22 augustus 2026, "unify de Overzicht-hero... structuur exact hetzelfde"). Google's campagnetabel
@@ -223,7 +224,7 @@ function ChannelCampaignTablePeriode({ clientId, channel, geoClone }: { clientId
               <AandeelCel waarde={fmt(r.impressions)} aandeel={deel(r.impressions, max.impressions)} />
               <AandeelCel waarde={fmt(r.clicks)} aandeel={deel(r.clicks, max.clicks)} />
               <GetalCel>{pctS(ctr(r))}</GetalCel>
-              <AandeelCel waarde={fmt(r.conversions, 1)} aandeel={deel(r.conversions, max.conv)} />
+              <AandeelCel waarde={formatConversies(r.conversions)} aandeel={deel(r.conversions, max.conv)} />
               <GetalCel>{eur(cpa(r))}</GetalCel>
               {toonVerandering && <CampagneStatusCel r={r} />}
             </Rij>
@@ -236,7 +237,7 @@ function ChannelCampaignTablePeriode({ clientId, channel, geoClone }: { clientId
           <TotaalCel getal>{fmt(som.impressions)}</TotaalCel>
           <TotaalCel getal>{fmt(som.clicks)}</TotaalCel>
           <TotaalCel getal>{pctS(ctr(som))}</TotaalCel>
-          <TotaalCel getal>{geoClone ? fmt(som.conversions, 1) : <span data-cijfer="campagnes-totaal-conversies" data-kanaal={channel}>{fmt(som.conversions, 1)}</span>}</TotaalCel>
+          <TotaalCel getal>{geoClone ? formatConversies(som.conversions) : <span data-cijfer="campagnes-totaal-conversies" data-kanaal={channel}>{formatConversies(som.conversions)}</span>}</TotaalCel>
           <TotaalCel getal>{eur(cpa(som))}</TotaalCel>
           {toonVerandering && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
         </TotaalRij>

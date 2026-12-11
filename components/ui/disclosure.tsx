@@ -263,6 +263,18 @@ export function eersteRijen<T>(items: T[], limiet: number, uitgeklapt: boolean):
   return { zichtbaar: uitgeklapt ? items : items.slice(0, limiet), verborgen: Math.max(0, items.length - limiet) };
 }
 
+/** Het enkelvoud van de eenheden van "Toon nog N …" (C13, #47: "Toon 1 landen meer"). */
+const ENKELVOUD: Record<string, string> = {
+  landen: "land", staten: "staat", zoektermen: "zoekterm", campagnes: "campagne", producten: "product",
+  placements: "placement", groepen: "groep", analyses: "analyse", taken: "taak", regels: "regel",
+  advertentiegroepen: "advertentiegroep", regio: "regio", "regio's": "regio",
+};
+
+/** "Toon nog 1 land", "Toon nog 5 landen". */
+export function toonNogLabel(n: number, eenheid: string): string {
+  return `Toon nog ${n} ${n === 1 ? (ENKELVOUD[eenheid] ?? eenheid) : eenheid}`;
+}
+
 /**
  * De knop onder een ingekorte lijst. Noemt het aantal, want "Meer tonen" zonder getal laat je
  * klikken om erachter te komen of het de moeite is.
@@ -289,7 +301,7 @@ export function MeerKnop({
       className={`${ruim ? "min-h-11 " : ""}w-full px-5 py-2.5 text-meta font-medium text-brand-blue-ink hover:bg-gray-50 border-t border-border flex items-center justify-center gap-1.5 transition-colors`}
     >
       <ChevronDown className={`w-3.5 h-3.5 transition-transform ${uitgeklapt ? "rotate-180" : ""}`} />
-      {uitgeklapt ? "Toon minder" : `Toon ${verborgen} ${eenheid} meer`}
+      {uitgeklapt ? "Toon minder" : toonNogLabel(verborgen, eenheid)}
     </button>
   );
 }
@@ -323,8 +335,8 @@ export function MeerKnopPerBreedte({ totaal, smal, breed, uitgeklapt, onToggle, 
       <ChevronDown className={`h-3.5 w-3.5 transition-transform motion-reduce:transition-none ${uitgeklapt ? "rotate-180" : ""}`} aria-hidden />
       {uitgeklapt ? "Toon minder" : (
         <>
-          <span className="lg:hidden">Toon {verborgenSmal} {eenheid} meer</span>
-          {verborgenBreed > 0 && <span className="hidden lg:inline">Toon {verborgenBreed} {eenheid} meer</span>}
+          <span className="lg:hidden">{toonNogLabel(verborgenSmal, eenheid)}</span>
+          {verborgenBreed > 0 && <span className="hidden lg:inline">{toonNogLabel(verborgenBreed, eenheid)}</span>}
         </>
       )}
     </button>

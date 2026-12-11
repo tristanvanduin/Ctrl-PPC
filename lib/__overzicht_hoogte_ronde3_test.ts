@@ -95,7 +95,9 @@ console.log("Schakelaar uit: Kerncijfer, de band en de wereldkaart zoals in de b
     kerncijferLeeg: "c8703cb0c8df9d353bd1f0f8bea763dd95a2163e0afa9347b2674b4dd185491a",
     band: "734f8a2c75936595271f5fa1ef8b451bb35910fb81e396e0f09263f15132f1a5",
     bandCompact: "e610857bf19f9eba79c4fd4b409d845e9d8b52ed399efbfd09929c4ac4b84163",
-    geoKaart: "9eb6a89ce8d64c9998fe5318a7645d7a56a249f41aae44028382e78d1e809f96",
+    // Visuele ronde 11 december 2026 (C13/C15): een (i) bij de kop (waarom de totalen per land lager
+    // zijn dan de kerncijfers) en conversies vanaf 10 als heel getal.
+    geoKaart: "70af628d3eab659130bd28c0f750e9210367727a9ee133a308cfa62fccbcf6e8",
   };
   // Sinds 10 december 2026 dragen het grote kerncijfer en de band een compactere maat op laptopbreedte
   // (`lg:max-2xl:...`, 1024 tot 1536 px; daarbuiten ongewijzigd). Die klassen gaan er vóór de vingerafdruk
@@ -188,7 +190,7 @@ console.log("Wereldkaart: de lijst de hoofdvorm op een telefoon, de projectie ac
       && /^1 Nederland 420 \+12,4%/.test(top[0].tekst) && /^2 Duitsland 260 -8(,0)?%/.test(top[1].tekst) && /^3 België 140 \+3(,0)?%/.test(top[2].tekst),
     JSON.stringify(top));
   check("land 4 en 5 staan in de boom, onder lg achter de knop", regels.length === 5 && regels.slice(3).every((x) => /max-lg:hidden/.test(x.klasse)));
-  check("en die knop noemt het aantal", /Toon 2 landen meer/.test(tekst(kaart)));
+  check("en die knop noemt het aantal", /Toon nog 2 landen/.test(tekst(kaart)));
 }
 
 // ── 5. Kanaalkaarten ────────────────────────────────────────────────────────────────────────────

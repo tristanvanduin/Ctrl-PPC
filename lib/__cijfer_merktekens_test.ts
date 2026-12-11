@@ -126,7 +126,7 @@ async function main() {
     const bron = readFileSync(join(__dirname, "..", "components/dashboard/campaigns-per-channel.tsx"), "utf8");
     const totaalrij = bron.slice(bron.lastIndexOf("<TotaalRij>"), bron.lastIndexOf("</TotaalRij>"));
     check("campagnes-totaal-kosten met data-kanaal om eur(tot.spend)", /<span data-cijfer="campagnes-totaal-kosten" data-kanaal=\{blok\.kanaal\}>\{eur\(tot\.spend\)\}<\/span>/.test(totaalrij));
-    check("campagnes-totaal-conversies met data-kanaal om fmt(tot.conversions, 1)", /<span data-cijfer="campagnes-totaal-conversies" data-kanaal=\{blok\.kanaal\}>\{fmt\(tot\.conversions, 1\)\}<\/span>/.test(totaalrij));
+    check("campagnes-totaal-conversies met data-kanaal om formatConversies(tot.conversions)", /<span data-cijfer="campagnes-totaal-conversies" data-kanaal=\{blok\.kanaal\}>\{formatConversies\(tot\.conversions\)\}<\/span>/.test(totaalrij));
   });
 
   await deel("[5] Overzicht: de standaardindeling rendert alle merktekens", async () => {

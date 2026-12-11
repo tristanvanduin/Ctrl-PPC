@@ -601,7 +601,7 @@ function PortfolioScoreboardBody() {
             Groepeer op merk
           </button>
           <span className="text-micro text-muted-foreground">
-            {merkGroepen.length} merk{merkGroepen.length !== 1 ? "en" : ""} &middot; alleen deze as
+            {merkGroepen.length} merk{merkGroepen.length !== 1 ? "en" : ""}{" "}&middot; alleen deze as
           </span>
           <Uitleg label="Waarom alleen deze as">
             Op de specialist-as kan een account bij meer mensen horen, en dan telt een subtotaal dubbel.

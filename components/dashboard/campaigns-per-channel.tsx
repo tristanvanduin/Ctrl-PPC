@@ -24,6 +24,7 @@ import {
 import { useCampagnePeriode, type CampagnePeriodeStaat } from "@/lib/campagnes/use-campagne-periode";
 import { CampagneStatusCel, heeftVerandering, redenGeenVerandering } from "./campagne-verandering";
 import { StilleRijenKnop, splitsStil, useStilleRijen } from "./stille-rijen";
+import { formatConversies } from "@/lib/format/conversies";
 
 /** De vensters van dit blok, in één functie zodat kop en query hetzelfde zeggen. */
 export function campagneVensters(vandaag: string): { sinceDay: string; sinceMonth: string; dagLabel: string; maandLabel: string } {
@@ -242,7 +243,7 @@ function CampaignsVastVenster({ clientId, geoClone }: { clientId: string; geoClo
                           zijn en niet met één. */}
                       <AandeelCel waarde={eur(c.spend)} aandeel={grootsteSpend > 0 ? c.spend / grootsteSpend : 0} />
                       <AandeelCel
-                        waarde={fmt(c.conversions, 1)}
+                        waarde={formatConversies(c.conversions)}
                         aandeel={grootsteConv > 0 ? c.conversions / grootsteConv : 0}
                         kleur={CHART_CATEGORICAL[2]}
                       />
@@ -435,7 +436,7 @@ function PeriodeTabel({ blok, vergelijkLabel, merk }: { blok: PeriodeBlok; verge
             <Rij key={c.sleutel}>
               <NaamCel>{c.naam}</NaamCel>
               <AandeelCel waarde={eur(c.spend)} aandeel={grootsteSpend > 0 ? c.spend / grootsteSpend : 0} />
-              <AandeelCel waarde={fmt(c.conversions, 1)} aandeel={grootsteConv > 0 ? c.conversions / grootsteConv : 0} kleur={CHART_CATEGORICAL[2]} />
+              <AandeelCel waarde={formatConversies(c.conversions)} aandeel={grootsteConv > 0 ? c.conversions / grootsteConv : 0} kleur={CHART_CATEGORICAL[2]} />
               <GetalCel zacht>{c.conversions > 0 ? eur(c.spend / c.conversions) : "—"}</GetalCel>
               {toonVerandering && <CampagneStatusCel r={c} />}
             </Rij>
@@ -447,7 +448,7 @@ function PeriodeTabel({ blok, vergelijkLabel, merk }: { blok: PeriodeBlok; verge
               kanaaltotalen erboven, op het attribuut en niet op de opmaak. De som van ALLE
               campagnerijen van de periode (CampagneTelling.totaal), niet alleen van de regels. */}
           <TotaalCel getal>{merk ? <span data-cijfer="campagnes-totaal-kosten" data-kanaal={blok.kanaal}>{eur(tot.spend)}</span> : eur(tot.spend)}</TotaalCel>
-          <TotaalCel getal>{merk ? <span data-cijfer="campagnes-totaal-conversies" data-kanaal={blok.kanaal}>{fmt(tot.conversions, 1)}</span> : fmt(tot.conversions, 1)}</TotaalCel>
+          <TotaalCel getal>{merk ? <span data-cijfer="campagnes-totaal-conversies" data-kanaal={blok.kanaal}>{formatConversies(tot.conversions)}</span> : formatConversies(tot.conversions)}</TotaalCel>
           <TotaalCel getal>{tot.conversions > 0 ? eur(tot.spend / tot.conversions) : "—"}</TotaalCel>
           {toonVerandering && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
         </TotaalRij>

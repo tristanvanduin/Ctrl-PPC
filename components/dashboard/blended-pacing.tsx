@@ -1,5 +1,6 @@
 "use client";
 
+import { pacingDuiding } from "@/lib/weergave/pacing-duiding";
 import { useMemo } from "react";
 import { Zap, TrendingUp, Calendar, Flag, Target } from "lucide-react";
 import { gepaardeTotalen, type BronPaar, type BronReeks, type GepaardeTotalen } from "@/lib/period/apply-period";
@@ -280,18 +281,11 @@ export function BlendedPacing({ perKanaal, dataStand }: {
   // zou lezen als een gemeten nul.
   const geenPaar = vergeleken.length === 0;
 
-  // Meer uitgeven is niet goed of slecht; meer conversies wel. Vandaar amber bij een spend-stijging
-  // en groen bij een conversie-stijging -- dezelfde afspraak als in channel-pacing.tsx.
-  const kleurVan = (ratio: number | null, hogerIsBeter: boolean) => {
-    if (ratio == null) return "#9ca3af";
-    if (ratio >= 1.15) return hogerIsBeter ? "#22c55e" : "#f59e0b";
-    if (ratio >= 0.85) return "#22c55e";
-    return hogerIsBeter ? "#f59e0b" : "#22c55e";
-  };
-  const spendKleur = kleurVan(spendRatio, false);
-  const convKleur = kleurVan(convRatio, true);
-  const tekstVan = (ratio: number | null) =>
-    ratio == null ? "Geen vergelijking" : ratio >= 1.15 ? "Hoger dan vorig jaar" : ratio >= 0.85 ? "Gelijk aan vorig jaar" : "Lager dan vorig jaar";
+  // Woord en kleur uit één regel (lib/weergave/pacing-duiding.ts): kosten zijn geen oordeel,
+  // conversies wel, en "vrijwel gelijk" alleen binnen ±5% (een daling van 8% las hier groen
+  // "gelijk aan vorig jaar").
+  const spendDuiding = pacingDuiding(spendRatio, "kosten", "jaar");
+  const convDuiding = pacingDuiding(convRatio, "conversies", "jaar");
 
   const spendPerMaand = spend / maanden;
   const convPerMaand = conv / maanden;
@@ -323,16 +317,16 @@ export function BlendedPacing({ perKanaal, dataStand }: {
           ratio={spendRatio}
           nu={geenPaar ? "—" : eur(gepaard.huidig.adSpend)}
           toen={geenPaar ? "—" : eur(gepaard.vorig.adSpend)}
-          kleur={spendKleur}
-          duiding={tekstVan(spendRatio)}
+          kleur={spendDuiding.kleur}
+          duiding={spendDuiding.tekst}
         />
         <Vergelijking
           label="Conversies"
           ratio={convRatio}
           nu={geenPaar ? "—" : num(gepaard.huidig.conversions, 0)}
           toen={geenPaar ? "—" : num(gepaard.vorig.conversions, 0)}
-          kleur={convKleur}
-          duiding={tekstVan(convRatio)}
+          kleur={convDuiding.kleur}
+          duiding={convDuiding.tekst}
         />
 
         <div className="flex flex-col justify-center border-l border-border pl-4">

@@ -252,7 +252,7 @@ function InhaalSectie() {
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button type="button" onClick={start} disabled={bezig || google.length === 0}
-          className="rounded-md bg-brand-blue-ink px-3 py-1.5 text-body font-medium text-white disabled:opacity-50">
+          className="rounded-md bg-primary px-3 py-1.5 text-body font-medium text-white disabled:opacity-50">
           {bezig ? `Bezig: ${uitkomst.length} van ${google.length}` : `Alle klanten inhalen (${google.length})`}
         </button>
         {!bezig && uitkomst.length > 0 && (

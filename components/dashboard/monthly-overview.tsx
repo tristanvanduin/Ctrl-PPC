@@ -154,7 +154,7 @@ function MonthCard({
             {formatPercent(ratio, 1)}
           </span>
         </div>
-        <div className="h-1.5 bg-white/80 rounded-full overflow-hidden">
+        <div className="h-1.5 bg-[var(--spoor)] rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full transition-all ${
               isPositive ? "bg-green-500" : "bg-red-500"
@@ -173,7 +173,7 @@ function MonthCard({
                 {Math.round(monthProgressPct)}% van maand
               </span>
             </div>
-            <div className="h-1 bg-white/80 rounded-full overflow-hidden">
+            <div className="h-1 bg-[var(--spoor)] rounded-full overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${voortgangBalk}`}
                 style={{ width: `${Math.min(monthProgressPct, 100)}%` }}

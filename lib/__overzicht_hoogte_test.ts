@@ -136,7 +136,7 @@ console.log("Toon meer per breedte: korter op een telefoon");
 {
   const knop = (totaal: number, uitgeklapt = false) => renderToStaticMarkup(createElement(MeerKnopPerBreedte, { totaal, smal: 3, breed: 6, uitgeklapt, onToggle: () => {}, eenheid: "landen" }));
   check("tien regels: per breedte het juiste aantal, met aria-expanded en 44 px", /aria-expanded="false"/.test(knop(10)) && /min-h-11/.test(knop(10))
-    && /<span class="lg:hidden">Toon 7 landen meer<\/span>/.test(knop(10)) && /<span class="hidden lg:inline">Toon 4 landen meer<\/span>/.test(knop(10)), tekst(knop(10)));
+    && /<span class="lg:hidden">Toon nog 7 landen<\/span>/.test(knop(10)) && /<span class="hidden lg:inline">Toon nog 4 landen<\/span>/.test(knop(10)), tekst(knop(10)));
   check("vijf regels: alleen op een telefoon een knop", /^<button[^>]*class="lg:hidden /.test(knop(5)) && !/lg:inline/.test(knop(5)));
   check("drie regels: geen knop", knop(3) === "");
   check("open: 'Toon minder' en aria-expanded=true", /aria-expanded="true"/.test(knop(10, true)) && /Toon minder/.test(knop(10, true)));

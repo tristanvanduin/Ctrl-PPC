@@ -291,7 +291,7 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
                 <button
                   onClick={() => setCountryFilter(null)}
                   className={`px-2 py-1 text-micro font-medium rounded-md transition-colors ${
-                    countryFilter === null ? "bg-brand-orange text-white" : "bg-orange-50 text-muted-foreground hover:text-brand-gray"
+                    countryFilter === null ? "bg-brand-orange text-white" : "bg-muted text-muted-foreground hover:text-brand-gray"
                   }`}
                 >
                   Alle landen
@@ -301,7 +301,7 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
                     key={code}
                     onClick={() => setCountryFilter(countryFilter === code ? null : code)}
                     className={`px-2 py-1 text-micro font-medium rounded-md transition-colors ${
-                      countryFilter === code ? "bg-brand-orange text-white" : "bg-orange-50 text-muted-foreground hover:text-brand-gray"
+                      countryFilter === code ? "bg-brand-orange text-white" : "bg-muted text-muted-foreground hover:text-brand-gray"
                     }`}
                   >
                     {countryLabel(code)}
@@ -408,7 +408,7 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
                     highCpa ? "text-red-500" : ""
                   }
                 >
-                  {campaign.cpa === 0 ? "—" : campaign.cpa === Infinity ? "∞" : fmt(campaign.cpa)}
+                  {campaign.cpa === 0 ? "—" : campaign.cpa === Infinity ? <span title="Kosten zonder conversie">—</span> : fmt(campaign.cpa)}
                 </GetalCel>
                 <GetalCel zacht className="text-micro">
                   {campaign.adGroupCount > 0 && `${campaign.adGroupCount} AG`}
@@ -494,7 +494,7 @@ const GOOGLE: readonly ["google"] = ["google"];
 /** De knopstijl van de filters, zoals in de vertrouwde tabel. */
 function filterKnop(actief: boolean, kleur: "blauw" | "oranje"): string {
   const aan = kleur === "blauw" ? "bg-brand-blue text-white" : "bg-brand-orange text-white";
-  const uit = kleur === "blauw" ? "bg-gray-100 text-muted-foreground hover:text-brand-gray" : "bg-orange-50 text-muted-foreground hover:text-brand-gray";
+  const uit = kleur === "blauw" ? "bg-gray-100 text-muted-foreground hover:text-brand-gray" : "bg-muted text-muted-foreground hover:text-brand-gray";
   return `px-2 py-1 text-micro font-medium rounded-md transition-colors ${actief ? aan : uit}`;
 }
 
@@ -619,7 +619,7 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
               <GetalCel zacht>{num(x.impressions)}</GetalCel>
               <AandeelCel waarde={fmt(x.spend)} aandeel={grootsteSpend > 0 ? x.spend / grootsteSpend : 0} />
               <AandeelCel waarde={num(x.conversions)} aandeel={grootsteConv > 0 ? x.conversions / grootsteConv : 0} kleur={CHART_CATEGORICAL[2]} />
-              <GetalCel>{x.cpa === 0 ? "—" : x.cpa === Infinity ? "∞" : fmt(x.cpa)}</GetalCel>
+              <GetalCel>{x.cpa === 0 ? "—" : x.cpa === Infinity ? <span title="Kosten zonder conversie">—</span> : fmt(x.cpa)}</GetalCel>
               {toonVerandering && <CampagneStatusCel r={x.regel} />}
             </Rij>
           ))}

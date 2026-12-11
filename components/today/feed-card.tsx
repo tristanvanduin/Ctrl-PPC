@@ -7,7 +7,7 @@ import { CHANNEL_BADGE_CLASS, CHANNEL_LABEL } from "@/lib/insights/channel-of";
 import type { FeedItem, FeedStatus } from "@/lib/feed/feed-item";
 import { MOCK_TEAM } from "@/lib/feed/owners-mock";
 import { VERLOPEN_NA_DAGEN, dagenVerlopen } from "@/lib/feed/adapters";
-import { toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
+import { toonAnalyseTekst, toonAnalyseTitel, toonDatum } from "@/lib/weergave/analysetekst";
 
 // Presentatie van één feed-item. TYPE (chip) en STATUS (pill) zijn bewust twee losse visuele
 // kanalen; de status is neutraal gekleurd zodat hij niet met de urgentieband concurreert.
@@ -48,7 +48,9 @@ export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
   const impactColor = item.impactDirection === "risk" ? "text-red-600" : item.impactDirection === "gain" ? "text-emerald-600" : "text-brand-gray";
 
   return (
-    <div className={`bg-card rounded-xl border border-border border-l-[3px] ${BORDER[item.severity]} shadow-sm p-3.5`}>
+    // C35 (#78): op 1920 was de kaart 1240 px breed, met de impactregel links en de knoppen helemaal
+    // rechts. Begrensd, zodat ze bij elkaar blijven.
+    <div className={`max-w-4xl bg-card rounded-xl border border-border border-l-[3px] ${BORDER[item.severity]} shadow-sm p-3.5`}>
       {/* Kop: klant · kanaal · type · status · mock · leeftijd */}
       <div className="flex items-center gap-2 flex-wrap mb-1.5">
         <Link href={item.clientUrl} className="text-sm font-bold text-brand-gray hover:text-brand-blue-ink truncate max-w-[40%]">{item.clientName}</Link>
@@ -80,8 +82,8 @@ export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
         {item.ownerName ? (
           <span className="inline-flex items-center gap-1.5 text-body text-muted-foreground">
             <span className={`w-5 h-5 rounded-full text-white text-micro font-bold flex items-center justify-center ${avatarColor(item.ownerName)}`}>{item.ownerName.charAt(0)}</span>
-            {item.ownerName}{item.ownerIsMock && <span className="text-micro text-gray-400">· demo</span>}
-            {item.dueAt && <span className={`ml-1 ${new Date(item.dueAt) <= new Date() ? "text-red-600 font-semibold" : ""}`}><Clock className="w-3 h-3 inline -mt-0.5" /> {item.dueAt.slice(0, 10)}</span>}
+            {item.ownerName}{item.ownerIsMock && <span className="text-micro text-muted-foreground"> · demo</span>}
+            {item.dueAt && <span className={`ml-1 ${new Date(item.dueAt) <= new Date() ? "text-red-600 font-semibold" : ""}`}><Clock className="w-3 h-3 inline -mt-0.5" /> {toonDatum(item.dueAt)}</span>}
           </span>
         ) : (
           <button onClick={() => setMode(mode === "assign" ? null : "assign")} className="inline-flex items-center gap-1 text-body font-semibold text-red-600 hover:underline">
@@ -94,10 +96,11 @@ export function FeedCard({ item, onSnooze, onAssign, onStatus }: {
           <Link href={item.actionUrl} className="text-body font-semibold text-white bg-brand-blue rounded-lg px-3 py-1.5 hover:brightness-110 inline-flex items-center gap-1">
             {item.primaryAction.label}<ChevronRight className="w-3.5 h-3.5" />
           </Link>
-          {item.secondaryActions.some((a) => a.kind === "assign") && item.ownerName && (
-            <button onClick={() => setMode(mode === "assign" ? null : "assign")} title="Opnieuw toewijzen" className="text-body text-muted-foreground border border-border rounded-lg px-2 py-1.5 hover:text-brand-gray"><UserPlus className="w-3.5 h-3.5" /></button>
-          )}
-          {item.secondaryActions.some((a) => a.kind === "snooze") && (
+          {/* C35 (#78): een vaste knoppenset per kaart. Toewijzen en Snooze stonden er alleen als de
+              bron ze meegaf (toewijzen zelfs alleen bij een eigenaar), en dan verschoof de hoofdknop
+              van kaart tot kaart. Alleen een opgeloste of al gesnoozede kaart heeft geen Snooze. */}
+          <button onClick={() => setMode(mode === "assign" ? null : "assign")} title={item.ownerName ? "Opnieuw toewijzen" : "Toewijzen"} aria-label={item.ownerName ? "Opnieuw toewijzen" : "Toewijzen"} className="text-body text-muted-foreground border border-border rounded-lg px-2 py-1.5 hover:text-brand-gray"><UserPlus className="w-3.5 h-3.5" /></button>
+          {item.status !== "snoozed" && item.status !== "resolved" && (
             <button onClick={() => setMode(mode === "snooze" ? null : "snooze")} className="text-body text-muted-foreground border border-border rounded-lg px-3 py-1.5 hover:text-brand-gray">Snooze</button>
           )}
         </span>

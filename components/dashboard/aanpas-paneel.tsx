@@ -102,7 +102,7 @@ export function KlantZietSchakelaar({ naam, aan, disabled, onWissel, blokId }: {
     <button type="button" role="switch" aria-checked={aan} disabled={disabled} aria-label={`${naam}: klant ziet dit`}
       data-klant-ziet={blokId} onClick={onWissel}
       className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-1 text-micro text-brand-gray disabled:opacity-50 sm:min-h-0 sm:py-0.5">
-      <span aria-hidden className={`relative inline-block h-4 w-7 shrink-0 rounded-full transition-colors ${aan ? "bg-brand-blue-ink" : "bg-gray-300"}`}>
+      <span aria-hidden className={`relative inline-block h-4 w-7 shrink-0 rounded-full transition-colors ${aan ? "bg-primary" : "bg-gray-300"}`}>
         <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${aan ? "left-3.5" : "left-0.5"}`} />
       </span>
       Klant ziet dit
@@ -221,7 +221,7 @@ export function DoelKeuze({ name, doel, onKies, uitleg }: {
   onKies: (d: "klant" | "bureau") => void;
   uitleg: ReactNode;
 }) {
-  const pil = "inline-flex h-9 items-center rounded-full border px-3 text-meta peer-checked:border-brand-blue-ink peer-checked:bg-brand-blue-ink peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-blue-ink border-border bg-card text-brand-gray";
+  const pil = "inline-flex h-9 items-center rounded-full border px-3 text-meta peer-checked:border-brand-blue-ink peer-checked:bg-primary peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand-blue-ink border-border bg-card text-brand-gray";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span aria-hidden className="text-meta font-medium text-brand-gray">Opslaan voor:</span>
@@ -253,4 +253,4 @@ export function VoetKnoppen({ terug, annuleren, primair }: { terug: ReactNode; a
 
 export const TERUG_KLASSE = "inline-flex min-h-11 items-center text-meta font-medium text-brand-blue-ink underline underline-offset-2 disabled:opacity-40 sm:min-h-0";
 export const ANNULEER_KLASSE = "inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-card px-3 text-meta font-medium text-brand-gray max-sm:flex-1 sm:min-h-9";
-export const PRIMAIR_KLASSE = "inline-flex min-h-11 items-center justify-center rounded-lg bg-brand-blue-ink px-4 text-meta font-medium text-white disabled:opacity-40 max-sm:flex-[2] sm:min-h-9";
+export const PRIMAIR_KLASSE = "inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-meta font-medium text-white disabled:opacity-40 max-sm:flex-[2] sm:min-h-9";

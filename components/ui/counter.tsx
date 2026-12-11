@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { compactNumber, compactCurrency } from "@/lib/format/compact-number";
+import { formatBedrag } from "@/lib/format/bedrag";
+import { formatRoas } from "@/lib/forecast-format";
 
 // Herbruikbare live-teller (Fase 5, Task 4). Puur presentatie: WANNEER hij telt/tickt bepaalt de
 // aanroeper (bijv. een IntersectionObserver op de Platform Pulse-hero, of gewoon een interval dat
@@ -14,8 +16,10 @@ export interface CounterProps {
   /** Activeert de tick-animatie en het neon-indigo-accent. Zonder isLive: statisch cijfer,
    *  gewone tekstkleur -- géén "slot machine"-effect op cijfers die niet live zijn. */
   isLive?: boolean;
-  /** "compact" (38.4K) of "currency" (€ 4.2M, de opdracht-notatie). Default "compact". */
-  format?: "compact" | "currency";
+  /** "compact" (38.4K) of "currency" (€ 4.2M, de opdracht-notatie van de marketinglaag). Default
+   *  "compact". In de app (God View) "aantal", "bedrag" en "roas": de Nederlandse notatie van de rest
+   *  van de app, in de gewone letter (visuele ronde 11 december 2026, C16, #46/#69). */
+  format?: "compact" | "currency" | "aantal" | "bedrag" | "roas";
   suffix?: string;
   className?: string;
 }
@@ -31,13 +35,20 @@ export function Counter({ value, label, isLive = false, format = "compact", suff
     vorige.current = value;
   }, [value, isLive]);
 
-  const tekst = format === "currency" ? compactCurrency(value) : compactNumber(value);
+  const tekst =
+    format === "currency" ? compactCurrency(value)
+    : format === "bedrag" ? formatBedrag(value, "EUR")
+    : format === "aantal" ? new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 }).format(value)
+    : format === "roas" ? formatRoas(value)
+    : compactNumber(value);
+  // De monospace-teller is van de marketinglaag (Fase 5); de app-notaties staan in de gewone letter.
+  const appNotatie = format === "aantal" || format === "bedrag" || format === "roas";
 
   return (
     <div className={className}>
       <span
         key={tickKey}
-        className={`teller-waarde block text-3xl font-bold ${isLive ? "teller-tick" : ""}`}
+        className={`${appNotatie ? "tabular-nums" : "teller-waarde"} block text-3xl font-bold ${isLive ? "teller-tick" : ""}`}
         style={isLive ? { color: "var(--terminal-accent, var(--color-brand-blue-ink))" } : undefined}
       >
         {tekst}

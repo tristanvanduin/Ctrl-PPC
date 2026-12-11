@@ -7,6 +7,7 @@ import { summarizeCreatives, type CreativeRow } from "@/lib/analysis/creative-su
 import { CollapsiblePanel } from "@/components/ui/disclosure";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { Uitleg } from "@/components/ui/uitleg";
+import { formatConversies } from "@/lib/format/conversies";
 
 // Creative Performance per kanaal: hoe de creatives eruit zien (preview), hoe ze presteerden
 // (metrics per creative) en een deterministische samenvatting + aanbevelingen eronder — zodat
@@ -265,7 +266,7 @@ export function CreativePerformance({ clientId, channel }: { clientId: string; c
                 <div><div className="text-muted-foreground">Klikken</div><div className="font-semibold text-brand-gray">{fmt(c.clicks)}</div></div>
                 <div><div className="text-muted-foreground">CTR</div><div className="font-semibold text-brand-gray">{pctS(c.impressions, c.clicks)}</div></div>
                 <div><div className="text-muted-foreground">Kosten</div><div className="font-semibold text-brand-gray">{eur(c.cost)}</div></div>
-                <div><div className="text-muted-foreground">Conversies</div><div className="font-semibold text-brand-gray">{fmt(c.conversions, 1)}</div></div>
+                <div><div className="text-muted-foreground">Conversies</div><div className="font-semibold text-brand-gray">{formatConversies(c.conversions)}</div></div>
               </div>
             </div>
           ))}

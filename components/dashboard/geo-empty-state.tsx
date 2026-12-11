@@ -5,6 +5,7 @@ import { countryLabel } from "@/lib/countries";
 import { CHANNEL_LABEL, int, nf, type Channel } from "@/lib/geo/use-geo-breakdown";
 import { type GeoAgg } from "@/lib/demo/geo-demo";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { formatConversies } from "@/lib/format/conversies";
 
 // Vervangt de stille `return null` die GeoBreakdown/GeoMapCard/GeoRanglijstCard tot 20 augustus
 // 2026 gaven bij "één (of geen) land: geen geo-verhaal". De aanname klopt (een wereldkaart met
@@ -51,11 +52,11 @@ export function GeoEnkelLandKaart({ channel, land, voorbehoud, voorbehoudUitleg,
           <div className="flex gap-4 text-meta text-muted-foreground shrink-0">
             <span>Vertoningen <strong className="text-brand-gray">{int(land.impressions)}</strong></span>
             <span>Klikken <strong className="text-brand-gray">{int(land.clicks)}</strong></span>
-            <span>Conversies <strong className="text-brand-gray">{land.conversions == null ? "—" : nf(1).format(land.conversions)}</strong></span>
+            <span>Conversies <strong className="text-brand-gray">{land.conversions == null ? "—" : formatConversies(land.conversions)}</strong></span>
           </div>
         </div>
       ) : (
-        <p className="text-body text-muted-foreground py-6 text-center">Geen locatiedata beschikbaar voor {CHANNEL_LABEL[channel]}.</p>
+        <p className="text-body text-muted-foreground py-6 text-center">Geen locatiedata beschikbaar voor {channel === "blended" ? "alle kanalen" : CHANNEL_LABEL[channel]}.</p>
       )}
     </div>
   );

@@ -137,7 +137,7 @@ export function UitnodigingPopup() {
                     <p className="text-sm font-medium text-brand-gray">{u.bureau || "Een bureau"}</p>
                     <p className="text-xs text-muted-foreground">als {u.rol}{geldigTot(u.verlooptOp)}</p>
                     <p className="mt-1 text-xs text-muted-foreground" data-uitnodiger>Uitgenodigd door {u.uitgenodigdDoor ?? "een onbekend adres"}</p>
-                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-200" data-uitnodiging-waarschuwing>
+                    <p className="mt-1 text-xs text-amber-700" data-uitnodiging-waarschuwing>
                       Accepteer alleen als je dit bureau en deze persoon kent. Wat je in dit bureau koppelt (zoals Google Ads), zien de
                       beheerders van dit bureau.
                     </p>

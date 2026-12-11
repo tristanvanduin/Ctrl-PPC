@@ -163,7 +163,7 @@ export function SegmentatieBulk() {
           type="button"
           onClick={opslaan}
           disabled={gewijzigd.length === 0 || bezigMetOpslaan}
-          className="ml-auto rounded-lg bg-brand-blue-ink px-3 py-1.5 text-meta font-medium text-white disabled:opacity-40"
+          className="ml-auto rounded-lg bg-primary px-3 py-1.5 text-meta font-medium text-white disabled:opacity-40"
         >
           {bezigMetOpslaan ? "Opslaan…" : `Opslaan (${gewijzigd.length})`}
         </button>

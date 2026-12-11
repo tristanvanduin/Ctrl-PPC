@@ -296,10 +296,10 @@ export function AgencyGodView() {
       <AgencyChurnPerSegment />
 
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Counter value={totaalSegment?.metrics.spend ?? 0} label="Spend deze maand" format="currency" isLive />
-        <Counter value={totaalSegment?.metrics.conversions ?? 0} label="Conversies" isLive />
-        <Counter value={totaalSegment?.accounts ?? 0} label="Klanten met data" />
-        <Counter value={data.aantalKlantenIngelezen} label="Klanten in venster" />
+        <Counter value={totaalSegment?.metrics.spend ?? 0} label="Kosten deze maand" format="bedrag" isLive />
+        <Counter value={totaalSegment?.metrics.conversions ?? 0} label="Conversies" format="aantal" isLive />
+        <Counter value={totaalSegment?.accounts ?? 0} label="Klanten met data" format="aantal" />
+        <Counter value={data.aantalKlantenIngelezen} label="Klanten in venster" format="aantal" />
       </div>
 
       <section>

@@ -23,6 +23,7 @@ import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { Uitleg } from "@/components/ui/uitleg";
 import { metriekLabel } from "@/lib/util/tekst";
 import { useBlendedClientData } from "@/lib/use-blended-client-data";
+import { budgetBesluit, cpaDoelWeergave, doelbalkPosities, gemiddeldeBenutting } from "@/lib/doel/doel-weergave";
 import { budgetAdvies, doelOordeel, gebruikteDoelReeks, jaardoelBereik, oordeelOverTekst, reeksVanDoel, scenarioVak, type DoelReeks, type DoelRichting } from "@/lib/doel/jaardoel";
 import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { Laadvlak } from "@/components/ui/laadvlak";
@@ -526,6 +527,7 @@ interface DecisionItem {
 function computeDecisions(
   forecast: ClientForecast,
   health: HealthScore,
+  doelGeldt: boolean,
   dbRecs?: DbRecommendation[],
   dbTasks?: DbTask[],
   impressionShare?: ImpressionShareData[],
@@ -534,51 +536,44 @@ function computeDecisions(
   const budget = forecast.budgetRecommendation;
   const conv = forecast.conversions.kpi;
 
-  // Check budget utilization: are campaigns actually spending their budgets?
+  // Het budgetbesluit volgt budgetAdvies (lib/doel/doel-weergave.ts, C5): hier stond een eigen
+  // tak "Bestedingscapaciteit verhogen" die vóór de efficiëntietoets kwam, en dan stond dat besluit
+  // naast "Meer budget is niet de oplossing" in de impactregel erboven (#5).
   const isData = impressionShare ?? [];
   const lowUtilCampaigns = isData.filter((c) => c.dailyBudget > 0 && (c.cost / 30) < c.dailyBudget * 0.5);
-  const avgUtilization = isData.length > 0
-    ? isData.reduce((s, c) => s + (c.dailyBudget > 0 ? Math.min((c.cost / 30) / c.dailyBudget, 1) : 1), 0) / isData.length
-    : 1;
-  const budgetUnderutilized = avgUtilization < 0.6;
-
-  // Budget decision — context-aware
-  const zonderConversies = cpaTrendVanForecast(forecast).zonderConversies;
-  if (budget.behindTarget && budget.spendIncreasePct > 5) {
-    if (zonderConversies.length > 0) {
-      // Zie computeBusinessImpact: geen budgetbesluit op een CPA met een maand zonder conversies
-      // erin. De voorwaarde hierboven (spendIncreasePct) komt uit die CPA, en twee van de drie
-      // takken noemen hem.
-      decisions.push({
-        decision: `Conversiemeting controleren vóór een budgetbesluit`,
-        reason: `In ${zonderConversies.join(", ")} waren er kosten zonder één conversie: daar is geen CPA te berekenen, en het budgetadvies rekent ermee. Controleer eerst de conversiemeting (tag, import, attributie) en of de campagnes leverden.`,
-        urgency: "hoog",
-        expectedEffect: `Daarna is te berekenen hoeveel budget het jaardoel vraagt, of dat eerst de efficiëntie hersteld moet worden.`,
-      });
-    } else if (budgetUnderutilized) {
-      // Budget is NOT the problem — campaigns aren't spending what they have
-      decisions.push({
-        decision: `Bestedingscapaciteit verhogen (budget wordt niet opgemaakt)`,
-        reason: `Het huidige budget wordt gemiddeld voor ${Math.round(avgUtilization * 100)}% benut. ${lowUtilCampaigns.length} campagne(s) besteden minder dan de helft van hun dagbudget. Meer budget toewijzen lost het probleem niet op — het volume moet omhoog.`,
-        urgency: "hoog",
-        expectedEffect: `Plan nodig: zoekwoorden verbreden, targeting uitbreiden, nieuwe campagnetypes (Shopping/PMax/Display), of biedingen verhogen om meer vertoningen te pakken.`,
-      });
-    } else if (budget.efficiencyBottleneck) {
-      // Budget wordt wél opgemaakt, maar tegen een te hoge CPA: efficiëntie, geen budgetkwestie.
-      decisions.push({
-        decision: `Efficiency verbeteren vóór budget verhogen`,
-        reason: `Het account ligt achter op doel, maar de CPA (${fmt(budget.currentCpa)}) ligt boven het doel${budget.cpaTarget != null ? ` (${fmt(budget.cpaTarget)})` : ""} terwijl het budget goed benut wordt (${Math.round(avgUtilization * 100)}%). Meer budget koopt dan dure conversies. Verschuif eerst budget van dure naar rendabele campagnes en herstel de conversieratio.`,
-        urgency: "hoog",
-        expectedEffect: `Doelbereik zonder ${Math.round(budget.spendIncreasePct)}% extra budget door de mix te herverdelen richting de campagnes onder het CPA-doel; schaal pas op als de CPA richting doel beweegt.`,
-      });
-    } else {
-      decisions.push({
-        decision: `Budget verhogen met ${Math.round(budget.spendIncreasePct)}%`,
-        reason: `Huidige budget is ontoereikend om het jaardoel te halen. Er is extra mediabudget nodig van ${fmt(budget.extraSpendNeeded)} verdeeld over de resterende maanden. Het budget wordt goed benut (${Math.round(avgUtilization * 100)}%).`,
-        urgency: budget.spendIncreasePct > 20 ? "hoog" : "middel",
-        expectedEffect: `Naar verwachting ${num(budget.conversionGap)} extra conversies bij ${budgetCpaNaam(budget)} van ${fmt(budget.currentCpa)}${budget.cpaUitDoel ? " (nog geen conversies YTD)" : ""}.`,
-      });
-    }
+  const benutting = gemiddeldeBenutting(isData);
+  const benutZin = benutting == null ? "" : ` Het budget wordt gemiddeld voor ${Math.round(benutting * 100)}% benut.`;
+  const advies = budgetAdvies(budget, cpaTrendVanForecast(forecast).zonderConversies, doelGeldt);
+  const besluit = budgetBesluit(advies, benutting);
+  if (besluit === "meting" && advies.soort === "meting") {
+    // Zie computeBusinessImpact: geen budgetbesluit op een CPA met een maand zonder conversies erin.
+    decisions.push({
+      decision: `Conversiemeting controleren vóór een budgetbesluit`,
+      reason: `In ${advies.maanden.join(", ")} waren er kosten zonder één conversie: daar is geen CPA te berekenen, en het budgetadvies rekent ermee. Controleer eerst de conversiemeting (tag, import, attributie) en of de campagnes leverden.`,
+      urgency: "hoog",
+      expectedEffect: `Daarna is te berekenen hoeveel budget het jaardoel vraagt, of dat eerst de efficiëntie hersteld moet worden.`,
+    });
+  } else if (besluit === "efficientie" && advies.soort === "efficientie") {
+    decisions.push({
+      decision: `Efficiëntie verbeteren vóór budget verhogen`,
+      reason: `Het account ligt achter op doel, maar de CPA (${fmt(advies.huidigeCpa)}) ligt boven het doel${advies.cpaDoel != null ? ` (${fmt(advies.cpaDoel)})` : ""}. Meer budget koopt dan dure conversies. Verschuif eerst budget van dure naar rendabele campagnes en herstel de conversieratio.`,
+      urgency: "hoog",
+      expectedEffect: `Doelbereik zonder extra budget door de mix te herverdelen richting de campagnes onder het CPA-doel; schaal pas op als de CPA richting doel beweegt.`,
+    });
+  } else if (besluit === "capaciteit") {
+    decisions.push({
+      decision: `Bestedingscapaciteit verhogen (budget wordt niet opgemaakt)`,
+      reason: `${benutZin.trim()} ${lowUtilCampaigns.length} ${lowUtilCampaigns.length === 1 ? "campagne besteedt" : "campagnes besteden"} minder dan de helft van het dagbudget. Meer budget toewijzen lost het niet op: het volume moet omhoog.`,
+      urgency: "hoog",
+      expectedEffect: `Zoekwoorden verbreden, targeting uitbreiden, nieuwe campagnetypes (Shopping, PMax, Display) of hogere biedingen om meer vertoningen te pakken.`,
+    });
+  } else if (besluit === "verhogen") {
+    decisions.push({
+      decision: `Budget verhogen met ${Math.round(budget.spendIncreasePct)}%`,
+      reason: `Het huidige budget is te laag om het jaardoel te halen. Er is ${fmt(budget.extraSpendNeeded)} extra mediabudget nodig, verdeeld over de resterende maanden.${benutZin}`,
+      urgency: budget.spendIncreasePct > 20 ? "hoog" : "middel",
+      expectedEffect: `Naar verwachting ${num(budget.conversionGap)} extra conversies bij ${budgetCpaNaam(budget)} van ${fmt(budget.currentCpa)}${budget.cpaUitDoel ? " (nog geen conversies dit jaar)" : ""}.`,
+    });
   }
 
   // Tasks waiting for approval
@@ -838,7 +833,10 @@ function KpiCard({
   const isWarning = oordeel === "let-op";
 
   // Zonder prognose geen oordeel: diffPct staat dan tegen een prognose die er niet is.
-  const statusColor = forecastVal === null ? "text-muted-foreground" : isGood ? "text-green-600" : isWarning ? "text-amber-600" : "text-red-600";
+  // Zonder doel (0) geen oordeel en geen percentage: "Doel: € 0" met een groene "(0%)" las als
+  // een gehaald doel (C4).
+  const geenDoel = !(target > 0);
+  const statusColor = forecastVal === null || geenDoel ? "text-muted-foreground" : isGood ? "text-green-600" : isWarning ? "text-amber-600" : "text-red-600";
   const barPct = realized !== null && target > 0 ? Math.min((realized / target) * 100, 100) : 0;
   const barColor = isGood ? "bg-green-500" : isWarning ? "bg-amber-500" : "bg-red-500";
 
@@ -866,15 +864,19 @@ function KpiCard({
           kaartenrij (data-voortgang-voorbehoud), niet op elke kaart en niet achter een i: het is
           geen methodetekst maar wat voorkomt dat "61% gehaald" en "35% achter" als tegenspraak
           lezen. */}
-      <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden">
+      <div className="mt-2 h-2 bg-muted rounded-full overflow-hidden">
         <div className={`h-full rounded-full ${barColor} transition-all`} style={{ width: `${barPct}%` }} />
       </div>
       {/* B10: "Doel: 1.370" brak midden in het getal. Elk deel blijft heel; de rij breekt tussen de
           delen als de tegel smal is. */}
       <div className="flex flex-wrap items-center justify-between gap-x-2 mt-1">
-        <span className="whitespace-nowrap text-micro text-muted-foreground">{doelNaam}: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
+        {geenDoel ? (
+          <span className="whitespace-nowrap text-micro text-muted-foreground">Geen doel ingesteld</span>
+        ) : (
+          <span className="whitespace-nowrap text-micro text-muted-foreground">{doelNaam}: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
+        )}
         <span className={`whitespace-nowrap text-micro font-semibold ${statusColor}`}>
-          Prognose: {forecastVal === null ? "—" : `${fmtVal(forecastVal)} (${pct(diffPct)})`}
+          Prognose: {forecastVal === null ? "—" : geenDoel ? fmtVal(forecastVal) : `${fmtVal(forecastVal)} (${pct(diffPct)})`}
         </span>
       </div>
     </div>
@@ -887,6 +889,7 @@ function ForecastBar({
   target,
   forecast: forecastVal,
   richting = "hoger",
+  format = "number",
 }: {
   label: string;
   realized: number;
@@ -894,44 +897,60 @@ function ForecastBar({
   forecast: number;
   /** "rond" voor budget: een prognose 20% boven het budget is overbesteding, niet "op doel". */
   richting?: DoelRichting;
+  /** Bedragen met het euroteken (#20: "Doel: 243.493" bij de omzet). */
+  format?: "number" | "currency";
 }) {
-  const realizedPct = target > 0 ? Math.min((realized / target) * 100, 100) : 0;
-  const forecastPct = target > 0 ? Math.min((forecastVal / target) * 100, 120) : 0;
   const diff = forecastVal - target;
   const diffPctVal = target > 0 ? (diff / target) * 100 : 0;
   const isOnTarget = doelOordeel(diffPctVal, richting) === "goed";
+  // De schaal is het grootste van de drie (C3): het doel staat op zijn eigen plek met het label
+  // erboven, niet als eindpunt van de balk terwijl het het kleinste getal is (#35).
+  const pos = doelbalkPosities(realized, forecastVal, target);
+  const fmtVal = format === "currency" ? fmt : num;
+  const naam = { gerealiseerd: "Gerealiseerd", prognose: "Prognose", doel: "Doel" } as const;
+  const waarde = { gerealiseerd: realized, prognose: forecastVal, doel: target } as const;
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1.5" data-doelbalk>
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium text-brand-gray">{label}</span>
         <span className={`text-xs font-semibold ${isOnTarget ? "text-green-600" : "text-amber-600"}`}>
-          {pct(diffPctVal)} vs doel
+          {pct(diffPctVal)} t.o.v. doel
         </span>
       </div>
-      <div className="relative h-6 bg-gray-100 rounded-full overflow-hidden">
-        {/* Forecast bar (lighter) */}
-        <div
-          className={`absolute inset-y-0 left-0 rounded-full ${isOnTarget ? "bg-green-200" : "bg-amber-200"}`}
-          style={{ width: `${Math.min(forecastPct, 100)}%` }}
-        />
-        {/* Realized bar (solid) */}
-        <div
-          className={`absolute inset-y-0 left-0 rounded-full ${isOnTarget ? "bg-green-500" : "bg-amber-500"}`}
-          style={{ width: `${realizedPct}%` }}
-        />
-        {/* Target marker */}
-        {target > 0 && (
+      <div className="relative pt-4">
+        {pos.doelPct != null && (
+          <span
+            className="absolute top-0 -translate-x-1/2 whitespace-nowrap text-micro font-semibold text-brand-gray"
+            style={{ left: `clamp(1rem, ${pos.doelPct}%, calc(100% - 1rem))` }}
+          >
+            Doel
+          </span>
+        )}
+        <div className="relative h-6 bg-muted rounded-full overflow-hidden">
+          {/* Prognose (lichter) */}
           <div
-            className="absolute top-0 bottom-0 w-0.5 bg-brand-gray/40"
-            style={{ left: `${Math.min(100, (target / Math.max(target, forecastVal) * 100))}%` }}
+            className={`absolute inset-y-0 left-0 rounded-full ${isOnTarget ? "bg-green-200" : "bg-amber-200"}`}
+            style={{ width: `${pos.prognosePct}%` }}
+          />
+          {/* Gerealiseerd (vol) */}
+          <div
+            className={`absolute inset-y-0 left-0 rounded-full ${isOnTarget ? "bg-green-500" : "bg-amber-500"}`}
+            style={{ width: `${pos.gerealiseerdPct}%` }}
+          />
+        </div>
+        {pos.doelPct != null && (
+          <div
+            className="absolute bottom-0 h-6 w-0.5 -translate-x-1/2 bg-foreground"
+            style={{ left: `${pos.doelPct}%` }}
+            aria-hidden
           />
         )}
       </div>
-      <div className="flex justify-between text-micro text-muted-foreground">
-        <span>Gerealiseerd: {num(realized)}</span>
-        <span>Prognose: {num(forecastVal)}</span>
-        <span>Doel: {num(target)}</span>
+      <div className="flex flex-wrap justify-between gap-x-3 text-micro text-muted-foreground">
+        {pos.volgorde.map((k) => (
+          <span key={k} className="whitespace-nowrap">{naam[k]}: {fmtVal(waarde[k])}</span>
+        ))}
       </div>
     </div>
   );
@@ -1036,7 +1055,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
     dbInsights,
   );
   const actions = computeActions(forecast, doelGeldt, dbRecs, dbTasks);
-  const decisions = computeDecisions(forecast, health, dbRecs, dbTasks, dataState?.impressionShare);
+  const decisions = computeDecisions(forecast, health, doelGeldt, dbRecs, dbTasks, dataState?.impressionShare);
 
   const [detailsExpanded, setDetailsExpanded] = useState(false);
 
@@ -1159,7 +1178,11 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
             />
           )}
           {cpa.annualTarget > 0 && (() => {
-            const cpaTarget = settings.kpiTargets.cpaTarget;
+            // Eén bron voor het CPA-doel (C4): het ingestelde doel, anders het afgeleide waar het
+            // budgetadvies mee rekent, met die naam. Hier stond "Doel: € 0" met een groene "0%"
+            // naast een impactregel met een doel van € 178.
+            const cpaDoel = cpaDoelWeergave(settings.kpiTargets.cpaTarget, forecast.budgetRecommendation.cpaTarget ?? cpa.annualTarget);
+            const cpaTarget = cpaDoel?.waarde ?? 0;
             // Zonder noemer null, zoals Overzicht (ytdGerealiseerd, jaarprognoseVerhouding): hier stond
             // "Kosten per conversie € 0" na € 14.000 kosten zonder één conversie.
             const cpaForecast = jaarprognoseVerhouding(forecast, "cpa");
@@ -1174,6 +1197,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                 diffPct={cpaForecast === null ? 0 : diffPctVanWeergave(cpaTarget, cpaForecast)}
                 format="currency"
                 lagerIsBeter
+                doelNaam={cpaDoel?.herkomst === "afgeleid" ? "Afgeleid doel" : "Doel"}
               />
             );
           })()}
@@ -1478,6 +1502,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               realized={rev.ytdRealized}
               target={rev.annualTarget}
               forecast={rev.adjustedAnnual}
+              format="currency"
             />
           )}
           {spend.annualTarget > 0 && (
@@ -1487,6 +1512,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               target={spend.annualTarget}
               forecast={spend.adjustedAnnual}
               richting="rond"
+              format="currency"
             />
           )}
         </div>

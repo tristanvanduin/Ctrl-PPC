@@ -8,6 +8,7 @@ import { isDemoMode } from "@/lib/demo/demo-mode";
 import { DEMO_GOD_VIEW_CELLEN, DEMO_GOD_VIEW_CHURN_CELLEN } from "@/lib/demo/god-view-demo";
 import { BEDRIJFSMODELLEN, nichesPerGroep } from "@/lib/benchmark/segment";
 import { Uitleg } from "@/components/ui/uitleg";
+import { formatRoas } from "@/lib/forecast-format";
 
 // ============================================================================
 // GOD VIEW PREMIUM: cross-agency benchmark + churn-concentratie
@@ -236,7 +237,7 @@ export function GodViewPremium() {
                       <GetalCel>{c.accounts}</GetalCel>
                       <GetalCel>{c.bureaus}</GetalCel>
                       <GetalCel>{c.metrics?.medianCpa != null ? currency(c.metrics.medianCpa) : "—"}</GetalCel>
-                      <GetalCel>{c.metrics?.medianRoas != null ? `${c.metrics.medianRoas.toFixed(2)}x` : "—"}</GetalCel>
+                      <GetalCel>{c.metrics?.medianRoas != null ? formatRoas(c.metrics.medianRoas) : "—"}</GetalCel>
                     </Rij>
                   ))}
                   {deelbareRatioCellen.length === 0 && (

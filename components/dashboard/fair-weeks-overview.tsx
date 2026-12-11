@@ -163,7 +163,7 @@ function WeekCard({
             <span className="text-muted-foreground">Ratio</span>
             <span className={`font-semibold ${diffColor}`}>{formatPercent(ratio, 1)}</span>
           </div>
-          <div className="h-1.5 bg-white/80 rounded-full overflow-hidden">
+          <div className="h-1.5 bg-[var(--spoor)] rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-all ${isPositive ? "bg-green-500" : "bg-red-500"}`}
               style={{ width: `${Math.min(ratio * 100, 120)}%` }}

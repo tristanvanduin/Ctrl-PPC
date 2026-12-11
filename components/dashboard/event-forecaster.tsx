@@ -3,7 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { TrendingUp, Target, Loader2 } from "lucide-react";
 import { dbSelectOne } from "@/lib/data-access/client-read";
-import { compactNumber, compactCurrency } from "@/lib/format/compact-number";
+import { formatBedrag } from "@/lib/format/bedrag";
+
+// C16 (visuele ronde 11 december 2026, #46): de Engelse K-notatie ("5.7K", "€ 182.2K") en de
+// monospace-letter weg; hier de Nederlandse notatie van de rest van de app.
+const aantal = (v: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 }).format(v);
+const bedrag = (v: number) => formatBedrag(v, "EUR");
 import { EventTminusChart, type TminusPoint } from "./event-tminus-chart";
 
 // Fase 6: de T-minus Forecaster. Consumeert uitsluitend GET /api/analysis/event-pacing (Fase 4,
@@ -211,23 +216,23 @@ export function EventForecaster({ clientId }: { clientId: string }) {
               <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
                 <div>
                   <p className="text-micro font-medium uppercase tracking-wide text-muted-foreground">Opgebouwd tot nu</p>
-                  <p className="teller-waarde mt-0.5 text-2xl font-bold text-brand-gray">{compactNumber(forecast.currentCumulative)}</p>
+                  <p className="mt-0.5 text-2xl tabular-nums font-bold text-brand-gray">{aantal(forecast.currentCumulative)}</p>
                 </div>
                 <div>
                   <p className="text-micro font-medium uppercase tracking-wide text-muted-foreground">Geprojecteerde eindstand</p>
-                  <p className="teller-waarde mt-0.5 text-2xl font-bold text-brand-gray">
-                    {forecast.projectedFinal != null ? compactNumber(forecast.projectedFinal) : "geen basis"}
+                  <p className="mt-0.5 text-2xl tabular-nums font-bold text-brand-gray">
+                    {forecast.projectedFinal != null ? aantal(forecast.projectedFinal) : "geen basis"}
                   </p>
                 </div>
                 {target != null && (
                   <div>
                     <p className="text-micro font-medium uppercase tracking-wide text-muted-foreground">Doel</p>
-                    <p className="teller-waarde mt-0.5 text-2xl font-bold text-brand-gray">{compactNumber(target)}</p>
+                    <p className="mt-0.5 text-2xl tabular-nums font-bold text-brand-gray">{aantal(target)}</p>
                   </div>
                 )}
                 <div className="ml-auto">
                   <span
-                    className="teller-waarde rounded-full px-3 py-1.5 text-meta font-semibold"
+                    className="rounded-full px-3 py-1.5 text-meta font-semibold"
                     style={{ color: STATUS_COLOR[status], backgroundColor: `color-mix(in srgb, ${STATUS_COLOR[status]} 14%, transparent)` }}
                   >
                     {STATUS_LABEL[status]}
@@ -250,21 +255,21 @@ export function EventForecaster({ clientId }: { clientId: string }) {
               previousLabel="Vorige editie"
               current={toTminusPoints(data.curves.spend[selectedChannel]?.current)}
               previous={toTminusPoints(data.curves.spend[selectedChannel]?.previous)}
-              valueFormatter={(v) => compactCurrency(v)}
+              valueFormatter={(v) => bedrag(v)}
             />
             <EventTminusChart
               title="Conversies"
               previousLabel="Vorige editie"
               current={toTminusPoints(data.curves.conversions[selectedChannel]?.current)}
               previous={toTminusPoints(data.curves.conversions[selectedChannel]?.previous)}
-              valueFormatter={(v) => compactNumber(v)}
+              valueFormatter={(v) => aantal(v)}
             />
             <EventTminusChart
               title="CPA"
               previousLabel="Vorige editie"
               current={cpaToTminusPoints(data.curves.cpa[selectedChannel]?.current)}
               previous={cpaToTminusPoints(data.curves.cpa[selectedChannel]?.previous)}
-              valueFormatter={(v) => compactCurrency(v)}
+              valueFormatter={(v) => bedrag(v)}
             />
           </div>
         </>

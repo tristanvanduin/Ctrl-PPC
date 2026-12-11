@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Loader2, Crown } from "lucide-react";
 import { Counter } from "@/components/ui/counter";
-import { compactCurrency, compactNumber } from "@/lib/format/compact-number";
+import { formatBedrag } from "@/lib/format/bedrag";
+import { formatConversies } from "@/lib/format/conversies";
+import { formatRoas } from "@/lib/forecast-format";
 import type { GodModeRow } from "@/app/api/platform/god-mode/route";
 import { isDemoMode } from "@/lib/demo/demo-mode";
 import { DEMO_GOD_MODE_DATA } from "@/lib/demo/god-view-demo";
@@ -51,7 +53,7 @@ function Ranglijst({ titel, rows }: { titel: string; rows: GodModeRow[] }) {
             <span className="w-6 shrink-0 text-meta tabular-nums text-muted-foreground">{i + 1}</span>
             <span className="min-w-0 flex-1 truncate text-brand-gray">{pseudoniem(r.clientId)}</span>
             <span className="shrink-0 font-semibold tabular-nums" style={{ color: "var(--terminal-accent, var(--color-brand-blue-ink))" }}>
-              {compactCurrency(r.spend)}
+              {formatBedrag(r.spend, "EUR")}
             </span>
           </div>
         ))}
@@ -115,9 +117,9 @@ function RaweTabel({ rows }: { rows: GodModeRow[] }) {
                 style={{ position: "absolute", top: 0, left: 0, width: "100%", height: item.size, transform: `translateY(${item.start}px)` }}
               >
                 <span role="cell" className="truncate text-brand-gray">{pseudoniem(r.clientId)}</span>
-                <span role="cell" className="text-right tabular-nums">{compactCurrency(r.spend)}</span>
-                <span role="cell" className="text-right tabular-nums">{compactNumber(r.conversions)}</span>
-                <span role="cell" className="text-right tabular-nums">{r.roas != null ? `${r.roas}x` : "—"}</span>
+                <span role="cell" className="text-right tabular-nums">{formatBedrag(r.spend, "EUR")}</span>
+                <span role="cell" className="text-right tabular-nums">{formatConversies(r.conversions)}</span>
+                <span role="cell" className="text-right tabular-nums">{r.roas != null ? formatRoas(r.roas) : "—"}</span>
               </div>
             );
           })}
@@ -176,10 +178,10 @@ export function GodMode() {
           de lijsten), een rafelige rechterrand. Nu volgt elk blok de breedte van de pagina, zoals
           op de andere pagina's; de telwaarden verdelen die breedte in vier. */}
       <div className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-5 sm:grid-cols-4">
-        <Counter value={totalSpend} label="Totale spend" format="currency" isLive />
-        <Counter value={totalConversions} label="Conversies" isLive />
-        <Counter value={data.accountCount} label="Actieve accounts" isLive />
-        <Counter value={data.top10[0]?.roas ?? 0} label="Hoogste ROAS" suffix="x" isLive />
+        <Counter value={totalSpend} label="Totale kosten" format="bedrag" isLive />
+        <Counter value={totalConversions} label="Conversies" format="aantal" isLive />
+        <Counter value={data.accountCount} label="Actieve accounts" format="aantal" isLive />
+        <Counter value={data.top10[0]?.roas ?? 0} label="Hoogste ROAS" format="roas" isLive />
       </div>
 
       <GodViewPremium />

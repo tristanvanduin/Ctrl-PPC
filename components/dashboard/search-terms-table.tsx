@@ -297,7 +297,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               <TotaalCel getal>0</TotaalCel>
             </TotaalRij>
           </Tabel>
-          <MeerKnop verborgen={bleederLijst.verborgen} uitgeklapt={bleederLijst.uitgeklapt} onToggle={bleederLijst.toggle} eenheid="ad groups" />
+          <MeerKnop verborgen={bleederLijst.verborgen} uitgeklapt={bleederLijst.uitgeklapt} onToggle={bleederLijst.toggle} eenheid="advertentiegroepen" />
           </>
         )
       )}

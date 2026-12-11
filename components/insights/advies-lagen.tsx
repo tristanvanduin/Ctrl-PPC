@@ -11,7 +11,7 @@ import { toonAnalyseTekst } from "@/lib/weergave/analysetekst";
 
 export function EerstControlerenLabel({ redenen }: { redenen: readonly string[] }) {
   return (
-    <div data-advies-status="eerst-controleren" className="mt-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-meta text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+    <div data-advies-status="eerst-controleren" className="mt-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-meta text-amber-900">
       <p className="flex items-center gap-1.5 font-semibold">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden /> Eerst controleren
       </p>

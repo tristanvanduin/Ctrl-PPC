@@ -418,7 +418,12 @@
   --card-foreground: #e7e9ee;
   --popover: #1b1f27;
   --popover-foreground: #e7e9ee;
-  --primary: var(--brand-primary, #5b7cff);
+  /* De primaire knop houdt in donker dezelfde merkkleur als in licht (visuele ronde 11 december
+     2026, C9): hier stond #5b7cff, een tweede primaire kleur naast de eigen knoppen, en die knoppen
+     stonden op `bg-brand-blue-ink` (in donker 38% merkkleur met wit: bleke lavendel met witte tekst).
+     Een gevulde knop is nu overal `bg-primary text-white`; de merkkleur als TEKST blijft
+     `text-brand-blue-ink` (hieronder opgelicht). */
+  --primary: var(--brand-primary, #4f46e5);
   --primary-foreground: #ffffff;
   --secondary: #1f242d;
   --secondary-foreground: #e7e9ee;

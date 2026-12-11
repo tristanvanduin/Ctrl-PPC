@@ -12,6 +12,7 @@ import {
   matrixTotals, cellIndex, findMixDeviations, strongestPerCountry, isUnsplit, cpa, roas,
   CHANNEL_LABEL, type ChannelCell, type ChannelKey,
 } from "@/lib/geo/channel-matrix";
+import { formatConversies } from "@/lib/format/conversies";
 
 // Hoe de kanaalmix per markt verschilt. De kaart erboven beantwoordt "welke landen"; dit
 // beantwoordt "en hoe ligt het daar anders dan elders".
@@ -239,7 +240,7 @@ export function GeoChannelMatrix({ clientId }: { clientId: string }) {
                         {isHover && cell && (
                           <span className="absolute z-20 left-1/2 -translate-x-1/2 bottom-full mb-1 whitespace-nowrap rounded border border-border bg-popover text-popover-foreground shadow-md px-2 py-1 text-meta text-left font-normal">
                             <span className="block font-medium">{countryLabel(country)} — {CHANNEL_LABEL[ch]}</span>
-                            <span className="block">{eur(cell.cost)} · {num(cell.conversions, 1)} conv.</span>
+                            <span className="block">{eur(cell.cost)} · {formatConversies(cell.conversions)} conv.</span>
                             {!isUnsplit(ch) && <span className="block">CPA {eur(cpa(cell))} · ROAS {cell.cost > 0 ? `${num(roas(cell) ?? 0, 2)}×` : "—"}</span>}
                           </span>
                         )}

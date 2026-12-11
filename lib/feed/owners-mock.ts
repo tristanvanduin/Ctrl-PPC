@@ -103,7 +103,7 @@ export function demoFeedItems(clients: { id: string; name: string }[], now: Date
       id: "demo:budget-exhausted", clientId: c(1).id, clientName: c(1).name, channel: "google",
       severity: "critical", type: "issue", title: "Dagbudget vroeg uitgeput",
       explanation: "Budget 100% verbruikt om 11:20 op dag 14 — campagne staat de rest van de dag stil.",
-      impactType: "estimated", impactDirection: "risk", impactLabel: "~€180/dag gemiste vertoningen",
+      impactType: "estimated", impactDirection: "risk", impactLabel: "ca. €180/dag gemiste vertoningen",
       ...owner("Sander"), dueAt: plusDays(now, 0), primaryAction: { kind: "view", label: "Verhoog budget" },
     }),
     d({
@@ -119,7 +119,7 @@ export function demoFeedItems(clients: { id: string; name: string }[], now: Date
       id: "demo:decision-reduce", clientId: c(0).id, clientName: c(0).name, channel: "google",
       severity: "decision", type: "decision", title: "Search EU — ROAS ver onder target",
       explanation: "ROAS 1,1 vs target 3,0 terwijl spend +45% MoM groeit. Richting: reduce.",
-      iceScore: 82, impactType: "estimated", impactDirection: "gain", impactValue: 1240, impactLabel: "~€1.240/mnd onrendabele spend besparen",
+      iceScore: 82, impactType: "estimated", impactDirection: "gain", impactValue: 1240, impactLabel: "ca. €1.240/mnd onrendabele kosten besparen",
       status: "awaiting_approval", ...owner("Tristan"),
       primaryAction: { kind: "view", label: "Open klant" }, secondaryActions: [{ kind: "investigate", label: "Onderzoek" }, { kind: "snooze", label: "Snooze" }],
     }),
@@ -143,7 +143,7 @@ export function demoFeedItems(clients: { id: string; name: string }[], now: Date
       id: "demo:funnel", clientId: c(2).id, clientName: c(2).name, channel: "linkedin",
       severity: "watch", type: "signal", title: "Funnel: form-open → lead −24%",
       explanation: "Over de recente 4 weken vs de 4 weken ervoor.",
-      impactType: "estimated", impactDirection: "risk", impactLabel: "~−6 leads/mnd als trend doorzet",
+      impactType: "estimated", impactDirection: "risk", impactLabel: "ca. −6 leads/mnd als de trend doorzet",
     }),
 
     // ── Gesnoozed (demonstreert de snooze-status) ──

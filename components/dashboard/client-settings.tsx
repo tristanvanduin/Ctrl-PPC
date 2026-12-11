@@ -7,6 +7,7 @@ import { COUNTRY_MAP, countryLabel, detectCountriesFromCampaigns } from "@/lib/c
 import { CollapsiblePanel } from "@/components/ui/disclosure";
 import { Uitleg } from "@/components/ui/uitleg";
 import { KlantKanalenRegel } from "@/components/settings/klant-kanalen-regel";
+import type { Kanaal } from "@/lib/kanalen/beschikbaar";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +58,8 @@ interface Props {
   clientName: string;
   /** Welke kaarten te tonen. Weglaten toont ze allemaal — het gedrag van vóór deze splitsing. */
   kaarten?: SettingsKaart[];
+  /** De kanalen waarvan de klant cijfers heeft; de kanalenregel noemt ze ook zonder koppeling (C6). */
+  kanalenMetData?: readonly Kanaal[] | null;
 }
 
 /**
@@ -77,7 +80,7 @@ function stabieleTekst(waarde: unknown): string {
   });
 }
 
-export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
+export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetData = null }: Props) {
   const zichtbaar = kaarten ?? ALLE_SETTINGS_KAARTEN;
   const toon = (k: SettingsKaart) => zichtbaar.includes(k);
 
@@ -411,7 +414,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
   return (
     <div className="space-y-6">
       {/* ── Welke kanalen hangen er (koppelen gebeurt op Instellingen > Koppelingen) ── */}
-      <KlantKanalenRegel clientId={clientId} />
+      <KlantKanalenRegel clientId={clientId} kanalenMetData={kanalenMetData} />
 
       {/* ── KPI Doelstellingen (bovenaan: waar stuurt de klant op) ── */}
       {toon("kpi") && (
@@ -1015,13 +1018,13 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
 
       {/* Save / Reset. flex-wrap: op een telefoon passen de twee knoppen niet naast elkaar. */}
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={handleSave} className="bg-brand-blue hover:bg-brand-blue-light text-white gap-2">
+        <Button onClick={handleSave} size="lg" className="min-h-11 px-4 sm:min-h-9">
           {saved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
           {saved ? "Opgeslagen!" : "Instellingen opslaan"}
         </Button>
-        <Button variant="outline" onClick={handleReset} className="gap-2">
+        <Button variant="outline" onClick={handleReset} size="lg" className="min-h-11 px-4 sm:min-h-9">
           <RotateCcw className="w-4 h-4" />
-          Reset naar standaard
+          Terug naar standaard
         </Button>
         {opslaanFout && (
           <span className="text-meta text-amber-700">Niet opgeslagen in de database: {opslaanFout}</span>

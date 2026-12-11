@@ -510,7 +510,7 @@ async function main() {
     }));
     const html = render(), txt = platteTekst(html);
     check("de kop, met zijn eigen venster", txt.includes("Wat er gebeurde") && /data-venster="vast"/.test(html) && txt.includes("laatste 30 dagen"));
-    check(`de eerste ${LOGBOEK_ZICHTBAAR} regels, de rest achter 'toon meer'`, (html.match(/<li /g) ?? []).length === LOGBOEK_ZICHTBAAR && txt.includes("Toon 1 regels meer"), String((html.match(/<li /g) ?? []).length));
+    check(`de eerste ${LOGBOEK_ZICHTBAAR} regels, de rest achter 'toon meer'`, (html.match(/<li /g) ?? []).length === LOGBOEK_ZICHTBAAR && txt.includes("Toon nog 1 regel"), String((html.match(/<li /g) ?? []).length));
     check("twee regels zijn nieuw sinds het vorige bezoek, met het woord erbij", (html.match(/data-nieuw="ja"/g) ?? []).length === 2 && (txt.match(/\bnieuw Voorstel|\bnieuw Datastand/g) ?? []).length === 2, txt.slice(0, 400));
     check("bovenaan staat hoeveel er nieuw is, en sinds wanneer", txt.includes("2 nieuw sinds je vorige bezoek (gisteren 15:00)"), txt.slice(0, 200));
     check("elke regel is een knop die zijn onderbouwing opent", (html.match(/aria-expanded="false" aria-controls="logboek-/g) ?? []).length === LOGBOEK_ZICHTBAAR && /aria-controls="logboek-voorstel-1"/.test(html) && /id="logboek-voorstel-1"/.test(html));
@@ -521,7 +521,7 @@ async function main() {
     check("onderaan: naar Bevindingen, en hoeveel er wacht", txt.includes("Naar Bevindingen") && txt.includes("7 voorstellen wachten op je oordeel"));
     check("de tijd op de regel", txt.includes("30 min geleden") && txt.includes("vandaag 06:00"), txt.slice(0, 500));
 
-    check("'toon meer' staat buiten het schuifvak, waar hij zonder schuiven te zien is", /<\/ul><\/div><button[^>]*>(?:(?!<\/button>)[\s\S])*Toon 1 regels meer/.test(html), html.slice(html.indexOf("</ul>"), html.indexOf("</ul>") + 120));
+    check("'toon meer' staat buiten het schuifvak, waar hij zonder schuiven te zien is", /<\/ul><\/div><button[^>]*>(?:(?!<\/button>)[\s\S])*Toon nog 1 regel/.test(html), html.slice(html.indexOf("</ul>"), html.indexOf("</ul>") + 120));
 
     // Een kanaalwissel is filteren op dezelfde lijst: elke keuze rendert zonder één verzoek.
     const echteFetch = globalThis.fetch;

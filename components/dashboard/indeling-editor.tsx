@@ -452,7 +452,7 @@ export function IndelingEditor({ clientId, klantNaam, weergave, begin, bron, bur
                 className={`rounded-[10px] px-3 py-2.5 text-left ${concept.sjabloon === s ? "border-2 border-brand-blue bg-brand-blue/10" : "border border-border bg-card hover:border-brand-blue"}`}>
                 <span className="flex items-center gap-1.5">
                   <span className="text-[14px] font-semibold text-brand-gray">{SJABLOON_LABEL[s]}</span>
-                  {concept.sjabloon === s && <span className="rounded-full bg-brand-blue-ink px-1.5 py-px text-micro font-medium text-white">Huidig</span>}
+                  {concept.sjabloon === s && <span className="rounded-full bg-primary px-1.5 py-px text-micro font-medium text-white">Huidig</span>}
                 </span>
                 <span className="mt-0.5 block text-micro text-muted-foreground">{SJABLOON_UITLEG[s]}</span>
               </button>

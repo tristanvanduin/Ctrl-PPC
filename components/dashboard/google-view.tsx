@@ -154,7 +154,7 @@ function GoogleViewRuw({
               <button
                 onClick={() => onCountryFilterChange(null)}
                 className={`px-2.5 py-1 text-micro font-medium rounded-md transition-colors ${
-                  countryFilter === null ? "bg-brand-orange text-white" : "bg-orange-50 text-muted-foreground hover:text-brand-gray"
+                  countryFilter === null ? "bg-brand-orange text-white" : "bg-muted text-muted-foreground hover:text-brand-gray"
                 }`}
               >
                 Alle landen
@@ -164,7 +164,7 @@ function GoogleViewRuw({
                   key={code}
                   onClick={() => onCountryFilterChange(countryFilter === code ? null : code)}
                   className={`px-2.5 py-1 text-micro font-medium rounded-md transition-colors ${
-                    countryFilter === code ? "bg-brand-orange text-white" : "bg-orange-50 text-muted-foreground hover:text-brand-gray"
+                    countryFilter === code ? "bg-brand-orange text-white" : "bg-muted text-muted-foreground hover:text-brand-gray"
                   }`}
                 >
                   {countryLabel(code)}

@@ -284,6 +284,12 @@ export function KanaalTrechter({ kanaal, trechter, uitleg, venster, children }: 
         <h2 id="trechter-kop" className="flex items-center gap-1.5 text-title font-bold text-brand-blue-ink">
           <Filter className="h-4 w-4" aria-hidden /> Trechter {naam}
         </h2>
+        {/* C14 (#9): de balken zijn niet evenredig, en dat las als een betere doorstroom dan er is. */}
+        <Uitleg label="Uitleg bij de balklengte van de trechter">
+          De balklengte staat op een logaritmische schaal: lineair zou de conversiebalk naast miljoenen
+          vertoningen onzichtbaar zijn. De doorstroom per stap staat tussen de balken (de CTR van vertoning
+          naar klik en de conversieratio van klik naar conversie); die percentages zijn het echte verloop.
+        </Uitleg>
         <VensterRegel venster={venster} />
       </div>
       {trechter === null ? (

@@ -1368,7 +1368,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
                   </details>
                 </>
               ) : (
-                <SettingsSections client={client} nieuweWeergave={nieuweWeergave} />
+                <SettingsSections client={client} nieuweWeergave={nieuweWeergave} kanalen={kanalen} />
               )}
             </div>
           )}
@@ -1466,7 +1466,7 @@ const SETTINGS_GROEPEN = [
 
 type SettingsGroep = (typeof SETTINGS_GROEPEN)[number]["id"];
 
-function SettingsSections({ client, nieuweWeergave }: { client: Client; nieuweWeergave: boolean }) {
+function SettingsSections({ client, nieuweWeergave, kanalen = null }: { client: Client; nieuweWeergave: boolean; kanalen?: readonly Kanaal[] | null }) {
   const [groep, setGroep] = useState<SettingsGroep>("meten");
   const actief = SETTINGS_GROEPEN.find((g) => g.id === groep)!;
 
@@ -1489,9 +1489,9 @@ function SettingsSections({ client, nieuweWeergave }: { client: Client; nieuweWe
 
       {groep === "meten" && (
         <div className="space-y-6">
-          <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["kpi", "conversies", "overrides", "lag"]} />
+          <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["kpi", "conversies", "overrides", "lag"]} kanalenMetData={kanalen} />
           {/* Meta/LinkedIn direct onder de Google-conversie-acties: dezelfde vraag, ander kanaal. */}
-          <ChannelConversionSettings clientId={client.id} />
+          <ChannelConversionSettings clientId={client.id} kanalenMetData={kanalen} />
           {/* De stappen na de klik die het Overzicht in de nieuwe weergave toont: alleen daar, met de
               schakelaar uit verandert er niets. */}
           {nieuweWeergave && <ConversieTrechterSettings clientId={client.id} />}
@@ -1501,7 +1501,7 @@ function SettingsSections({ client, nieuweWeergave }: { client: Client; nieuweWe
       {groep === "merk" && (
         <div className="space-y-6">
           <BrandingView clientId={client.id} clientName={client.name} />
-          <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["logo"]} />
+          <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["logo"]} kanalenMetData={kanalen} />
           <FullBrandingToggle clientId={client.id} />
         </div>
       )}
@@ -1525,7 +1525,7 @@ function SettingsSections({ client, nieuweWeergave }: { client: Client; nieuweWe
             <h3 className="text-meta font-semibold uppercase tracking-wide text-muted-foreground mb-3">
               Accountcontext
             </h3>
-            <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["sector", "landen", "merchant"]} />
+            <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["sector", "landen", "merchant"]} kanalenMetData={kanalen} />
           </div>
           <div>
             <h3 className="text-meta font-semibold uppercase tracking-wide text-muted-foreground mb-3">
