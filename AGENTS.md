@@ -134,6 +134,23 @@ segmenten (de rest als "Overig"). De zelftest zet de oude rij (ringen echt 180 p
 opgelegde hoogte) en de rij van de eerste ronde op 1024 terug en eist dat de meting ze vindt, en legt een
 nep-tabel van 1000 px met en zonder vrijstelling neer.
 
+### De uitlijningsmeting (ook niet in de poorten)
+
+`scripts/check-uitlijning.mjs` meet op 1366x768, 1536x864 en 390x844 Vandaag, Portfolio, Klanten, God View (demo)
+en elk tabblad en kanaal van de demo-klant (oud en nieuw) op vier dingen: (1) AFSTAND, de tussenruimte tussen
+opeenvolgende secties in een kolom, per groep (kaarten binnen één wrapper) en per kolom (de overgangen tussen
+secties), fout bij meer dan 4 px van de meest voorkomende; (2) RAND, linker- en rechterrand in een kolom (2 px);
+(3) RIJ, kaarten naast elkaar: bovenkant (2 px), hoogte als de rij rekt (2 px), basislijn van kop en kerncijfer
+(4 px), ook voor de tegels van de kerncijferkaart; (4) PADDING, de afstand van kaartrand tot inhoud bij kaarten
+van hetzelfde soort (zelfde klassen, naast of onder elkaar; links 2 px, boven 4 px). Wrappers zonder eigen kop
+worden opengelegd: hij meet de kolom zoals het oog hem ziet, niet de div-boom. Uitzonderingen alleen met een
+attribuut MET reden (leeg telt niet): `data-afstand-eigen`, `data-ingesprongen`, `data-rij-ongelijk`,
+`data-padding-eigen`. Zelfde server als hierboven; `ALLEEN=`, `--zelftest` (nep-pagina's met elk van de vier
+fouten, een gezonde met uitzonderingen en een die hangt), `UITSLAG=pad.json` voor alle bevindingen. Exit 0, 1 of
+3 (niet gemeten). Waarom: de eigenaar vroeg (11 december 2026) of tussen elke sectie dezelfde ruimte zit en of
+er iets scheef of ongelijk groot staat; geen poort ziet pixels. Niet in de poorten om dezelfde reden als de
+twee hierboven.
+
 ## Overgeslagen is niet groen
 
 De vier databasepoorten (rpc-rechten, view-dekking, bureaugrens, rls-scheiding) eindigden zonder
