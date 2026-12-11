@@ -48,7 +48,7 @@ console.log("client-dashboard.tsx");
     check(`'${t}' via uitleg, niet als bijschrift`, alsUitlegProp(b, t) && !alsBijschrift(b, t));
   }
   check("'Zonder Google' blijft als kort label", /bijschrift="Zonder Google"/.test(b));
-  for (const t of ["Losse analyses, direct uit de data", "Funnel, KPI-verhoudingen, video/PMax, markten", "Master Synthesis, kanaaloverstijgend"]) {
+  for (const t of ["Losse analyses, direct uit de data", "Funnel, KPI-verhoudingen, video/PMax, markten", "Eén synthese over alle kanalen samen"]) {
     check(`paneel '${t}' via uitleg, niet als subtitle`, alsUitlegProp(b, t) && !alsBijschrift(b, t));
   }
   check("geen CollapsiblePanel van de analyses met een subtitle meer", !/<CollapsiblePanel id="analyse-[^\n]*subtitle=/.test(b));
