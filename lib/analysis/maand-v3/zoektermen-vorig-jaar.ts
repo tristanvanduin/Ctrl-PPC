@@ -3,7 +3,7 @@
 // WAAROM (besluit eigenaar 11 december 2026). De zoektermrapporten worden niet 13 maanden bewaard (opslagkosten, en
 // "niet alles zelf hosten terwijl de API keurig de data kan opleveren"); de bewaarregel blijft twee maanden (migratie
 // 077/135, privacyverklaring 7). Voor de jaar-op-jaar-vergelijking leest de maandanalyse daarom op het moment van draaien
-// één search_term_view-vraag over de maand van een jaar eerder:
+// één campaign_search_term_view-vraag (alle campagnetypen) over de maand van een jaar eerder:
 //   - met de koppeling van het eigen bureau (googleToegangVoorKlant), nooit een omgevingstoken;
 //   - onder het dagplafond van de live lezingen (metLivePlafond, 1 operatie; lib/google-db/__geen_live_lezing_test.ts
 //     noemt dit bestand in TOEGESTAAN met de reden);
@@ -14,8 +14,31 @@
 //     (ZOEKTERMEN_VORIG_JAAR_NIET_GELUKT), nooit de ruwe fout (die staat in de log). Dat is GEEN gat van de sync: de
 //     volledigheidspoort telt het als "live niet gelukt" (zoektermenVorigJaarOordeel in lib/sync/volledigheid.ts).
 //
-// PERFORMANCE MAX niet: search_term_view heeft rijen per advertentiegroep en PMax heeft er geen; de PMax-zoektermen met
-// kosten geeft alleen campaign_search_term_view, een andere resource en dus een tweede operatie.
+// PERFORMANCE MAX WEL, in dezelfde vraag (review 11 december 2026). De vraag is FROM campaign_search_term_view zonder
+// filter op campagnetype: Search, Shopping en PMax samen, één operatie (getZoektermenVoorPeriode). De kant "nu" telt dan
+// ads_search_terms_monthly (search_term_view: Search en Shopping) en ads_pmax_search_terms_monthly (campaign_search_term_view,
+// alleen PMax) samen: twee bronnen zonder overlap in campagnes, dus geen dubbeltelling (pmaxKostenOverlap meet juist de
+// overlap in TERMEN tussen die twee, niet in rijen). Zo leest een term die van Search naar PMax verschoof niet als
+// verdwenen. Is de PMax-kant van nu niet gemeten (geen tabel, leesfout) of een gat, dan laat de vergelijking de PMax-rijen
+// van vorig jaar weg en zegt dat (nuKantBesluit), anders zou elke PMax-term van vorig jaar "nu weg" zijn.
+//
+// DE KANT "NU" MOET COMPLEET ZIJN (review 11 december 2026). Is het oordeel over ads_search_terms_monthly een gat
+// (inhalen loopt, ophalen mislukt, verdacht leeg) of is de lezing afgekapt op het plafond, dan is "nu" leeg of
+// onvolledig, en zou elke converteerder van vorig jaar als "nu geen klikken" in de lijst staan. Dan geen live lezing (dat
+// spaart ook de operatie) en één vaste zin (zoektermenNuOnvolledig); ook dat is geen gat van vorig jaar.
+//
+// LUI (review 11 december 2026): de route leest pas vlak voor de zoektermstap (stap 7), en alleen als die stap draait;
+// geen zoekdata of een harde skip van stap 7 kost geen operatie. Het oordeel in de volledigheid wordt dan bijgewerkt
+// (voor de tekstpoort en de stappen erna).
+//
+// NIET OVERNEMEN: de sectie zegt het model de tabellen niet over te nemen en alleen termen bij een bevinding te noemen;
+// de uitvoer van stap 7 wordt opgeslagen (sop_analysis_output), en een gekopieerde tabel was dan alsnog een lijst van
+// vorig jaar in de opslag. Hoogstens MAX_PER_LIJST rijen per lijst.
+//
+// DEMO (bewuste keuze, review 11 december 2026): de demo-klanten hebben geen extern account-id en hun bureau geen
+// koppeling, dus een demo-maandrun krijgt "[live niet gelukt]" en de vaste zin; er gaat geen Google-aanroep uit. Geen
+// nep-termen uit de seed: dan liet de demo een vergelijking zien die in het echt van Google komt, en de evaluatieset zou
+// modeltekst over verzonnen termen van vorig jaar scoren. De vaste zin zegt het model er niets uit te concluderen.
 //
 // Toets: lib/analysis/maand-v3/__zoektermen_vorig_jaar_test.ts.
 
@@ -25,9 +48,10 @@ import { googleToegangVoorKlant, type GoogleToegang } from "@/lib/tenancy/creden
 import { externAccountId } from "@/lib/tenancy/klanten";
 import { metLivePlafond } from "@/lib/sync/live-plafond";
 import { actieveTerugtest } from "@/lib/terugtest/actief";
+import { isGat, type DatasetOordeel } from "@/lib/sync/volledigheid";
 import { logger } from "@/lib/logger";
 
-/** Wat de lezing kost: één search_term_view-vraag. */
+/** Wat de lezing kost: één campaign_search_term_view-vraag. */
 export const ZOEKTERMEN_VORIG_JAAR_OPERATIES = 1;
 
 /** De enige zin die een gebruiker of het model ziet als de lezing niet lukte, welke reden het ook is. */
@@ -42,9 +66,43 @@ export interface TermTotaal {
   conversions: number;
 }
 
+/**
+ * De zin als de kant "nu" niet compleet is: dan geen live lezing en geen vergelijking per term. Eén vaste vorm, met de
+ * maand erin.
+ */
+export function zoektermenNuOnvolledig(maandNu: string): string {
+  return `niet live opgehaald: de zoektermen van ${maandNu} zijn nog niet compleet, dus geen vergelijking per term (dit is geen ontbrekende data van vorig jaar)`;
+}
+
 export type ZoektermenVorigJaar =
-  | { ok: true; maand: string; termen: TermTotaal[] }
+  | { ok: true; maand: string; termen: TermTotaal[]; metPmax: boolean }
   | { ok: false; maand: string; zin: string; reden: string };
+
+/** Wat de route weet over de kant "nu" voordat hij live leest. */
+export interface NuKant {
+  /** Het oordeel van de volledigheidspoort over ads_search_terms_monthly; null = niet beoordeeld. */
+  zoektermOordeel: DatasetOordeel | null;
+  /** De lezing van ads_search_terms_monthly is afgekapt op het plafond. */
+  afgekapt: boolean;
+  /** ads_pmax_search_terms_monthly in het venster; null = niet gemeten (geen tabel of leesfout). */
+  pmaxRijen: readonly Record<string, unknown>[] | null;
+  /** Het oordeel over ads_pmax_search_terms_monthly; null = niet beoordeeld. */
+  pmaxOordeel: DatasetOordeel | null;
+}
+
+export type NuBesluit = { vergelijk: true; metPmax: boolean } | { vergelijk: false; reden: string };
+
+/** Mag de vergelijking per term, en met of zonder PMax (zie de kop). Zuiver. */
+export function nuKantBesluit(k: NuKant): NuBesluit {
+  if (k.zoektermOordeel && isGat(k.zoektermOordeel)) return { vergelijk: false, reden: `zoektermen nu: ${k.zoektermOordeel.uitkomst}` };
+  if (k.afgekapt) return { vergelijk: false, reden: "zoektermen nu: afgekapt op het plafond" };
+  return { vergelijk: true, metPmax: k.pmaxRijen !== null && !(k.pmaxOordeel && isGat(k.pmaxOordeel)) };
+}
+
+/** De kant "nu": ads_search_terms_monthly plus (met PMax) ads_pmax_search_terms_monthly, per term over de focusmaand. Zuiver. */
+export function nuTotalen(zoektermen: readonly Record<string, unknown>[], k: NuKant, metPmax: boolean, focusMaand: string): TermTotaal[] {
+  return totalenUitMaandtabel(metPmax && k.pmaxRijen ? [...zoektermen, ...k.pmaxRijen] : zoektermen, focusMaand);
+}
 
 /** De maand van een jaar eerder ("YYYY-MM") en het venster ervan (eerste en laatste dag). Zuiver. */
 export function vorigJaarVenster(analyseMaand: string): { maand: string; van: string; tot: string } {
@@ -57,10 +115,13 @@ export function vorigJaarVenster(analyseMaand: string): { maand: string; van: st
 const sleutel = (t: unknown) => String(t ?? "").toLowerCase().trim();
 const getal = (v: unknown) => Number(v ?? 0) || 0;
 
-/** De rijen van Google per term opgeteld (een term staat per advertentiegroep). Zuiver. */
-export function totalenUitGoogle(rijen: readonly ZoektermPeriodeRij[]): TermTotaal[] {
+const isPmax = (type: string) => type.toUpperCase().includes("PERFORMANCE_MAX");
+
+/** De rijen van Google per term opgeteld (een term staat per campagne); `metPmax` false laat de PMax-campagnes weg. Zuiver. */
+export function totalenUitGoogle(rijen: readonly ZoektermPeriodeRij[], metPmax = true): TermTotaal[] {
   const per = new Map<string, TermTotaal>();
   for (const r of rijen) {
+    if (!metPmax && isPmax(r.campaignType)) continue;
     const k = sleutel(r.searchTerm);
     if (!k) continue;
     const t = per.get(k) ?? { term: r.searchTerm.trim(), impressions: 0, clicks: 0, cost: 0, conversions: 0 };
@@ -127,6 +188,9 @@ export function vergelijkZoektermen(nu: readonly TermTotaal[], vorig: readonly T
   };
 }
 
+/** De uitvoer van stap 7 wordt opgeslagen: geen lijst van vorig jaar erin (zie de kop). */
+export const NIET_OVERNEMEN = "Neem deze tabellen niet over in je uitvoer; noem alleen de termen die bij een bevinding horen, met hun cijfers.";
+
 const r1 = (x: number) => (Math.round(x * 10) / 10).toLocaleString("nl-NL");
 const r0 = (x: number) => Math.round(x).toLocaleString("nl-NL");
 
@@ -145,6 +209,7 @@ function tabel(kop: string, lijst: readonly JaarOpJaarTerm[], maandVorig: string
  * de instructie er geen conclusie uit te trekken. Zuiver.
  */
 export function zoektermenJaarOpJaarSectie(uit: ZoektermenVorigJaar, nu: readonly TermTotaal[], maandNu: string): string {
+  // Een lege of onvolledige kant "nu" komt hier niet: de route leest dan niet live (nuKantBesluit) en uit is { ok: false }.
   const kop = `## Zoektermen jaar op jaar: ${maandNu} tegen ${uit.maand}`;
   if (!uit.ok) {
     return `${kop}\n\nZoektermen van ${uit.maand}: ${uit.zin}. Trek geen conclusie over zoektermen van vorig jaar en noem dit niet als ontbrekende data.`;
@@ -154,7 +219,9 @@ export function zoektermenJaarOpJaarSectie(uit: ZoektermenVorigJaar, nu: readonl
   return [
     kop,
     "",
-    `Vorig jaar live bij Google gelezen voor deze analyse (Search en Shopping, zonder Performance Max; niet bewaard); ${maandNu} uit de synchronisatie. ${v.termenVorig} termen met klikken vorig jaar, ${v.termenNu} nu; ${aandeel}. Gebruik dit voor de jaar-op-jaar-diagnose: termen die vorig jaar converteerden en nu ontbreken of verslechteren, en seizoensvraag. Een term die nu ontbreekt, kan uitgesloten, gepauzeerd of door een zoekwoordwijziging verdwenen zijn: controleer dat voordat je een actie adviseert.`,
+    `Vorig jaar live bij Google gelezen voor deze analyse (${uit.metPmax ? "Search, Shopping en Performance Max" : "Search en Shopping, zonder Performance Max: de PMax-zoektermen van nu zijn niet compleet"}; niet bewaard); ${maandNu} uit de synchronisatie${uit.metPmax ? ", Search, Shopping en Performance Max samen" : ""}. ${v.termenVorig} termen met klikken vorig jaar, ${v.termenNu} nu; ${aandeel}. Gebruik dit voor de jaar-op-jaar-diagnose: termen die vorig jaar converteerden en nu ontbreken of verslechteren, en seizoensvraag. Een term die nu ontbreekt, kan uitgesloten, gepauzeerd of door een zoekwoordwijziging verdwenen zijn: controleer dat voordat je een actie adviseert.`,
+    "",
+    NIET_OVERNEMEN,
     "",
     tabel("Vorig jaar met conversies, nu geen klikken", v.verdwenen, uit.maand, maandNu),
     "",
@@ -165,12 +232,32 @@ export function zoektermenJaarOpJaarSectie(uit: ZoektermenVorigJaar, nu: readonl
 }
 
 export interface LeesOpties {
+  /** Met de PMax-campagnes van vorig jaar (nuKantBesluit); standaard ja. */
+  metPmax?: boolean;
   toegang?: (sb: SupabaseClient, clientId: string) => Promise<GoogleToegang>;
   accountId?: (sb: SupabaseClient, clientId: string) => Promise<string | null>;
   lees?: (credentials: GoogleAdsCredentials, customerId: string, van: string, tot: string) => Promise<ZoektermPeriodeRij[]>;
   plafond?: typeof metLivePlafond;
   terugtest?: () => boolean;
   nuMs?: number;
+}
+
+/**
+ * De hele stap voor de route: eerst de kant "nu" (nuKantBesluit; onvolledig = geen lezing, geen operatie), dan live lezen,
+ * en de sectie voor de prompt. Gooit nooit.
+ */
+export async function zoektermenJaarOpJaar(
+  sb: SupabaseClient, clientId: string, analyseMaand: string, zoektermenNu: readonly Record<string, unknown>[], k: NuKant, opts: LeesOpties = {},
+): Promise<{ uit: ZoektermenVorigJaar; sectie: string }> {
+  const besluit = nuKantBesluit(k);
+  if (!besluit.vergelijk) {
+    const { maand } = vorigJaarVenster(analyseMaand);
+    logger.warn(`[zoektermen-vorig-jaar] ${clientId} ${maand}: niet live gelezen (${besluit.reden})`);
+    const uit: ZoektermenVorigJaar = { ok: false, maand, zin: zoektermenNuOnvolledig(analyseMaand), reden: besluit.reden };
+    return { uit, sectie: zoektermenJaarOpJaarSectie(uit, [], analyseMaand) };
+  }
+  const uit = await leesZoektermenVorigJaar(sb, clientId, analyseMaand, { ...opts, metPmax: besluit.metPmax });
+  return { uit, sectie: zoektermenJaarOpJaarSectie(uit, nuTotalen(zoektermenNu, k, besluit.metPmax, analyseMaand), analyseMaand) };
 }
 
 /**
@@ -197,7 +284,8 @@ export async function leesZoektermenVorigJaar(sb: SupabaseClient, clientId: stri
       () => lees(toegang.credentials, customerId, van, tot),
     );
     if (!uit.ok) return niet(uit.reden === "google" ? "fout van Google (zie de log van live-plafond)" : uit.reden);
-    return { ok: true, maand, termen: totalenUitGoogle(uit.waarde) };
+    const metPmax = opts.metPmax ?? true;
+    return { ok: true, maand, termen: totalenUitGoogle(uit.waarde, metPmax), metPmax };
   } catch (e) {
     return niet(e instanceof Error ? e.message : String(e));
   }

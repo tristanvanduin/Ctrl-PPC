@@ -152,7 +152,7 @@ import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversie
 import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, afgekapteInvoer, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
 import { poortVoorAnalyse, bewaakUitvoer, metExtraOordeel } from "@/lib/sync/volledigheid-lezen";
 import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
-import { leesZoektermenVorigJaar, totalenUitMaandtabel, zoektermenJaarOpJaarSectie } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
+import { zoektermenJaarOpJaar } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
@@ -2659,20 +2659,6 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       await markProgressUitgesteld(supabase, { jobId, reden: volPoort.weiger });
       return Response.json({ error: volPoort.weiger, uitgesteld: true }, { status: 409 });
     }
-    // De zoektermen van dezelfde maand vorig jaar: live bij Google, 1 operatie onder het dagplafond, alleen in het geheugen
-    // (besluit eigenaar 11 december 2026; lib/analysis/maand-v3/zoektermen-vorig-jaar.ts). Pas NA de poort: een
-    // uitgestelde run kost geen operatie. Het oordeel erover (live opgehaald of live niet gelukt, nooit een gat) gaat in
-    // het Databasis-blok en de tekstpoort.
-    const zoektermenVorigJaar = await leesZoektermenVorigJaar(supabase, clientId, analysisMonth);
-    if (enrichment.volledigheid) {
-      const oudBlok = enrichment.volledigheid.blok;
-      enrichment.volledigheid = metExtraOordeel(enrichment.volledigheid, zoektermenVorigJaarOordeel(zoektermenVorigJaar.ok
-        ? { ok: true, maand: zoektermenVorigJaar.maand, termen: zoektermenVorigJaar.termen.length }
-        : { ok: false, maand: zoektermenVorigJaar.maand, zin: zoektermenVorigJaar.zin }), "monthly");
-      const nieuwBlok = enrichment.volledigheid.blok;
-      // Met een functie: een "$" in het blok is dan geen vervangpatroon.
-      if (enrichment.dimensionAvailability) enrichment.dimensionAvailability = enrichment.dimensionAvailability.replace(oudBlok, () => nieuwBlok);
-    }
     // Geen sector ingesteld en een rode meting: geen sectorbenchmark (ontwerp 3.2, geen_sectorbenchmark).
     // De sector werd dan afgeleid uit een accounttype dat zelf een aanname is, en de norm vergeleek een
     // conversiekolom die leads en orders mengt met een sectortabel.
@@ -3757,6 +3743,28 @@ ${zoektermTabel(verspildeTermen)}
 \`\`\``
         : `## NIVEAU A3 DATA — Search Terms\n\nEr zijn geen wasteful search terms gevonden. Noteer dit als potentieel positief signaal, maar benoem ook dat de afwezigheid van wasteful termen geen bewijs is dat routing goed staat.`;
 
+      // De zoektermen van dezelfde maand vorig jaar: live bij Google, 1 operatie onder het dagplafond, alleen in het geheugen
+      // (besluit eigenaar 11 december 2026; lib/analysis/maand-v3/zoektermen-vorig-jaar.ts). LUI: pas hier, vlak voor stap 7
+      // en alleen als die draait (review 11 december 2026), en niet als de zoektermen van nu een gat hebben of afgekapt
+      // zijn (nuKantBesluit). Het oordeel (live opgehaald of live niet gelukt, nooit een gat) gaat daarna in de volledigheid
+      // en het Databasis-blok, voor de tekstpoort en de stappen erna.
+      const jaarOpJaar = await zoektermenJaarOpJaar(supabase, clientId, analysisMonth, (termsRes.data ?? []) as Record<string, unknown>[], {
+        zoektermOordeel: enrichment.volledigheid?.oordelen.find((o) => o.tabel === "ads_search_terms_monthly") ?? null,
+        afgekapt: !!termsRes.afgekapt,
+        pmaxRijen: syncStand.pmaxZoektermen,
+        pmaxOordeel: enrichment.volledigheid?.oordelen.find((o) => o.tabel === "ads_pmax_search_terms_monthly") ?? null,
+      });
+      if (enrichment.volledigheid) {
+        const vj = jaarOpJaar.uit;
+        const oudBlok = enrichment.volledigheid.blok;
+        enrichment.volledigheid = metExtraOordeel(enrichment.volledigheid, zoektermenVorigJaarOordeel(vj.ok
+          ? { ok: true, maand: vj.maand, termen: vj.termen.length, metPmax: vj.metPmax }
+          : { ok: false, maand: vj.maand, zin: vj.zin }), "monthly");
+        const nieuwBlok = enrichment.volledigheid.blok;
+        // Met een functie: een "$" in het blok is dan geen vervangpatroon.
+        if (enrichment.dimensionAvailability) enrichment.dimensionAvailability = enrichment.dimensionAvailability.replace(oudBlok, () => nieuwBlok);
+      }
+
       await runSplitSearchTermStep(`Analyseer de vraag- en zoektermdiagnose (auction insights, keyword performance en search terms) voor client "${clientId}".
 
 ${GEEN_WEEKDATA_INSTRUCTIE}
@@ -3767,7 +3775,7 @@ ${keywordSection}
 
 ${searchTermSection}
 
-${zoektermenJaarOpJaarSectie(zoektermenVorigJaar, totalenUitMaandtabel((termsRes.data ?? []) as Record<string, unknown>[], analysisMonth), analysisMonth)}`);
+${jaarOpJaar.sectie}`);
     }
 
     if (creativeData.length === 0) {

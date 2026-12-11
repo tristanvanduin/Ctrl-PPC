@@ -9,11 +9,12 @@ import { join } from "node:path";
 import { installeerNepFetch, maakCheck, type NepRegel, type NepVerzoek } from "../../sync/__nep_api";
 import {
   vorigJaarVenster, totalenUitGoogle, totalenUitMaandtabel, vergelijkZoektermen, zoektermenJaarOpJaarSectie, leesZoektermenVorigJaar,
-  ZOEKTERMEN_VORIG_JAAR_NIET_GELUKT, ZOEKTERMEN_VORIG_JAAR_OPERATIES, type TermTotaal,
+  zoektermenJaarOpJaar, nuKantBesluit, zoektermenNuOnvolledig, NIET_OVERNEMEN,
+  ZOEKTERMEN_VORIG_JAAR_NIET_GELUKT, ZOEKTERMEN_VORIG_JAAR_OPERATIES, type TermTotaal, type NuKant,
 } from "./zoektermen-vorig-jaar";
 import {
   zoektermenVorigJaarOordeel, isGat, analyseStartbesluit, databasisBlok, onterechteOntbreekt, beoordeelVolledigheid, VERWACHT, BENODIGD,
-  ZOEKTERMEN_VORIG_JAAR, ECHT_NIET_BESCHIKBAAR, type VolledigheidInvoer, type Bereik,
+  ZOEKTERMEN_VORIG_JAAR, ECHT_NIET_BESCHIKBAAR, type VolledigheidInvoer, type Bereik, type DatasetOordeel,
 } from "../../sync/volledigheid";
 import { metExtraOordeel } from "../../sync/volledigheid-lezen";
 import { LIVE_LEZING_EVENT, LIVE_PLAFOND_PER_QUOTUMDAG } from "../../sync/quotum";
@@ -80,10 +81,12 @@ const GEHEIME_FOUTTEKST = "INTERNAL quota detail 7b2f developer token";
 const STROOM = [
   {
     results: [
-      { campaign: { name: "Search NL", advertisingChannelType: "SEARCH" }, searchTermView: { searchTerm: "leren bank" }, metrics: { impressions: "100", clicks: "20", costMicros: "30000000", conversions: 3 } },
+      { campaign: { name: "Search NL", advertisingChannelType: "SEARCH" }, campaignSearchTermView: { searchTerm: "leren bank" }, metrics: { impressions: "100", clicks: "20", costMicros: "30000000", conversions: 3 } },
       // Dezelfde term in een andere advertentiegroep, andere hoofdletters: één term.
-      { campaign: { name: "Search NL", advertisingChannelType: "SEARCH" }, searchTermView: { searchTerm: "Leren Bank" }, metrics: { impressions: "50", clicks: "5", costMicros: "10000000", conversions: 1 } },
-      { campaign: { name: "Shopping", advertisingChannelType: "SHOPPING" }, searchTermView: { searchTerm: "hoekbank cognac" }, metrics: { impressions: "400", clicks: "40", costMicros: "50000000", conversions: 0 } },
+      { campaign: { name: "Search NL", advertisingChannelType: "SEARCH" }, campaignSearchTermView: { searchTerm: "Leren Bank" }, metrics: { impressions: "50", clicks: "5", costMicros: "10000000", conversions: 1 } },
+      { campaign: { name: "Shopping", advertisingChannelType: "SHOPPING" }, campaignSearchTermView: { searchTerm: "hoekbank cognac" }, metrics: { impressions: "400", clicks: "40", costMicros: "50000000", conversions: 0 } },
+      // Performance Max in dezelfde vraag (campaign_search_term_view zonder filter op campagnetype).
+      { campaign: { name: "PMax NL", advertisingChannelType: "PERFORMANCE_MAX" }, campaignSearchTermView: { searchTerm: "fauteuil leer" }, metrics: { impressions: "80", clicks: "8", costMicros: "9000000", conversions: 2 } },
     ],
   },
 ];
@@ -107,10 +110,11 @@ async function main(): Promise<void> {
     const stromen = nep.verzoeken.filter(isStroom);
     check("precies één Google-vraag (1 operatie)", stromen.length === 1 && ZOEKTERMEN_VORIG_JAAR_OPERATIES === 1, String(stromen.length));
     const query = String((JSON.parse(stromen[0]?.body ?? "{}") as { query?: string }).query ?? "");
-    check("de vraag is search_term_view over de maand van vorig jaar", /FROM\s+search_term_view/.test(query) && query.includes("'2025-11-01' AND '2025-11-30'"), query);
-    check("geen maand- of matchsegment (één som per term per advertentiegroep)", !/segments\.(month|search_term_match_type)/.test(query), query);
+    check("de vraag is campaign_search_term_view over de maand van vorig jaar", /FROM\s+campaign_search_term_view/.test(query) && query.includes("'2025-11-01' AND '2025-11-30'"), query);
+    check("alle campagnetypen in die ene vraag (geen filter op PERFORMANCE_MAX of een ander type)", !/advertising_channel_type\s*=/.test(query), query);
+    check("geen maand- of matchsegment (één som per term per campagne)", !/segments\.(month|search_term_match_type)/.test(query), query);
     check("op het account van de klant, via het MCC van het bureau", stromen[0]?.url.includes("customers/1234567890/") && stromen[0]?.headers["login-customer-id"] === "9990001111", JSON.stringify(stromen[0]?.headers));
-    check("gelukt, per term opgeteld (hoofdletters gelijk)", uit.ok && uit.maand === "2025-11" && uit.termen.length === 2
+    check("gelukt, per term opgeteld (hoofdletters gelijk), PMax erbij", uit.ok && uit.maand === "2025-11" && uit.termen.length === 3 && uit.metPmax
       && uit.ok && uit.termen.find((t) => t.term.toLowerCase() === "leren bank")?.conversions === 4, JSON.stringify(uit));
     check("de teller kreeg 1 operatie (metLivePlafond)", db.gebruikt() === 1, String(db.gebruikt()));
     check("NIET OPGESLAGEN: alleen de teller (alerts_log) is beschreven", [...db.geschreven].every((t) => t === "alerts_log"), JSON.stringify([...db.geschreven]));
@@ -171,8 +175,11 @@ async function main(): Promise<void> {
     check("seizoen: 'tuinset winter' (veel klikken, geen conversie, nu weg)", v.seizoen.map((p) => p.term).join() === "tuinset winter");
     check("een gelijk gebleven term staat in geen lijst", ![...v.verdwenen, ...v.verslechterd, ...v.seizoen].some((p) => p.term === "fauteuil"));
     check("deel van de conversies vorig jaar op termen die nu klikken: 7 van 11", Math.abs((v.conversiesVorigNogActief ?? 0) - 7 / 11) < 1e-9, String(v.conversiesVorigNogActief));
-    const sectie = zoektermenJaarOpJaarSectie({ ok: true, maand: "2025-11", termen: vorig }, nu, "2026-11");
-    check("de sectie noemt de bron (live, niet bewaard, zonder PMax) en de lijsten", /live bij Google/.test(sectie) && /niet bewaard/.test(sectie) && /zonder Performance Max/.test(sectie) && sectie.includes("| leren bank |"), sectie);
+    const sectie = zoektermenJaarOpJaarSectie({ ok: true, maand: "2025-11", termen: vorig, metPmax: true }, nu, "2026-11");
+    check("de sectie noemt de bron (live, niet bewaard, met PMax) en de lijsten", /live bij Google/.test(sectie) && /niet bewaard/.test(sectie) && /Search, Shopping en Performance Max/.test(sectie) && sectie.includes("| leren bank |"), sectie);
+    const zonderPmax = zoektermenJaarOpJaarSectie({ ok: true, maand: "2025-11", termen: vorig, metPmax: false }, nu, "2026-11");
+    check("zonder PMax-kant nu: de sectie zegt dat PMax ontbreekt en waarom", /zonder Performance Max: de PMax-zoektermen van nu zijn niet compleet/.test(zonderPmax), zonderPmax);
+    check("de sectie zegt het model de tabellen niet over te nemen (stap 7 wordt opgeslagen)", sectie.includes(NIET_OVERNEMEN) && /Neem deze tabellen niet over/.test(NIET_OVERNEMEN));
     check("de sectie: controleren vóór een actie", /controleer dat voordat je een actie adviseert/.test(sectie));
     const google = totalenUitGoogle([
       { campaignName: "a", campaignType: "SEARCH", searchTerm: "X", impressions: 1, clicks: 1, cost: 1, conversions: 1, conversionsValue: 0 },
@@ -183,7 +190,8 @@ async function main(): Promise<void> {
 
   console.log("5. De volledigheidspoort: live opgehaald of live niet gelukt, nooit een gat");
   {
-    const ok = zoektermenVorigJaarOordeel({ ok: true, maand: "2025-11", termen: 2 });
+    const ok = zoektermenVorigJaarOordeel({ ok: true, maand: "2025-11", termen: 2, metPmax: false });
+    const okPmax = zoektermenVorigJaarOordeel({ ok: true, maand: "2025-11", termen: 2, metPmax: true });
     const nee = zoektermenVorigJaarOordeel({ ok: false, maand: "2025-11", zin: ZOEKTERMEN_VORIG_JAAR_NIET_GELUKT });
     check("opgehaald: live_opgehaald, geen gat", ok.uitkomst === "live_opgehaald" && ok.tabel === ZOEKTERMEN_VORIG_JAAR && !isGat(ok), JSON.stringify(ok));
     check("niet gelukt: live_niet_gelukt, geen gat, met de vaste zin", nee.uitkomst === "live_niet_gelukt" && !isGat(nee) && nee.zin.includes(ZOEKTERMEN_VORIG_JAAR_NIET_GELUKT));
@@ -212,8 +220,12 @@ async function main(): Promise<void> {
     check("live opgehaald: ook in het Engels ('last year')", onterechteOntbreekt("Search terms from last year are not available.", metOk, "monthly").length === 1);
     check("live niet gelukt: 'zoektermen van vorig jaar niet beschikbaar' is waar, mag", onterechteOntbreekt(vj, [...basis, nee], "monthly").length === 0);
     check("live opgehaald: 'ouder dan twee maanden niet beschikbaar' blijft de bewaarregel (waar)", onterechteOntbreekt("Zoektermen ouder dan twee maanden zijn niet beschikbaar.", metOk, "monthly").length === 0);
-    check("live opgehaald: de PMax-zoektermen van vorig jaar blijven de bewaarregel (niet in dezelfde vraag)",
-      onterechteOntbreekt("PMax-zoektermen van vorig jaar zijn niet beschikbaar.", [...basis.map((o) => o.tabel === "ads_pmax_search_terms_monthly" ? { ...o, uitkomst: "bewaarregel" as const, aanwezig: { van: "2026-11-01", tot: "2026-12-01" } } : o), ok], "monthly").length === 0);
+    const metPmaxTabel = basis.map((o) => o.tabel === "ads_pmax_search_terms_monthly" ? { ...o, uitkomst: "bewaarregel" as const, aanwezig: { van: "2026-11-01", tot: "2026-12-01" } } : o);
+    check("live opgehaald ZONDER PMax: de PMax-zoektermen van vorig jaar blijven de bewaarregel (waar)",
+      onterechteOntbreekt("PMax-zoektermen van vorig jaar zijn niet beschikbaar.", [...metPmaxTabel, ok], "monthly").length === 0);
+    check("live opgehaald MET PMax (dezelfde vraag): 'PMax-zoektermen van vorig jaar niet beschikbaar' is onwaar",
+      onterechteOntbreekt("PMax-zoektermen van vorig jaar zijn niet beschikbaar.", [...metPmaxTabel, okPmax], "monthly").length === 1);
+    check("het oordeel noemt met of zonder PMax", /met Performance Max/.test(okPmax.zin) && /zonder Performance Max/.test(ok.zin) && okPmax.liveMetPmax === true);
 
     const v0 = { oordelen: basis, besluit: analyseStartbesluit(basis, "monthly"), blok: databasisBlok(basis, "monthly") };
     const v1 = metExtraOordeel(v0, nee, "monthly");
@@ -222,17 +234,74 @@ async function main(): Promise<void> {
     check("metExtraOordeel: vervangt een eerder oordeel van dezelfde tabel", v2.oordelen.filter((o) => o.tabel === ZOEKTERMEN_VORIG_JAAR).length === 1 && heeftRegel(v2.blok, "live opgehaald") && !heeftRegel(v2.blok, "live niet gelukt"));
   }
 
+  console.log("5b. De kant 'nu' moet compleet zijn; PMax telt mee aan beide kanten");
+  {
+    const gat = (tabel: string, uitkomst: DatasetOordeel["uitkomst"]): DatasetOordeel => ({ tabel, label: tabel, uitkomst, verwacht: { van: "2026-11-01", tot: "2026-11-01" }, aanwezig: { van: null, tot: null }, zin: tabel });
+    const kant = (k: Partial<NuKant>): NuKant => ({ zoektermOordeel: null, afgekapt: false, pmaxRijen: [], pmaxOordeel: null, ...k });
+    for (const u of ["inhaal_loopt", "mislukt", "verdacht_leeg"] as const) {
+      check(`gat in de zoektermen van nu (${u}): geen vergelijking`, !nuKantBesluit(kant({ zoektermOordeel: gat("ads_search_terms_monthly", u) })).vergelijk);
+    }
+    check("afgekapt op het plafond: geen vergelijking", !nuKantBesluit(kant({ afgekapt: true })).vergelijk);
+    check("bewaarregel (de laatste twee maanden staan er): wel vergelijken", nuKantBesluit(kant({ zoektermOordeel: gat("ads_search_terms_monthly", "bewaarregel") })).vergelijk);
+    const pm = nuKantBesluit(kant({ pmaxRijen: null }));
+    check("PMax nu niet gemeten: vergelijken zonder PMax", pm.vergelijk && pm.metPmax === false);
+    const pg = nuKantBesluit(kant({ pmaxOordeel: gat("ads_pmax_search_terms_monthly", "inhaal_loopt") }));
+    check("PMax nu een gat: vergelijken zonder PMax", pg.vergelijk && pg.metPmax === false);
+
+    // Het tegenvoorbeeld: handmatige run op de 3e, de zoektermen van nu staan op inhaal_loopt (nu = []), en de live lezing
+    // zou lukken. Dan GEEN Google-vraag en geen lijst "vorig jaar met conversies, nu geen klikken".
+    nep.zet([tokenRegel, { naam: "stroom", past: isStroom, antwoord: { json: STROOM } }]);
+    const db = new NepDb();
+    const voor = nep.verzoeken.filter(isStroom).length;
+    const r = await zoektermenJaarOpJaar(db as never, "gads-1", "2026-11", [], kant({ zoektermOordeel: gat("ads_search_terms_monthly", "inhaal_loopt") }),
+      { toegang: toegangOk, accountId: account, terugtest: () => false, nuMs: MIDDAG });
+    await nep.wachtTotStil();
+    check("nu=[] met een gat: geen Google-vraag, geen operatie", nep.verzoeken.filter(isStroom).length === voor && db.gebruikt() === 0, String(db.gebruikt()));
+    check("nu=[] met een gat: niet gelukt met de vaste zin over nu, geen vergelijking per term",
+      !r.uit.ok && r.uit.zin === zoektermenNuOnvolledig("2026-11") && !/nu geen klikken/.test(r.sectie) && !r.sectie.includes("| leren bank |") && r.sectie.includes(zoektermenNuOnvolledig("2026-11")), r.sectie);
+    check("nu=[] met een gat: in de volledigheid geen gat (live niet gelukt, de zin over nu)", (() => {
+      const o = zoektermenVorigJaarOordeel(r.uit.ok ? { ok: true, maand: r.uit.maand, termen: 0, metPmax: true } : { ok: false, maand: r.uit.maand, zin: r.uit.zin });
+      return !isGat(o) && o.uitkomst === "live_niet_gelukt" && o.zin.includes("nog niet compleet");
+    })());
+    const a = await zoektermenJaarOpJaar(new NepDb() as never, "gads-1", "2026-11", [{ month: "2026-11-01", search_term: "x", clicks: 1 }], kant({ afgekapt: true }),
+      { toegang: toegangOk, accountId: account, terugtest: () => false, nuMs: MIDDAG });
+    check("afgekapt: geen Google-vraag, vaste zin", !a.uit.ok && nep.verzoeken.filter(isStroom).length === voor);
+
+    // Het tegenvoorbeeld van PMax: 'leren bank' converteerde vorig jaar in Search en nu in PMax. Met de PMax-kant van nu
+    // erbij is hij niet verdwenen.
+    const nuSearch = [{ month: "2026-11-01", search_term: "hoekbank cognac", clicks: 30, cost: 40, conversions: 0, impressions: 300 }];
+    const nuPmax = [{ month: "2026-11-01", search_term: "leren bank", clicks: 12, cost: 20, conversions: 10, impressions: 90 }];
+    const m = await zoektermenJaarOpJaar(new NepDb() as never, "gads-1", "2026-11", nuSearch, kant({ pmaxRijen: nuPmax }),
+      { toegang: toegangOk, accountId: account, terugtest: () => false, nuMs: MIDDAG });
+    await nep.wachtTotStil();
+    const verdwenenDeel = m.sectie.split("### ")[1] ?? "";
+    check("van Search naar PMax verschoven: niet 'verdwenen' (de PMax-kant van nu telt mee)", m.uit.ok && m.uit.metPmax && !/leren bank/i.test(verdwenenDeel), m.sectie);
+    const z = await zoektermenJaarOpJaar(new NepDb() as never, "gads-1", "2026-11", nuSearch, kant({ pmaxRijen: null }),
+      { toegang: toegangOk, accountId: account, terugtest: () => false, nuMs: MIDDAG });
+    await nep.wachtTotStil();
+    check("PMax nu niet gemeten: de PMax-term van vorig jaar staat niet als verdwenen (weggelaten)", z.uit.ok && !z.uit.metPmax && !/fauteuil leer/.test(z.sectie), z.sectie);
+  }
+
   console.log("6. Broncontrole: de route leest live na de poort, de module schrijft niets, de uitzondering staat erin");
   {
     const route = lees("app/api/analysis/monthly/route.ts");
     const poort = route.indexOf("poortVoorAnalyse(enrichment.volledigheid, triggeredBy)");
-    const live = route.indexOf("leesZoektermenVorigJaar(supabase, clientId, analysisMonth)");
-    check("de maandroute leest de zoektermen van vorig jaar, NA de volledigheidspoort", poort > 0 && live > poort);
+    const skip7 = route.indexOf("if (isData.length === 0 && keywordData.length === 0 && searchData.length === 0) {");
+    const live = route.indexOf("await zoektermenJaarOpJaar(supabase, clientId, analysisMonth,");
+    const stap7 = route.indexOf("await runSplitSearchTermStep(`Analyseer de vraag- en zoektermdiagnose");
+    check("de maandroute leest de zoektermen van vorig jaar LUI: na de poort, in de tak waar stap 7 draait, vlak ervoor",
+      poort > 0 && skip7 > poort && live > skip7 && stap7 > live && route.slice(live, stap7).split("\n").length < 30, JSON.stringify({ poort, skip7, live, stap7 }));
+    check("de maandroute leest maar op één plek live", (route.match(/zoektermenJaarOpJaar\(|leesZoektermenVorigJaar\(/g) ?? []).length === 1);
+    check("de maandroute geeft het oordeel van nu, de afkapping en de PMax-kant mee",
+      /zoektermOordeel: enrichment\.volledigheid\?\.oordelen\.find\(\(o\) => o\.tabel === "ads_search_terms_monthly"\)/.test(route) && /afgekapt: !!termsRes\.afgekapt/.test(route) && /pmaxRijen: syncStand\.pmaxZoektermen/.test(route));
     check("de maandroute zet het oordeel in de volledigheid en de sectie in de zoektermstap",
-      /metExtraOordeel\(enrichment\.volledigheid, zoektermenVorigJaarOordeel\(/.test(route) && /zoektermenJaarOpJaarSectie\(zoektermenVorigJaar,/.test(route));
-    check("de maandroute bewaart de ruwe lijst niet (geen zoektermenVorigJaar.termen in een opslag of uitvoer)",
-      (route.match(/zoektermenVorigJaar\.termen/g) ?? []).length === 1 && /termen: zoektermenVorigJaar\.termen\.length/.test(route));
+      /metExtraOordeel\(enrichment\.volledigheid, zoektermenVorigJaarOordeel\(/.test(route) && /\$\{jaarOpJaar\.sectie\}/.test(route));
+    check("de maandroute bewaart de ruwe lijst niet (de termen alleen als aantal)",
+      (route.match(/\.termen\b/g) ?? []).length === 1 && /termen: vj\.termen\.length/.test(route));
+    check("de lijsten van wat nog live gaat noemen de maandanalyse (quotum en live-uitzondering)",
+      /de maandanalyse: zoektermen van dezelfde maand vorig jaar \(1/.test(lees("lib/sync/quotum.ts")) && /de maandanalyse: zoektermen van dezelfde maand vorig jaar \(1/.test(lees("lib/google-db/live-uitzondering.ts")));
     const mod = lees("lib/analysis/maand-v3/zoektermen-vorig-jaar.ts");
+    check("de kop legt de keuze voor de demo vast", /DEMO \(bewuste keuze/.test(mod));
     check("de module raakt geen tabel (geen .from, insert, upsert of rpc)", !/\.(from|insert|upsert|rpc)\(/.test(mod));
     check("de module leest onder metLivePlafond met de koppeling van het bureau", /metLivePlafond\)\(/.test(mod) && /googleToegangVoorKlant/.test(mod) && !/GOOGLE_ADS_REFRESH_TOKEN/.test(mod));
     const toegestaan = lees("lib/google-db/__geen_live_lezing_test.ts");

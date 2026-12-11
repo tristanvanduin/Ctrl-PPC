@@ -213,6 +213,8 @@ export interface DatasetOordeel {
   aanwezig: Bereik;
   /** Eén zin voor de mens en voor het Databasis-blok. */
   zin: string;
+  /** Alleen bij ZOEKTERMEN_VORIG_JAAR met live_opgehaald: de lezing bevatte ook Performance Max. */
+  liveMetPmax?: boolean;
 }
 
 const MAANDEN_NL = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
@@ -459,8 +461,13 @@ export const AFGESLOTEN = "sync_afgesloten";
  * lezing (zoektermenVorigJaarOordeel) en is nooit een gat: "live opgehaald" of "live niet gelukt".
  */
 export const ZOEKTERMEN_VORIG_JAAR = "zoektermen_vorig_jaar";
-/** De zoektermtabellen waarvoor de live lezing van vorig jaar geldt (search_term_view: Search en Shopping, geen PMax). */
+/**
+ * De zoektermtabellen waarvoor de live lezing van vorig jaar geldt (campaign_search_term_view, alle campagnetypen). De
+ * PMax-tabel alleen als de lezing PMax meenam (liveMetPmax): zonder PMax-kant "nu" laat de vergelijking PMax weg.
+ */
 const VORIG_JAAR_LIVE_TABELLEN = new Set(["ads_search_terms_monthly", "ads_search_terms_wasteful"]);
+const vorigJaarLiveVoor = (tabel: string, vorigJaar: DatasetOordeel): boolean =>
+  VORIG_JAAR_LIVE_TABELLEN.has(tabel) || (tabel === "ads_pmax_search_terms_monthly" && vorigJaar.liveMetPmax === true);
 /** Een zin over vorig jaar (de live lezing), smaller dan OUDER_PATROON: "ouder dan twee maanden" blijft de bewaarregel. */
 const VORIG_JAAR_BRON = String.raw`\b(vorig(e)?\s+jaar|jaar-op-jaar|jaar\s+op\s+jaar|een\s+jaar\s+eerder|last\s+year|year-over-year|year\s+over\s+year|a\s+year\s+earlier)\b`;
 const VORIG_JAAR_PATROON = new RegExp(VORIG_JAAR_BRON, "i");
@@ -469,14 +476,14 @@ const ZOEKTERM_TABELLEN = new Set([...VORIG_JAAR_LIVE_TABELLEN, "ads_pmax_search
 
 /** Het oordeel over de zoektermen van vorig jaar na de live lezing. `zin`: de vaste zin bij niet gelukt. Zuiver. */
 export function zoektermenVorigJaarOordeel(
-  uitkomst: { ok: true; maand: string; termen: number } | { ok: false; maand: string; zin: string },
+  uitkomst: { ok: true; maand: string; termen: number; metPmax: boolean } | { ok: false; maand: string; zin: string },
 ): DatasetOordeel {
   const label = "zoektermen van dezelfde maand vorig jaar";
   const bereik: Bereik = { van: `${uitkomst.maand}-01`, tot: `${uitkomst.maand}-01` };
   if (uitkomst.ok) {
     return {
-      tabel: ZOEKTERMEN_VORIG_JAAR, label, uitkomst: "live_opgehaald", verwacht: bereik, aanwezig: bereik,
-      zin: `${label} (${maandLabel(`${uitkomst.maand}-01`)}): live bij Google opgehaald voor deze analyse, niet bewaard (${uitkomst.termen} ${uitkomst.termen === 1 ? "zoekterm" : "zoektermen"} met klikken; zonder Performance Max)`,
+      tabel: ZOEKTERMEN_VORIG_JAAR, label, uitkomst: "live_opgehaald", verwacht: bereik, aanwezig: bereik, liveMetPmax: uitkomst.metPmax,
+      zin: `${label} (${maandLabel(`${uitkomst.maand}-01`)}): live bij Google opgehaald voor deze analyse, niet bewaard (${uitkomst.termen} ${uitkomst.termen === 1 ? "zoekterm" : "zoektermen"} met klikken; ${uitkomst.metPmax ? "met" : "zonder"} Performance Max)`,
     };
   }
   return { tabel: ZOEKTERMEN_VORIG_JAAR, label, uitkomst: "live_niet_gelukt", verwacht: bereik, aanwezig: { van: null, tot: null }, zin: `${label} (${maandLabel(`${uitkomst.maand}-01`)}): ${uitkomst.zin}` };
@@ -655,7 +662,7 @@ export function onterechteOntbreekt(tekst: string, oordelen: readonly DatasetOor
     // De bewaarregel met rijen (de zoektermen van de laatste twee maanden staan er): alleen "ouder is er niet" is waar,
     // niet "zoektermen ontbreken" (review 11 december 2026). Gaat de zin over VORIG JAAR en las de maandanalyse die
     // zoektermen live (ZOEKTERMEN_VORIG_JAAR), dan beslist die lezing: opgehaald is "ontbreekt" onwaar, niet gelukt waar.
-    const overVorigJaar = (o: DatasetOordeel) => !!vorigJaar && VORIG_JAAR_LIVE_TABELLEN.has(o.tabel) && VORIG_JAAR_PATROON.test(zin);
+    const overVorigJaar = (o: DatasetOordeel) => !!vorigJaar && vorigJaarLiveVoor(o.tabel, vorigJaar) && VORIG_JAAR_PATROON.test(zin);
     const echt = (o: DatasetOordeel) => overVorigJaar(o)
       ? vorigJaar!.uitkomst === "live_niet_gelukt"
       : ECHT_NIET_BESCHIKBAAR.includes(o.uitkomst) && !(o.uitkomst === "bewaarregel" && !!o.aanwezig.van && !OUDER_PATROON.test(zin));
