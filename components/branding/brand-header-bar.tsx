@@ -85,8 +85,9 @@ export function BrandHeaderBar({
       : null;
     return (
       // Vanaf een tablet een ondergrens: liever de kiezer ernaast naar een eigen regel dan een naam
-      // van drie letters met puntjes.
-      <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:min-w-64">
+      // van drie letters met puntjes. Op een telefoon een eigen regel over de volle breedte (B20,
+      // visuele ronde, #24/#55): naast de schakelaar en "Pagina aanpassen" bleef er "GreenTec…" over.
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 max-sm:basis-full sm:min-w-64" data-merkregel="">
         {theme.logoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={theme.logoUrl} alt="" className="h-8 w-8 shrink-0 rounded-md border border-border bg-white object-contain p-0.5" />

@@ -76,7 +76,7 @@ console.log("[K] rechten op de knop: dezelfde booleans als de oude balk");
     && tel(dash, /<WeergaveRegel /g) === 2);
   check("T-K6 de link alleen achter aanpasDoel", tel(dash, /<VoegBlokToeLink /g) === 1 && /\{aanpasDoel !== null && <VoegBlokToeLink /.test(dash));
   check("T-K6 zonder regel tekent de tabrij precies als vroeger (geen lege rij voor een viewer of Basis)",
-    /\) : <div className="max-w-full overflow-x-auto">\{tabnav\}<\/div>\}/.test(dash)
+    /\) : <ScrollVak buitenClassName="max-w-full" kleur="from-background">\{tabnav\}<\/ScrollVak>\}/.test(dash)
     && /if \(rechts && \(zichtbareTabs\(beschikbaar\)\.length > 0 \|\| ladenMetBalk\)\) \{\s*return \(/.test(dash) && /rechts = null \}/.test(dash));
   // Ronde 2: bij een klant met één kanaal kwam er voor wie mag aanpassen een nieuwe rij boven de band
   // zodra de rechten binnen waren (de band sprong omlaag). Nu alleen naast tabs of hun gereserveerde plek.

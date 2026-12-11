@@ -19,6 +19,17 @@ function num(v: number): string {
   return new Intl.NumberFormat("nl-NL").format(Math.round(v));
 }
 
+/** De grenzen van de budgetschuif, in procent wijziging. */
+export const SCHUIF_MIN = -50;
+export const SCHUIF_MAX = 100;
+/** De snelknoppen: van de ondergrens tot de bovengrens van de as. */
+export const SNELKNOPPEN = [-50, -25, 0, 25, 50, 75, 100] as const;
+/** Waar een wijziging op het spoor staat, in procent van de breedte (0 = links, 100 = rechts). */
+export function schuifPositie(pct: number): number {
+  const p = Math.max(SCHUIF_MIN, Math.min(SCHUIF_MAX, pct));
+  return ((p - SCHUIF_MIN) / (SCHUIF_MAX - SCHUIF_MIN)) * 100;
+}
+
 /**
  * Over hoeveel maanden een budgetwijziging van vandaag nog doorwerkt: de maanden na de
  * gerealiseerde grens, maar niet meer dan de kalender toelaat.
@@ -113,7 +124,9 @@ export function BudgetScenario({ clientId }: { clientId: string }) {
   // Is the budget increase within IS headroom?
   const withinHeadroom = budgetChange <= headroomPct;
 
-  const presets = [-25, 0, 25, 50, 75, 100];
+  // B8 (visuele ronde, #60): de snelknoppen begonnen bij -25% en de as bij -50%. Nu dezelfde
+  // grenzen (SCHUIF_MIN/SCHUIF_MAX), zodat elke knop een punt op de as is.
+  const presets = SNELKNOPPEN;
 
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
@@ -144,21 +157,25 @@ export function BudgetScenario({ clientId }: { clientId: string }) {
             {budgetChange > 0 ? "+" : ""}{budgetChange}%
           </span>
         </div>
-        <div className="relative">
+        {/* De groene band (IS-ruimte) ligt OP het spoor: beide verticaal gecentreerd in dezelfde
+            ouder. Hij stond met top-0 boven het spoor van de browser, los van de schuif. */}
+        <div className="relative flex h-5 items-center">
           <input
             type="range"
-            min={-50}
-            max={100}
+            min={SCHUIF_MIN}
+            max={SCHUIF_MAX}
             step={5}
             value={budgetChange}
             onChange={(e) => setBudgetChange(parseInt(e.target.value))}
-            className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-brand-blue"
+            className="relative z-10 m-0 block w-full h-2 bg-transparent rounded-lg appearance-none cursor-pointer accent-brand-blue"
           />
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-lg bg-gray-200" />
           {/* Headroom indicator */}
           {headroomPct > 0 && (
             <div
-              className="absolute top-0 h-2 bg-green-200 rounded-l-lg pointer-events-none"
-              style={{ left: "33.3%", width: `${Math.min(headroomPct, 100) * 0.667}%` }}
+              data-is-band=""
+              className="absolute top-1/2 h-2 -translate-y-1/2 bg-green-200 rounded-l-lg pointer-events-none"
+              style={{ left: `${schuifPositie(0)}%`, width: `${schuifPositie(Math.min(headroomPct, SCHUIF_MAX)) - schuifPositie(0)}%` }}
               title={`IS headroom: +${headroomPct}%`}
             />
           )}

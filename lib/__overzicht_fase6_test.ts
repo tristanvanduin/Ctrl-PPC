@@ -472,7 +472,9 @@ async function main() {
     const opMeta = knoppenVan(rij("meta"));
     check("de fixture: twee kaarten, Meta gekozen", opMeta.length === 2 && opMeta.find((k) => k.naam === "Meta")?.gekozen === true && opMeta.find((k) => k.naam === "Google Ads")?.gekozen === false, opMeta.map((k) => `${k.naam}:${k.gekozen}`).join());
     const zichtbaar = (h: string) => tekst(h.replace(/<span[^>]*class="sr-only"[^>]*>[\s\S]*?<\/span>/g, " "));
-    check("de gekozen kaart zegt zichtbaar 'alle kanalen', met een kruisje", /data-kanaalfilter="meta"[^>]*>\s*<svg[\s\S]*?<\/svg>alle kanalen<\/span>/.test(opMeta.find((k) => k.naam === "Meta")!.html) && zichtbaar(opMeta.find((k) => k.naam === "Meta")!.html).includes("alle kanalen"));
+    // Visuele ronde 11 december 2026 (B16, #38): met de woorden erbij bleef er op 1280 voor de naam
+    // "Goog…" over. Nu het kruisje met een title, en de woorden pas vanaf 2xl.
+    check("de gekozen kaart heeft een kruisje met 'Toon alle kanalen', de woorden vanaf 2xl", /data-kanaalfilter="meta"[^>]*title="Toon alle kanalen"[^>]*>\s*<svg[\s\S]*?<\/svg><span class="hidden 2xl:inline">alle kanalen<\/span><\/span>/.test(opMeta.find((k) => k.naam === "Meta")!.html) || /title="Toon alle kanalen"[^>]*data-kanaalfilter="meta"[^>]*>\s*<svg[\s\S]*?<\/svg><span class="hidden 2xl:inline">alle kanalen<\/span><\/span>/.test(opMeta.find((k) => k.naam === "Meta")!.html));
     check("... een kaart die niet gekozen is niet", !/alle kanalen/.test(zichtbaar(opMeta.find((k) => k.naam === "Google Ads")!.html)) && !/data-kanaalfilter/.test(opMeta.find((k) => k.naam === "Google Ads")!.html));
     check("... en op Alle kanalen geen enkele", !/data-kanaalfilter/.test(rij("blended")));
     check("gefilterd of niet: de rij is één blok en niets eronder (geen regel die hoogte toevoegt)",

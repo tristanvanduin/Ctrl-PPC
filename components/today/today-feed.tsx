@@ -47,9 +47,11 @@ function Pulse({ label, value, tone }: { label: string; value: string; tone?: "w
 
 function Seg<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { v: T; l: string }[] }) {
   return (
-    <div className="inline-flex bg-gray-100 border border-border rounded-lg p-0.5 gap-0.5">
+    // B24: "Alle kanalen" brak op 390 over twee regels; de knoppen blijven heel en de groep schuift
+    // als hij niet past.
+    <div className="inline-flex max-w-full overflow-x-auto bg-gray-100 border border-border rounded-lg p-0.5 gap-0.5">
       {options.map((o) => (
-        <button key={o.v} onClick={() => onChange(o.v)} className={`text-[12.5px] font-medium px-3 py-1.5 rounded-md transition-colors ${value === o.v ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"}`}>{o.l}</button>
+        <button key={o.v} onClick={() => onChange(o.v)} className={`shrink-0 whitespace-nowrap text-[12.5px] font-medium px-3 py-1.5 rounded-md transition-colors ${value === o.v ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"}`}>{o.l}</button>
       ))}
     </div>
   );
@@ -175,7 +177,10 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
           <h1 className="text-page font-bold text-brand-gray">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
           <p className="text-lead text-muted-foreground capitalize">{dateStr}</p>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        {/* B24 (visuele ronde, #80): op 390 stonden de telkaarten 2-2-1, elk zo breed als zijn
+            label. Nu een raster van twee gelijke kolommen, een oneven laatste over de volle breedte;
+            vanaf sm weer naast elkaar. */}
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap [&>*:last-child:nth-child(odd)]:col-span-2" data-telkaarten="">
           <Pulse label="Aandacht nodig" value={String(feed.pulse.attention)} tone={feed.pulse.attention > 0 ? "warn" : "ok"} />
           <Pulse label="Op koers" value={String(feed.pulse.onTrack)} tone="ok" />
           <Pulse label="Risico open (gemeten)" value={feed.pulse.measuredRisk > 0 ? eur(feed.pulse.measuredRisk) : "€0"} tone={feed.pulse.measuredRisk > 0 ? "warn" : undefined} />

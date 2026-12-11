@@ -1,5 +1,6 @@
 "use client";
 
+import { ScrollLijst } from "@/components/ui/scrollhint";
 import { useState, useEffect, useRef } from "react";
 import { Save, RotateCcw, Check, CircleDot, CircleOff, Target, TrendingUp, DollarSign, BarChart3, CheckSquare, Square, Filter, Building2, AlertTriangle, Clock, ImageIcon, Upload, Trash2, Globe, X } from "lucide-react";
 import { COUNTRY_MAP, countryLabel, detectCountriesFromCampaigns } from "@/lib/countries";
@@ -424,9 +425,12 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
           </Uitleg>
         </div>
 
-        {/* items-start: een KPI die uit staat is één regel; naast een ingevulde KPI werd hij tot diens
-            hoogte opgerekt (137 px wit, check-kaarthoogte.mjs). */}
-        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2" data-rij-ongelijk="een KPI die uit staat is een schakelaar van een regel; oprekken gaf 137 px wit">
+        {/* Twee kolommen die elk op hun eigen hoogte lopen, geen raster met rijen. Een KPI die uit
+            staat is één regel; als rastercel naast een ingevulde KPI werd hij eerst opgerekt (137 px
+            wit, check-kaarthoogte.mjs) en daarna, op items-start, liet hij een gat van ~140 px onder
+            zich (B21, visuele ronde 11 december 2026, #59: Omzet ~80 px naast Conversies ~220 px).
+            In kolommen schuift de volgende KPI direct onder de vorige. */}
+        <div className="gap-4 md:columns-2 [&>*]:mb-4 [&>*]:break-inside-avoid" data-kpi-kolommen="">
           <KpiCard
             label="Conversies"
             icon={<Target className="w-4 h-4" />}
@@ -533,7 +537,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
         </div>
 
         {/* Conversion list */}
-        <div className="space-y-1.5 max-h-[350px] overflow-y-auto">
+        <ScrollLijst className="space-y-1.5 max-h-[350px]">
           {filteredActions.map((action) => (
             <div
               key={action.id}
@@ -574,7 +578,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
               </button>
             </div>
           ))}
-        </div>
+        </ScrollLijst>
       </div>
       )}
 

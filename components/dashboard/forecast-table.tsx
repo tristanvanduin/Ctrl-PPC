@@ -103,12 +103,14 @@ export function ForecastSummaryTiles({ clientId, channel = "google" }: { clientI
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="bg-card rounded-xl border border-border shadow-sm p-4">
+      {/* B8 (visuele ronde, #19/#60): de bandbreedte stond als eigen kaart naast de jaarprognose,
+          een halflege kaart met één regel. Nu een derde regel in de kaart Jaarprognose, waar hij
+          bij hoort (het is de marge om dat getal). */}
+      <div className="bg-card rounded-xl border border-border shadow-sm p-4" data-jaarprognose-kaart="">
           <div className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide mb-2">
             Jaarprognose — {metric.label}
           </div>
-          <div className="space-y-1.5 text-lead">
+          <div className="max-w-xl space-y-1.5 text-lead">
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Gerealiseerd + prognose</span>
               {/* kpi.adjustedAnnual is voor ROAS/CPA al de juiste enkele ratio (calcKpi rekent op de
@@ -129,32 +131,34 @@ export function ForecastSummaryTiles({ clientId, channel = "google" }: { clientI
                 <span data-cijfer="jaardoel" data-kpi={primaryId} data-reeks={channel}>{metDoel ? fmt(result.kpi.annualTarget) : "—"}</span>{metDoel && <> ({kpiAdjusted === null ? "—" : formatDeltaPercent(totalDiffPct, 0)})</>}
               </span>
             </div>
+            {/* Hoe de bandbreedte berekend is, achter de i (besluit eigenaar, 7 december 2026). */}
+            <div className="flex items-center justify-between gap-2" data-bandbreedte="">
+              <span className="flex items-center gap-1.5 text-muted-foreground">
+                Bandbreedte
+                {!isRatio && result.kpi.forecastSpreadPct > 0 ? (
+                  <Uitleg label="Uitleg bij de bandbreedte">
+                    Op basis van de spreiding in gerealiseerde maanden (±{result.kpi.forecastSpreadPct}%).
+                  </Uitleg>
+                ) : (
+                  <Uitleg label="Waarom geen bandbreedte">
+                    Geen bandbreedte voor een verhoudingsgetal: zie de maandtabel voor het verloop.
+                  </Uitleg>
+                )}
+              </span>
+              {!isRatio && result.kpi.forecastSpreadPct > 0 ? (
+                <span className="font-semibold text-brand-gray">
+                  {fmt(result.kpi.forecastLow)} – {fmt(result.kpi.forecastHigh)}
+                </span>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+            </div>
           </div>
           {/* Het doel zelf, waar het percentage tegen gerekend is: hier stond de som van de
               afgeronde maandverwachtingen (2.595 en 2.601 waar Instellingen 2.600 zegt). En over
               welke kanalen het oordeel gaat (lib/doel/jaardoel.ts): Alle kanalen zei +53% en Google
               -51% tegen hetzelfde getal, zonder dat een van beide zei waarover. */}
           <p className="mt-2 text-micro text-muted-foreground">{geenDoel ? geenDoelZin(geenDoel) : oordeelOverTekst(bereik, channel)}</p>
-        </div>
-
-        <div className="bg-card rounded-xl border border-border shadow-sm p-4">
-          {/* Hoe de bandbreedte berekend is, achter de i (besluit eigenaar, 7 december 2026). */}
-          <div className="mb-2 flex items-center gap-1.5 text-meta font-semibold uppercase tracking-wide text-brand-blue-ink">
-            Bandbreedte
-            {!isRatio && result.kpi.forecastSpreadPct > 0 && (
-              <Uitleg label="Uitleg bij de bandbreedte">
-                Op basis van de spreiding in gerealiseerde maanden (±{result.kpi.forecastSpreadPct}%).
-              </Uitleg>
-            )}
-          </div>
-          {!isRatio && result.kpi.forecastSpreadPct > 0 ? (
-            <div className="text-lead font-semibold text-brand-gray">
-              {fmt(result.kpi.forecastLow)} – {fmt(result.kpi.forecastHigh)}
-            </div>
-          ) : (
-            <p className="text-meta text-muted-foreground">Geen bandbreedte voor een verhoudingsgetal — zie de maandtabel voor het verloop.</p>
-          )}
-        </div>
       </div>
     </div>
   );
@@ -227,7 +231,11 @@ export function ForecastTable({ clientId, channel = "google" }: { clientId: stri
       {/* Table */}
       <Tabel>
         <Kop>
-          <KolomKop breed>Maand</KolomKop>
+          {/* B9 (visuele ronde, #19): `breed` op een kolom met korte labels ("jan 2026") liet ~650 px
+              leeg tussen de maand en de cijfers, die rechts op elkaar stonden (zie de regel bij
+              KolomKop in data-table.tsx). Zonder `breed` verdeelt de browser de ruimte. Op een
+              telefoon scrolt de tabel met de hint van Tabel, zodat RATIO niet stil wegvalt. */}
+          <KolomKop>Maand</KolomKop>
           <KolomKop getal>Verwacht</KolomKop>
           <KolomKop getal>Gerealiseerd</KolomKop>
           <KolomKop getal>Prognose</KolomKop>

@@ -153,9 +153,14 @@ function Kaart({ kaart, actief, onKlik, vertraging, opbouw, periode }: {
                 // leading-none en een icoon van tien pixels: veertien pixels hoog, lager dan de
                 // regel van de naam, zodat de kaart precies even hoog blijft. De tekst in de gewone
                 // tekstkleur (de kanaalkleur haalt op deze maat het contrast niet); de rand draagt de kleur.
-                className="inline-flex shrink-0 items-center gap-0.5 rounded-full border px-1.5 py-px text-micro font-medium leading-none text-brand-gray"
+                //
+                // B16 (visuele ronde, #38): met "× alle kanalen" erachter bleef er op 1280 voor de
+                // naam niets over ("Goog…"). Nu alleen het kruisje, zo smal als het vinkje; de woorden
+                // staan in de title (muis) en voluit vanaf 2xl, waar ze naast de naam passen.
+                title="Toon alle kanalen"
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full border px-1 py-px text-micro font-medium leading-none text-brand-gray"
                 style={{ borderColor: kleur }}>
-                <X className="h-2.5 w-2.5" />alle kanalen
+                <X className="h-2.5 w-2.5" /><span className="hidden 2xl:inline">alle kanalen</span>
               </span>
             )}
           </span>

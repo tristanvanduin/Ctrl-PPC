@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useLayoutEffect, useDeferredValue } from "react";
+import { useState, useEffect, useMemo, useCallback, useLayoutEffect, useDeferredValue, useRef } from "react";
+import { ScrollVak } from "@/components/ui/scrollhint";
 import { useSearchParams } from "next/navigation";
 import { BarChart3, Settings, Target, Lightbulb, TrendingUp, Kanban, ClipboardCheck, Megaphone, Briefcase, Layers, Crown, Search } from "lucide-react";
 import { StatusRij, statusrijZichtbaar } from "./status-rij";
@@ -253,6 +254,15 @@ function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false, m
   const secties = metGodView ? CLIENT_SECTIONS : CLIENT_SECTIONS.map((s) => ({ ...s, tabs: s.tabs.filter((t) => t !== "godview") }));
   const activeSection = secties.find((s) => s.tabs.includes(activeTab)) ?? secties[0];
   const regel = eenRegel ? "w-max [&>button]:shrink-0 [&>button]:whitespace-nowrap" : "flex-wrap";
+  // B20: de actieve sectie en tab in beeld in een schuifbare tabbalk (alleen zijwaarts: "nearest"
+  // laat de pagina staan als de knop al zichtbaar is).
+  const actieveTabRef = useRef<HTMLButtonElement | null>(null);
+  const actieveSectieRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    for (const el of [actieveSectieRef.current, actieveTabRef.current]) {
+      if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [activeTab]);
   return (
     <div className="space-y-2">
       {/* Top: de vier secties */}
@@ -261,7 +271,7 @@ function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false, m
           const active = s.id === activeSection.id;
           const showBadge = s.tabs.includes("files") && sopErrorCount > 0;
           return (
-            <button key={s.id} onClick={() => onChange(s.tabs[0])}
+            <button key={s.id} onClick={() => onChange(s.tabs[0])} ref={active ? actieveSectieRef : undefined} aria-current={active ? "true" : undefined}
               className={`flex items-center gap-2 px-4 py-2 lg:max-2xl:px-3 lg:max-2xl:py-1.5 rounded-md text-sm font-medium transition-colors ${active ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"}`}>
               {s.icon}{s.label}
               {showBadge && <span className="ml-1 px-1.5 py-0.5 text-micro font-bold rounded-full bg-red-500 text-white">{sopErrorCount}</span>}
@@ -275,7 +285,7 @@ function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false, m
           {activeSection.tabs.map((t) => {
             const active = activeTab === t;
             return (
-              <button key={t} onClick={() => onChange(t)}
+              <button key={t} onClick={() => onChange(t)} ref={active ? actieveTabRef : undefined} aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-lead font-medium transition-colors ${active ? "bg-brand-blue text-white" : "bg-gray-100 text-muted-foreground hover:text-brand-gray"}`}>
                 {TAB_LABELS[t]}
                 {t === "files" && sopErrorCount > 0 && <span className="px-1.5 py-0.5 text-micro font-bold rounded-full bg-red-500 text-white">{sopErrorCount}</span>}
@@ -976,15 +986,17 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
           </div>
           {geenDataMelding}
           {/* Een schuifbaar vak: de tabbalk mag breder zijn dan een telefoon zonder dat de pagina
-              zelf opzij schuift. */}
+              zelf opzij schuift. B20 (visuele ronde, #55): met een vervaging aan de kant waar nog
+              tabbladen staan; die stonden op 390 halverwege afgesneden zonder dat iets zei dat er
+              meer was. De actieve tab schuift in beeld (GroupedTabNav). */}
           {/* Met de regel "Weergave: ..." erbij op dezelfde rij (geen wrap): hij duwt niets omlaag. Zonder
               regel precies de rij van altijd. */}
           {weergaveRegel ? (
             <div className="flex min-w-0 items-center gap-3">
-              <div className="min-w-0 max-w-full overflow-x-auto">{tabnav}</div>
+              <ScrollVak buitenClassName="max-w-full" kleur="from-background">{tabnav}</ScrollVak>
               {weergaveRegel}
             </div>
-          ) : <div className="max-w-full overflow-x-auto">{tabnav}</div>}
+          ) : <ScrollVak buitenClassName="max-w-full" kleur="from-background">{tabnav}</ScrollVak>}
           {codeRood}
           {activeTab === "dashboard" && !clientData.error && (
             <OverzichtBovenkant
@@ -1808,14 +1820,18 @@ function OutcomesTab({ clientId }: { clientId: string }) {
           materiële vermoeidheid landt sowieso al als eigen inzicht hieronder via de kanaal-
           signalen -- een aparte, meestal-lege "geen materiële vermoeidheid"-tabel per kanaal,
           drie kaarten ver uit elkaar, voegde daarnaast niets toe. InsightsBlock heeft al zijn
-          eigen koptekst ("Inzichten"), dus geen dubbele Sectie-chrome eromheen. */}
-      <InsightsBlock
-        clientId={clientId}
-        selectedInsightId={selectedInsightId}
-        onSelectInsight={setSelectedInsightId}
-        refreshKey={refreshKey}
-        channel={channelFilter}
-      />
+          eigen koptekst ("Inzichten"), dus geen dubbele Sectie-chrome eromheen.
+          B18 (visuele ronde, #58): zonder Sectie ook zonder de bovenmarge van een Sectie, en dan
+          plakte de kaart onder de wachtrij. De marge staat hier, gelijk aan die tussen secties. */}
+      <div className="mt-10" data-inzichten-ruimte="">
+        <InsightsBlock
+          clientId={clientId}
+          selectedInsightId={selectedInsightId}
+          onSelectInsight={setSelectedInsightId}
+          refreshKey={refreshKey}
+          channel={channelFilter}
+        />
+      </div>
 
       {/* Geen demo-gate, in tegenstelling tot het God View-blok hierboven: dit is de echte,
           niet-fictieve God View-laag, alleen (nog) vrijwel altijd insufficient_data bij minder

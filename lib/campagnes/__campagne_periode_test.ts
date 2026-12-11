@@ -239,7 +239,9 @@ console.log("4. Per dag tegen deels per maand: geen percentage, met de reden");
     { start: "2026-11-20", eind: "2026-11-30" }, { start: "2025-11-20", eind: "2025-11-30" });
   const html = renderToStaticMarkup(createElement(CampagneTabellenPeriode, { blokken, vergelijkLabel: "Dezelfde datums vorig jaar" }));
   check("de reden staat zichtbaar boven de tabel", /Geen verandering per campagne: in een van beide periodes telde Google hele maanden/.test(html));
-  check("de cel zegt het voor een schermlezer", /<span class="sr-only">conv\.: geen percentage, andere korrel in de vergelijkingsperiode<\/span>/.test(html));
+  // Visuele ronde 11 december 2026 (B3): heeft GEEN rij een verandering, dan valt de kolom weg
+  // (een kolom met alleen strepen is ruis) en zegt alleen de regel boven de tabel waarom.
+  check("geen enkele verandering: de kolom valt weg, de reden staat erboven", !/>Verandering</.test(html) && /data-geen-verandering/.test(html) && !/geen percentage, andere korrel/.test(html));
 }
 
 // ── 5. Een beurs filtert vóór het tellen ─────────────────────────────────────────────────────
@@ -482,7 +484,7 @@ console.log("10. Vóór de eerste campagnerij: geen percentage, geen nieuw of ge
   const html = renderToStaticMarkup(createElement(CampagneTabellenPeriode, { blokken, vergelijkLabel: "De vorige periode" }));
   check("de tabel: de reden boven de tabel", /LinkedIn heeft geen campagnegegevens vóór 13 jul 2026/.test(html), html.slice(0, 400));
   check("de tabel: geen label nieuw", !/data-campagne-status=/.test(html));
-  check("de tabel: de cel zegt het voor een schermlezer", /<span class="sr-only">kosten: geen percentage, geen campagnegegevens vóór 13 jul 2026<\/span>/.test(html));
+  check("de tabel: zonder enige verandering geen kolom met strepen (B3)", !/>Verandering</.test(html) && !/sr-only">kosten: geen percentage/.test(html));
 }
 
 // ── 12. De Google-tabel op het tabblad Google ────────────────────────────────────────────────

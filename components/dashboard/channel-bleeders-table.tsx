@@ -7,6 +7,7 @@ import { loadClientSettingsRij } from "@/lib/client-settings";
 import { matchGeoCloneByCampaignName } from "@/lib/fair/geo-clone-catalog";
 import { resolveChannelConversionConfig, sumSelectedConversions, type ChannelConversionConfig } from "@/lib/analysis/channel-conversion-config";
 import { Laadvlak } from "@/components/ui/laadvlak";
+import { EERSTE_RIJEN, MeerKnop, eersteRijen } from "@/components/ui/disclosure";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, AandeelCel, TotaalRij, TotaalCel } from "./data-table";
 import { CONFIG, fmt, type ChannelKind, type DailyRow } from "./channel-performance";
 
@@ -62,6 +63,9 @@ export function ChannelBleedersTable({ clientId, channel, geoClone }: { clientId
     return set;
   }, [geoClone, names]);
 
+  // B1: de duurste twintig open, de rest achter "Toon N meer"; het totaal telt alle regels.
+  const [allesOpen, setAllesOpen] = useState(false);
+
   const bleeders = useMemo(() => {
     if (!campaign) return null;
     const source = geoClone ? campaign.filter((r) => matchedEntities?.has(r.entity)) : campaign;
@@ -91,6 +95,7 @@ export function ChannelBleedersTable({ clientId, channel, geoClone }: { clientId
   const totalClicks = bleeders.reduce((s, b) => s + b.clicks, 0);
   const totalImpressions = bleeders.reduce((s, b) => s + b.impressions, 0);
   const duurste = Math.max(0, ...bleeders.map((b) => b.spend));
+  const { zichtbaar, verborgen } = eersteRijen(bleeders, EERSTE_RIJEN, allesOpen);
 
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
@@ -108,7 +113,7 @@ export function ChannelBleedersTable({ clientId, channel, geoClone }: { clientId
           <KolomKop getal>Conv.</KolomKop>
         </Kop>
         <Body>
-          {bleeders.map((b) => (
+          {zichtbaar.map((b) => (
             <Rij key={b.entity}>
               <NaamCel>
                 <span className="inline-flex items-center gap-2">
@@ -135,6 +140,7 @@ export function ChannelBleedersTable({ clientId, channel, geoClone }: { clientId
           <TotaalCel getal>0</TotaalCel>
         </TotaalRij>
       </Tabel>
+      <MeerKnop verborgen={verborgen} uitgeklapt={allesOpen} onToggle={() => setAllesOpen((v) => !v)} eenheid="campagnes" />
     </div>
   );
 }

@@ -313,9 +313,14 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
   // tabel". Dezelfde rijen, dezelfde totalen, dezelfde tekst. Een functie en geen waarde: de
   // totalen en de veertig maandregels worden pas uitgerekend waar hij wordt aangeroepen, en in de
   // nieuwe weergave is dat pas als de lade open is.
+  // B19 (visuele ronde, 11 december 2026): de tabel stond op acht van de twaalf kolommen met een
+  // los blok "Waarom blended indicatief is" ernaast; op 1280 een tabel op twee derde breedte en een
+  // grijs vak dat uitleg droeg. De uitleg hoort achter een (i) (besluit eigenaar, 7 december), dus
+  // nu: de tabel over de volle breedte, de voorbehouden als korte regels eronder, het waarom achter
+  // de (i).
   const tabelMetVoorbehoud = () => (
-        <div className="grid gap-4 px-5 py-4 lg:grid-cols-12">
-          <div className="min-w-0 lg:col-span-8">
+        <div className="px-5 py-4" data-kanaaltabel-vol="">
+          <div className="min-w-0">
           {(rows === null || wachtOpDagen) && !error && (
             <div className="flex items-center gap-2 text-body text-muted-foreground py-8 justify-center">
               <Loader2 className="w-4 h-4 animate-spin" /> Laden...
@@ -512,46 +517,37 @@ function CrossChannelViewRuw({ clientId, kanalen = [], edition, nieuw = false, a
           })()}
           </div>
 
-          {/* De twee voorbehouden, naast de cijfers waar ze over gaan. */}
-          <aside className="flex flex-col gap-3 lg:col-span-4">
-            {/* EEN NEUTRAAL BLOK, GEEN AMBER WAARSCHUWING. Hier stonden er twee die hetzelfde
-                zeiden: "Dubbeltelling" in alarmkleur en "Waarom blended indicatief is" in grijs.
-                Het eerste stond er ALTIJD -- overlappende attributie is geen incident maar hoe
-                blended rekenen werkt. Een waarschuwing die nooit weggaat leert je de kleur
-                negeren, en daarmee ook de waarschuwing die er wel toe doet. Het cijfer blijft
-                staan, de alarmkleur niet. */}
-            {/* Het waarom staat achter de i (besluit eigenaar, 7 december 2026); het cijfer, de
-                bovengrens in conversies, blijft als korte regel staan. */}
-            <div className="rounded-lg border border-border bg-gray-50/70 px-4 py-3 text-meta leading-snug text-muted-foreground">
-              <p className="flex items-center gap-1.5 font-semibold text-brand-gray">
-                Waarom &quot;blended&quot; indicatief is
-                <Uitleg label="Waarom blended indicatief is">
-                  Elk kanaal meet zijn eigen attributie, dus de som is geen exacte verdeling: dezelfde
-                  aankoop kan door twee kanalen geclaimd zijn. De bedragen zijn niet omgerekend: het
-                  totaal klopt alleen als alle kanalen in dezelfde valuta afrekenen.
-                </Uitleg>
-              </p>
+          {/* De twee voorbehouden, als korte regels onder de cijfers waar ze over gaan. Geen
+              amber: overlappende attributie is geen incident maar hoe blended rekenen werkt. Het
+              waarom staat achter de (i) (besluit eigenaar, 7 december 2026). */}
+          <div className="mt-3 space-y-2 text-meta leading-snug text-muted-foreground">
+            <p className="flex flex-wrap items-center gap-x-1.5">
+              <span className="font-semibold text-brand-gray">Waarom &quot;blended&quot; indicatief is</span>
+              <Uitleg label="Waarom blended indicatief is">
+                Elk kanaal meet zijn eigen attributie, dus de som is geen exacte verdeling: dezelfde
+                aankoop kan door twee kanalen geclaimd zijn. De bedragen zijn niet omgerekend: het
+                totaal klopt alleen als alle kanalen in dezelfde valuta afrekenen.
+              </Uitleg>
               {betrouwbaarheid && (
-                <p className="mt-1">
+                <span>
                   In de gekozen periode claimen de kanalen samen{" "}
                   <strong className="text-brand-gray">{fmt(betrouwbaarheid.blendedSum)} conversies</strong>;
                   dat is een bovengrens.
-                </p>
+                </span>
               )}
-            </div>
+            </p>
             {/* De weggevallen kolom, één keer uitgelegd in plaats van zes keer een streepje.
-                Zie de opmerking bij `heeftWaarde` hierboven. */}
+                Zie de opmerking bij `heeftWaarde` hierboven. Wat te doen hoort bij de lege staat
+                en blijft zichtbaar. */}
             {(() => { const b = dagTotalen ?? (rijenPeriode ?? []).map((r) => ({ waarde: r.conversion_value ?? 0 })); return b.length > 0 && b.every((r) => !(r.waarde > 0)); })() && (
-              <div className="rounded-lg border border-border bg-gray-50/70 px-4 py-3 text-meta leading-snug text-muted-foreground">
-                <p className="mb-1 font-semibold text-brand-gray">Geen conversiewaarde</p>
-                {/* Wat te doen hoort bij de lege staat en blijft zichtbaar; er valt niets over te
-                    laten dat zonder deze zinnen te begrijpen is, dus geen i hier. */}
+              <div>
+                <p className="inline font-semibold text-brand-gray">Geen conversiewaarde</p>{": "}
                 Geen van de kanalen levert in deze periode een conversiewaarde, dus die kolom staat
                 er niet: sturen gaat hier op CPA. Voor ROAS moet er in elk kanaal een waarde aan de
                 conversie hangen.
               </div>
             )}
-          </aside>
+          </div>
         </div>
   );
 

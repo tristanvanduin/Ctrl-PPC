@@ -517,7 +517,7 @@ console.log("[10] client-dashboard en de kanaaltaal");
   // Reviewronde 3: in de vertrouwde weergave zonder kanaaltabs in de kopregel (weergaveRegelPlek,
   // __pagina_aanpassen_test T-K8); met tabs nog steeds rechts in ChannelTabs.
   check("de weergaveregel in de tabrij, in beide weergaven, en geen balk meer",
-    /\{weergaveRegel \? \(\s*<div className="flex min-w-0 items-center gap-3">\s*<div className="min-w-0 max-w-full overflow-x-auto">\{tabnav\}<\/div>\s*\{weergaveRegel\}/.test(dash)
+    /\{weergaveRegel \? \(\s*<div className="flex min-w-0 items-center gap-3">\s*<ScrollVak buitenClassName="max-w-full" kleur="from-background">\{tabnav\}<\/ScrollVak>\s*\{weergaveRegel\}/.test(dash)
     && /<ChannelTabs [^>]*rechts=\{regelPlek === "tabrij" \? weergaveRegel : null\} \/>/.test(dash)
     && /\{regelPlek === "kopregel" && weergaveRegel\}/.test(dash)
     && !/kanaalAanpasbalk|aanpasbalk|IndelingBalk/.test(dash));

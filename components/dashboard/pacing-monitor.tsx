@@ -329,10 +329,13 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
         </div>
         </>
       );
+      // B22 (visuele ronde, #12): elk blok stond verticaal gecentreerd, dus een blok met een
+      // regel eronder ("Op tempo — nodig: ...") stond ~10 px hoger dan zijn buur zonder. Bovenaan
+      // uitgelijnd staan label, getal en regel van alle blokken op dezelfde lijnen.
       const tempo = (
         <>
         {/* Daily run rate — conversions */}
-        <div className="flex flex-col justify-center border-l border-border pl-4">
+        <div className="flex flex-col justify-start border-l border-border pl-4">
           <div className="flex items-center gap-1.5 mb-1">
             <TrendingUp className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo conversies</p>
@@ -352,7 +355,7 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
         </div>
 
         {/* Daily run rate — spend */}
-        <div className="flex flex-col justify-center border-l border-border pl-4">
+        <div className="flex flex-col justify-start border-l border-border pl-4">
           <div className="flex items-center gap-1.5 mb-1">
             <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo spend</p>
@@ -383,7 +386,7 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
             "geschat jaardoel" alleen als het dat is: het standaarddoel, vorig jaar x 1,10 uit
             client-data/route.ts. Hier stond het altijd, ook naast een doel uit Instellingen (de ring
             ernaast zei "751 / 2.600"). De herkomst komt met de prognose mee (jaardoelTekst). */}
-        <div className="flex flex-col justify-center border-l border-border pl-4">
+        <div className="flex flex-col justify-start border-l border-border pl-4">
           <div className="flex items-center gap-1.5 mb-1">
             <Flag className="w-3.5 h-3.5 text-muted-foreground" />
             <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Op dit tempo</p>
@@ -397,7 +400,7 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
         </div>
 
         {convLanding.volgensPrognose !== null && (
-          <div className="flex flex-col justify-center border-l border-border pl-4">
+          <div className="flex flex-col justify-start border-l border-border pl-4">
             <div className="flex items-center gap-1.5 mb-1">
               <Target className="w-3.5 h-3.5 text-muted-foreground" />
               <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Volgens prognose</p>

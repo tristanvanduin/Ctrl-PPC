@@ -555,7 +555,9 @@ function PortfolioScoreboardBody() {
             {activeCount > 0 && totaalNoot && <p className="text-white/60 text-micro mt-1 max-w-lg">{totaalNoot}</p>}
           </div>
           {activeCount > 0 && (
-            <div className="hidden lg:grid grid-cols-3 gap-6 text-right">
+            // B24 (visuele ronde, #76): een label over twee regels duwde zijn getal omlaag, zodat de
+            // drie getallen niet op één lijn stonden. Nu staan de getallen onderaan uitgelijnd.
+            <div className="hidden lg:grid grid-cols-3 items-end gap-6 text-right" data-hero-totalen="">
               <div>
                 <p className="text-white/50 text-micro uppercase tracking-wider">Totaal conversies, Google Ads</p>
                 <p className="text-xl font-bold">{num(portfolioConv)}</p>
@@ -610,7 +612,9 @@ function PortfolioScoreboardBody() {
       <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
         <Tabel>
           <Kop>
-            {sorteerKop("name", "Klant", { breed: true })}
+            {/* B24 (#75): `breed` op Klant liet een gat van 400-950 px tussen de naam en de cijfers
+                (zie KolomKop in data-table.tsx). Zonder verdeelt de browser de ruimte. */}
+            {sorteerKop("name", "Klant")}
             {sorteerKop("conversions", "Conversies", { getal: true, bijschrift: "aandeel" })}
             {sorteerKop("yoy", "YoY", { getal: true })}
             {sorteerKop("revenue", "Omzet", { getal: true })}

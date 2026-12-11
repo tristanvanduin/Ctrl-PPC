@@ -428,9 +428,11 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
               : `Analysechecklist op basis van de ${BRAND_NAME}-SOP.`}
           </Uitleg>
         </h3>
-        <span className="text-xs text-muted-foreground">
-          {completed}/{tasks.length} afgerond
-        </span>
+        {tasks.length > 0 && (
+          <span className="text-xs text-muted-foreground">
+            {completed} van {tasks.length} afgerond
+          </span>
+        )}
       </div>
 
       {/* Cadence tabs */}
@@ -448,12 +450,14 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
             {CADENCE_CONFIG[c].icon}
             {CADENCE_CONFIG[c].label}
             {c === "actions" && (dynamicCount + aiTasks.length) > 0 && cadence === "actions" && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white dark:text-red-50 text-micro font-bold rounded-full flex items-center justify-center">
+              // B17 (visuele ronde, #6/#43): de badge stond absoluut op de hoek, vier pixels hoog en
+              // breed; "493" liep over de rand van de knop. Nu in de knop, en hij groeit met het getal.
+              <span data-taakbadge="" className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-micro font-bold tabular-nums text-white dark:text-red-50">
                 {dynamicCount + aiTasks.length}
               </span>
             )}
             {c !== "actions" && c === cadence && aiTasks.length > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 bg-brand-blue text-white text-micro font-bold rounded-full flex items-center justify-center">
+              <span data-taakbadge="" className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-brand-blue px-1 text-micro font-bold tabular-nums text-white">
                 {aiTasks.length}
               </span>
             )}
@@ -461,8 +465,10 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
         ))}
       </div>
 
-      {/* Progress bar */}
-      <div className="mb-4">
+      {/* Progress bar. B17: zonder taken geen lege grijze balk; met taken zegt de kop erboven
+          "n van m afgerond", en de balk draagt dat ook voor een schermlezer. */}
+      {tasks.length > 0 && (
+      <div className="mb-4" role="progressbar" aria-valuemin={0} aria-valuemax={tasks.length} aria-valuenow={completed} aria-label={`${completed} van ${tasks.length} afgerond`}>
         <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full transition-all ${allDone ? "bg-green-500" : cadence === "actions" ? "bg-brand-orange" : "bg-brand-blue"}`}
@@ -470,6 +476,7 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
           />
         </div>
       </div>
+      )}
 
       {/* AI-generated tasks from analysis */}
       {!aiTasksLoading && filteredAiTasks.length > 0 && (

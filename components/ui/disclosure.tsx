@@ -248,8 +248,19 @@ export interface TruncatedList<T> {
 export function useTruncatedList<T>(items: T[], limiet: number): TruncatedList<T> {
   const [uitgeklapt, setUitgeklapt] = useState(false);
   const toggle = useCallback(() => setUitgeklapt((v) => !v), []);
-  const zichtbaar = uitgeklapt ? items : items.slice(0, limiet);
-  return { zichtbaar, verborgen: Math.max(0, items.length - limiet), uitgeklapt, toggle };
+  return { ...eersteRijen(items, limiet, uitgeklapt), uitgeklapt, toggle };
+}
+
+/**
+ * Hoeveel regels een lange naslagtabel open toont (visuele ronde 11 december 2026, B0b/B1): 500
+ * verspilde zoektermen stonden allemaal open, een pagina van ~27.000 px. De duurste twintig zijn het
+ * verhaal; de rest staat achter "Toon N meer". De openstand wordt niet bewaard (geen browseropslag).
+ */
+export const EERSTE_RIJEN = 20;
+
+/** De eerste `limiet` regels, of alles als de lijst uitgeklapt is; met het aantal dat verborgen is. */
+export function eersteRijen<T>(items: T[], limiet: number, uitgeklapt: boolean): { zichtbaar: T[]; verborgen: number } {
+  return { zichtbaar: uitgeklapt ? items : items.slice(0, limiet), verborgen: Math.max(0, items.length - limiet) };
 }
 
 /**

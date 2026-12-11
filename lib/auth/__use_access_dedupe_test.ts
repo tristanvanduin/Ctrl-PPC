@@ -235,7 +235,7 @@ async function main() {
     const layout = bron("app/(app)/layout.tsx");
     check("de layout mount beide banners (de poort geldt dus bij het laden)", /<SopDekkingBanner \/>/.test(layout) && /<DatastandBanner \/>/.test(layout));
     const notities = bron("components/dashboard/client-notes.tsx");
-    check("notities lezen pas in beeld", /IntersectionObserver/.test(notities) && /if \(inBeeld\) fetchNotes\(\)/.test(notities));
+    check("notities lezen pas in beeld", /IntersectionObserver/.test(notities) && /if \(!inBeeld\) return;\s*let weg = false;\s*void leesNotities\(\)/.test(notities));
     check("notities lezen niet meer onvoorwaardelijk bij mount", !/useEffect\(\(\) => \{ fetchNotes\(\); \}/.test(notities));
   }
 

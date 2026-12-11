@@ -232,27 +232,30 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                 : "border-border"
             }`}
           >
-            <div className="flex items-start gap-2">
+            {/* B15 (visuele ronde, #37): op 390 stonden de knoppen naast de tekst en bleef er voor de
+                tekst ~110 px over; één voorstel werd ruim 1000 px hoog. Onder sm staan de knoppen
+                onder de tekst, vanaf sm ernaast. */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start" data-voorstel-rij="">
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
                   <span className="text-micro font-semibold text-muted-foreground tabular-nums">
                     #{plaatsing.get(p.id)?.rank}
                   </span>
                   <ChannelBadge channel={channelOfSource(p.source)} />
                   {/* De bron in gewone taal, en wanneer en hoe oud: een voorstel van tien weken
                       geleden zag er hier uit als van vandaag (lib/voorstel-herkomst.ts). */}
-                  <span className="text-micro text-muted-foreground" title={p.source ?? undefined}>{bronInGewoneTaal(p.source)}</span>
+                  <span className="whitespace-nowrap text-micro text-muted-foreground" title={p.source ?? undefined}>{bronInGewoneTaal(p.source)}</span>
                   {(() => {
                     const o = ouderdom(p.created_at, new Date());
                     if (!o) return null;
                     return (
-                      <span className={`text-micro ${o.verouderd ? "font-semibold text-amber-700" : "text-muted-foreground"}`}>
+                      <span className={`whitespace-nowrap text-micro ${o.verouderd ? "font-semibold text-amber-700" : "text-muted-foreground"}`}>
                         {o.datum} · {o.dagen === 0 ? "vandaag" : `${o.dagen} ${o.dagen === 1 ? "dag" : "dagen"} oud`}{o.verouderd ? " · verouderd, cijfers nagaan" : ""}
                       </span>
                     );
                   })()}
                   {getoondeIce(p) != null && (
-                    <span className="text-micro font-semibold text-brand-blue-ink">
+                    <span className="whitespace-nowrap text-micro font-semibold text-brand-blue-ink">
                       {/* Uit de delen ernaast, niet het opgeslagen totaal: "ICE 10.0 · I:8 C:6 E:6". */}
                       ICE {iceGetal(getoondeIce(p))}
                       {p.ice_impact != null && p.ice_confidence != null && p.ice_ease != null && (
@@ -288,7 +291,7 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                   </p>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0" data-voorstel-knoppen="">
                 {/* Geen uitvoerknop bij "eerst controleren": afwijzen (met reden) kan wel. */}
                 {!eerstControleren && (
                 <button

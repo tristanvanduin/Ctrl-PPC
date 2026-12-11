@@ -869,9 +869,11 @@ function KpiCard({
       <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden">
         <div className={`h-full rounded-full ${barColor} transition-all`} style={{ width: `${barPct}%` }} />
       </div>
-      <div className="flex items-center justify-between mt-1">
-        <span className="text-micro text-muted-foreground">{doelNaam}: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
-        <span className={`text-micro font-semibold ${statusColor}`}>
+      {/* B10: "Doel: 1.370" brak midden in het getal. Elk deel blijft heel; de rij breekt tussen de
+          delen als de tegel smal is. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 mt-1">
+        <span className="whitespace-nowrap text-micro text-muted-foreground">{doelNaam}: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
+        <span className={`whitespace-nowrap text-micro font-semibold ${statusColor}`}>
           Prognose: {forecastVal === null ? "—" : `${fmtVal(forecastVal)} (${pct(diffPct)})`}
         </span>
       </div>
@@ -933,6 +935,20 @@ function ForecastBar({
       </div>
     </div>
   );
+}
+
+/**
+ * De kolommen van de rij trajecttegels bij n tegels (B10): altijd de volle breedte, nooit een lege
+ * plek midden in het scherm. Vijf blijft de indeling van de KPI-band op Overzicht.
+ */
+export function trajectKolommen(n: number): string {
+  switch (n) {
+    case 0: case 1: return "";
+    case 2: return "sm:grid-cols-2";
+    case 3: return "sm:grid-cols-3";
+    case 4: return "sm:grid-cols-2 xl:grid-cols-4";
+    default: return "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5";
+  }
 }
 
 // ─── Main Component ──────────────────────────────────────────────────
@@ -1111,7 +1127,13 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
         {/* Vijf doelen op drie kolommen liet de zesde plek leeg, en die plek staat midden in het
             scherm. Vijf kolommen op de volle breedte is dezelfde indeling als de KPI-band op
             Overzicht, dus de twee schermen lezen hetzelfde. */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        {/* B10 (visuele ronde, #20/#50): met drie doelen stonden er drie smalle tegels op 60% van de
+            breedte (vijf kolommen, twee leeg). Het aantal kolommen volgt nu het aantal tegels
+            (trajectKolommen), zodat de rij altijd de breedte vult. */}
+        <div className={`grid grid-cols-1 gap-4 ${trajectKolommen([
+          conv.annualTarget > 0, rev.annualTarget > 0, cpa.annualTarget > 0, spend.annualTarget > 0,
+          roas.annualTarget > 0 && settings.kpiTargets.roasTarget > 0,
+        ].filter(Boolean).length)}`} data-trajecttegels="">
           {conv.annualTarget > 0 && (
             <KpiCard
               kpi="conversions"
@@ -1159,7 +1181,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
             <KpiCard
               kpi="adSpend"
               reeks={gebruikteReeks}
-              label="Advertentiebudget gebruikt"
+              label="Budget gebruikt"
               realized={spend.ytdRealized}
               target={spend.annualTarget}
               forecast={spend.adjustedAnnual}
@@ -1601,7 +1623,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               <p className="text-xs font-semibold text-brand-gray mb-2">Maandoverzicht {vocab.conversions.charAt(0).toUpperCase() + vocab.conversions.slice(1)}</p>
               <Tabel>
                 <Kop>
-                  <KolomKop breed>Maand</KolomKop>
+                  <KolomKop>Maand</KolomKop>
                   <KolomKop getal>Verwacht</KolomKop>
                   <KolomKop getal>Gerealiseerd</KolomKop>
                   <KolomKop getal>Prognose</KolomKop>

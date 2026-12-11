@@ -12,6 +12,7 @@ import { ChannelFilter, ChannelBadge } from "./channel-filter";
 import { today } from "@/lib/reporting-date";
 import { metriekLabel } from "@/lib/util/tekst";
 import { iceGetal, toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
+import { ScrollVak } from "@/components/ui/scrollhint";
 import { parseHypothesis } from "@/lib/learning/hypothesis-parser";
 import { importSprintCsv, type SprintCsvImportSummary } from "@/lib/learning/sprint-csv-import";
 
@@ -566,7 +567,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
 
       {/* Table */}
       {view === "tabel" && (
-      <div className="overflow-x-auto">
+      <ScrollVak>
         <table className="w-full">
           <thead className="bg-gray-50/50 border-b border-border">
             <tr>
@@ -663,7 +664,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollVak>
       )}
     </div>
   );
@@ -691,9 +692,24 @@ function SprintBoard({
     return next;
   });
 
+  // B7 (visuele ronde, #18/#49): een leeg bord waren zes kaders "Geen taken" naast elkaar, en
+  // vanaf 1280 liep de zesde kolom rechts uit de kaart ("V…") zonder dat iets zei dat er meer
+  // stond. Nu: een leeg bord is één lege toestand met de vervolgstap; een gevuld bord staat op een
+  // telefoon in een veegstrook met scrollhint, tussen lg en 2xl in drie kolommen op twee rijen, en
+  // vanaf 2xl in zes naast elkaar.
+  if (items.length === 0) {
+    return (
+      <div className="px-5 py-8 text-center" data-sprintbord-leeg="">
+        <Calendar className="mx-auto mb-2 h-5 w-5 text-muted-foreground opacity-50" aria-hidden />
+        <p className="text-body text-brand-gray">Nog geen taken in deze sprint.</p>
+        <p className="mt-1 text-meta text-muted-foreground">Accepteer een voorstel in Bevindingen of voeg een taak toe; hij komt dan hier op het bord.</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="px-5 py-4 overflow-x-auto">
-      <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(6, minmax(180px, 1fr))" }}>
+    <ScrollVak className="px-5 py-4">
+      <div className="grid gap-3 grid-cols-[repeat(6,minmax(180px,1fr))] lg:grid-cols-3 2xl:grid-cols-6" data-sprintbord="">
         {BOARD_COLUMNS.map((status) => {
           const optie = STATUS_OPTIONS.find((s) => s.value === status)!;
           const kolomItems = items.filter((i) => i.status === status);
@@ -774,7 +790,7 @@ function SprintBoard({
           );
         })}
       </div>
-    </div>
+    </ScrollVak>
   );
 }
 

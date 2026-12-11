@@ -364,7 +364,7 @@ export function ChannelPerformance({ clientId, channel, geoClone }: { clientId: 
           return (
             <Tabel>
               <Kop>
-                <KolomKop breed>Maand</KolomKop>
+                <KolomKop>Maand</KolomKop>
                 <KolomKop getal bijschrift="aandeel">Spend</KolomKop>
                 <KolomKop getal>Vertoningen</KolomKop>
                 <KolomKop getal>Klikken</KolomKop>

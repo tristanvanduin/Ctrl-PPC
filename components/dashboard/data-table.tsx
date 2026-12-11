@@ -37,6 +37,7 @@
 
 import type { ReactNode } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { ScrollHintRanden, useScrollHint } from "@/components/ui/scrollhint";
 
 // ── Het ritme van een tabelcel ─────────────────────────────────────────────
 //
@@ -63,10 +64,30 @@ export const TABEL_CEL = "px-3 py-2";
  * gepositioneerde voorouder hing hij aan de body, buiten dit schuifvak, en duwde hij op een
  * telefoon de hele pagina 400 px zijwaarts.
  */
-export function Tabel({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function Tabel({ children, className = "", kolommen }: {
+  children: ReactNode;
+  className?: string;
+  /**
+   * Vaste breedtes per kolom (CSS-lengte, of `null` voor de rest), als `<colgroup>`. Voor tabellen
+   * die onder elkaar staan en dezelfde kolommen tonen (de campagnetabellen per kanaal): met dezelfde
+   * breedtes staan hun getallen onder elkaar (B19, visuele ronde 11 december 2026).
+   */
+  kolommen?: readonly (string | null)[];
+}) {
+  // Scrollhint (visuele ronde, B0a): een tabel die breder is dan zijn kaart, krijgt een vervaging
+  // aan de kant waar nog kolommen staan. Zonder die hint las een half afgesneden kolom ("t.o.v.",
+  // Mediane ROAS, RATIO) als een kapotte kolom. De buitenste laag scrolt niet, zodat de vervaging
+  // op zijn plek blijft; de binnenste houdt `relative` (zie hierboven, de sr-only kop).
+  const { ref, stand } = useScrollHint<HTMLDivElement>();
   return (
-    <div className={`relative overflow-x-auto ${className}`}>
-      <table className="w-full text-body border-collapse">{children}</table>
+    <div className={`relative min-w-0 ${className}`} data-tabel="">
+      <div ref={ref} className="relative overflow-x-auto">
+        <table className="w-full text-body border-collapse">
+          {kolommen && <colgroup>{kolommen.map((b, i) => <col key={i} style={b ? { width: b } : undefined} />)}</colgroup>}
+          {children}
+        </table>
+      </div>
+      <ScrollHintRanden stand={stand} />
     </div>
   );
 }

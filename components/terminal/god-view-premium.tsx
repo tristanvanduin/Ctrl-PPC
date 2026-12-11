@@ -127,10 +127,9 @@ export function GodViewPremium() {
   const nietDeelbaar = ratio.stand.cellenTotaal === 0;
 
   return (
-    // max-w-5xl: zelfde reden als de telwaarden-rij in god-mode.tsx hierboven -- zonder een eigen
-    // breedtegrens rekt deze kaart mee met main's volle breedte, en dan lezen twee tabellen naast
-    // elkaar met dezelfde padding als leeg i.p.v. gevuld.
-    <div className="max-w-5xl space-y-5 rounded-2xl border-2 border-indigo-300/50 bg-card p-6 shadow-md relative overflow-hidden">
+    // Geen eigen max-w meer (B13): de pagina heeft één container, zie god-mode.tsx. De twee
+    // tabellen staan pas vanaf xl naast elkaar (B11), daaronder onder elkaar op volle breedte.
+    <div className="min-w-0 space-y-5 rounded-2xl border-2 border-indigo-300/50 bg-card p-6 shadow-md relative overflow-hidden">
       <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-500" />
       <div className="flex flex-wrap items-center gap-2">
         <Gem className="h-5 w-5 text-indigo-600" />
@@ -148,27 +147,29 @@ export function GodViewPremium() {
       <p className="text-meta text-muted-foreground">Altijd geaggregeerd en anoniem.</p>
 
       {!nietDeelbaar && (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2.5">
+        // B14 (#73): op 390 liep de nichekeuze over de rand. Elk label krijgt de volle breedte op
+        // een telefoon en het select krimpt mee (min-w-0), vanaf sm weer naast elkaar.
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2.5" data-godview-filter="">
           <span className="flex items-center gap-1.5 text-meta font-medium text-indigo-700">
             <Filter className="h-3.5 w-3.5" /> Filter
           </span>
-          <label className="flex items-center gap-1.5 text-meta text-muted-foreground">
+          <label className="flex w-full min-w-0 items-center gap-1.5 text-meta text-muted-foreground sm:w-auto">
             Bedrijfsmodel
             <select
               value={modelFilter}
               onChange={(e) => setModelFilter(e.target.value)}
-              className="rounded-md border border-border bg-card px-2 py-1 text-body font-medium text-brand-gray focus:outline-none focus:ring-1 focus:ring-indigo-400"
+              className="min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1 text-body font-medium text-brand-gray focus:outline-none focus:ring-1 focus:ring-indigo-400 sm:max-w-xs sm:flex-none"
             >
               <option value="">Alle</option>
               {BEDRIJFSMODELLEN.map((b) => <option key={b.waarde} value={b.waarde}>{b.label}</option>)}
             </select>
           </label>
-          <label className="flex items-center gap-1.5 text-meta text-muted-foreground">
+          <label className="flex w-full min-w-0 items-center gap-1.5 text-meta text-muted-foreground sm:w-auto">
             Branche/niche
             <select
               value={nicheFilter}
               onChange={(e) => setNicheFilter(e.target.value)}
-              className="rounded-md border border-border bg-card px-2 py-1 text-body font-medium text-brand-gray focus:outline-none focus:ring-1 focus:ring-indigo-400"
+              className="min-w-0 flex-1 rounded-md border border-border bg-card px-2 py-1 text-body font-medium text-brand-gray focus:outline-none focus:ring-1 focus:ring-indigo-400 sm:max-w-xs sm:flex-none"
             >
               <option value="">Alle</option>
               {nichesPerGroep().map((g) => (
@@ -209,8 +210,12 @@ export function GodViewPremium() {
           bedrijfsmodel/niche als spend deze maand.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <section>
+        // B11 (#33, #68): op lg stonden de twee tabellen naast elkaar in een kaart met
+        // overflow-hidden, en Mediane ROAS viel eraf. Naast elkaar pas vanaf xl, elke cel min-w-0
+        // (anders rekt de tabel de rastercel op in plaats van zelf te scrollen), en de tabel
+        // scrolt binnen zijn rand met de scrollhint van Tabel.
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-2" data-godview-benchmark="">
+          <section className="min-w-0">
             <div className="mb-2 flex items-center gap-2">
               <TrendingUp className="h-4 w-4 text-indigo-600" />
               <h3 className="text-body font-semibold text-brand-gray">Hoe verhoud je je tot andere bureaus</h3>
@@ -242,7 +247,7 @@ export function GodViewPremium() {
             </div>
           </section>
 
-          <section>
+          <section className="min-w-0">
             <div className="mb-2 flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-red-500" />
               <h3 className="text-body font-semibold text-brand-gray">Churn-concentratie per branche</h3>
