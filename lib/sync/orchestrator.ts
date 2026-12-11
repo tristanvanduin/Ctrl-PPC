@@ -453,7 +453,10 @@ export async function replaceBatch(
     logger.warn(`[sync] ${table}: geen rijen ontvangen, bestaande data blijft staan`);
     return 0;
   }
-  await supabase.from(table).delete().eq("client_id", clientId);
+  // Een mislukt verwijderen gooit (review 11 december 2026): anders kwamen de nieuwe rijen naast de oude (of botsten ze op
+  // de sleutel), en las de dataset als geslaagd met een stand die niemand schreef.
+  const { error: wisFout } = await supabase.from(table).delete().eq("client_id", clientId);
+  if (wisFout) throw new Error(`${table}: oude stand niet te vervangen — ${wisFout.message}`);
   const CHUNK = 500;
   let written = 0;
   const fouten: string[] = [];

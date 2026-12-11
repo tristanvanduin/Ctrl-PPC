@@ -130,6 +130,25 @@ async function main() {
     check("O6 vergelijkt per klant vóór het weggooien, en breekt af bij verschil",
       code.indexOf("raise exception '143: de uitvouwing") > 0 && code.indexOf("raise exception '143: de uitvouwing") < code.indexOf("drop table ads_negative_keywords;"));
     check("O6 controleert de view achteraf tegen vooraf", /if achteraf <> vooraf then\s+raise exception/.test(code));
+    // Review 11 december 2026: de nachtsync draait elk uur; zonder lock zagen telling, kopie, vergelijking en drop elk een
+    // ander moment (READ COMMITTED). Lock vóór de telling vooraf, met een lock_timeout (ook de drop wacht dan niet eeuwig).
+    const lockPos = code.indexOf("lock table ads_negative_keywords in share row exclusive mode;");
+    check("O6 lock_timeout vóór het DO-blok, binnen de transactie", /begin;\s+(?:[^\n]*\n)*?set local lock_timeout = '10s';\s+do \$\$/.test(code));
+    check("O6 lock (SHARE ROW EXCLUSIVE) na de relkind-controle en vóór de telling vooraf en de eerste kopie",
+      lockPos > code.indexOf("c.relkind = 'r'") && lockPos < code.indexOf("select count(*) into vooraf") && lockPos < code.indexOf("insert into ads_negative_keywords_opslag"));
+    check("O6 de kop: alleen draaien zonder lopende sync, met de controle-SELECT", /select count\(\*\) from sync_runs where status = 'running'/.test(sql));
+    // De terugweg zet de tabel van 022 terug: check, not null, defaults (like ... including all), rechten zoals de heenweg.
+    const terug = sql.slice(sql.indexOf("-- TERUGWEG"), sql.indexOf("\nbegin;"));
+    check("O6 terugweg: like ... including all (check, not null, defaults, sleutel)", /create table ads_negative_keywords_terug \(like ads_negative_keywords_opslag including all\)/.test(terug)
+      && !/create table ads_negative_keywords_terug as select/.test(terug));
+    check("O6 terugweg: revoke anon en authenticated, grant service_role, RLS aan, lock met timeout",
+      /revoke all on ads_negative_keywords from anon, authenticated/.test(terug) && /grant select, insert, update, delete on ads_negative_keywords to service_role/.test(terug)
+      && /enable row level security/.test(terug) && /set local lock_timeout/.test(terug) && /lock table ads_negative_keywords_opslag, ads_negative_list_links/.test(terug));
+    check("O6 de kop: verse en stabiele omvang, en de andere tabellen (lucht, geen stapeling)",
+      /direct na de migratie/.test(sql) && /stabiel na een paar weken omloop/.test(sql) && /NERGENS STAPELING/.test(sql) && /vacuum \(full, analyze\) fact_dimension;/.test(sql)
+      && !/^\s*vacuum/im.test(code));
+    check("O6 de kop telt count(*) en noemt de schatting apart; synced_at per klant, geen 'laatste syncdag'",
+      /496\.235 rijen\s*\n?--\s*\(count\(\*\); n_live_tup schat 491\.235\)/.test(sql) && !/alle synced_at van de laatste syncdag/.test(sql));
     check("O6 de view leest als de aanroeper; anon en authenticated niets", /with \(security_invoker = true\)/.test(code)
       && /revoke all on ads_negative_keywords from anon, authenticated/.test(code)
       && /revoke all on ads_negative_keywords_opslag from anon, authenticated/.test(code) && /revoke all on ads_negative_list_links from anon, authenticated/.test(code)

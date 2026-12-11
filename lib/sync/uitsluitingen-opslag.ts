@@ -2,13 +2,15 @@
 //
 // ── WAAROM ──────────────────────────────────────────────────────────────────
 //
-// ads_negative_keywords was op 11 december 2026 255 MB (139 MB tabel, 117 MB indexen), 491.235 rijen: een derde van de
-// database. Gemeten (alleen SELECT): het is GEEN historie en GEEN stapeling per sync. Elke sync vervangt de rijen van de
-// klant (replaceBatch, de primaire sleutel van migratie 022 houdt dubbelen buiten; alle synced_at van één dag, 0 dode
-// rijen). De omvang komt uit het UITVOUWEN van de gedeelde lijsten: een lijst aan 40 campagnes stond 40 keer in de
-// tabel, elke term met de campagnenaam erbij in de sleutel. 296.764 van de 496.235 rijen waren lijstrijen, maar er zijn
-// maar 53.311 unieke lijsttermen (per klant, lijst, tekst en matchtype) en 395 koppelingen (lijst aan campagne). Eén
-// klant had 174.375 lijstrijen voor 20 lijsten; een andere 81.285 rijen voor 3.596 unieke termen.
+// ads_negative_keywords was op 11 december 2026 255 MB (139 MB tabel, 117 MB indexen), 496.235 rijen (count(*);
+// n_live_tup schat 491.235): een derde van de database. Gemeten (alleen SELECT): het is GEEN historie en GEEN stapeling per
+// sync. Elke sync vervangt de rijen van de klant (replaceBatch, de primaire sleutel van migratie 022 houdt dubbelen buiten;
+// 0 dode rijen). Per klant één synced_at (9 tot en met 11 december, door de wekelijkse laag); geen klant heeft er meer
+// dan één, en geen lijstterm verschilt in synced_at tussen campagnes: per klant een actuele momentopname. De omvang komt
+// uit het UITVOUWEN van de gedeelde lijsten: een lijst aan 40 campagnes stond 40 keer in de tabel, elke term met de
+// campagnenaam erbij in de sleutel. 296.764 van de 496.235 rijen waren lijstrijen, maar er zijn maar 53.311 unieke
+// lijsttermen (per klant, lijst, tekst en matchtype) en 395 koppelingen (lijst aan campagne). Eén klant had 174.375
+// lijstrijen voor 20 lijsten; een andere 81.285 rijen voor 3.596 unieke termen.
 //
 // ── HOE ─────────────────────────────────────────────────────────────────────
 //
@@ -25,6 +27,12 @@
 // Zonder migratie 143 (de koppelingstabel bestaat niet) schrijft de sync zoals vroeger: uitgevouwen in
 // ads_negative_keywords. De keuze maakt `opslagVorm` per sync met één lichte SELECT; elke andere fout dan "tabel bestaat
 // niet" gooit (beter een mislukte dataset dan stil de verkeerde vorm).
+//
+// NIET ATOMAIR (review 11 december 2026). schrijfUitsluitingen schrijft twee tabellen na elkaar, zonder transactie: eerst
+// de opslag, dan de koppelingen. Mislukt de tweede, dan toont de view tijdelijk de nieuwe lijsttermen met de OUDE
+// koppelingen (een lijst die net aan een campagne hing of ervan af ging, staat dan nog verkeerd). De dataset is dan als
+// mislukt gemarkeerd (replaceBatch en vervangOokLeeg gooien, ook bij een mislukt verwijderen), en de wekelijkse laag haalt
+// hem de volgende nacht opnieuw op ("vorige poging mislukt"). Mislukt de eerste, dan zijn de koppelingen niet aangeraakt.
 //
 // uitgevouwenUitsluitingen is de view in TypeScript: de toets legt hem naast de oude uitvouwing, en de kettingtests
 // lezen er de stand mee terug, ongeacht de vorm.
