@@ -33,5 +33,9 @@ assert(laatsteRunPerSectie([{ section: "x", analysis_date: "2026-01-01" }, { sec
 const bron = readFileSync("components/dashboard/analysis-overview.tsx", "utf8");
 assert(/laatsteRunPerSectie\(\[\.\.\.\(error \? \[\] : data\), \.\.\.demoAnalyseRuns\(clientId\)\]\)/.test(bron), "de lijst telt de demo-runs mee via laatsteRunPerSectie");
 
+// Kaarthoogte 11 december 2026: ook de gedraaide helft ingekort (voluit 681 px, 89-95% van een laptopscherm).
+assert(/useTruncatedList\(uitgevoerd, UITGEVOERD_ZICHTBAAR\)/.test(bron) && /uitgevoerdLijst\.zichtbaar\.map/.test(bron) && !/\{uitgevoerd\.map/.test(bron), "de gedraaide analyses tonen de ingekorte lijst");
+assert((bron.match(/<MeerKnop/g) ?? []).length === 2, "beide helften hebben een knop met het aantal");
+
 if (failed > 0) { console.error(`\n${failed} assertie(s) gefaald`); process.exit(1); }
 console.log("\nalle tests voor de bron van 'Alle analyses' geslaagd");

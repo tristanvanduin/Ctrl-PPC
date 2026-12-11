@@ -22,6 +22,13 @@ import { useTruncatedList, MeerKnop } from "@/components/ui/disclosure";
  * langste blok op de pagina, zonder één uitkomst te tonen.
  */
 const OPEN_ZICHTBAAR = 5;
+/**
+ * Ook de gedraaide helft ingekort (kaarthoogte 11 december 2026): sinds "Alle analyses" de echte runs leest
+ * (één bron met de kaarten), staan er bij een actieve klant tien en meer gedraaide analyses. Voluit werd de
+ * kaart 681 px hoog, 89-95% van een laptopscherm. De nieuwste zes (groepeerOpStatus sorteert op datum) en
+ * de rest achter de knop met het aantal.
+ */
+export const UITGEVOERD_ZICHTBAAR = 6;
 
 // Wat kan ik hier draaien, en wat heb ik al gedraaid?
 //
@@ -92,6 +99,7 @@ export function AnalysisOverview({
   // en zijn deze twee onschadelijk.
   const { uitgevoerd, open } = groepeerOpStatus(runs ?? new Map());
   const openLijst = useTruncatedList(open, OPEN_ZICHTBAAR);
+  const uitgevoerdLijst = useTruncatedList(uitgevoerd, UITGEVOERD_ZICHTBAAR);
 
   if (runs === null) {
     return <Laadvlak vorm="kaartjes" regels={6} />;
@@ -115,8 +123,14 @@ export function AnalysisOverview({
             <span className="text-micro font-semibold text-brand-blue-ink uppercase tracking-wide">Uitgevoerd</span>
           </div>
           <div className="divide-y divide-border/50">
-            {uitgevoerd.map((a) => <Regel key={a.section} a={a} onKies={onKiesKanaal} />)}
+            {uitgevoerdLijst.zichtbaar.map((a) => <Regel key={a.section} a={a} onKies={onKiesKanaal} />)}
           </div>
+          <MeerKnop
+            verborgen={uitgevoerdLijst.verborgen}
+            uitgeklapt={uitgevoerdLijst.uitgeklapt}
+            onToggle={uitgevoerdLijst.toggle}
+            eenheid="analyses"
+          />
         </>
       )}
 
