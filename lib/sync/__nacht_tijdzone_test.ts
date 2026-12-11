@@ -119,6 +119,17 @@ const reden = (nu: number, s: NachtKlantStand | null) => nachtBesluit(nu, s).red
     ["Europe/Amsterdam", "2026-10-25", "terug 03:00 CEST -> 02:00 CET", "01:07", "02:07"],
     ["America/Los_Angeles", "2027-03-14", "vooruit 02:00 PST -> 03:00 PDT", "01:07", "03:07"],
     ["America/Los_Angeles", "2026-11-01", "terug 02:00 PDT -> 01:00 PST", "01:07", "01:07"],
+    // De randen (review 11 december 2026): UTC-12, UTC+14, een zone die om 03:00 wisselt (na het venster), een halfuur
+    // zomertijd (Lord Howe, +10:30/+11, wissel om 02:00) en een zone die om middernacht wisselt (Havana: de dag begint
+    // in het voorjaar om 01:00, in het najaar komt 00:xx twee keer voor).
+    ["Etc/GMT+12", "2026-12-14", "UTC-12, geen zomertijd", "01:07", "02:07"],
+    ["Pacific/Kiritimati", "2026-12-14", "UTC+14, geen zomertijd", "01:07", "02:07"],
+    ["Europe/Helsinki", "2027-03-28", "vooruit 03:00 EET -> 04:00 EEST", "01:07", "02:07"],
+    ["Europe/Helsinki", "2026-10-25", "terug 04:00 EEST -> 03:00 EET", "01:07", "02:07"],
+    ["Australia/Lord_Howe", "2026-10-04", "vooruit 02:00 -> 02:30", "01:37", "03:07"],
+    ["Australia/Lord_Howe", "2027-04-04", "terug 02:00 -> 01:30", "01:07", "01:37"],
+    ["America/Havana", "2027-03-14", "vooruit 00:00 -> 01:00", "02:07", "03:07"],
+    ["America/Havana", "2026-11-01", "terug 01:00 -> 00:00", "00:07", "01:07"],
   ];
   for (const [tz, dag, soort, eerste, tweede] of nachten) {
     const goed = speel(tz, dag, () => false);

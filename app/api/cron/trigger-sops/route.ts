@@ -74,8 +74,8 @@
 //       maxDuration plus de upload in het restant van deze invocatie past; een vervolgstap krijgt
 //       het restant als timeout en wordt anders uitgesteld. Zo komt er altijd een JSON-overzicht.
 //   (d) meer tijdstippen in plaats van meer per invocatie: elk uur een invocatie met `limit` 1,
-//       ongeacht de cadans, en per account alleen in zijn eigen analysevenster (vier invocaties per
-//       tijdzone, zie AANZETTEN). Per cadans een eigen tijdstip geeft elke cadans maar een slot per
+//       ongeacht de cadans, en per kanaal van een klant alleen in zijn eigen analysevenster (zie
+//       AANZETTEN; de invocaties zijn gedeeld door alle tijdzones samen). Per cadans een eigen tijdstip geeft elke cadans maar een slot per
 //       nacht, ook als er van die cadans vier kanalen due zijn en van de andere niets.
 //
 // after() is hier geen oplossing: volgens node_modules/next/dist/docs/01-app/03-api-reference/
@@ -104,12 +104,19 @@
 // analysevenster per account zijn tijdzone (besluit eigenaar: "Kunnen we 01:00 tot 03:00 doen? Dan is er ook nog tijd om
 // later in de nacht de cron op alle accounts te hebben voor de analyses zodat die al klaar staan voor de dag begint."):
 // de nachtsync draait per account 01:00-03:00 lokaal (lib/sync/nacht-tijdzone.ts), en een analyse van een klant start
-// alleen lokaal tussen 03:00 en 07:00 (ANALYSE_VAN_UUR, ANALYSE_TOT_UUR) en pas als zijn nachtsync van die nacht
-// geslaagd is (analyseVensterBesluit; klanten zonder Google Ads alleen het venster, in Europe/Amsterdam). Wie buiten zijn
-// venster valt, staat in het overzicht als "buiten_venster", wie op zijn sync wacht als "wacht_op_nachtsync" (met
-// tijdzone en lokaal uur); een onleesbare stand van de nachtsync start niets ("nachtstand_onleesbaar"). Per tijdzone
-// vallen er vier invocaties in het venster (03:45, 04:45, 05:45, 06:45 lokaal), net zoveel als de vier vaste van
-// daarvoor; de laatste is na hoogstens 800 s om 06:58:20 klaar, vóór de werkdag. Daarna eist de analyse-route nog de
+// voor zijn Google-kanaal alleen lokaal tussen 03:00 en 07:00 (ANALYSE_VAN_UUR, ANALYSE_TOT_UUR) en pas als zijn nachtsync
+// van die nacht VOLLEDIG geslaagd is (analyseVensterBesluit; een deels geslaagde run is "nachtsync_onvolledig", de analyse
+// wacht dan op de volgende nacht). Meta, LinkedIn en Microsoft hebben geen nachtsync per tijdzone (de kanaalronde draait
+// één keer per dag om 10:07 UTC, KANAAL_UUR_UTC): hun analyses starten tussen 11:00 en 15:00 UTC (11:45-14:45) en pas
+// na een geslaagde kanaalrun van dat kanaal met een UTC-startdatum na de laatste dag die de cadans nodig heeft
+// (kanaalVensterBesluit; review 11 december 2026: in het nachtvenster las elke kanaalanalyse een half gisteren, en die
+// kanalen hebben geen volledigheidspoort). Het venster geldt dus PER KANAAL, niet per klant. Wie buiten zijn venster
+// valt, staat in het overzicht als "buiten_venster", wie op zijn sync wacht als "wacht_op_nachtsync",
+// "nachtsync_onvolledig" of "wacht_op_kanaalsync" (met tijdzone en lokaal uur, bij de kanalen "UTC"); een onleesbare
+// stand start niets van dat kanaal ("nachtstand_onleesbaar"). Per tijdzone vallen er vier invocaties in het Google-venster
+// (03:45, 04:45, 05:45, 06:45 lokaal; in een zone die om 03:00 wisselt, zoals Helsinki, in de wisselnachten drie of vijf);
+// de laatste is na hoogstens 800 s om 06:58:20 klaar, vóór de werkdag. De kanaalanalyses zijn niet vóór de werkdag klaar;
+// dat kan pas als de kanaalronde per kanaalaccount in de nacht draait. Daarna eist de analyse-route voor Google nog de
 // volledigheidspoort (afsluitOordeel in lib/sync/volledigheid.ts: de laatste sync in de tijdzone van het account NA de
 // laatste dag van het analysevenster); faalt die, dan 409 met `uitgesteld`: hier due_deferred met uitstelreden "data",
 // geen mislukking. Een invocatie duurt hooguit 800 s (13 min 20 s), dus twee invocaties overlappen nooit. Meer dan een
@@ -130,29 +137,37 @@
 // kanaal, weekly-biweekly-monthly), voor die 11 kanalen:
 //
 //   - Bij het aanzetten is alles due: de laatste runs zijn van augustus en september, dus 11
-//     kanalen keer 3 cadansen is 33 items. Met 4 per nacht is die achterstand na 9 nachten weg; de
-//     laatste maandanalyse komt in de 9e nacht.
+//     kanalen keer 3 cadansen is 33 items. Met 4 per nacht was die achterstand na 9 nachten weg. Sinds de
+//     kanaalanalyses hun eigen vier invocaties na de kanaalronde hebben (11 december 2026) staan de Google-items
+//     (24, als de 7 klanten met één kanaal Google hebben) in de vier nachtinvocaties en de 9 kanaalitems in de vier
+//     middaginvocaties: ~6 nachten.
 //   - Op de 1e van elke maand worden alle 11 maandanalyses tegelijk due (isMonthlyDue kijkt naar de
-//     kalendermaand), met de weeklies en biweeklies ertussendoor. De laatste maandanalyse komt dan
-//     op de 7e tot 9e van de maand, en de maand-PDF van een klant met meer kanalen pas daarna.
+//     kalendermaand), met de weeklies en biweeklies ertussendoor. De laatste maandanalyse kwam dan
+//     op de 7e tot 9e van de maand (met de eigen kanaalinvocaties eerder), en de maand-PDF van een klant met meer
+//     kanalen pas daarna. In een tijdzone vanaf ~UTC+4 wordt de maandanalyse een dag later due (de kop van
+//     lib/scheduler/sop-venster.ts, "DE DATUM VAN DE ANALYSE BLIJFT AMSTERDAM").
 //
-// Die telling geldt per tijdzone: met alle klanten in Nederland (vandaag zo) is de capaciteit vier per nacht, zoals
-// voorheen. Klanten in andere tijdzones hebben elk hun eigen vier invocaties; de 24 invocaties per dag zijn de bovengrens.
-// Wie de maandronde eerder wil: verbreed het venster (ANALYSE_VAN_UUR/ANALYSE_TOT_UUR, bijvoorbeeld 03:00-09:00, zes per
-// nacht) in plaats van `limit` te verhogen; het tijdbudget laat een tweede analyse in dezelfde invocatie
-// toch zelden toe. Hetzelfde geldt als er klanten of kanalen bijkomen en due_deferred met
+// CAPACITEIT: hoogstens één analyse per uur-invocatie (limit 1), voor ALLE tijdzones en kanalen samen. Tijdzones met
+// overlappende vensters delen die invocaties: Amsterdam (02:45-05:45 UTC in de winter) en Londen (03:45-06:45 UTC) delen er
+// drie, Parijs, Berlijn en Amsterdam alle vier, en de kanaalinvocaties (11:45-14:45 UTC) vallen samen met het
+// Google-venster van Los Angeles in de winter. De klanten gaan op id: de laagste id gaat telkens voor. Vier due
+// maandanalyses in Amsterdam en vier in Londen op de 1e zijn dus samen vijf invocaties (02:45-06:45 UTC), niet acht.
+// Met alle klanten in Nederland (vandaag zo) is de capaciteit vier Google-analyses per nacht, zoals voorheen, plus vier
+// kanaalanalyses na de kanaalronde; de 24 invocaties per dag zijn de bovengrens. Wie de maandronde eerder wil: verbreed
+// het venster (ANALYSE_VAN_UUR/ANALYSE_TOT_UUR, bijvoorbeeld 03:00-09:00, zes per nacht) in plaats van `limit` te
+// verhogen; het tijdbudget laat een tweede analyse in dezelfde invocatie toch zelden toe. Hetzelfde geldt als er klanten of kanalen bijkomen en due_deferred met
 // uitstelreden "limiet" blijft groeien.
 //
 // Kosten per nacht, geschat uit llm_usage.cost_eur sinds 1 augustus 2026 (per run_key opgeteld):
 // een maandanalyse gemiddeld 0,14 euro voor Google (33 runs, hoogste 0,22) en 0,05-0,10 voor de
 // andere kanalen; een weekly 0,08-0,16 en een biweekly 0,08-0,21. Die laatste twee rusten op een
 // kleine en onvolledige steekproef: 2 tot 4 runs per kanaal, en 9 weekly-run_keys tegenover 16
-// afgeronde weekly-jobs -- niet elke run logt in llm_usage. Met vier runs per nacht per tijdzone is het
-// plafond ongeveer 0,90 euro per nacht (zo in de eerste 9 nachten en in de eerste week van elke maand) zolang alle klanten
-// in een tijdzone zitten; gemiddeld ~0,12 euro per run maakt ~0,33 euro per nacht, ~2,30 per week. Het volume volgt de
+// afgeronde weekly-jobs -- niet elke run logt in llm_usage. Met vier Google-runs per nacht en vier kanaalruns per middag
+// (zolang alle klanten in een tijdzone zitten) is het plafond ongeveer 1,80 euro per dag tegen het gemiddelde van de
+// duurste soort, ~0,90 per nacht voor Google (zo in de eerste nachten en in de eerste week van elke maand); gemiddeld ~0,12 euro per run maakt ~0,33 euro per dag, ~2,30 per week. Het volume volgt de
 // klanten (due items), niet het aantal invocaties: een uur zonder klant in zijn venster draait niets en kost niets. De
 // harde bovengrens is een analyse per invocatie, 24 per dag (~2,90 euro gemiddeld, ~5,30 tegen de duurste run), en die
-// wordt alleen gehaald met due klanten verspreid over zes of meer tijdzones. Niet in die schatting:
+// wordt alleen gehaald met due klanten in zoveel tijdzones dat hun vensters (en dat van de kanalen) samen elk uur dekken. Niet in die schatting:
 // de kanaaloverstijgende synthese (staat niet in llm_usage) en herhaalpogingen -- een item dat
 // mislukt, blijft due en wordt de volgende invocatie opnieuw geprobeerd, tot vier keer per nacht.
 // Het uitgavenplafond (LLM_MAAND_PLAFOND_EUR, lib/analysis/uitgavenplafond.ts) geldt ook voor deze
@@ -169,7 +184,7 @@
 //
 // dry_run=true evalueert alles (welke combinaties due zijn) zonder ook maar één analyse te
 // starten -- de veilige manier om te zien wat er zou gebeuren voordat er echt iets draait, en
-// zonder kosten (geen LLM-aanroep, geen self-fetch). Ook dan geldt het analysevenster per account;
+// zonder kosten (geen LLM-aanroep, geen self-fetch). Ook dan geldt het analysevenster per kanaal van een klant;
 // overdag staat dus bijna alles op "buiten_venster". Met negeer_venster=true erbij telt het venster
 // (en de wacht op de nachtsync) niet: zo zie je ook overdag wat due is, en start een handmatige
 // curl zonder dry_run de analyse meteen.
@@ -190,8 +205,10 @@ import {
   interneHeaders, triggerCrossChannel, triggerCrossChannelSynthesis, verwerkDueItem, voerSopUit, type Vervolgstap,
 } from "@/lib/scheduler/sop-cron-stappen";
 import { interneAanroep } from "@/lib/scheduler/interne-aanroep";
-import { analyseVensterBesluit } from "@/lib/scheduler/sop-venster";
+import { analyseVensterBesluit, kanaalVensterBesluit, type VensterReden } from "@/lib/scheduler/sop-venster";
 import { leesNachtStand } from "@/lib/sync/nacht-stand-lezen";
+import { leesKanaalStand } from "@/lib/sync/kanaal-stand-lezen";
+import type { SyncKanaal } from "@/lib/sync/kanaal-runs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // 800 s: het maximum van Vercel Pro met Fluid Compute. Moet een letterlijk getal zijn (Next leest de
@@ -210,6 +227,14 @@ const KANAAL_NAAR_SOPCHANNEL: Record<Kanaal, SopChannel> = {
   microsoft: "microsoft_ads",
 };
 
+// De andere kant op, voor de kanaalstand (lib/sync/kanaal-stand-lezen.ts): het analysevenster van Meta, LinkedIn en
+// Microsoft volgt de laatste geslaagde run van DAT kanaal (kanaalVensterBesluit in lib/scheduler/sop-venster.ts).
+const SOPCHANNEL_NAAR_SYNCKANAAL: Record<Exclude<SopChannel, "google_ads">, SyncKanaal> = {
+  meta_ads: "meta",
+  linkedin_ads: "linkedin",
+  microsoft_ads: "microsoft",
+};
+
 interface Uitkomst {
   clientId: string;
   /** Ontbreekt alleen bij status "sops_disabled": die beslissing geldt per klant, niet per
@@ -217,8 +242,9 @@ interface Uitkomst {
   channel?: SopChannel;
   cadence?: SopType;
   status: "triggered" | "failed" | "not_due" | "due_deferred" | "due_dry_run" | "sops_disabled" | "tijd_op"
-    | "buiten_venster" | "wacht_op_nachtsync" | "nachtstand_onleesbaar";
-  /** Bij buiten_venster en wacht_op_nachtsync: de tijdzone van het account en het lokale uur (lib/scheduler/sop-venster.ts). */
+    | VensterReden | "nachtstand_onleesbaar";
+  /** Bij een vensterreden: de tijdzone van het account en het lokale uur (lib/scheduler/sop-venster.ts); bij Meta,
+   *  LinkedIn en Microsoft "UTC" en het UTC-uur. */
   tijdzone?: string;
   lokaalUur?: number;
   /** Bij due_deferred: de batch was vol (limit), de tijd dekte geen volledige analyse meer, of de data is nog niet
@@ -275,9 +301,11 @@ export async function GET(request: NextRequest) {
     .filter((id, i, arr) => arr.indexOf(id) === i) // dedupliceren, mocht een klant meerdere rijen hebben
     .sort(); // vaste volgorde: een run die elke nacht anders sorteert is bij een afgebroken run niet te vergelijken
 
-  // De stand van de nachtsync per klant (alleen SELECTs op sync_runs): tijdzone en of die nacht al gesynct is. Onleesbaar:
-  // geen analyse (dicht bij twijfel; een analyse op een onafgesloten gisteren is erger dan een uur later).
+  // De stand van de nachtsync per klant (alleen SELECTs op sync_runs): tijdzone en of die nacht al gesynct is; en de
+  // laatste geslaagde kanaalrun per klant en kanaal (alleen SELECTs op <kanaal>_sync_runs). Onleesbaar: geen analyse van
+  // dat kanaal (dicht bij twijfel; een analyse op een onafgesloten gisteren is erger dan een uur later).
   const nacht = negeerVenster ? null : await leesNachtStand(supabase, klanten, budget.startMs);
+  const kanaalStand = negeerVenster ? null : await leesKanaalStand(supabase, klanten, budget.startMs);
 
   const origin = new URL(request.url).origin;
   const now = new Date();
@@ -310,23 +338,31 @@ export async function GET(request: NextRequest) {
     // "Type instantiation is excessively deep and possibly infinite" geven, ondanks dat de vorm
     // wel klopt.
     const kanalen = await laadBeschikbareKanalen(supabase as never, clientId);
-    if (nacht) {
-      if (nacht.fout) {
-        resultaten.push({ clientId, status: "nachtstand_onleesbaar", error: nacht.fout });
-        continue;
-      }
-      const venster = analyseVensterBesluit(Date.now(), nacht.standen.get(clientId), { heeftGoogle: kanalen.includes("google") });
-      if (!venster.mag) {
-        resultaten.push({ clientId, status: venster.reden, tijdzone: venster.tijdzone, lokaalUur: venster.lokaalUur });
-        continue;
-      }
-    }
     const sopKanalen = ALLE_KANALEN
       .filter((k) => kanalen.includes(k))
       .map((k) => KANAAL_NAAR_SOPCHANNEL[k])
       .filter((c) => !channelFilter || c === channelFilter);
 
     for (const channel of sopKanalen) {
+      // Het analysevenster PER KANAAL (lib/scheduler/sop-venster.ts): Google in de nacht van zijn accounttijdzone na een
+      // volledig geslaagde nachtsync, Meta/LinkedIn/Microsoft na de kanaalronde van KANAAL_UUR_UTC.
+      const syncKanaal = channel === "google_ads" ? null : SOPCHANNEL_NAAR_SYNCKANAAL[channel];
+      const laatsteKanaalRun = syncKanaal ? kanaalStand?.standen.get(clientId)?.[syncKanaal] ?? null : null;
+      if (nacht && kanaalStand) {
+        const fout = syncKanaal ? kanaalStand.fout : nacht.fout;
+        if (fout) {
+          resultaten.push({ clientId, channel, status: "nachtstand_onleesbaar", error: fout });
+          continue;
+        }
+        // Het uur van het venster per kanaal; de datum van de kanaalrun hangt aan de cadans en volgt hieronder.
+        const venster = syncKanaal
+          ? kanaalVensterBesluit(Date.now(), laatsteKanaalRun, "weekly")
+          : analyseVensterBesluit(Date.now(), nacht.standen.get(clientId));
+        if (!venster.mag && (!syncKanaal || venster.reden === "buiten_venster")) {
+          resultaten.push({ clientId, channel, status: venster.reden, tijdzone: venster.tijdzone, lokaalUur: venster.lokaalUur });
+          continue;
+        }
+      }
       const cadences = ALLE_SOP_TYPES.filter((c) => !cadenceFilter || c === cadenceFilter);
       for (const cadence of cadences) {
         const sopTypeKey = CHANNEL_CONFIG[channel].sopTypeKey[cadence];
@@ -349,6 +385,13 @@ export async function GET(request: NextRequest) {
         if (!isSopDue(cadence as SopCadence, lastRunDate, now)) {
           resultaten.push({ clientId, channel, cadence, status: "not_due", lastRunDate });
           continue;
+        }
+        if (syncKanaal && kanaalStand) {
+          const v = kanaalVensterBesluit(Date.now(), laatsteKanaalRun, cadence as SopCadence);
+          if (!v.mag) {
+            resultaten.push({ clientId, channel, cadence, status: v.reden, tijdzone: v.tijdzone, lokaalUur: v.lokaalUur, lastRunDate });
+            continue;
+          }
         }
         if (dryRun) {
           resultaten.push({ clientId, channel, cadence, status: "due_dry_run", lastRunDate });

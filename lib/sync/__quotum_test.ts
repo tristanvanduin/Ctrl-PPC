@@ -12,8 +12,9 @@ import { syncClient } from "./orchestrator";
 import { draaiGoogleRonde, type GoogleKlantUitkomst } from "./cron-google";
 import { GOOGLE_GELIJKTIJDIG } from "./cron-planning";
 import {
-  dagquotumOp, eersteDagquotum, quotumMelding, cronQuotumZin, noteerQuotumUitgesteld, NACHTSYNC_SCHEMA, QUOTUM_OP,
+  dagquotumOp, eersteDagquotum, quotumMelding, cronQuotumZin, noteerQuotumUitgesteld, NACHTSYNC_SCHEMA, QUOTUM_OP, quotumDagStart,
 } from "./quotum";
+import { sindsLokaleMiddernachtMs, NACHT_VAN_UUR, NACHT_TOT_UUR } from "./nacht-tijdzone";
 import { toegangsfout } from "./toegangsfout";
 import { badgeToestand, herrekendeFreshness } from "./badge-toestand";
 import { checkDataFreshness } from "./freshness";
@@ -248,6 +249,38 @@ async function main() {
     check("de reeks handmatige syncs stopt op een 429 en op een partial met quotum", /if \(await synchroniseer\(lijst\[i\]\.clientId\)\) break;/.test(ui) && /quotumOp = quotumStoptReeks\(res\.status, body\)/.test(ui));
     const orch = bron("lib/sync/orchestrator.ts");
     check("orchestrator: QUOTUM_OP alleen bij failed, partial blijft partial", /status === "failed" && quotum \? QUOTUM_OP : status/.test(orch));
+  }
+
+  // ── De fase per tijdzone: waar de twee nachtkansen in de quotumdag van Google vallen (kop van NACHTSYNC_OPERATIES_PER_QUOTUMDAG)
+  {
+    const UUR = 3_600_000;
+    // De twee kansen (minuut 7) van de nacht op lokale datum `dag`.
+    const kansen = (tz: string, dag: string): number[] => {
+      const [j, m, d] = dag.split("-").map(Number);
+      const uit: number[] = [];
+      for (let h = -14; h <= 14; h++) {
+        const t = Date.UTC(j, m - 1, d, 0, 7) + h * UUR;
+        const lokaleDatum = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(t));
+        const uren = sindsLokaleMiddernachtMs(t, tz) / UUR;
+        if (lokaleDatum === dag && uren >= NACHT_VAN_UUR && uren < NACHT_TOT_UUR) uit.push(t);
+      }
+      return uit;
+    };
+    // Per kans de quotumdag ten opzichte van die van de Europese nacht van dezelfde datum: 0 dezelfde, 1 de volgende.
+    const fase = (tz: string, dag: string): string => {
+      const europa = quotumDagStart(kansen("Europe/Amsterdam", dag)[0]);
+      return kansen(tz, dag).map((t) => Math.round((quotumDagStart(t) - europa) / (24 * UUR))).join(",");
+    };
+    for (const dag of ["2026-12-14", "2027-07-14"]) {
+      check(`fase ${dag}: twee kansen per tijdzone`, ["Europe/Amsterdam", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles"].every((tz) => kansen(tz, dag).length === 2));
+      check(`fase ${dag}: Europa en New York aan het eind van dezelfde quotumdag`, fase("Europe/Amsterdam", dag) === "0,0" && fase("America/New_York", dag) === "0,0", fase("America/New_York", dag));
+      check(`fase ${dag}: Chicago over de grens (eerste kans eind, tweede begin van de volgende)`, fase("America/Chicago", dag) === "0,1", fase("America/Chicago", dag));
+      check(`fase ${dag}: Denver en Los Angeles aan het begin van de volgende quotumdag`, fase("America/Denver", dag) === "1,1" && fase("America/Los_Angeles", dag) === "1,1", `${fase("America/Denver", dag)} ${fase("America/Los_Angeles", dag)}`);
+    }
+    const kop = bron("lib/sync/quotum.ts");
+    check("de kop van het budget noemt de fase per tijdzone (Europa en Oost-Amerika aan het eind, Chicago over de grens)",
+      /Oost-Amerika \(New York[\s\S]{0,200}aan het EIND van de quotumdag[\s\S]{0,300}Chicago[\s\S]{0,120}over de grens/.test(kop)
+        && !kop.includes("een Amerikaanse (~06:00-11:00 UTC) aan het begin van de volgende"));
   }
 
   await nep.wachtTotStil();

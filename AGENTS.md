@@ -637,7 +637,7 @@ Besluit eigenaar (11 december 2026, taak 33, met Basic-toegang): elk Google-acco
 tijdzone (`customer.time_zone`), zodat gisteren daar afgesloten is. Automatisch, geen keuze voor de gebruiker. Eerst
 03:00-05:00; dezelfde dag (besluit eigenaar: "Kunnen we 01:00 tot 03:00 doen? Dan is er ook nog tijd om later in de nacht
 de cron op alle accounts te hebben voor de analyses zodat die al klaar staan voor de dag begint.") **01:00-03:00**, met
-daarna per account het analysevenster 03:00-07:00 (zie "De cron aanzetten"). Regels en voorbeelden in de kop van
+daarna per account het analysevenster 03:00-07:00 voor Google (Meta, LinkedIn en Microsoft na de kanaalronde; zie "De cron aanzetten"). Regels en voorbeelden in de kop van
 `lib/sync/nacht-tijdzone.ts` (zuiver); de lezer `lib/sync/nacht-stand-lezen.ts` (alleen SELECTs).
 
 - **Elk uur.** `/api/sync/cron` staat op `"7 * * * *"` (`NACHTSYNC_SCHEMA`, vercel.json; was `"15 8 * * *"`). Per uurrun
@@ -646,8 +646,8 @@ daarna per account het analysevenster 03:00-07:00 (zie "De cron aanzetten"). Reg
   via de INHAAL, of via het VANGNET: meer dan 27 uur geen geslaagde run en de laatste poging minstens 6 uur geleden.
 - **Zomertijd.** De wissel valt om 02:00 of 03:00 lokaal, midden in het venster. Daarom telt het venster UREN SINDS DE
   LOKALE MIDDERNACHT (`sindsLokaleMiddernachtMs`), niet het uur op de klok: elke nacht precies twee kansen (vooruit:
-  01:07 en 03:07 zomertijd; terug: 01:07 en 02:07 zomertijd, de tweede 02:07 valt erbuiten) en per lokale datum precies
-  één geslaagde run. N7 in de toets speelt de wisselnachten van Amsterdam en Los Angeles uur voor uur af. Een onleesbare stand: geen Google-klant (anders viel iedereen onder het vangnet).
+  01:07 en 03:07 zomertijd; terug: twee keer 01:07 in Los Angeles, eerst PDT en dan PST, of 01:07 en 02:07 zomertijd in
+  Amsterdam, waar de tweede 02:07, wintertijd, erbuiten valt) en per lokale datum precies één geslaagde run. N7 in de toets speelt de wisselnachten van Amsterdam en Los Angeles uur voor uur af. Een onleesbare stand: geen Google-klant (anders viel iedereen onder het vangnet).
   Handmatig iedereen tegelijk: `?alle=true`.
 - **De tijdzone** komt uit de maandvraag FROM customer (0 operaties) en staat op de rij van de maandlaag in
   `sync_runs.dataset_results` (`laag.tijdzone`): geen migratie. Zonder bekende tijdzone `Europe/Amsterdam`. De sync rekent
@@ -664,7 +664,8 @@ daarna per account het analysevenster 03:00-07:00 (zie "De cron aanzetten"). Reg
   met `?na_nachtsync=true` (alleen de klanten die het afgelopen uur synchroniseerden).
 - **Live lezingen**: geen voorrangsvenster meer (`nachtsyncVenster` is weg); alleen het dagplafond.
 - **Overgang** zonder dubbele of gemiste dag: de sleutel is de lokale datum (Amsterdam ~16 uur na de laatste run van
-  08:15 UTC, Los Angeles ~25 uur, Tokio 8 uur); de vensters van de sync zijn zelfherstellend (30 dagen naloop).
+  08:15 UTC; vanaf de TWEEDE nacht Los Angeles ~25 uur en Tokio 8 uur: de eerste nacht kent nog geen run een tijdzone en
+  draait iedereen in het Amsterdamse venster); de vensters van de sync zijn zelfherstellend (30 dagen naloop).
 - **Datum van de sync in UTC.** `dataTotVanMaandbron` (`lib/sync/datastand.ts`) leest de sync op zijn UTC-datum. Een
   Nederlands account synct in de zomer om 01:07 CEST = 23:07 UTC, de UTC-datum van gisteren: de maandbron zegt dan een dag
   te vroeg "t/m" (de veilige kant). Met de tijdzone van het account erbij is dat op te lossen; nog niet gedaan.
@@ -914,12 +915,20 @@ zonder `dry_run` telt wel als gepland, want die draait het geplande pad. `create
 
 Elk uur op minuut 45 (`ANALYSE_CRON_SCHEMA` in `lib/scheduler/sop-venster.ts`), elk een analyse (`limit` 1). Sinds 11
 december 2026 volgt het analysevenster per account zijn tijdzone (besluit eigenaar, zie "Nachtsync per accounttijdzone"):
-een analyse van een klant start alleen lokaal tussen 03:00 en 07:00 (`ANALYSE_VAN_UUR`/`ANALYSE_TOT_UUR`) en pas na een
-geslaagde nachtsync van die nacht (`analyseVensterBesluit`: `nachtBesluit` zegt "al_gedraaid"; een klant zonder Google
-Ads alleen het venster, in Europe/Amsterdam). Per tijdzone zijn dat vier invocaties (03:45-06:45 lokaal), net zoveel als
-de vier vaste van daarvoor; de laatste is na hoogstens 800 s om 06:58:20 klaar. Het overzicht noemt per klant
-`buiten_venster` of `wacht_op_nachtsync` (met tijdzone en lokaal uur); een onleesbare nachtstand start niets
-(`nachtstand_onleesbaar`). Daarna eist de analyse-route nog de volledigheidspoort (`afsluitOordeel`, 409 met `uitgesteld`,
+het venster geldt PER KANAAL van een klant. Een Google-analyse start alleen lokaal tussen 03:00 en 07:00
+(`ANALYSE_VAN_UUR`/`ANALYSE_TOT_UUR`) en pas na een VOLLEDIG geslaagde nachtsync van die nacht (`analyseVensterBesluit`:
+een run met status success op de lokale datum; na twee deels geslaagde runs stopt de nachtsync wel, maar wacht de analyse
+als `nachtsync_onvolledig` op de volgende nacht). Per tijdzone zijn dat vier invocaties (03:45-06:45 lokaal; in een zone
+die om 03:00 wisselt, zoals Helsinki, in de wisselnachten drie of vijf); de laatste is na hoogstens 800 s om 06:58:20
+klaar. Meta, LinkedIn en Microsoft hebben geen nachtsync per tijdzone (de kanaalronde draait om 10:07 UTC,
+`KANAAL_UUR_UTC`); hun analyses starten tussen 11:00 en 15:00 UTC (`KANAAL_ANALYSE_VAN_UUR_UTC`/`_TOT_`) en pas na een
+geslaagde run van dat kanaal (status completed) met een UTC-startdatum na de laatste dag die de cadans nodig heeft
+(`kanaalVensterBesluit`, anders `wacht_op_kanaalsync`; review 11 december 2026: in het nachtvenster las elke
+kanaalanalyse een half gisteren, en die kanalen hebben geen volledigheidspoort). Die zijn dus niet vóór de werkdag klaar.
+Het overzicht noemt per kanaal `buiten_venster`, `wacht_op_nachtsync`, `nachtsync_onvolledig` of `wacht_op_kanaalsync`
+(met tijdzone en lokaal uur); een onleesbare stand start niets van dat kanaal (`nachtstand_onleesbaar`). De datum van de
+analyse blijft Amsterdam (`isSopDue` op de UTC-datum, de routes op "vandaag" in Amsterdam): vanaf ~UTC+4 wordt de
+maandanalyse een dag later due (kop van `lib/scheduler/sop-venster.ts`). Daarna eist de analyse-route nog de volledigheidspoort (`afsluitOordeel`, 409 met `uitgesteld`,
 hier `due_deferred` met uitstelreden `data`). Handmatig testen buiten het venster: `?negeer_venster=true` (ook met
 `dry_run`). Van 8 tot 11 december 2026 stond hier `45 8-11` (vier vaste invocaties na de nachtsync van 08:15 UTC), tot 8
 december `20 5-8`, na de dagsync van toen (05:00). De route heeft
@@ -934,13 +943,18 @@ als zijn volle 600 s plus upload nog in de invocatie past (`lib/scheduler/sop-ti
 past komt terug als `due_deferred` met een `uitstelreden`.
 
 Reken op twee pieken. Bij het aanzetten is alles due (de laatste runs zijn van augustus en september):
-ongeveer 33 items, 9 nachten achterstand. En op de 1e van elke maand worden alle maandanalyses tegelijk
-due; de laatste komt dan op de 7e tot 9e (die telling geldt per tijdzone; met alle klanten in Nederland is het vier per
-nacht, zoals voorheen). Eerder nodig: verbreed het venster (`ANALYSE_TOT_UUR`), niet `limit`. Kosten,
+ongeveer 33 items (~24 Google in de vier nachtinvocaties, ~9 kanaal in de vier middaginvocaties: ~6 nachten
+achterstand). En op de 1e van elke maand worden alle maandanalyses tegelijk due; de laatste komt dan uiterlijk op de 7e
+tot 9e. Capaciteit: hoogstens één analyse per uur-invocatie (`limit` 1) voor ALLE tijdzones en kanalen samen; tijdzones
+met overlappende vensters delen die (Amsterdam en Londen delen er drie, Parijs, Berlijn en Amsterdam alle vier; vier
+due maandanalyses in Amsterdam en vier in Londen zijn samen vijf invocaties, niet acht), de laagste klant-id gaat voor.
+Met alle klanten in Nederland: vier Google-analyses per nacht, zoals voorheen, plus vier kanaalanalyses na de
+kanaalronde. Eerder nodig: verbreed het venster (`ANALYSE_TOT_UUR`), niet `limit`. Kosten,
 geschat uit `llm_usage.cost_eur`: ~0,12 euro per run, ~19 runs per week voor de 8 klanten met
-`sops_enabled`, dus ~0,33 euro per nacht en hooguit ~0,90 (vier runs per tijdzone, zo in de pieken). Het volume volgt de
-due klanten, niet het aantal invocaties: een uur zonder klant in zijn venster kost niets. De harde bovengrens is 24
-analyses per dag (~2,90 euro gemiddeld, ~5,30 tegen de duurste run), alleen met due klanten in zes of meer tijdzones. De steekproef
+`sops_enabled`, dus ~0,33 euro per dag en hooguit ~0,90 per nacht voor Google en ~1,80 per dag met de kanalen (zo in de
+pieken). Het volume volgt de due klanten, niet het aantal invocaties: een uur zonder klant in zijn venster kost niets. De
+harde bovengrens is 24 analyses per dag (~2,90 euro gemiddeld, ~5,30 tegen de duurste run), alleen met due klanten in
+zoveel tijdzones dat hun vensters samen elk uur dekken. De steekproef
 voor weekly en biweekly is klein en onvolledig (niet elke run logt in `llm_usage`), en de synthese zit
 er niet in. De volledige onderbouwing staat in de kop van `app/api/cron/trigger-sops/route.ts`.
 

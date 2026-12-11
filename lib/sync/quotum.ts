@@ -448,8 +448,18 @@ export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: 
 // ── Het budget van de nachtsync per quotumdag (taak 33, 11 december 2026) ──────────────────────────────────────
 //
 // De nachtsync per accounttijdzone verspreidt de syncs over de dag, en de quotumdag van Google begint om middernacht
-// Pacific (quotumDagStart). Een Europese nacht (01:00-03:00 lokaal: ~23:00-02:00 UTC) valt dus aan het EIND van een quotumdag, na
-// het verbruik overdag van die dag; een Amerikaanse (~06:00-11:00 UTC) aan het begin van de volgende. Daarom telt de cron
+// Pacific (quotumDagStart: 08:00 UTC in de winter, 07:00 UTC in de zomer). Met de nacht op 01:00-03:00 lokaal (de twee
+// kansen om 01:07 en 02:07) liggen de tijdzones zo ("de fase per tijdzone" in lib/sync/__quotum_test.ts legt het vast):
+//   - Europa (Amsterdam 00:07/01:07 UTC in de winter) en Oost-Amerika (New York 06:07/07:07 UTC in de winter, 05:07/06:07
+//     in de zomer): aan het EIND van de quotumdag, in dezelfde quotumdag als het verbruik overdag van die dag.
+//   - Centraal-Amerika (Chicago 07:07/08:07 UTC in de winter, 06:07/07:07 in de zomer): over de grens, de eerste kans
+//     aan het eind van de ene quotumdag, de tweede aan het begin van de volgende.
+//   - Mountain, Pacific en verder westelijk (Denver 08:07/09:07 UTC, Los Angeles 09:07/10:07 in de winter): aan het BEGIN
+//     van de volgende quotumdag.
+// Gevolg: na een 429 op het dagquotum in de Europese nacht (quotumOpDezeQuotumdag) vallen beide kansen van New York en de
+// eerste van Chicago weg; na de reset haalt de inhaalregel ze dezelfde lokale dag in (New York om 03:07 EST = 08:07 UTC,
+// als de laatste poging minstens HERPOGING_UUR oud is), en de Google-analyse wacht daarop (lib/scheduler/sop-venster.ts).
+// Met Basic is het budget ruim. Daarom telt de cron
 // per quotumdag wat hij al startte (sync_runs met triggered_by 'cron' sinds quotumDagStart, lib/sync/nacht-stand-lezen.ts)
 // en start hij boven dit budget geen klant meer (begrensOpQuotumdag in lib/sync/nacht-tijdzone.ts): wat niet past,
 // wacht op de volgende quotumdag. Het budget is wat er van GOOGLE_DAGQUOTA over is na de syncs overdag
