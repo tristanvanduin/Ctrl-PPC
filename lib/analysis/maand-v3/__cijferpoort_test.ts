@@ -350,5 +350,34 @@ check("bevinding: een venster dat niet op het blad staat wordt leeg, niet stil e
 const kort = toetsTekst(vulVerwijzingenIn(`De ROAS van het account daalde {${roasMomVers.id}:kort}.`, vers).tekst, vers);
 check("{X:kort} wordt niet ingevuld en de poort weigert de zin (onbekende_verwijzing)", kort.zinnen[0]?.uitkomst === "weg" && kort.zinnen[0].fouten.some((f) => f.regel === "onbekende_verwijzing"), JSON.stringify(kort.zinnen[0]));
 
+// ── Jury maandrun 11 december 2026, fout c: het accounttotaal bij één object ──
+//
+// De drie zinnen uit de run, geanonimiseerd: het accounttotaal (US$ 28.758,10 kosten, 9.915 klikken) bij één campagne
+// en bij één advertentie, en de account-CPA (US$ 356,84) bij één product. Op de oude code ging de eerste naar het
+// campagnecijfer "hersteld" (dan stond er "US$ 1.001,71 spend zonder conversies" terwijl die campagne 3 conversies had)
+// en gingen de tweede en derde ongewijzigd door: advertentie en product kent het blad niet, dus las de poort hun
+// getallen als accountcijfers.
+{
+  const camp = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "campaign", entity_name: DELTA, metric: "Conversions", current_value: 0, previous_value: null, change_pct: null,
+    cause: "Campagne realiseerde US$28.758,10 spend zonder conversies doordat de kosten naar een te brede doelgroep gingen." })] }), blad);
+  check("fout c: het accounttotaal bij een campagne valt weg (geen herstel naar het campagnecijfer)", !camp.stap.findings[0].cause, String(camp.stap.findings[0].cause));
+  check("fout c: met de reden 'accounttotaal'", camp.rapport.fouten.some((f) => f.regel === "label_mismatch" && /accounttotaal/.test(f.uitleg)), JSON.stringify(camp.rapport.fouten.map((f) => f.uitleg)));
+  const ad = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "ad", entity_name: `${ALFA} - Ad 100000000001`, metric: "CVR", current_value: 0, previous_value: null, change_pct: null,
+    cause: "Nieuw ingezette sale-copy trok 9.915 klikken en US$ 28.758,10 spend aan zonder een enkele conversie te realiseren." })] }), blad);
+  check("fout c: de accounttotalen bij één advertentie vallen weg", !ad.stap.findings[0].cause, String(ad.stap.findings[0].cause));
+  const product = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "product", entity_name: "Bank Omega, hoekmodel links", metric: "Conversions", current_value: 0.81, previous_value: null, change_pct: null,
+    cause: "Product liet een stijging in conversies zien naar 0,81 met een CPA van US$ 356,84." })] }), blad);
+  check("fout c: de account-CPA bij één product valt weg", !product.stap.findings[0].cause, String(product.stap.findings[0].cause));
+  // Tegenvoorbeelden: het eigen cijfer van de campagne blijft, en een uitdrukkelijke vergelijking met het account ook.
+  const eigen = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "campaign", entity_name: DELTA, metric: "Spend", current_value: 1001.71, previous_value: null, change_pct: null,
+    cause: "De campagne kostte in november US$ 1.001,71." })] }), blad);
+  check("fout c tegenvoorbeeld: het eigen bedrag van de campagne blijft", hs(eigen.stap.findings[0].cause ?? "") === "De campagne kostte in november US$ 1.001,71.", String(eigen.stap.findings[0].cause));
+  const vergelijk = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "product", entity_name: "Bank Omega, hoekmodel links", metric: "CPA", current_value: null, previous_value: null, change_pct: null,
+    cause: "De kosten per conversie liggen ruim boven het accountgemiddelde van US$ 356,84." })] }), blad);
+  check("fout c tegenvoorbeeld: een vergelijking met het account bij een product blijft", !!vergelijk.stap.findings[0].cause, String(vergelijk.stap.findings[0].cause));
+  // De ratio bij een genoemde campagne blijft herstelbaar (review B1 (a)): alleen een TOTAAL is nooit van één campagne.
+  check("fout c: de CPA van het account bij een campagne wordt nog steeds hersteld", toets(`De CPA van ${BETA} was US$ 356,84.`).uitkomst === "hersteld");
+}
+
 console.log(`cijferpoort: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

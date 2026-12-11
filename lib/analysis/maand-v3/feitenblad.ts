@@ -223,6 +223,11 @@ export interface FeitenInvoer {
   netwerken?: readonly Rij[];
   doelgroepen?: readonly Rij[];
   landen?: readonly Rij[];
+  /**
+   * ads_region_monthly: de regio's (staten, provincies) binnen het land. Weggelaten: niet geladen. Stap 9 zei op 11
+   * december 2026 "één land in de data; geen geografische vergelijking" terwijl er 51 staten gesynct waren (jury, fout h).
+   */
+  regios?: readonly Rij[];
   schema?: readonly Rij[];
   impressieAandeel?: readonly Rij[];
   /** ads_product_performance_monthly. */
@@ -343,6 +348,7 @@ export function segmentRijenUit(invoer: FeitenInvoer): SegmentRij[] {
     ...telRijenOp(invoer.netwerken ?? [], (r) => ({ niveau: "netwerk", naam: s(r.network_type).toUpperCase(), periode: maand(r) })),
     ...telRijenOp((invoer.doelgroepen ?? []).filter((r) => s(r.audience_name) !== ""), (r) => ({ niveau: "doelgroep", naam: s(r.audience_name), campagne: s(r.campaign_name) || null, periode: maand(r) })),
     ...telRijenOp(invoer.landen ?? [], (r) => ({ niveau: "land", naam: s(r.country_code).toUpperCase(), periode: maand(r) })),
+    ...telRijenOp(invoer.regios ?? [], (r) => ({ niveau: "regio", naam: s(r.region_name) || s(r.region_code), periode: maand(r) })),
     ...telRijenOp(invoer.producten ?? [], (r) => ({ niveau: "product", naam: s(r.product_title) || s(r.product_id), campagne: s(r.campaign_name) || null, periode: maand(r) })),
     // Het uurschema heeft één periode (geen maanden): per dag, over het account.
     ...telRijenOp(invoer.schema ?? [], (r) => ({

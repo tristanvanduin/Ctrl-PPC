@@ -39,7 +39,7 @@ check("geen weekclaim zonder weekdata", (src.match(/\$\{GEEN_WEEKDATA_INSTRUCTIE
 
 console.log("\nDatagaten");
 check("stap 6 krijgt de Shopping-spend", /buildStep6NoDataFallback\(\{\s*shoppingKosten: shopping\.shopping/.test(src));
-check("de dekkingsregel krijgt de ontbrekende dimensies", /dekkingsRegel\(googleNarrativeSteps, ontbrekendeDimensies\(/.test(src));
+check("de dekkingsregel krijgt de ontbrekende dimensies (en de afgekapte invoer)", /dekkingsRegel\(googleNarrativeSteps, \[\s*\.\.\.ontbrekendeDimensies\(/.test(src) && /\.\.\.afgekapteInvoer\(/.test(src));
 const metShopping = buildStep6NoDataFallback({ shoppingKosten: 4781.80, totaleKosten: 28758.10 });
 check("stap 6 met Shopping-spend: geen 'Merchant Center koppeling', wel het aandeel", !/Merchant Center/.test(JSON.stringify(metShopping)) && /16,6%/.test(metShopping.narrative), metShopping.narrative);
 const validatie = validateStepOutput(6, {

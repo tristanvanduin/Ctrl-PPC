@@ -132,5 +132,19 @@ check("#40: Alfa en de Shopping-campagne staan in geen stap", onbesproken.length
 const besproken = onbesprokenVerliesposten(uitslag.diagnoses, [{ ...stappen[0], actions: [{ actie: "Ontleed de CPA.", campagne: ALFA, deadline: "deze_maand", verwachte_impact: "" }] }]);
 check("een verliespost met een actie is besproken", besproken.length === 1 && besproken[0] === GAMMA, besproken.join(", "));
 
+// Jury maandrun 11 december 2026, punt 9: "Desktop levert een gezonde ROAS van 2,13x" bij een rode meting.
+{
+  const rood = poortOordeel([{ id: "D1", regel: "A-01", detector: "meting", uitkomst: "rood", label: "x", toelichting: "", bewijs: [], zekerheid: "hoog",
+    gevolgen: { verboden: ["geen_roas_advies"], verplicht: [], vragen: [], kandidaatActies: [] } }]);
+  const groen = poortOordeel([{ id: "D1", regel: "A-01", detector: "meting", uitkomst: "groen", label: "x", toelichting: "", bewijs: [], zekerheid: "hoog",
+    gevolgen: { verboden: [], verplicht: [], vragen: [], kandidaatActies: [] } }]);
+  check("punt 9: 'een gezonde ROAS' bij een rode meting valt weg", toetsZin("DESKTOP levert een gezonde ROAS van 2,13x en verdient meer budget.", rood) === "roas_kwalificatie_bij_rode_meting");
+  check("punt 9: 'het meest rendabele apparaat' ook", toetsZin("Desktop is het meest rendabele apparaat.", rood) === "roas_kwalificatie_bij_rode_meting");
+  check("punt 9: 'de ROAS van zondag is sterk' ook", toetsZin("De ROAS op zondagmiddag is sterk.", rood) === "roas_kwalificatie_bij_rode_meting");
+  check("punt 9 tegenvoorbeeld: bij een groene meting blijft hij staan", toetsZin("DESKTOP levert een gezonde ROAS van 2,13x.", groen) === null);
+  check("punt 9 tegenvoorbeeld: een ontkenning of een zin over de meting blijft", toetsZin("Desktop heeft geen gezonde ROAS die we kunnen bewijzen.", rood) === null
+    && toetsZin("Een gezonde ROAS is pas te lezen na de meetfix.", rood) === null, String(toetsZin("Desktop heeft geen gezonde ROAS die we kunnen bewijzen.", rood)));
+}
+
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

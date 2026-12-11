@@ -177,6 +177,12 @@ export interface Diagnose {
   bijzaken?: string[];
   /** Alleen op de diagnose "bieden": campagnes met een gemeten leerfase (LEARNING_*, migratie 135; specialist 8d). */
   leerfaseGemeten?: string[];
+  /**
+   * Alleen op de diagnose "wijzigingen" (A-08): wat er de laatste weken zelf gebouwd of gewijzigd is, en vanaf wanneer
+   * het op conversies te beoordelen is. De actieregels (actieregels.ts) maken van een advies om iets te bouwen dat er al
+   * staat "evalueer vanaf <datum>" (jury maandrun 11 december 2026, fout d).
+   */
+  recent?: { nieuweCampagnes: string[]; gewijzigd: string[]; evaluatieVanaf: string };
   gevolgen: {
     verboden: PoortRegelId[];
     verplicht: PoortRegelId[];

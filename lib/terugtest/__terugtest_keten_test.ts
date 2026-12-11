@@ -104,6 +104,7 @@ const rijen: Record<string, Rij[]> = {
   ads_campaign_yoy: maandTabel("ads_campaign_yoy"),
   ads_account_yoy: maanden.map((month) => ({ client_id: K, month, ...metriek(month >= G.maandVoor) })),
   ads_country_monthly: maandTabel("ads_country_monthly", () => ({ country_code: "NL" })),
+  ads_region_monthly: maandTabel("ads_region_monthly", () => ({ country_code: "NL", region_name: "Utrecht" })),
   ads_network_performance_monthly: maandTabel("ads_network_performance_monthly", () => ({ network_type: "SEARCH" })),
   ads_search_terms_wasteful: maanden.filter((m) => m >= "2025-12-01").flatMap((month) => {
     const na = month >= G.maandVoor;

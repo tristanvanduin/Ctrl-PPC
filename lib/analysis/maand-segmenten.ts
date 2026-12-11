@@ -480,3 +480,72 @@ export function bevatWeekclaim(tekst: string): boolean {
 
 /** De instructie voor stappen zonder weekdata per entiteit. */
 export const GEEN_WEEKDATA_INSTRUCTIE = "Er is geen weekdata per campagne, advertentiegroep of doelgroep. Laat in de logregels het weekdeel ('In week ... is een breuklijn te identificeren ...', 'sinds week ...') weg en eindig na de maandvergelijking.";
+
+// ── Regio's binnen het land (jury maandrun 11 december 2026, fout h) ─────────
+
+/** Hoeveel regio's stap 9 ziet: de duurste van de focusmaand. Herkomst: eigen afleiding: genoeg voor de grote staten van een groot land, klein genoeg voor de prompt. */
+export const MAX_REGIO_RIJEN = 15;
+
+/**
+ * De regio's van de focusmaand voor stap 9 (ads_region_monthly), opgeteld per regio en de duurste eerst, met het aandeel
+ * in de kosten. Stap 9 schreef "één land in de data; geen geografische vergelijking" terwijl er 51 staten gesynct waren en
+ * de campagnes "Top Locations" heetten: de route las de regio's niet. Leeg zonder regio's in de focusmaand.
+ */
+export function regioSectie(rijen: readonly Record<string, unknown>[], focusMaand: string, max = MAX_REGIO_RIJEN): string {
+  const per = new Map<string, { kosten: number; conversies: number; waarde: number; klikken: number }>();
+  let totaal = 0;
+  for (const r of rijen) {
+    if (String(r.month ?? "").slice(0, 7) !== focusMaand) continue;
+    const naam = String(r.region_name ?? r.region_code ?? "").trim();
+    if (!naam) continue;
+    const t = per.get(naam) ?? { kosten: 0, conversies: 0, waarde: 0, klikken: 0 };
+    const k = Number(r.cost) || 0;
+    t.kosten += k; t.conversies += Number(r.conversions) || 0; t.waarde += Number(r.conversions_value) || 0; t.klikken += Number(r.clicks) || 0;
+    totaal += k;
+    per.set(naam, t);
+  }
+  if (per.size === 0) return "";
+  const gesorteerd = [...per.entries()].sort((a, b) => b[1].kosten - a[1].kosten || a[0].localeCompare(b[0]));
+  const regels = gesorteerd.slice(0, max).map(([naam, t]) => `| ${naam} | ${nl(t.kosten, 2)} | ${nl(safeDiv(t.kosten * 100, totaal), 1)}% | ${nl(t.klikken)} | ${nl(t.conversies, 2)} | ${nl(t.waarde, 2)} |`);
+  return [
+    `## Regio's binnen het land (${focusMaand}, de ${Math.min(max, per.size)} duurste van ${per.size})`,
+    "Bedragen in de valuta van het account. Lees een regio niet op conversies of ROAS als de meting rood is; de verdeling van de kosten mag wel.",
+    "| Regio | Kosten | Aandeel kosten | Klikken | Conversies | Conversiewaarde |",
+    "|---|---|---|---|---|---|",
+    ...regels,
+  ].join("\n");
+}
+
+// ── Producten voor stap 6, per product opgeteld (jury maandrun 11 december 2026, verbeterpunt 10) ──
+
+/** Hoeveel producten stap 6 ziet: de duurste over de geladen maanden. Herkomst: eigen afleiding: ruim de helft van een catalogus van een paar honderd actieve producten, klein genoeg voor de prompt. */
+export const MAX_PRODUCT_RIJEN = 150;
+/** De kolommen die stap 6 leest uit google_ads_product_performance (geen select *: 35 kolommen per dagrij). */
+export const PRODUCT_KOLOMMEN = "id, date, campaign_name, product_item_id, product_title, product_brand, product_type_l1, product_type_l2, custom_label_0, custom_label_1, custom_label_2, custom_label_3, custom_label_4, mc_price, impressions, clicks, cost, conversions, conversion_value";
+
+/**
+ * De productrijen (per dag) opgeteld per product en campagne, de duurste eerst, hoogstens `max`. Stap 6 kreeg op 11
+ * december de 300 duurste DAGrijen met alle 35 kolommen (91k tokens invoer) en zag zo maar een deel van de producten.
+ * Lege kolommen (custom labels zonder waarde) vallen weg.
+ */
+export function productenGeaggregeerd(rijen: readonly Record<string, unknown>[], max = MAX_PRODUCT_RIJEN): { rijen: Record<string, unknown>[]; totaal: number } {
+  const per = new Map<string, Record<string, unknown> & { kosten: number; vertoningen: number; klikken: number; conversies: number; waarde: number }>();
+  for (const r of rijen) {
+    const id = s(r.product_item_id).trim() || s(r.product_title).trim();
+    if (!id) continue;
+    const k = `${id}|${s(r.campaign_name)}`;
+    const t = per.get(k) ?? {
+      product: s(r.product_title).trim() || id, item_id: id, campagne: s(r.campaign_name), merk: s(r.product_brand), type: s(r.product_type_l1),
+      labels: [0, 1, 2, 3, 4].map((i) => s(r[`custom_label_${i}`]).trim()).filter(Boolean).join(" / "), prijs: r.mc_price ?? null,
+      kosten: 0, vertoningen: 0, klikken: 0, conversies: 0, waarde: 0,
+    };
+    t.kosten += n(r.cost); t.vertoningen += n(r.impressions); t.klikken += n(r.clicks); t.conversies += n(r.conversions); t.waarde += n(r.conversion_value);
+    per.set(k, t);
+  }
+  const alle = [...per.values()].sort((a, b) => b.kosten - a.kosten || String(a.item_id).localeCompare(String(b.item_id)));
+  const leegWeg = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([, w]) => w !== "" && w !== null && w !== undefined));
+  return {
+    totaal: alle.length,
+    rijen: alle.slice(0, max).map((t) => leegWeg({ ...t, kosten: r2(t.kosten), conversies: r2(t.conversies), waarde: r2(t.waarde), roas: t.kosten > 0 ? r2(t.waarde / t.kosten) : null })),
+  };
+}

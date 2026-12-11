@@ -205,7 +205,8 @@ export async function buildEnrichmentContext(opts: EnrichmentOpts): Promise<Enri
 
   if (geldt("leadingIndicators") && matrix.leadingIndicators) {
     tasks.push(
-      calculateLeadingIndicators(supabase, clientId)
+      // De maandanalyse: de weken tot het einde van de analysemaand, niet tot vandaag (jury 11 december 2026).
+      calculateLeadingIndicators(supabase, clientId, sopType === "monthly" ? analysisDate : undefined)
         .then((v) => { result.leadingIndicators = v; })
         .catch((e) => { logger.error("[enrichment] leadingIndicators failed:", e); result.failedLayers.push("leadingIndicators"); })
     );

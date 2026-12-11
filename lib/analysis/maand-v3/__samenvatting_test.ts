@@ -1,0 +1,48 @@
+// Test: de samenvatting bovenaan de maandanalyse na de jury van 11 december 2026 (verbeterpunt 6).
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/maand-v3/__samenvatting_test.ts
+//
+// De samenvatting noemde geen enkel resultaat, zette "Schommeling binnen de spreiding van twaalf maanden, geen breuk"
+// (groen) naast een rode meting en een ingestort Shopping-aanbod, noemde de verliesposten als feit terwijl de eigen
+// diagnoses "nog geen bewijs" zeiden, en droeg regelcodes (A-01, B-06, R2) in de klanttekst. Op de oude code faalt elk
+// blok hieronder. Nep-data in de vorm van de run (__lf_vorm.ts).
+
+import { bouwFeitenblad } from "./feitenblad";
+import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
+import { kiesActies, kostenregelBijRodeTelling, renderKlantFormat, speeltRegels, zonderRegelcodes, NIET_DOEN_KOP } from "./format";
+import { diagnoseContext, lfDiagnoseInvoer } from "./__lf_vorm";
+
+let passed = 0, failed = 0;
+function check(naam: string, ok: boolean, detail = ""): void {
+  if (ok) passed += 1;
+  else { failed += 1; console.error(`  FAIL  ${naam}  ${detail}`); }
+}
+
+const blad = bouwFeitenblad(lfDiagnoseInvoer());
+const uitslag = stelDiagnoses(blad, diagnoseContext());
+koppelDiagnoses(blad, uitslag);
+const D = uitslag.diagnoses;
+check("vooraf: de meting is rood en het aanbod kromp", D.some((d) => d.detector === "meting" && d.uitkomst === "rood") && D.some((d) => d.detector === "aanbod" && d.uitkomst === "rood"));
+check("vooraf: de breukdiagnose is groen (schommeling)", D.some((d) => d.detector === "breuk" && d.uitkomst === "groen"));
+
+const speelt = speeltRegels(D, [], 10);
+check("geen groene 'schommeling, geen breuk' naast een rode meting", !speelt.some((r) => /schommeling binnen de spreiding/i.test(r)), speelt.join(" | "));
+check("verliesposten bij een rode meting: kandidaten, nog geen bewijs", speelt.some((r) => /^- Verliesposten \(kandidaten, nog geen bewijs zolang de meting rood is/.test(r)), speelt.join(" | "));
+
+const regels = ["- november 2026: kosten US$ 28.758,10, 80,6 conversies, conversiewaarde US$ 3.860,86, ROAS 0,13.", "- ROAS valt BUITEN de spreiding van de 12 maanden ervoor."];
+check("de kostenregel bij een rode telling, met de reden", kostenregelBijRodeTelling(regels, "telling onbruikbaar") === "- november 2026: kosten US$ 28.758,10. Conversies, conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (telling onbruikbaar).");
+const tekst = renderKlantFormat({ cijferregels: regels, diagnoses: D, acties: kiesActies({ aanbevelingen: [], diagnoses: D }), onbesprokenVerliesposten: [], blad });
+const samenvatting = tekst.split("## Acties")[0];
+const tellingRood = D.find((d) => d.detector === "meting")?.lichten?.telling === "rood";
+check("de samenvatting noemt de kosten van de maand", !tellingRood || /kosten US\$ 28\.758,10\. Conversies, conversiewaarde en ROAS staan hier bewust niet/.test(samenvatting), samenvatting.slice(0, 400));
+check("geen conversies of ROAS in de samenvatting bij een rode telling (eigenaar, vraag 1)", !tellingRood || !/80,6 conversies|ROAS 0,13/.test(samenvatting));
+
+// Regelcodes alleen in de bijlage.
+const nietDoen = tekst.split(NIET_DOEN_KOP)[1]?.split("## ")[0] ?? "";
+check("'Wat we nu bewust niet doen' zonder regelcodes", nietDoen.length > 0 && !/\((?:[A-Z]-\d{2}|R\d)/.test(nietDoen), nietDoen.slice(0, 300));
+check("de bijlage houdt de codes", /\| A-01 \|/.test(tekst));
+check("zonderRegelcodes: losse en samengestelde groepen", zonderRegelcodes("Niet doen (A-01, A-06). En dit (R2, B-06). En (vraag 12). Weg (A-06: geen_slim_bieden_zonder_volume). Blijft (twee weken).")
+  === "Niet doen. En dit. En. Weg. Blijft (twee weken).", zonderRegelcodes("Niet doen (A-01, A-06). En dit (R2, B-06). En (vraag 12). Weg (A-06: geen_slim_bieden_zonder_volume). Blijft (twee weken)."));
+check("zonderRegelcodes: een code vóór een uitleg laat de uitleg staan", zonderRegelcodes("overstap weg (A-06: te weinig conversies)") === "overstap weg (te weinig conversies)");
+
+console.log(`\nsamenvatting: ${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);

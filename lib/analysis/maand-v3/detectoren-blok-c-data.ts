@@ -35,6 +35,7 @@ import type { Biedband, Diagnose, KandidaatActie, MeetLichten } from "./diagnose
 import { DREMPELS } from "./drempels";
 import { BASIS_DOEL, maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
+import { geldigMomentOfNull } from "@/lib/sync/lege-datum";
 import { biedStatusDeel, catalogusActie, catalogusDeel } from "./detectoren-sync-stand";
 
 type Concept = Omit<Diagnose, "id">;
@@ -73,6 +74,12 @@ export interface Conversieactie {
    * gemeten (geen kolom) of nooit; dat onderscheid maakt de API niet, dus zegt de meetdiagnose er dan niets over.
    */
   laatsteVerzoekOp?: string | null;
+  /**
+   * De laatste maand met conversies in de maandreeks (ads_conversion_action_monthly, "2026-11"); null of weggelaten:
+   * geen conversies in de reeks of geen reeks. Een actie met conversies in de laatste dertig dagen is nooit "stil"
+   * (meetSignalen), wat de tijdstempel ook zegt.
+   */
+  laatsteMaandMetConversies?: string | null;
 }
 
 /**
@@ -118,8 +125,8 @@ const getal = (x: unknown): number => { const g = Number(x); return Number.isFin
 const maandVanRij = (x: unknown): string => String(x ?? "").slice(0, 7);
 
 /** Per actie (id, anders naam) de conversies en de waarde over de geladen maanden, en de eerste maand met conversies. */
-function maandenPerActie(maanden: readonly Rij[]): { per: Map<string, { c: number; w: number; eerste: string }>; reeksStart: string | null } {
-  const per = new Map<string, { c: number; w: number; eerste: string }>();
+function maandenPerActie(maanden: readonly Rij[]): { per: Map<string, { c: number; w: number; eerste: string; laatste: string }>; reeksStart: string | null } {
+  const per = new Map<string, { c: number; w: number; eerste: string; laatste: string }>();
   let reeksStart: string | null = null;
   for (const r of maanden) {
     const m = maandVanRij(r.month);
@@ -130,9 +137,10 @@ function maandenPerActie(maanden: readonly Rij[]): { per: Map<string, { c: numbe
     const w = r.all_conversions_value !== undefined && r.all_conversions_value !== null ? getal(r.all_conversions_value) : getal(r.conversions_value);
     for (const sleutel of [String(r.conversion_action_id ?? "").trim(), `naam:${String(r.conversion_action_name ?? "").trim()}`]) {
       if (!sleutel || sleutel === "naam:") continue;
-      const t = per.get(sleutel) ?? { c: 0, w: 0, eerste: "" };
+      const t = per.get(sleutel) ?? { c: 0, w: 0, eerste: "", laatste: "" };
       t.c += c; t.w += w;
       if (c > 0 && (t.eerste === "" || m < t.eerste)) t.eerste = m;
+      if (c > 0 && m > t.laatste) t.laatste = m;
       per.set(sleutel, t);
     }
   }
@@ -176,7 +184,9 @@ export function conversieactiesUitRijen(rijen: readonly Rij[], maanden?: readonl
         telling: telling === "ONE_PER_CLICK" ? "één per klik" : telling === "MANY_PER_CLICK" ? "elke conversie" : null,
         nieuw: nieuwUitData || nieuwUitSync,
         nieuwVanaf: nieuwUitData ? data!.eerste : null,
-        laatsteVerzoekOp: r.last_request_at === null || r.last_request_at === undefined || r.last_request_at === "" ? null : String(r.last_request_at),
+        // Een rij van vóór de opschoning in de sync kan nog de lege waarde van de API dragen (1969-12-31): onbekend.
+        laatsteVerzoekOp: geldigMomentOfNull(r.last_request_at),
+        laatsteMaandMetConversies: data && data.laatste ? data.laatste : null,
       };
     });
 }
@@ -320,6 +330,69 @@ export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversiea
     ga4EnTag: ga4.length > 0 && tag.length > 0,
   };
 }
+
+// ── De verdwenen verkoopactie (jury maandrun 11 december 2026, verbeterpunt 1) ──
+
+/**
+ * Een actie die in de maanden vóór de focusmaand MEER dan dit deel van de conversiewaarde leverde en in de focusmaand
+ * niets, maakt de maand onleesbaar: de ROAS van die maand is dan vooral een ontbrekende import. Herkomst: eigen afleiding,
+ * zoals CONVERSIEACTIE_HOOFD_MIN_AANDEEL: een meerderheid is de hoofdzaak.
+ */
+export const VERDWENEN_MIN_AANDEEL = 50;
+/** Het venster vóór de focusmaand waarover het aandeel telt. Herkomst: eigen afleiding: een half jaar, genoeg om een offline import van een paar verkopen per maand te zien (de klant van 11 december: 8, 7, 3, 10). */
+export const VERDWENEN_VENSTER_MAANDEN = 6;
+/** In minstens zoveel maanden van het venster waarde: één losse uitschieter is geen vaste bron. */
+export const VERDWENEN_MIN_MAANDEN = 2;
+
+export interface VerdwenenActie {
+  naam: string;
+  /** Het aandeel in de conversiewaarde over het venster vóór de focusmaand (0..100). */
+  aandeel: number;
+  /** In hoeveel maanden van het venster de actie waarde had. */
+  maandenMetWaarde: number;
+  /** De laatste maand met waarde ("2026-10"). */
+  laatsteMaand: string;
+}
+
+/**
+ * Welke actie leverde in de maanden vóór de focusmaand meer dan VERDWENEN_MIN_AANDEEL procent van de conversiewaarde
+ * (de kolom Conversies; zonder die kolom alle conversies) en in de focusmaand geen enkele conversie en geen waarde?
+ * Uit ads_conversion_action_monthly (per actie per campagne per maand, opgeteld per actie). De klant van 11 december
+ * 2026: een offline import van telefoonverkopen met 8, 7, 3 en 10 verkopen (samen het grootste deel van de waarde) en
+ * in november niets, waardoor de ROAS van november 95% lager leek; de analyse noemde het niet. Puur.
+ */
+export function verdwenenWaardeacties(maanden: readonly Rij[] | null | undefined, focus: string): VerdwenenActie[] {
+  if (!maanden || maanden.length === 0 || !/^\d{4}-\d{2}$/.test(focus)) return [];
+  const van = maandPlus(focus, -VERDWENEN_VENSTER_MAANDEN);
+  const tot = maandPlus(focus, -1);
+  const waarde = (r: Rij) => (r.conversions_value !== undefined && r.conversions_value !== null ? getal(r.conversions_value) : getal(r.all_conversions_value));
+  const conversies = (r: Rij) => (r.conversions !== undefined && r.conversions !== null ? getal(r.conversions) : getal(r.all_conversions));
+  const per = new Map<string, { w: number; maanden: Set<string>; laatste: string; focusC: number; focusW: number }>();
+  let totaal = 0;
+  for (const r of maanden) {
+    const m = maandVanRij(r.month);
+    const naam = String(r.conversion_action_name ?? "").trim();
+    if (!naam || !/^\d{4}-\d{2}$/.test(m)) continue;
+    const t = per.get(naam) ?? { w: 0, maanden: new Set<string>(), laatste: "", focusC: 0, focusW: 0 };
+    if (m === focus) { t.focusC += conversies(r); t.focusW += waarde(r); }
+    else if (m >= van && m <= tot) {
+      const w = waarde(r);
+      t.w += w; totaal += w;
+      if (w > 0) { t.maanden.add(m); if (m > t.laatste) t.laatste = m; }
+    }
+    per.set(naam, t);
+  }
+  if (!(totaal > 0)) return [];
+  return [...per.entries()]
+    .filter(([, t]) => (t.w / totaal) * 100 > VERDWENEN_MIN_AANDEEL && t.maanden.size >= VERDWENEN_MIN_MAANDEN && t.focusC <= 0 && t.focusW <= 0)
+    .map(([naam, t]) => ({ naam, aandeel: (t.w / totaal) * 100, maandenMetWaarde: t.maanden.size, laatsteMaand: t.laatste }));
+}
+
+/** Het herkenbare deel van de vraag bij een verdwenen verkoopactie: kiesVragen (format.ts) zet die vraag vooraan. */
+export const VRAAG_VERDWENEN_KERN = "voor het laatst geüpload of geïmporteerd";
+/** De vraag aan de klant bij een verdwenen verkoopactie. */
+export const vraagVerdwenen = (a: VerdwenenActie, focus: string): string =>
+  `"${a.naam}" leverde in ${maandTekst(focus)} geen enkele conversie, terwijl die actie in de maanden ervoor het grootste deel van de conversiewaarde bracht (laatst in ${maandTekst(a.laatsteMaand)}). Wanneer zijn die conversies ${VRAAG_VERDWENEN_KERN}, loopt die import automatisch, en komen de verkopen van ${maandTekst(focus)} nog?`;
 
 // ── C5: productdata (S-01) en de feed ───────────────────────────────────────
 

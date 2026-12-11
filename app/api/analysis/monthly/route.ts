@@ -33,7 +33,7 @@ import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stan
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
-import { kiesActies, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
+import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, stapAlsUitvoer, type StapPoortRapport } from "@/lib/analysis/maand-v3/cijferpoort";
 import { notify } from "@/lib/notifications";
@@ -142,14 +142,14 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
-import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE } from "@/lib/analysis/maand-segmenten";
-import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
+import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, regioSectie, productenGeaggregeerd, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN } from "@/lib/analysis/maand-segmenten";
+import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, afgekapteInvoer, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadConversieacties, laadProductLabels, laadZoekwoordenMaanden, productdataStand } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
-import { conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
+import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
 import type { Niveau as FeitNiveau } from "@/lib/eval/cijfercontrole";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
@@ -2169,7 +2169,11 @@ export async function POST(request: NextRequest) {
       // Alle rijen, niet de 300 duurste: de matchtypevergelijking en het feitenblad tellen op over alle
       // zoekwoorden (8 december: EXACT november 9.526,61 uit 300 rijen, werkelijk 12.904,71; GO4 #21).
       laadZoekwoordenMaanden(supabase, clientId, monthsAgo(3), periodEnd),
-      supabase.from("google_ads_product_performance").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).limit(300),
+      // Alle productrijen van de drie maanden, met alleen de kolommen die stap 6 leest; stap 6 krijgt ze per product
+      // opgeteld (productenGeaggregeerd). Tot 11 december: de 300 duurste DAGrijen met select * (91k tokens, een deel van
+      // de producten; jury verbeterpunt 10).
+      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select(PRODUCT_KOLOMMEN).eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).order("id").range(van, tot), "google_ads_product_performance", { max: 20_000 })
+        .then((r) => ({ data: r.rijen, afgekapt: r.afgekapt }), (e: unknown) => { logger.warn("[monthly] productrijen niet geladen", e); return { data: [] as Record<string, unknown>[], afgekapt: false }; }),
       supabase.from("google_ads_checkout_funnel").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("date"),
       fetchClientContext(supabase, clientId),
       computeAnalysisTargets(supabase, clientId),
@@ -2381,12 +2385,22 @@ export async function POST(request: NextRequest) {
     const doelgroeplijsten = markeerGetargeteLijsten(syncStand.doelgroeplijsten, audienceData as Record<string, unknown>[]);
     const deviceData = deviceRes.data ?? [];
     const countryData = countryRes.data ?? [];
+    // De regio's binnen het land (jury maandrun 11 december 2026, fout h): stap 9 en het feitenblad. Een ontbrekende tabel
+    // of een fout is "geen regio's", geen afgebroken run.
+    const REGIO_LIMIET = 2000;
+    const regioRes = await supabase.from("ads_region_monthly")
+      .select("region_name, region_code, country_code, month, cost, conversions, conversions_value, clicks, impressions")
+      .eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd)
+      .order("month").order("cost", { ascending: false }).order("id").limit(REGIO_LIMIET);
+    if (regioRes.error) logger.warn("[monthly] regio's niet geladen; stap 9 ziet alleen de landen", { clientId, fout: regioRes.error.message });
+    const regioData = (regioRes.error ? [] : regioRes.data ?? []) as Record<string, unknown>[];
     const countryYoyData = countryYoyRes.data ?? [];
     const networkData = networkRes.data ?? [];
     const scheduleData = scheduleRes.data ?? [];
     const productData = productRes.data ?? [];
     const keywordData = keywordRes.data ?? [];
     const enrichedProductData = enrichedProductRes.data ?? [];
+    const productenStap6 = productenGeaggregeerd(enrichedProductData as Record<string, unknown>[]);
     // G4: live-termenset (campagnenamen, zoektermen, productnamen) voor de wereldkennis-check.
     const liveTermSet = Array.from(new Set([
       ...campaignData.map((row: Record<string, unknown>) => String(row.campaign_name || "")),
@@ -2539,6 +2553,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     zetAfgekapt("doelgroep", afkappingBijLimiet("ads_audience_performance_monthly", audienceData, 100));
     zetAfgekapt("netwerk", afkappingBijLimiet("ads_network_performance_monthly", networkData, 100));
     zetAfgekapt("product", afkappingBijLimiet("ads_product_performance_monthly", productData, 200));
+    zetAfgekapt("regio", afkappingBijLimiet("ads_region_monthly", regioData, REGIO_LIMIET));
     if (termsRes.afgekapt) zetAfgekapt("zoekterm", { bron: "ads_search_terms_monthly", geladen: (termsRes.data ?? []).length, limiet: null });
     if (adgroupRes.afgekapt) zetAfgekapt("advertentiegroep", { bron: "ads_adgroup_monthly", geladen: adgroupData.length, limiet: null });
     if (keywordRes.afgekapt) zetAfgekapt("zoekwoordtype", { bron: "ads_keyword_performance_monthly", geladen: keywordData.length, limiet: null });
@@ -2558,6 +2573,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       netwerken: networkData as Record<string, unknown>[],
       doelgroepen: audienceData as Record<string, unknown>[],
       landen: countryData as Record<string, unknown>[],
+      regios: regioData,
       schema: scheduleData as Record<string, unknown>[],
       impressieAandeel: isData as Record<string, unknown>[],
       producten: productData as Record<string, unknown>[],
@@ -3676,9 +3692,9 @@ ${adgroupSection}`);
 ## Merchant snapshot status
 ${merchantSync.message}
 
-## Product Performance (verrijkt, laatste 3 maanden)
+## Product Performance (verrijkt, laatste 3 maanden, per product en campagne opgeteld; de ${productenStap6.rijen.length} duurste van ${productenStap6.totaal}${enrichedProductRes.afgekapt ? ", de productrijen zelf afgekapt" : ""})
 \`\`\`
-${toPromptTable(enrichedProductData)}
+${toPromptTable(productenStap6.rijen)}
 \`\`\``
         // C5 (S-01): de custom labels ontbreken in ONZE data (de productsync of de verrijking), niet in het
         // account. "Door ontbrekende Merchant Center koppeling" was een premisse die de data niet draagt (T06).
@@ -3792,7 +3808,8 @@ ${toPromptTable(creativeData)}
     const countryYoySectionEarly = countryYoyData.length > 0
       ? `\n\n## Land YoY Vergelijking (uit de landentabel, niet elk campagnetype telt mee)\nGebruik deze tabel niet voor de jaar-op-jaarbeweging van de impressies van het account of de markt: daarvoor geldt de maandreeks per campagnetype hieronder.\n\`\`\`\n${toPromptTable(countryYoyData)}\n\`\`\``
       : "";
-    if (audienceData.length === 0 && countryData.length === 0) {
+    const regioTekst = regioSectie(regioData, analysisMonth);
+    if (audienceData.length === 0 && countryData.length === 0 && !regioTekst) {
       await pushNoDataFallbackStep(buildStepNoDataFallback({
         stepNumber: 9,
         stepName: "Doelgroep- & Geosegmenten",
@@ -3829,7 +3846,8 @@ ${toPromptTable(doelgroepRijenMetNaam(audienceData as Record<string, unknown>[])
 ## Land Performance (maandelijks, tot 6 maanden)
 \`\`\`
 ${toPromptTable(countryData)}
-\`\`\`${countryYoySectionEarly}`
+\`\`\`${countryYoySectionEarly}${regioTekst ? `\n\n${regioTekst}` : ""}`
+        : regioTekst ? `## NIVEAU 2 DATA — Geografisch\n\n${regioTekst}`
         : `## NIVEAU 2 DATA — Geografisch\n\nGeografische data niet beschikbaar. Schrijf EXACT "Niveau 2 (Geografisch): data niet beschikbaar." en ga door.`;
 
       await runNarrativeStep(9, "Doelgroep- & Geosegmenten", `Analyseer de doelgroep- en geografische segmenten (audience en land/regio) voor client "${clientId}".
@@ -3988,6 +4006,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       coverage: enforcedCoverage.coverage,
       conclusionText: parsedConclusion.narrative,
       editieFeitenMarkdown: editieFeitenRapport,
+      // Het evaluatievenster van de hypotheses uit de actie, de piek en de bron (jury 11 december 2026, punt 8): een offline
+      // import die primair meetelt, vraagt 30 tot 45 dagen; in een piek telt het venster vanaf de datum na de piek.
+      evaluatie: {
+        naPiek: naPiekUitDiagnoses(diagnoses),
+        offlineImport: (conversieRes.acties ?? []).some((r) => String(r.status ?? "").toUpperCase() === "ENABLED" && r.primary_for_goal === true
+          && actieSoort(String(r.type ?? "")).startsWith("import")),
+      },
       // Aanbevelingen uit de stapacties; stappen zonder data zijn nooit een bron.
       stapacties: {
         stappenZonderData: steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber),
@@ -4020,7 +4045,15 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Stappen zonder data staan bovenaan de uitvoer, met naam (AC-19 eist het): op 19 augustus
     // noemden drie runs met elk 5 van 12 lege stappen een hoofdoorzaak zonder dat te zeggen.
     const heeftPmax = campaignMetaData.some((m: Record<string, unknown>) => String(m.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX"));
-    const googleDekking = dekkingsRegel(googleNarrativeSteps, ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax }));
+    // De invoer die op zijn limiet stopte, hoort in de dekking: "alle stappen hadden data" is anders niet waar (jury 11 december).
+    const googleDekking = dekkingsRegel(googleNarrativeSteps, [
+      ...ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax }),
+      ...afgekapteInvoer([
+        { naam: "productprestaties (stap 6)", geladen: productenStap6.totaal, limiet: MAX_PRODUCT_RIJEN, op: "kosten", afgekapt: productenStap6.totaal > MAX_PRODUCT_RIJEN || !!enrichedProductRes.afgekapt },
+        { naam: "verspillende zoektermen (stap 7)", geladen: (searchRes.data ?? []).length, limiet: 500, op: "kosten" },
+        { naam: "advertenties (stap 8)", geladen: creativeData.length, limiet: 100, op: "vertoningen" },
+      ]),
+    ]);
     // Bovenaan een samenvatting van hooguit tien regels uit berekende cijfers en de eindaanbevelingen,
     // daarna de nabewerking (geen "target" zonder ingestelde doelen, geen weekclaim zonder weekdata)
     // en de keuring van de tekst zoals de lezer hem krijgt (AC-21).

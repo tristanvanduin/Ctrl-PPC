@@ -78,6 +78,33 @@ console.log("S1 meting");
   check("S1 een primaire actie zonder signaal in meer dan dertig dagen: rood, bij naam; een secundaire telt niet",
     stil.rood.length === 1 && /"Aankoop"/.test(stil.rood[0]) && !/Formulier|Oud secundair/.test(stil.rood[0]), JSON.stringify(stil.rood));
   check("S1 het laatste signaal komt uit ads_conversion_actions.last_request_at", acties[0].laatsteVerzoekOp === "2026-10-20 10:00:00" && conversieactiesUitRijen([actie({})])[0].laatsteVerzoekOp === null);
+  // Jury maandrun 11 december 2026, fout b: een account waarvan ALLE acties last_request_at = 1969-12-31 18:00:00 hadden
+  // (de lege waarde van de API), met een offline import, GA4-imports en een telefoonactie die in november conversies
+  // telden. Dat las de meetdiagnose als "de tag stuurde al meer dan dertig dagen niets (gemeten)". Namen verzonnen.
+  const LEEG = "1969-12-31 18:00:00";
+  const zoalsDeKlant = conversieactiesUitRijen([
+    actie({ conversion_action_id: "11", name: "Belletje", type: "UPLOAD_CLICKS", last_request_at: LEEG }),
+    actie({ conversion_action_id: "12", name: "Aankoop GA4", type: "GOOGLE_ANALYTICS_4_PURCHASE", last_request_at: LEEG }),
+    actie({ conversion_action_id: "13", name: "Chatgesprek", type: "GOOGLE_ANALYTICS_4_CUSTOM", last_request_at: LEEG }),
+    actie({ conversion_action_id: "14", name: "Gesprek uit advertentie", type: "AD_CALL", last_request_at: LEEG }),
+    actie({ conversion_action_id: "15", name: "Telefoonverkoop", type: "UPLOAD_CLICKS", last_request_at: LEEG }),
+  ], [
+    { month: "2026-11-01", conversion_action_id: "11", conversion_action_name: "Belletje", conversions: 34, conversions_value: 0 },
+    { month: "2026-11-01", conversion_action_id: "13", conversion_action_name: "Chatgesprek", conversions: 42.5, conversions_value: 850 },
+    { month: "2026-11-01", conversion_action_id: "14", conversion_action_name: "Gesprek uit advertentie", conversions: 3, conversions_value: 30 },
+  ], { focusMaand: "2026-11" });
+  const klant = meetSignalen({ instellingen: null, acties: zoalsDeKlant, strategieen: [], vandaag: "2026-12-11" });
+  check("S1 de lege datum van de API (1969) is geen stille tag", !klant.rood.some((r) => /stuurde al meer dan dertig dagen niets/.test(r)), JSON.stringify(klant.rood));
+  // Een echte oude datum, maar met conversies in de laatste dertig dagen: niet stil.
+  const metConversies = conversieactiesUitRijen([actie({ conversion_action_id: "21", name: "Formulier", last_request_at: "2026-09-01 10:00:00" })],
+    [{ month: "2026-11-01", conversion_action_id: "21", conversion_action_name: "Formulier", conversions: 5, conversions_value: 0 }], { focusMaand: "2026-11" });
+  check("S1 een actie met conversies in de laatste dertig dagen is nooit stil", meetSignalen({ instellingen: null, acties: metConversies, strategieen: [], vandaag: "2026-12-11" }).rood.length === 0);
+  // Een import of GA4-actie heeft geen eigen tag: geen tagcontrole, ook niet bij een echte oude datum.
+  const imports = conversieactiesUitRijen([
+    actie({ conversion_action_id: "31", name: "Offline verkoop", type: "UPLOAD_CLICKS", last_request_at: "2026-08-01 10:00:00" }),
+    actie({ conversion_action_id: "32", name: "Aankoop GA4", type: "GOOGLE_ANALYTICS_4_PURCHASE", last_request_at: "2026-08-01 10:00:00" }),
+  ]);
+  check("S1 geen tagcontrole voor een import of een GA4-actie", meetSignalen({ instellingen: null, acties: imports, strategieen: [], vandaag: "2026-12-11" }).rood.length === 0);
   const strategieen = campagneStrategieen(meta135({ [SHOP_KAPPA]: { bidding_strategy_system_status: "MISCONFIGURED_CONVERSION_TYPES" } }), [], "2026-11");
   const verkeerd = meetSignalen({ instellingen: null, acties: [], strategieen, vandaag: "2026-12-10" });
   check("S1 MISCONFIGURED_CONVERSION_* van het slim bieden: rood, bij naam", verkeerd.rood.length === 1 && verkeerd.rood[0].includes(SHOP_KAPPA) && /verkeerd ingesteld/.test(verkeerd.rood[0]));

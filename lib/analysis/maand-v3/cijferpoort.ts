@@ -21,6 +21,10 @@
 //
 //   - Een getal bij een genoemde entiteit dat bij een ANDERE entiteit hoort ("De CPA van Beta was
 //     356,84": dat is de account-CPA) is een label_mismatch, ook zonder kerntreffer.
+//   - Een TOTAAL van het account (kosten, klikken, vertoningen, conversies, waarde) bij een genoemde campagne wordt
+//     niet hersteld maar geweigerd: de rest van de zin ging over het account. En bij een object dat het blad niet
+//     kent (advertentie, product) telt een getal zonder eigen entiteit niet als accountcijfer: gelijk aan een
+//     accountcijfer is weigeren (jury maandrun 11 december 2026, fout c).
 //   - Een richting in de tijd ("steeg", "daalde") bij een afstand tot het gemiddelde, een verschil
 //     tussen segmenten of een afstand tot het doel is een label_mismatch, ook als het labelwoord
 //     ontbreekt: "De CPA van Alfa steeg 86,0%" (86,0% is de afstand tot het accountgemiddelde).
@@ -493,7 +497,22 @@ interface ZinToets { fouten: PoortFout[]; herstel: Vervanging[] | null; feiten: 
 export interface TekstContext {
   /** Entiteitnamen zoals het register ze kent ("account" voor het account). */
   entiteiten?: readonly string[];
+  /**
+   * Het object waar de tekst over gaat als het blad het NIET kent (een advertentie, een product, een campagne buiten
+   * het blad). Een getal zonder eigen entiteit telt dan niet als accountcijfer: "trok 9.915 klikken en US$ 28.758,10"
+   * over één advertentie zijn de totalen van het account (jury maandrun 11 december 2026, fout c).
+   */
+  object?: string;
 }
+
+/**
+ * De optelbare metrieken: een totaal van het account kan nooit het cijfer van één campagne, advertentie of product zijn
+ * (een kostprijs per conversie of een ratio kan toevallig gelijk zijn, een som niet).
+ */
+const TOTAAL_METRIEKEN: ReadonlySet<Metriek> = new Set<Metriek>(["kosten", "klikken", "vertoningen", "conversies", "waarde"]);
+
+/** Is dit feit een accountcijfer in de maand (geen verandering, geen aandeel)? */
+const isAccountWaarde = (f: Feit | undefined): boolean => !!f && f.niveau === "account" && f.relatie === "waarde";
 
 function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}): Array<{ start: number; eind: number; toets: ZinToets }> {
   const zinnen = splitsZinnen(tekst);
@@ -518,6 +537,18 @@ function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}
     // Een afgekapte bron: niet herstellen en niet weigeren (de code weet niet wat waar is).
     if (afgekaptBetrokken(t, blad)) continue;
     const ingevuld = isIngevuld(zin, lokaal.getal.start, lokaal.getal.eind, blad);
+    // Een object dat het blad niet kent (advertentie, product): een getal zonder eigen entiteit dat precies een
+    // accountcijfer is, hoort niet bij dat object. Weigeren, niet herstellen: het echte cijfer van het object staat niet
+    // op het blad. Behalve bij een uitdrukkelijke vergelijking met het account ("tegenover het accountgemiddelde").
+    if (context.object && !ingevuld && t.getal.entiteiten.length === 0 && t.oordeel !== "niet_herleidbaar") {
+      const opAccount = toetsGetal(t.getal, accountRegister(blad));
+      const relatie = expliciteRelatie(zin, lokaal.getal.start, lokaal.getal.eind);
+      if (opAccount.oordeel === "gevonden" && isAccountWaarde(opAccount.feit) && relatie !== "vs_gemiddelde" && !/\baccount\w*/i.test(zin.slice(Math.max(0, lokaal.getal.start - 40), lokaal.getal.eind + 40))) {
+        z.toets.fouten.push({ regel: "label_mismatch", getal: t.getal.tekst.trim(), feitId: (opAccount.feit as BladFeit | undefined)?.id, uitleg: `een cijfer van het account bij "${context.object}"` });
+        z.toets.herstel = null;
+        continue;
+      }
+    }
     // Zonder genoemde entiteit telt alleen een accountfeit; zonder entiteit en zonder metriek alleen
     // wat de code zelf invulde. Anders is "Dat is een stijging van X%" bij bijna elke X wel ergens raak.
     if (t.oordeel !== "niet_herleidbaar" && !ingevuld && t.getal.entiteiten.length === 0 && (t.zwak || t.feit?.niveau !== "account")) {
@@ -573,6 +604,15 @@ function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}
       const andereEntiteit = af.length === 1 && af[0] === "entiteit" && !!t.getal.metrieken && !!t.feit
         && t.getal.entiteiten.some((e) => e !== "account") && !t.getal.entiteiten.includes(t.feit.niveau === "account" ? "account" : t.feit.naam);
       if (!t.kern && !andereEntiteit) continue;
+      // Een TOTAAL van het account bij een genoemde campagne of advertentie: niet herstellen naar het cijfer van die
+      // campagne. De rest van de zin ("zonder conversies", "100% naar één doelgroep") ging over het account; met het
+      // juiste bedrag erin klopt hij nog steeds niet (jury maandrun 11 december 2026, fout c: "Remarketing: US$ 28.758,10
+      // spend zonder conversies" was het accounttotaal; de campagne kostte 608,37).
+      if (andereEntiteit && isAccountWaarde(t.feit) && t.getal.metrieken?.length === 1 && TOTAAL_METRIEKEN.has(t.getal.metrieken[0])) {
+        z.toets.fouten.push({ regel: "label_mismatch", getal: t.getal.tekst.trim(), feitId: (t.feit as BladFeit | undefined)?.id, uitleg: `het accounttotaal bij ${t.getal.entiteiten.filter((e) => e !== "account").map((e) => `"${e}"`).join(", ")}` });
+        z.toets.herstel = null;
+        continue;
+      }
       if (af.includes("relatie") && !af.includes("richting")) {
         const r = expliciteRelatie(zin, lokaal.getal.start, lokaal.getal.eind);
         // Zonder labelwoord: een richting in de tijd bij een afstand tot het gemiddelde, een verschil
@@ -845,7 +885,11 @@ export function pasCijferpoortToe(stap: ParsedStepOutput, blad: FeitenBlad): { s
   const toets = (t: string, context: TekstContext = {}) => { const u = toetsTekst(t, blad, context); uitslagen.push(u); return u; };
   const entiteitVanBevinding = (f: Finding): TekstContext => {
     const e = entiteitVan(f, blad);
-    return e ? { entiteiten: [e.naam] } : {};
+    if (e) return { entiteiten: [e.naam] };
+    // Een object dat het blad niet kent (een advertentie, een product): de getallen in de oorzaak zijn dan geen
+    // accountcijfers (fout c van 11 december).
+    const naam = String(f.entity_name ?? "").trim();
+    return f.entity_type !== "account" && naam ? { object: naam } : {};
   };
   const entiteitVanActie = (campagne: unknown): TekstContext => {
     const naam = typeof campagne === "string" ? campagne.trim() : "";

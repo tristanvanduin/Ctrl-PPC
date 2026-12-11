@@ -137,6 +137,26 @@ async function main() {
     const { sb } = mockSupabase({ client_settings: [{ conversion_lag_days: 3 }], ads_account_weekly: [] });
     check("zonder weken een lege tekst", (await calculateLeadingIndicators(sb, "x")) === "");
   }
+  {
+    // Jury maandrun 11 december 2026, verbeterpunt 7: de maandanalyse van november las de weken tot vandaag
+    // (december), niet tot het einde van de focusmaand. Met periodEnd een grens op week_start.
+    const grenzen: unknown[][] = [];
+    const sb = {
+      from: (t: string) => {
+        const q: Record<string, unknown> = {};
+        for (const m of ["select", "eq", "order", "limit", "gte"]) q[m] = () => q;
+        q.lte = (...a: unknown[]) => { if (t === "ads_account_weekly") grenzen.push(a); return q; };
+        q.maybeSingle = async () => ({ data: { conversion_lag_days: 3 }, error: null });
+        q.then = (res: (v: { data: unknown[]; error: null }) => unknown) => Promise.resolve({ data: [], error: null }).then(res);
+        return q;
+      },
+    } as never;
+    await calculateLeadingIndicators(sb, "x", "2026-11-30");
+    check("met periodEnd: alleen weken tot het einde van de analysemaand", grenzen.some((g) => g[0] === "week_start" && g[1] === "2026-11-30"), JSON.stringify(grenzen));
+    grenzen.length = 0;
+    await calculateLeadingIndicators(sb, "x");
+    check("zonder periodEnd: geen grens (de weekanalyse)", grenzen.length === 0);
+  }
 
 }
 

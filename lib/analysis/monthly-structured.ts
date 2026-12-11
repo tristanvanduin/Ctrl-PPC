@@ -3401,8 +3401,8 @@ function inferControlledScaleStrategy(
     evidence_level: evidenceRank(evidence) >= 3 ? "inferred" : "hypothesis",
     confidence: confidence === "high" ? "medium" : confidence,
     validation_metric: primary.canonical_metric,
-    validation_condition: `${primary.canonical_metric} blijft stabiel of verbetert gedurende minimaal 7 dagen vóór extra schaal.`,
-    validation_predicate: { metrics: [primary.canonical_metric], direction: "stabiliseert", window: "7 dagen" },
+    validation_condition: `${primary.canonical_metric} blijft stabiel of verbetert gedurende minimaal ${evaluatieVenster("recovery", primary.canonical_metric)} vóór extra schaal.`,
+    validation_predicate: { metrics: [primary.canonical_metric], direction: "stabiliseert", window: evaluatieVenster("recovery", primary.canonical_metric) },
     risk_note: "Opschalen vóór herstel vergroot vooral het bestaande lek.",
   };
 }
@@ -3477,13 +3477,13 @@ function applyExecutiveRecommendationDependencies(items: FinalSopRecommendation[
     if (item.route === "recovery" && containment && normalizeText(item.handeling) !== normalizeText(containment.handeling) && !/containment|stabiliseer|stabiliseert/i.test(item.voorwaarde)) {
       return {
         ...item,
-        voorwaarde: `Start pas nadat containment ${containment.meet_via} minimaal 7 dagen stabiliseert.`,
+        voorwaarde: `Start pas nadat containment ${containment.meet_via} minimaal ${evaluatieVenster("containment", containment.meet_via)} stabiliseert.`,
       };
     }
     if (item.route === "controlled scale" && recovery && !/recovery|hersteltest|geslaagde test/i.test(item.voorwaarde)) {
       return {
         ...item,
-        voorwaarde: `Schaal pas na een geslaagde hersteltest waarin ${recovery.meet_via} minimaal 7 dagen stabiel blijft of verbetert.`,
+        voorwaarde: `Schaal pas na een geslaagde hersteltest waarin ${recovery.meet_via} minimaal ${evaluatieVenster("recovery", recovery.meet_via)} stabiel blijft of verbetert.`,
       };
     }
     return item;
@@ -4260,6 +4260,37 @@ function buildStepBackedRationaleEntries(
   }));
 }
 
+/** Wat het evaluatievenster van een actie bepaalt, naast de route en de tekst van de actie (verbeterpunt 8, 11 december 2026). */
+export interface EvaluatieContext {
+  /** De datum na de piek ("30 december 2026"): eerder telt een evaluatie de piek mee. Null of weggelaten: geen piek. */
+  naPiek?: string | null;
+  /** Telt er een offline import (telefoonverkopen, CRM) primair mee? Die conversies komen weken later binnen. */
+  offlineImport?: boolean;
+}
+
+// Een actie waarvan het effect in conversies, waarde of rendement te lezen is (dan telt de conversievertraging).
+const OP_CONVERSIES_GEMETEN = /\bconversi\w*|\bCPA\b|\bROAS\b|\bverkop\w*|\bverkoop\b|\bomzet\b|\brendement\b|\bleads?\b|\bconversion\w*/i;
+const MEETFIX = /\bconversiemeting\b|\bconversieactie\w*|\bmeetfix\b|\bprimaire?\s+(?:conversie)?acties?\b|\btracking\b/i;
+const OFFLINE = /\boffline\b|\bimport\w*|\bupload\w*|\bCRM\b|\btelefo\w*\s*verko\w*|\bphone\s+sale\w*/i;
+
+/**
+ * Het evaluatievenster van een actie, afgeleid uit wat ze meet in plaats van vast op 7 dagen (jury maandrun 11 december
+ * 2026, fout g: de hypotheses zeiden "7 dagen", de actietabel twee tot vier weken, de diagnoses "vanaf 30 december" en
+ * "vanaf 21 januari"). Een actie op verkeer of verspilde kosten: 7 dagen. Een actie die op conversies leest: 14 dagen
+ * (de conversievertraging; controlled scale ook). De meetfix zelf: een volle maand. Met een offline import die primair
+ * meetelt en een actie op conversies: 30 tot 45 dagen. In een piek: vanaf de datum na de piek. Puur.
+ */
+export function evaluatieVenster(route: FinalSopRoute, tekst: string, ctx: EvaluatieContext = {}): string {
+  const opConversies = OP_CONVERSIES_GEMETEN.test(tekst);
+  const meetfix = MEETFIX.test(tekst);
+  const offline = !!ctx.offlineImport || OFFLINE.test(tekst);
+  const basis = offline && (opConversies || meetfix) ? "30 tot 45 dagen"
+    : meetfix ? "30 dagen"
+      : opConversies || route === "controlled scale" ? "14 dagen"
+        : "7 dagen";
+  return ctx.naPiek ? `${basis}, te tellen vanaf ${ctx.naPiek}` : basis;
+}
+
 function buildHypothesisProofEntries(opts: {
   finalSop: FinalSopSynthesis;
   routeTaskMap: OperatingRouteTrace[];
@@ -4267,6 +4298,7 @@ function buildHypothesisProofEntries(opts: {
   primaryThread: AnalysisThread | null;
   clusters: IssueCluster[];
   successScenario: SuccessScenario;
+  evaluatie?: EvaluatieContext;
 }): OperatingHypothesisTrace[] {
   const normalizeMetrics = (value: string): string[] =>
     unique(
@@ -4281,8 +4313,6 @@ function buildHypothesisProofEntries(opts: {
     const cleaned = safePresentationText(value).replace(/^(Campagne|Product|Ad group|Land|Keyword|Zoekterm|Device):\s*/i, "").trim();
     return cleaned || safePresentationText(value);
   };
-  const routeWindow = (route: FinalSopRoute): string =>
-    route === "controlled scale" ? "14 dagen" : "7 dagen";
   const routeIntervention = (route: FinalSopRoute): string => {
     switch (route) {
       case "validation":
@@ -4346,7 +4376,7 @@ function buildHypothesisProofEntries(opts: {
     const objectLabel = formatObjectLabel(recommendation.object);
     const successMetrics = uniqueMetricList(normalizeMetrics(recommendation.meet_via), ["ROAS", "Conversies"]);
     const guardrailMetrics = disjunctGuardrails(recommendation.route, successMetrics);
-    const evaluationWindow = routeWindow(recommendation.route);
+    const evaluationWindow = evaluatieVenster(recommendation.route, `${recommendation.handeling} ${recommendation.meet_via} ${recommendation.object}`, opts.evaluatie);
     const expectedChange =
       recommendation.route === "validation"
         ? `De diagnose rond ${objectLabel} wordt bevestigd of verworpen zonder direct in te grijpen.`
@@ -4548,6 +4578,8 @@ function buildOperatingDetailLayer(opts: {
   stappenZonderData?: number[];
   /** Verwijs naar aanbeveling- en taaknummers in plaats van de handeling te herhalen. */
   verwijs?: boolean;
+  /** Voor het evaluatievenster van de hypotheses (evaluatieVenster). */
+  evaluatie?: EvaluatieContext;
 }): OperatingDetailLayer {
   const primaryThread = opts.threads[0] ?? null;
   const leeg = new Set(opts.stappenZonderData ?? []);
@@ -4594,6 +4626,7 @@ function buildOperatingDetailLayer(opts: {
     primaryThread,
     clusters: opts.clusters,
     successScenario: opts.successScenario,
+    evaluatie: opts.evaluatie,
   });
 
   const executionDetail: OperatingTaskTrace[] = opts.finalSop.tasks.map((task, index) => {
@@ -5207,6 +5240,8 @@ export function buildStructuredMonthlyOutput(opts: {
   stapacties?: Pick<StapAanbevelingOpties, "segmentAdvies" | "kostenFocusmaand" | "focusMaand" | "stapactieLijst" | "keurActie"> & { stappenZonderData: number[]; campagnes: string[] };
   /** false: geen weekdata per entiteit, dus het weekdeel van de SOP-logregels gaat eruit. */
   weekdataPerEntiteit?: boolean;
+  /** De piek en een offline import, voor het evaluatievenster van de hypotheses (evaluatieVenster). Weggelaten: uit de tekst alleen. */
+  evaluatie?: EvaluatieContext;
 }): MonthlyStructuredOutput {
   const { parsedSteps, findings, clusters, coverage, conclusionText } = opts;
   const displaySidecars = buildDisplayFindings(parsedSteps);
@@ -5278,6 +5313,7 @@ export function buildStructuredMonthlyOutput(opts: {
     clusters,
     parsedSteps,
     successScenario: success,
+    evaluatie: opts.evaluatie,
     ...(opts.stapacties ? {
       stappenZonderData: opts.stapacties.stappenZonderData,
       verwijs: true,
@@ -5412,11 +5448,14 @@ export function buildAppendixMarkdown(parsedSteps: ParsedStepOutput[], opties: {
       lines.push("");
     }
 
-    const renderFindings = step.displayFindings ?? step.findings;
+    // Een signaal zonder oorzaak en zonder verandering (de oorzaak viel weg in de cijferpoort, of het model gaf er geen)
+    // zegt niets: op 11 december stonden er zo regels als "Search IS - null" in het klantdocument (jury, punt 9).
+    const heeftOorzaak = (f: Finding) => typeof f.cause === "string" && f.cause.trim() !== "" && f.cause.trim().toLowerCase() !== "null";
+    const renderFindings = (step.displayFindings ?? step.findings).filter((f) => heeftOorzaak(f) || f.change_pct != null);
     if (renderFindings.length > 0) {
       lines.push("Belangrijkste signalen:");
       for (const finding of renderFindings.slice(0, MAX_DISPLAY_FINDINGS_PER_STEP)) {
-        lines.push(safePresentationText(zonderWeek(`- ${finding.entity_name}: ${finding.metric}${finding.change_pct != null ? ` (${finding.change_pct > 0 ? "+" : ""}${finding.change_pct}%)` : ""} — ${finding.cause}`)));
+        lines.push(safePresentationText(zonderWeek(`- ${finding.entity_name}: ${finding.metric}${finding.change_pct != null ? ` (${finding.change_pct > 0 ? "+" : ""}${finding.change_pct}%)` : ""}${heeftOorzaak(finding) ? ` — ${finding.cause}` : ""}`)));
       }
       lines.push("");
     } else {
