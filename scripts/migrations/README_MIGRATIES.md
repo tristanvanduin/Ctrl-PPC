@@ -211,6 +211,14 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   status), de actieve typen en het ophaalmoment; RLS als de tabellen van 135. De sync vult hem wekelijks (één verzoek
   per account per week); zonder 141 vraagt hij Google niets en zeggen Second Opinion (#41) en maandanalyse "niet
   beoordeeld". Terugweg (drop table) en nakijken in de kop.
+- 142 gedeelde_accounts: NIET GEDRAAID (klaargezet 11 december 2026, besluit eigenaar "nooit verplaatsen, alleen de API
+  uitlezen waar dat MCC toegang tot heeft. Ongeacht of er iets dubbel staat"; docs/gedeelde-accounts.md). Uniek
+  (agency_id, source, external_id) op accounts; een kolom agency_id in meta_, linkedin_ en microsoft_connections (gevuld
+  en bijgehouden uit accounts door een trigger, daarna NOT NULL); de indexen "een account bij een klant" van 137 (in de
+  drie koppeltabellen en in het grootboek) worden PER BUREAU. Geen bestaande rij in accounts verandert. Zonder 142 werkt
+  de code (Google volledig; bij de andere kanalen houdt de index van 137 een tweede bureau op hetzelfde account tegen).
+  Proef: bash scripts/proef-142/proef.sh (wegwerp-Postgres, met zelftest). Terugweg in de kop. Volgorde met de deploy:
+  na de code.
 
 ## De volgorde bij de O1-deploy
 

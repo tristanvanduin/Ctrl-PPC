@@ -289,7 +289,10 @@ export interface ToewijzingInvoer {
   accounts: readonly AccountSignalen[];
   /** Klanten die op een platform al een koppeling hebben (in welke vorm ook): die krijgen er geen bij. */
   klantBezet: ReadonlySet<string>; // sleutel `${platform}|${clientId}`
-  /** Accounts die al bij een klant horen (ook bij een ander bureau): die worden niet nog eens toegewezen. */
+  /**
+   * Accounts die al bij een klant VAN DIT BUREAU horen: die worden niet nog eens toegewezen. Een klant van een ander
+   * bureau telt niet (gedeelde accounts, 11 december 2026): leesKoppelRijen leest alleen de eigen klanten.
+   */
   accountBezet: ReadonlySet<string>; // sleutel `${platform}|${accountId}`
   /** Paren die een mens afwees: die komen niet terug als voorstel. */
   afgewezen: ReadonlySet<string>; // sleutel `${platform}|${clientId}|${accountId}`
