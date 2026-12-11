@@ -1016,6 +1016,33 @@
 "conversion_value",
 "leads"
 ],
+"bureau_aansluitverzoeken": [
+"id",
+"agency_id",
+"user_id",
+"email",
+"domein",
+"aangevraagd_op",
+"besluit",
+"rol",
+"besloten_op",
+"besloten_door"
+],
+"bureau_uitnodigingen": [
+"id",
+"agency_id",
+"email",
+"rol",
+"klanten",
+"token_hash",
+"uitgenodigd_door",
+"aangemaakt_op",
+"verloopt_op",
+"ingetrokken_op",
+"ingetrokken_door",
+"geaccepteerd_op",
+"geaccepteerd_door"
+],
 "channel_geo_monthly": [
 "id",
 "client_id",
@@ -1527,6 +1554,44 @@
 "dag",
 "run_key",
 "created_at"
+],
+"kanaal_accountcatalogus": [
+"agency_id",
+"platform",
+"account_id",
+"naam",
+"valuta",
+"tijdzone",
+"status",
+"customer_id",
+"domeinen",
+"hoofddomein",
+"merknamen",
+"tagdomeinen",
+"telefoons",
+"actief",
+"opgehaald_at",
+"signalen_at",
+"signalen_poging_at",
+"signalen_mislukt"
+],
+"kanaal_koppelingen": [
+"id",
+"agency_id",
+"client_id",
+"platform",
+"account_id",
+"stand",
+"bron",
+"kans",
+"bewijs",
+"gemaakt_at",
+"gemaakt_door",
+"ongedaan_at",
+"ongedaan_door",
+"vorige_stand",
+"controle_at",
+"controle_afwijking"
 ],
 "klant_bezoeken": [
 "user_id",
@@ -2860,7 +2925,10 @@
 "user_agencies": [
 "user_id",
 "agency_id",
-"created_at"
+"created_at",
+"rol",
+"uitgenodigd_door",
+"via"
 ],
 "user_clients": [
 "user_id",

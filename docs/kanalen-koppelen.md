@@ -1,7 +1,7 @@
 # Kanalen koppelen per bureau
 
 Besluit eigenaar, 10 december 2026: "Wat als je 35 klanten hebt allemaal met 4 kanalen ... zonder dat iemand 3 uur
-kanalen aan het connecten is." Stand: gebouwd en getest tegen nep-API's; **migratie 137 NIET GEDRAAID**; de wekelijkse
+kanalen aan het connecten is." Stand: gebouwd en getest tegen nep-API's; **migratie 137 GEDRAAID op 11 december 2026**; de wekelijkse
 controle **niet gepland**.
 
 ## Hoe het werkt

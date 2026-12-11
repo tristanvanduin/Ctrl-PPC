@@ -1,5 +1,5 @@
 // De databasekant van kanalen koppelen: de catalogus, het grootboek, de koppeltabellen en de signalen van de klant.
-// Tabellen en functies: scripts/migrations/137_kanalen_koppelen.sql (NIET GEDRAAID op 10 december 2026). Zonder die
+// Tabellen en functies: scripts/migrations/137_kanalen_koppelen.sql (GEDRAAID op 11 december 2026). Zonder die
 // migratie zegt migratieAanwezig false en schrijft niets hier iets (de beperkte modus, zie de kop van de migratie).
 //
 // Alles via de service-rol, met de bureaugrens in de aanroeper (matrix.ts, de route): de agency_id komt uit de sessie,

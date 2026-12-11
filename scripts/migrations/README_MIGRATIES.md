@@ -172,7 +172,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   scripts/check-datagrond.mjs halen. Draaien pas met akkoord van de eigenaar. Na de review (10 december 2026): geen
   kolommen meer voor velden zonder lezer (review_status, last_conversion_date, first_page_cpc, effective_cpc_bid,
   size_range_for_search, closing_reason); asset_group_status erbij (een asset in een gepauzeerde assetgroep doet niet mee).
-- 137 kanalen_koppelen: NIET GEDRAAID (klaargezet 10 december 2026, kanalen schaalbaar koppelen; ontwerp bevestigd door de
+- 137 kanalen_koppelen: GEDRAAID op 11 december 2026 (klaargezet 10 december 2026, kanalen schaalbaar koppelen; ontwerp bevestigd door de
   eigenaar op 10 december 2026). Nummer 136 is op een andere tak in gebruik (bureau_tijdzone); geen gedeelde tabellen.
   Twee tabellen: kanaal_accountcatalogus (per bureau en platform de advertentieaccounts met de signalen voor de matcher)
   en kanaal_koppelingen (het grootboek: wie of wat, wanneer, kans, bewijs; afgewezen en ongedaan blijven staan; de
@@ -194,7 +194,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   voorwaarden en het tijdstip van de server. POST /api/aanmelden/bureau schrijft hem vóór het bureau; zonder 138 komt er
   geen bureau (fail closed). Draaien met akkoord van de eigenaar, vóór "Allow new users to sign up" in Supabase aangaat.
   (136 en 137 zijn in andere sporen klaargezet.)
-- 139 uitnodigingen_en_aansluiten: NIET GEDRAAID (klaargezet 10 december 2026, besluit eigenaar "Uitnodigen en
+- 139 uitnodigingen_en_aansluiten: GEDRAAID op 11 december 2026 (klaargezet 10 december 2026, besluit eigenaar "Uitnodigen en
   aansluiten"). user_agencies krijgt rol (per bureau; leeg = user_roles), uitgenodigd_door en via; nieuwe tabellen
   bureau_uitnodigingen (token alleen als sha256, 7 dagen, intrekbaar) en bureau_aansluitverzoeken, beide alleen voor
   de service-rol; de RLS-functies toetsen de rol per lidmaatschap (app_bureaus_heel, app_bureaus_beheer); user_clients_read

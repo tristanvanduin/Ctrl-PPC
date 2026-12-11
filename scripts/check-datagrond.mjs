@@ -59,26 +59,10 @@ const KLAARGEZET = {
   // tabellen van migratie 111 (Google per dag) tot 14 november 2026, ads_conversion_actions,
   // ads_conversion_action_monthly (127) en klantfeiten (129) tot 9 december 2026, en de vijf tabellen van
   // migratie 135 (ads_account_instellingen, ads_keyword_inventaris, ads_user_lists, ads_shopping_products,
-  // ads_pmax_search_terms_monthly) en voorwaarden_aanvaardingen (138) tot 10 december 2026. Migratie 134 (gedraaid 10 december 2026) voegde alleen kolommen toe.
-  bureau_uitnodigingen: {
-    migratie: "scripts/migrations/139_uitnodigingen_en_aansluiten.sql",
-    reden: "Zonder tabel geeft LidDb.beschikbaar() false en valt uitnodigen terug op het oude pad (inviteUserByEmail met meteen rol en bureau); getest in lib/tenancy/__lidmaatschap_test.ts.",
-  },
-  bureau_aansluitverzoeken: {
-    migratie: "scripts/migrations/139_uitnodigingen_en_aansluiten.sql",
-    reden: "Zonder tabel geen aansluitverzoek en geen domeinvraag (beschikbaar() false); getest in lib/tenancy/__lidmaatschap_test.ts.",
-  },
+  // ads_pmax_search_terms_monthly) en voorwaarden_aanvaardingen (138) tot 10 december 2026, en de tabellen van 137 (kanaal_accountcatalogus, kanaal_koppelingen) en 139 (bureau_uitnodigingen, bureau_aansluitverzoeken) tot 11 december 2026. Migratie 134 (gedraaid 10 december 2026) voegde alleen kolommen toe.
   meta_app_gebruikers: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",
-  },
-  kanaal_accountcatalogus: {
-    migratie: "scripts/migrations/137_kanalen_koppelen.sql",
-    reden: "Zonder tabel zegt het scherm Koppelingen dat koppelen per bureau nog niet aan staat (met een voorbeeld), geeft elke schrijfactie 503 zonder platformaanroep en doet de domeincontrole niets; getest in lib/kanaal-koppelen/__kanalen_route_test.ts.",
-  },
-  kanaal_koppelingen: {
-    migratie: "scripts/migrations/137_kanalen_koppelen.sql",
-    reden: "Idem (migratieAanwezig in lib/kanaal-koppelen/opslag.ts leest beide tabellen vóór alles); getest in lib/kanaal-koppelen/__kanalen_route_test.ts.",
   },
   meta_verwijderbevestigingen: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",

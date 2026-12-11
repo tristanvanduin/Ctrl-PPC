@@ -14,7 +14,7 @@
 //   5. Uitnodigingen verlopen na 7 dagen, zijn in te trekken, en elk lidmaatschap is vastgelegd (wie nodigde
 //      uit, wanneer, welke rol: user_agencies.rol, uitgenodigd_door, via, created_at).
 //
-// De regels hier, de opslag in migratie 139 (NIET GEDRAAID tot het akkoord van de eigenaar). Zonder 139:
+// De regels hier, de opslag in migratie 139 (GEDRAAID op 11 december 2026). Zonder 139:
 // `beschikbaar()` is false en elke route valt terug op het oude pad (uitnodigen = inviteUserByEmail met
 // meteen een rol, geen aansluitverzoek, geen uitnodigingslink). Toets: lib/tenancy/__lidmaatschap_test.ts.
 //

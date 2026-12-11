@@ -297,7 +297,7 @@ een nieuw bureau, en de koppelflow is daarna dezelfde.
 
 Besluit eigenaar (10 december 2026), het ontwerp dat hij goedkeurde. Regels in `lib/tenancy/lidmaatschap.ts`
 (uitnodigingen, aansluitverzoeken, de productie-`LidDb`) en `lib/tenancy/aansluiten.ts` (wat er na het bevestigen
-gebeurt); opslag in **migratie 139 (NIET GEDRAAID)**. Zonder 139 (`LidDb.beschikbaar()` false) werkt alles zoals
+gebeurt); opslag in **migratie 139 (GEDRAAID op 11 december 2026)**. Zonder 139 (`LidDb.beschikbaar()` false) werkt alles zoals
 vóór deze bouw: uitnodigen met `inviteUserByEmail` en meteen rol en bureau, geen link, geen aansluitverzoek, geen
 rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
 
@@ -375,9 +375,8 @@ gefaald, 3 geen Postgres). 139 twee keer, dezelfde zichtbaarheid vóór en na vo
 verschil na), de eisen per lidmaatschap en voor de domeinfunctie, en een zelftest die twee bekende fouten terugzet.
 Draai hem na elke wijziging aan 139 of de RLS-functies.
 
-**Wat de eigenaar zet**: migratie 139 draaien (akkoord); in Supabase `https://www.ctrlppc.com/auth/uitnodiging` bij
-de Redirect URLs (anders landt de uitnodigingsmail op de Site URL en ziet de gebruiker de uitnodiging pas na het
-inloggen); eventueel de tekst van de uitnodigingsmail in Supabase (Authentication, Email Templates, Invite user).
+**Stand 11 december 2026**: migratie 139 GEDRAAID (akkoord eigenaar); de Redirect URLs in Supabase staan op
+`https://www.ctrlppc.com/**` en dekken `/auth/uitnodiging`. **Wat de eigenaar nog kan zetten**: eventueel de tekst van de uitnodigingsmail in Supabase (Authentication, Email Templates, Invite user).
 
 ## Google-accounts automatisch
 

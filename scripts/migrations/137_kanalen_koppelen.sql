@@ -1,6 +1,6 @@
 -- 137_kanalen_koppelen.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet 10 december 2026 (ontwerp bevestigd door de eigenaar op 10 december 2026: "Wat
+-- STATUS: GEDRAAID op 11 december 2026 (akkoord eigenaar). Klaargezet 10 december 2026 (ontwerp bevestigd door de eigenaar op 10 december 2026: "Wat
 -- als je 35 klanten hebt allemaal met 4 kanalen ... zonder dat iemand 3 uur kanalen aan het connecten is").
 -- Draaien pas met akkoord van de eigenaar, en na de deploy van de code die erin schrijft:
 --   node scripts/supabase-sql.mjs --file scripts/migrations/137_kanalen_koppelen.sql

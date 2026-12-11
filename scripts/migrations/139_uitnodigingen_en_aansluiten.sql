@@ -1,6 +1,6 @@
 -- 139: uitnodigen en aansluiten bij een bureau; de rol per lidmaatschap.
 --
--- STATUS: NIET GEDRAAID. Klaargezet 10 december 2026 (besluit eigenaar "Uitnodigen en aansluiten", punt 1 t/m 6).
+-- STATUS: GEDRAAID op 11 december 2026 (akkoord eigenaar). Klaargezet 10 december 2026 (besluit eigenaar "Uitnodigen en aansluiten", punt 1 t/m 6).
 -- Draaien pas met akkoord van de eigenaar, in de SQL-editor van Supabase (als postgres). Idempotent.
 --
 -- ── WAT ER VERANDERT ─────────────────────────────────────────────────────────

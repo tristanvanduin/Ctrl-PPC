@@ -747,8 +747,8 @@ async function main(): Promise<void> {
   const wissel = zonderCommentaar(lees("app/api/bureau/actief/route.ts"));
   check("L9 de bureauwissel alleen naar een eigen bureau", wissel.includes("lidmaatschappen.some(") && wissel.includes("403"));
   const migratie = lees("scripts/migrations/139_uitnodigingen_en_aansluiten.sql");
-  check("L10 migratie 139: NIET GEDRAAID, RLS aan, geen rechten voor anon en authenticated, token alleen als hash",
-    /STATUS: NIET GEDRAAID/.test(migratie) &&
+  check("L10 migratie 139: GEDRAAID, RLS aan, geen rechten voor anon en authenticated, token alleen als hash",
+    /STATUS: GEDRAAID op 11 december 2026/.test(migratie) &&
     /alter table bureau_uitnodigingen enable row level security/.test(migratie) && /alter table bureau_aansluitverzoeken enable row level security/.test(migratie) &&
     /revoke all on table bureau_uitnodigingen from anon, authenticated/.test(migratie) && /revoke all on table bureau_aansluitverzoeken from anon, authenticated/.test(migratie) &&
     /token_hash text not null unique/.test(migratie) && !/\btoken text\b/.test(migratie));
