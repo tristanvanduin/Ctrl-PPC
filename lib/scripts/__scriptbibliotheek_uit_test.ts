@@ -75,7 +75,7 @@ check("T2 de bibliotheek hangt alleen aan de pagina /scripts", JSON.stringify(bi
 // ── M ──
 const mig = lees("scripts/migrations/140_scriptbibliotheek_dicht.sql");
 const sqlZonderCommentaar = mig.split("\n").filter((r) => !r.trim().startsWith("--")).join("\n");
-check("M1 140 is NIET GEDRAAID", /STATUS: NIET GEDRAAID/.test(mig));
+check("M1 140 is GEDRAAID (11 december 2026)", /STATUS: GEDRAAID op 11 december 2026/.test(mig));
 check("M2 140 trekt alles in van anon en authenticated", /revoke all on table scripts from anon, authenticated;/.test(sqlZonderCommentaar));
 check("M3 140 haalt de leespolicy weg", /drop policy if exists scripts_lezen on scripts;/.test(sqlZonderCommentaar));
 check("M4 140 geeft niets terug (geen grant, geen nieuwe policy)", !/\bgrant\b|create policy/i.test(sqlZonderCommentaar));

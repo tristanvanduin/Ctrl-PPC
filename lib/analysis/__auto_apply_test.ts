@@ -185,7 +185,7 @@ const eenheid = WEKELIJKSE_EENHEDEN.ads_auto_apply_abonnementen;
 check("W1 wekelijks, één verzoek, geen change_status-soort", eenheid.verzoeken === "1" && eenheid.soorten.length === 0 && eenheid.gebeurtenissen.length === 0);
 check("W2 alleen opgehaald als de tabel er is (zoals pakket 1)", PAKKET1_EENHEDEN.includes("ads_auto_apply_abonnementen"));
 const mig = readFileSync(join(process.cwd(), "scripts/migrations/141_auto_apply_abonnementen.sql"), "utf8");
-check("W3 migratie 141 is NIET GEDRAAID, met terugweg en RLS", /STATUS: NIET GEDRAAID/.test(mig) && /TERUGDRAAIEN[\s\S]*drop table if exists ads_auto_apply_abonnementen/.test(mig) && /enable row level security/.test(mig));
+check("W3 migratie 141 is GEDRAAID, met terugweg en RLS", /STATUS: GEDRAAID op 11 december 2026/.test(mig) && /TERUGDRAAIEN[\s\S]*drop table if exists ads_auto_apply_abonnementen/.test(mig) && /enable row level security/.test(mig));
 
 // ── L ── de lader (één voor Second Opinion en maandanalyse), tegen een nep-database
 async function lader(): Promise<void> {
