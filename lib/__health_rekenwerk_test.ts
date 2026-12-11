@@ -67,6 +67,20 @@ console.log("CPA-trend als ratio van sommen");
   check("en Efficiency staat op niet beoordeeld (geen 'stabiel')", !factor(h, "Efficiency").assessed && /niet beoordeeld/.test(factor(h, "Efficiency").description), factor(h, "Efficiency").description);
 }
 
+{
+  // Ronde op een echte klant (11 december 2026): "CPA stijgt snel — CPA steeg 27% van € 346 naar € 439" zonder
+  // maanden, naast een scorecard met "CPA-trend -23% over de laatste maanden". Nu staan de vensters erbij.
+  const conv = [30, 30, 30, 20, 20, 20];
+  const f = forecast({
+    cpa: { kpi: kpi(), points: maandPunten(conv.map((c) => 3000 / c)) },
+    adSpend: { kpi: kpi(), points: maandPunten(conv.map(() => 3000)) },
+    conversions: { kpi: kpi(), points: maandPunten(conv) },
+  });
+  const h = computeHealthScore(f);
+  const a = h.anomalies.find((x) => x.title === "CPA stijgt snel");
+  check("'CPA stijgt snel' noemt de vensters en het hele account", !!a && / tegen /.test(a.description) && a.description.includes("heel account"), a?.description);
+}
+
 console.log("\nScorecards per campagnetype: dezelfde CPA-trend als de health-score");
 {
   // Hetzelfde tegenvoorbeeld in de Display-scorecard (Search en Shopping rekenen via dezelfde

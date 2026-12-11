@@ -9,7 +9,7 @@
 // En de berekening zelf klopte niet: alle zes vergeleken de eerste maand met de laatste en
 // negeerden alles ertussen.
 
-import { trendOver, cpaTrendFrom, CPA_TREND, TREND_WINDOW } from "./trend";
+import { trendOver, cpaTrendFrom, cpaTrendUitMaanden, cpaFactorTekst, CPA_TREND, TREND_WINDOW } from "./trend";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -93,6 +93,17 @@ check("het venster is minstens 2", TREND_WINDOW >= 2);
   const t = cpaTrendFrom(punten([50, 50, 50, 56, 56, 56]));
   check("12 procent is een eenduidige uitkomst", Math.abs((t.pct ?? 0) - 12) < 0.5, String(t.pct));
   check("en valt onder de drempel", !t.stijgt, `${t.pct} tegen drempel ${CPA_TREND.stijgt}`);
+}
+
+console.log("De vensters staan erbij (ronde op een echte klant, 11 december 2026)");
+{
+  // Het Overzicht zei "CPA steeg 27%" en de scorecard "CPA-trend -23% over de laatste maanden", zonder maanden.
+  const maanden = ["2026-06-01", "2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01"]
+    .map((month, i) => ({ month, cost: 1000, conversions: i < 3 ? 10 : 8 }));
+  const t = cpaTrendUitMaanden(maanden);
+  check("de vensters voluit", t.vensters === "sep 2026–nov 2026 tegen jun 2026–aug 2026", String(t.vensters));
+  const f = cpaFactorTekst(t);
+  check("de scorecard noemt de maanden, niet 'over de laatste maanden'", f.tekst.includes("sep 2026–nov 2026 tegen jun 2026–aug 2026") && !f.tekst.includes("over de laatste maanden"), f.tekst);
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
