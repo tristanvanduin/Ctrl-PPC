@@ -46,7 +46,7 @@ import type {
   FrequencyCapInfo,
 } from "../api/google-ads";
 import { leesConversieactiesUitDb } from "@/lib/google-db/conversieacties-uit-db";
-import { leesAuditInstellingen, type AuditLiveInstellingen } from "@/lib/google-db/live-uitzondering";
+import { INSTELLING_NIET_OPGEHAALD, leesAuditInstellingen, type AuditLiveInstellingen } from "@/lib/google-db/live-uitzondering";
 import { recordFetchFailure } from "../api/fetch-failures";
 import { mergeConversionActionsWithLiveStatus } from "../client-settings";
 import { today } from "../reporting-date";
@@ -360,7 +360,11 @@ async function metStatus<T>(
   f: () => Promise<T[]>,
 ): Promise<T[]> {
   if (!koppeling) {
-    bronnen[sleutel] = { sleutel, status: "niet_opgehaald", detail: "geen Google Ads-koppeling" };
+    // De vaste zin (AGENTS.md, Google-cijfers uit de database): "geen Google Ads-koppeling" stond in de audit
+    // van een klant die in Instellingen als gekoppeld staat (ronde op een echte klant, 11 december 2026). Wat
+    // ontbreekt is een bruikbare koppeling van HET BUREAU van deze klant; dat staat in de log, niet in de audit.
+    logger.info("[second-opinion] audit-instelling niet live gelezen: geen bruikbare bureaukoppeling", { sleutel });
+    bronnen[sleutel] = { sleutel, status: "niet_opgehaald", detail: INSTELLING_NIET_OPGEHAALD };
     return [];
   }
   try {
