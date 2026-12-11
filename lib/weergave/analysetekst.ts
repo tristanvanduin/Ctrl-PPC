@@ -25,6 +25,7 @@ import { formatRoas } from "@/lib/forecast-format";
 import type { IssueCluster } from "@/lib/schema/analysis-schema";
 import { dagLabel } from "@/lib/overzicht/logboek";
 import { metriekLabel } from "@/lib/util/tekst";
+import { bronInGewoneTaal } from "@/lib/voorstel-herkomst";
 
 // ── Voorloop-labels ──────────────────────────────────────────────────────────
 
@@ -227,39 +228,20 @@ export function signaalLabel(id: string | null | undefined): string {
   return overKanalen ? `${label}, over kanalen` : label;
 }
 
-const KANAAL_VOORVOEGSEL: Array<[string, string]> = [
-  ["meta_", "Meta"],
-  ["linkedin_", "LinkedIn"],
-  ["microsoft_", "Microsoft"],
-  ["google_", "Google"],
-];
-
-const CADANS: Record<string, string> = {
-  weekly: "wekelijks",
-  biweekly: "tweewekelijks",
-  monthly: "maandelijks",
-};
-
 const ANALYSE_LOS: Record<string, string> = {
-  cross_channel: "Kanaaloverstijgend",
+  cross_channel: "Kanaaloverstijgende analyse",
   master_synthesis: "Kanaaloverstijgende synthese",
-  second_opinion: "Second opinion",
-  weekly: "Google, wekelijks",
-  biweekly: "Google, tweewekelijks",
-  monthly: "Google, maandelijks",
 };
 
-/** Een sop_type: "meta_biweekly" -> "Meta, tweewekelijks", "cross_channel" -> "Kanaaloverstijgend". */
+/**
+ * Een sop_type of bron: "meta_biweekly" -> "Meta, tweewekelijkse analyse", "cross_channel" ->
+ * "Kanaaloverstijgende analyse". Volgt bronInGewoneTaal (lib/voorstel-herkomst.ts, de wachtrij)
+ * zodat er één vertaling van kanaal en cadans is; alleen de twee kanaaloverstijgende namen en de
+ * hoofdletter komen hier bij.
+ */
 export function analyseLabel(sopType: string | null | undefined): string {
   const k = String(sopType ?? "").trim().toLowerCase();
-  if (ANALYSE_LOS[k]) return ANALYSE_LOS[k];
-  for (const [voor, kanaal] of KANAAL_VOORVOEGSEL) {
-    if (k.startsWith(voor)) {
-      const cadans = CADANS[k.slice(voor.length)];
-      if (cadans) return `${kanaal}, ${cadans}`;
-    }
-  }
-  return metHoofdletter(netteVorm(k));
+  return ANALYSE_LOS[k] ?? metHoofdletter(bronInGewoneTaal(k));
 }
 
 // ── Datums ───────────────────────────────────────────────────────────────────

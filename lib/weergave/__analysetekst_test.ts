@@ -130,10 +130,10 @@ gelijk("cross_zaai_oogst", signaalLabel("cross_zaai_oogst"), "Zaaien en oogsten 
 gelijk("kpi_cpa_decompositie_cross", signaalLabel("kpi_cpa_decompositie_cross"), "Opbouw van de kosten per conversie, over kanalen");
 gelijk("google_dayparting", signaalLabel("google_dayparting"), "Prestatie per uur");
 check("onbekend signaal zonder underscore", !signaalLabel("kpi_beloofte_kloof_cross").includes("_"), signaalLabel("kpi_beloofte_kloof_cross"));
-gelijk("meta_biweekly", analyseLabel("meta_biweekly"), "Meta, tweewekelijks");
-gelijk("biweekly", analyseLabel("biweekly"), "Google, tweewekelijks");
-gelijk("cross_channel", analyseLabel("cross_channel"), "Kanaaloverstijgend");
-gelijk("microsoft_monthly", analyseLabel("microsoft_monthly"), "Microsoft, maandelijks");
+gelijk("meta_biweekly", analyseLabel("meta_biweekly"), "Meta, tweewekelijkse analyse");
+gelijk("biweekly", analyseLabel("biweekly"), "Google Ads, tweewekelijkse analyse");
+gelijk("cross_channel", analyseLabel("cross_channel"), "Kanaaloverstijgende analyse");
+gelijk("microsoft_monthly", analyseLabel("microsoft_monthly"), "Microsoft Ads, maandanalyse");
 check("onbekende analyse zonder underscore", !analyseLabel("iets_nieuws").includes("_"));
 for (const c of IssueClusterEnum.options) {
   const l = clusterLabel(c);

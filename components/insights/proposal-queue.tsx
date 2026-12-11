@@ -15,6 +15,8 @@ import { OWNER_TEAM } from "@/lib/branding/brand";
 import { leesAdviesLagen, poortUitMetadata } from "@/lib/analysis/advies-cijferpoort";
 import { AdviesLagen, EerstControlerenLabel } from "./advies-lagen";
 import { Uitleg } from "@/components/ui/uitleg";
+import { analyseLabel, iceGetal, toonAnalyseTekst } from "@/lib/weergave/analysetekst";
+import { OnbekendGetalUitleg } from "./analyse-tekst";
 
 // De goedkeuringswachtrij: ALLE pending voorstellen uit sprint_hypotheses, ongeacht bron
 // (zoektermen, losse analyses, second opinion, Meta/LinkedIn/cross-signalen). De maand-
@@ -211,7 +213,7 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
         )}
         {bronnen.length > 1 && (
           <span className="text-muted-foreground">
-            bronnen: {bronnen.map(([bron, n]) => `${bron} ${n}`).join(" · ")}
+            Uit: {bronnen.map(([bron, n]) => `${analyseLabel(bron)} (${n})`).join(" · ")}
           </span>
         )}
       </div>
@@ -252,7 +254,7 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                   {getoondeIce(p) != null && (
                     <span className="text-micro font-semibold text-brand-blue-ink">
                       {/* Uit de delen ernaast, niet het opgeslagen totaal: "ICE 10.0 · I:8 C:6 E:6". */}
-                      ICE {getoondeIce(p)!.toFixed(1)}
+                      ICE {iceGetal(getoondeIce(p))}
                       {p.ice_impact != null && p.ice_confidence != null && p.ice_ease != null && (
                         <span className="font-normal text-muted-foreground"> · I:{p.ice_impact} C:{p.ice_confidence} E:{p.ice_ease}</span>
                       )}
@@ -274,14 +276,15 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                 {poort ? (
                   <AdviesLagen observatie={poort.observatie} verklaringen={poort.verklaringen} advies={p.hypothesis} />
                 ) : (
-                  <p className="text-body text-brand-gray font-medium mt-1">{p.hypothesis}</p>
+                  <p className="text-body text-brand-gray font-medium mt-1">{toonAnalyseTekst(p.hypothesis)}</p>
                 )}
                 {/* De cijfers waar het besluit op rust, op de kaart en niet achter "Detail". */}
                 {(p.expected_result || p.measurement_metric) && (
                   <p className="text-meta text-muted-foreground mt-0.5">
-                    {p.expected_result && <>Verwacht: {p.expected_result}</>}
+                    {p.expected_result && <>Verwacht: {toonAnalyseTekst(p.expected_result)}</>}
                     {p.expected_result && p.measurement_metric && " · "}
                     {p.measurement_metric && <>gemeten op {metriekLabel(p.measurement_metric)}</>}
+                    {" "}<OnbekendGetalUitleg teksten={[p.hypothesis, p.expected_result, poort?.observatie]} />
                   </p>
                 )}
               </div>
@@ -315,10 +318,10 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
             {expanded === p.id && (
               <div className="mt-2 space-y-1 text-meta text-muted-foreground">
                 {/* Met de poort staan status en lagen al op de kaart; hier alleen de onderbouwing zelf. */}
-                {p.rationale && <p><span className="font-medium text-brand-gray">Onderbouwing:</span> {leesAdviesLagen(p.rationale)?.onderbouwing ?? p.rationale}</p>}
-                {p.expected_result && <p><span className="font-medium text-brand-gray">Verwacht:</span> {p.expected_result}</p>}
+                {p.rationale && <p><span className="font-medium text-brand-gray">Onderbouwing:</span> {toonAnalyseTekst(leesAdviesLagen(p.rationale)?.onderbouwing ?? p.rationale)}</p>}
+                {p.expected_result && <p><span className="font-medium text-brand-gray">Verwacht:</span> {toonAnalyseTekst(p.expected_result)}</p>}
                 {p.measurement_metric && <p><span className="font-medium text-brand-gray">Meting:</span> {metriekLabel(p.measurement_metric)}</p>}
-                {p.timeframe && <p><span className="font-medium text-brand-gray">Termijn:</span> {p.timeframe}</p>}
+                {p.timeframe && <p><span className="font-medium text-brand-gray">Termijn:</span> {toonAnalyseTekst(p.timeframe)}</p>}
               </div>
             )}
           </div>
