@@ -35,6 +35,7 @@ import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnos
 import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
 import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
+import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, stapAlsUitvoer, type StapPoortRapport } from "@/lib/analysis/maand-v3/cijferpoort";
 import { notify } from "@/lib/notifications";
 import { getAdapter, type ChannelAdapter } from "@/lib/analysis/channel-adapter";
@@ -2533,6 +2534,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       // C6: het aandeel per conversieactie; C5: de custom labels over ALLE productrijen (laadProductLabels), niet de
       // 300 duurste die stap 6 krijgt (review C-c, punt 6).
       conversieactieMaanden: conversieRes.maanden ?? undefined,
+      // Ronde 3: de hele weken van de focusmaand als niveau "week" (weekverdeling.ts), zodat de poort weekgetallen kent.
+      weken: weeklyData as Record<string, unknown>[],
       productLabels: labelRes?.data,
       productLabelsAfgekapt: labelRes?.afgekapt,
       // Klantfeiten: KF1.. op het blad; een marge gaat in de CPA-band, een doel van de klant telt als doel.
@@ -3560,6 +3563,8 @@ periode is. Advertentiegroepen met \`active_last_3m: false\` lagen stil: die zij
 underperformer, daar valt niets over te zeggen. Baseer geen aanbeveling op een \`null\`.`
       : `## NIVEAU 3 DATA — Ad Groups\n\nGeen ad group data beschikbaar voor deze periode. Volg de instructie voor het ontbrekende Niveau 3 hierboven.`;
 
+    // Ronde 3: de weken van het account binnen de focusmaand, met de piekweek en wat die waarde was (weekverdeling.ts).
+    const weekverdeling = weekverdelingSectie(feitenblad, weeklyData as Record<string, unknown>[], conversieRes.maanden ?? []);
     await runNarrativeStep(1, "Macro & Portfolio Performance", `Analyseer de macro- en portfolio-performance (account, campagnes en ad groups) voor client "${clientId}".
 De analyse draait op de laatste volledige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][lastCompleteMonth - 1]} ${analysisYear}).${enrichment.strategicContext}${targetText}${dimAvailText}
 
@@ -3575,7 +3580,7 @@ ${preparedContext?.kpi_chain_text || ""}
 
 Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}
 
-${GEEN_WEEKDATA_INSTRUCTIE}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
+${GEEN_WEEKDATA_INSTRUCTIE}${weekverdeling ? `\n\n${weekverdeling}` : ""}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
 
 ## NIVEAU 2 DATA — Campagnes
 
@@ -4025,7 +4030,9 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     });
     const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
-    const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
+    // De hele weken van het account in de focusmaand staan op het blad (ronde 3): een claim over zo'n week heeft een bron.
+    const accountWeken = new Set(weekenInMaand(weeklyData as Record<string, unknown>[], analysisMonth).map((w) => w.start));
+    const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, accountWeken, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
     structured.deliverable_markdown = nabewerkMaandrapport(
       [berekendBovenaan([googleDekking, samenvatting]), STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"),
       nabewerking
@@ -4047,6 +4054,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         // Breuktaal mag als de breukdetector (diagnose.ts, A-02) hem bevestigt.
         breukBevestigd: breukBevestigd(diagnoses),
         weekdataPerEntiteit: false,
+        accountWeken,
         targetsIngesteld,
         eisSamenvatting: true,
         zoekImpressiesYoy: zoekImpressiesYoyFractie(typeYoy),

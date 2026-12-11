@@ -92,7 +92,9 @@ export type Niveau =
   // Producten uit ads_product_performance_monthly (stap 6 van de maandanalyse, het feitenblad).
   | "product"
   // Conversieacties uit ads_conversion_action_monthly (blok C6 van de maandanalyse, migratie 127).
-  | "conversieactie";
+  | "conversieactie"
+  // Hele weken van het account binnen de focusmaand (ads_account_weekly; lib/analysis/maand-v3/weekverdeling.ts).
+  | "week";
 
 export interface Feit {
   soort: GetalSoort;

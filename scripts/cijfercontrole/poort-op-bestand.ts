@@ -80,7 +80,7 @@ async function main(): Promise<void> {
   const k = `'${klant}'`;
   const m = (n: number) => `'${maandPlus(maand!, n)}-01'`;
   const venster = (van: number) => `month >= ${m(van)} and month <= '${maand}-01'`;
-  const [account, campagnes, meta, groepen, termen, zoekwoorden, advertenties, doelgroepen, apparaten, netwerken, landen, schema, is, producten, valutaRij] = await Promise.all([
+  const [account, campagnes, meta, groepen, termen, zoekwoorden, advertenties, doelgroepen, apparaten, netwerken, landen, schema, is, producten, valutaRij, weken, actieMaanden] = await Promise.all([
     vraag(`select * from ads_account_monthly where client_id=${k} and ${venster(-13)} order by month limit 100`),
     vraag(`select * from ads_campaign_monthly where client_id=${k} and ${venster(-13)} order by month limit 20000`),
     vraag(`select * from ads_campaign_metadata where client_id=${k} limit 5000`),
@@ -98,6 +98,9 @@ async function main(): Promise<void> {
     vraag(`select * from ads_campaign_impression_share where client_id=${k} and ${venster(-6)} order by month limit 5000`),
     vraag(`select * from ads_product_performance_monthly where client_id=${k} and ${venster(-3)} order by month, id limit ${MAX_RIJEN_MAANDBRON}`),
     vraag(`select currency from accounts where client_id=${k} limit 1`),
+    // Ronde 3: de weken van het account (laadAccountWeken) en de conversieacties per maand (de piekweek).
+    vraag(`select week_start, cost, conversions, conversions_value, clicks, impressions from ads_account_weekly where client_id=${k} and week_start >= ${m(-2)} and week_start <= '${laatsteDag(maand!)}'::date - 6 order by week_start limit 1000`),
+    vraag(`select * from ads_conversion_action_monthly where client_id=${k} and ${venster(-13)} order by month limit 25000`),
   ]);
   // Zoals de route (leesKlantValuta): de bekende valuta, anders de constructie, anders de terugval.
   const valuta = normaliseerValuta(arg("valuta")) ?? normaliseerValuta(valutaRij[0]?.currency) ?? valutaDoorConstructie(klant!) ?? VALUTA_TERUGVAL;
@@ -109,7 +112,7 @@ async function main(): Promise<void> {
   limiet("product", "ads_product_performance_monthly", producten, MAX_RIJEN_MAANDBRON);
   const invoer: FeitenInvoer = {
     focusMaand: maand!, valuta, account, campagnes, campagneMeta: meta, advertentiegroepen: groepen, zoektermen: termen, zoekwoorden,
-    advertenties, apparaten, netwerken, doelgroepen, landen, schema, impressieAandeel: is, producten, afgekapt,
+    advertenties, apparaten, netwerken, doelgroepen, landen, schema, impressieAandeel: is, producten, afgekapt, weken, conversieactieMaanden: actieMaanden,
     advertentiegroepAggregatie: aggregateAdGroups(groepen as never[], []).ad_group_details,
     biedstrategieen: campagneStrategieen(meta, is, maand!),
     maandreeks: analyseerMaandreeks(account as MaandbronRij[], maand!),

@@ -22,6 +22,7 @@ import {
   METRIEK_LABEL, maandTekst, type BladFeit, type FeitenBlad, type Ranglijst,
 } from "./feitenblad";
 import { DIAGNOSE_BASES } from "./diagnose-feiten";
+import { BASIS_ACTIE_IN_MAAND } from "./weekverdeling";
 
 const NL = (decimalen: number) => new Intl.NumberFormat("nl-NL", { minimumFractionDigits: decimalen, maximumFractionDigits: decimalen });
 
@@ -63,7 +64,7 @@ export function schrijfGetal(f: Pick<BladFeit, "soort" | "metriek" | "relatie" |
 const NIVEAU_LABEL: Record<Niveau, string> = {
   account: "account", campagnetype: "campagnetype", campagne: "campagne", advertentiegroep: "advertentiegroep", zoekterm: "zoekterm",
   zoekwoordtype: "matchtype", advertentie: "advertentie", apparaat: "apparaat", netwerk: "netwerk", doelgroep: "doelgroep", land: "land",
-  regio: "regio", dag: "dag", product: "product", conversieactie: "conversieactie",
+  regio: "regio", dag: "dag", product: "product", conversieactie: "conversieactie", week: "week",
 };
 
 export function periodeLabel(periode: string, focus: string): string {
@@ -206,18 +207,18 @@ export function vulVerwijzingenInUitvoer(ruw: string, blad: FeitenBlad): string 
 
 // ── Wat elke stap krijgt ────────────────────────────────────────────────────
 
-type Thema = "account" | "types" | "campagnes" | "is" | "zoektermen" | "matchtypes" | "apparaten" | "netwerk" | "dagen" | "doelgroepen" | "landen" | "regios" | "producten" | "lijsten";
+type Thema = "account" | "types" | "campagnes" | "is" | "zoektermen" | "matchtypes" | "apparaten" | "netwerk" | "dagen" | "doelgroepen" | "landen" | "regios" | "producten" | "lijsten" | "weken";
 
 /** Per stap van de maandroute de thema's die hij krijgt. Stap 13 (de synthese) krijgt het overzicht. */
 export const THEMAS_PER_STAP: Record<number, Thema[]> = {
-  1: ["account", "types", "campagnes", "lijsten"],
+  1: ["account", "types", "campagnes", "lijsten", "weken"],
   6: ["account", "types", "campagnes", "producten"],
   7: ["account", "campagnes", "is", "zoektermen", "matchtypes", "lijsten"],
   8: ["account", "campagnes"],
   9: ["account", "doelgroepen", "landen", "regios", "campagnes"],
   10: ["account", "apparaten"],
   12: ["account", "netwerk", "dagen"],
-  13: ["account", "types", "campagnes", "lijsten"],
+  13: ["account", "types", "campagnes", "lijsten", "weken"],
 };
 
 /** Hooguit zoveel feitregels per stap (~25 tokens per regel: ~3.000 tokens). */
@@ -282,6 +283,9 @@ export function feitenVoorStap(blad: FeitenBlad, stap: number, verplicht: readon
     } else if (thema === "matchtypes") {
       voeg(blad.feiten.filter((f) => f.niveau === "zoekwoordtype" && f.periode === focus && ["kosten", "klikken", "vertoningen", "conversies", "cpa", "ctr", "cpc"].includes(f.metriek)
         && (f.relatie === "waarde" || f.relatie === "verschil" || f.relatie === "mom")));
+    } else if (thema === "weken") {
+      // Alle weekfeiten (hooguit vijf weken, elk een handvol): de weekverdeling van stap 1 verwijst ernaar.
+      voeg(blad.feiten.filter((f) => f.niveau === "week" || (f.niveau === "conversieactie" && f.basis === BASIS_ACTIE_IN_MAAND)));
     } else if (thema === "apparaten" || thema === "netwerk" || thema === "doelgroepen" || thema === "landen" || thema === "regios" || thema === "dagen" || thema === "producten") {
       const niveau: Niveau = thema === "apparaten" ? "apparaat" : thema === "netwerk" ? "netwerk" : thema === "doelgroepen" ? "doelgroep" : thema === "landen" ? "land" : thema === "regios" ? "regio" : thema === "producten" ? "product" : "dag";
       const namen = niveau === "dag" ? [...new Set(vanNiveau("dag").map((f) => f.naam))] : opKosten(niveau, 8);

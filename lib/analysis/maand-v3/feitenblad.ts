@@ -78,6 +78,7 @@ import { DIAGNOSE_BASES, diagnoseFeitenUit } from "./diagnose-feiten";
 import type { Diagnose, Wijzigingsfeit } from "./diagnose-types";
 import { klantfeitTekst, sorteerKlantfeiten, type Klantfeit, type KlantfeitMetId } from "@/lib/memory/klantfeiten";
 import { bronStandTekst, type BronStand } from "@/lib/sync/wekelijkse-laag";
+import { weekFeiten } from "./weekverdeling";
 
 /** "afgekapt": het feit komt uit een bron die op zijn limiet stopte (ontwerp 2.2). */
 export type FeitStatus = "afgekapt";
@@ -238,6 +239,11 @@ export interface FeitenInvoer {
    * Wat het model daaruit letterlijk overneemt, staat zo ook op het blad.
    */
   verspildeTermen?: readonly Rij[];
+  /**
+   * ads_account_weekly (laadAccountWeken): de weken van het account met waarde, tot en met de laatste hele week van de
+   * focusmaand. Alleen de hele weken binnen de maand krijgen feiten (niveau week, weekverdeling.ts). Weggelaten: niet geladen.
+   */
+  weken?: readonly Rij[];
   /** Ingestelde doelen (client_targets, resolveTargets): metriek -> doelwaarde. Alleen cpa en roas tellen. */
   doelen?: Readonly<Record<string, number>>;
   /** Bronnen die op hun limiet stopten, per niveau (zie de kop). */
@@ -598,9 +604,9 @@ const rond = (w: number) => (Math.round(w * 100) / 100).toLocaleString("nl-NL");
 const VOORVOEGSEL: Record<Niveau, string> = {
   account: "A", campagnetype: "T", campagne: "C", advertentiegroep: "AG", zoekterm: "Z", zoekwoordtype: "K",
   advertentie: "AD", apparaat: "S", netwerk: "N", doelgroep: "DG", land: "LD", regio: "RG", dag: "DAG", product: "PR",
-  conversieactie: "CA",
+  conversieactie: "CA", week: "WK",
 };
-const NIVEAU_VOLGORDE: Niveau[] = ["account", "campagnetype", "campagne", "advertentiegroep", "zoekwoordtype", "zoekterm", "advertentie", "product", "apparaat", "netwerk", "doelgroep", "land", "regio", "dag", "conversieactie"];
+const NIVEAU_VOLGORDE: Niveau[] = ["account", "campagnetype", "campagne", "advertentiegroep", "zoekwoordtype", "zoekterm", "advertentie", "product", "apparaat", "netwerk", "doelgroep", "land", "regio", "dag", "conversieactie", "week"];
 const METRIEK_VOLGORDE: Metriek[] = ["kosten", "conversies", "waarde", "klikken", "vertoningen", "cpa", "roas", "aov", "cvr", "ctr", "cpc", "cpm", "is", "is_budget", "is_rang", "benutting", "budget", "telling"];
 const RELATIE_VOLGORDE: Relatie[] = ["waarde", "mom", "yoy", "vs_gemiddelde", "aandeel", "verschil", "doel"];
 
@@ -694,6 +700,8 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
   const opgeslagen = [
     ...extra.feiten,
     ...verspildeTermFeiten(invoer.verspildeTermen ?? [], focus),
+    // Ronde 3: de weken van het account binnen de focusmaand, met hun aandeel en de piekweek (weekverdeling.ts).
+    ...weekFeiten(invoer.weken ?? [], accountPerMaand(rijen).get(focus) ?? null, focus, invoer.conversieactieMaanden ?? []),
     ...advertentiegroepAggregatieFeiten(invoer.advertentiegroepAggregatie ?? [], focus),
     ...biedstrategieFeiten(invoer.biedstrategieen ?? [], focus),
     ...(invoer.maandreeks ? maandreeksFeiten(invoer.maandreeks, focus) : []),

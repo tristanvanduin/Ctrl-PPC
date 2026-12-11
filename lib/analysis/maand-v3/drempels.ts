@@ -310,6 +310,14 @@ export const DREMPELS = {
   zoekwoordenPerGroepMax: 25,
   /** Een responsieve zoekadvertentie is compleet met minstens zoveel koppen (liever 5 dan 15). */
   rsaMinKoppen: 5,
+
+  // ── Ronde 3 (11 december 2026): weekverdeling en kansenlaag. Herkomst in HERKOMST. ──
+  /** Een week met minstens zoveel procent van de conversiewaarde van de maand is de piekweek. */
+  weekPiekMinAandeel: 40,
+  /** Onder zoveel verkopen (orders) achter een kans geen omzetbedrag, alleen een rangorde met een vraag. */
+  kansMinVerkopen: 30,
+  /** Een kans op een campagne die de eigenaar in de laatste zoveel dagen wijzigde, draait die wijziging niet terug. */
+  kansWijzigingDagen: 14,
 } as const;
 
 /**
@@ -419,6 +427,9 @@ export const HERKOMST: Record<keyof typeof DREMPELS, string> = {
   matchRateMin: "eigenaar, vraag 22 (10 dec 2026): match rate minimaal 60% voor goede dynamische retargeting",
   zoekwoordenPerGroepMax: "eigenaar, vraag 24 (10 dec 2026): hoogstens 25 zoekwoorden per advertentiegroep (de kwaliteitsscore is per zoekwoord)",
   rsaMinKoppen: "eigenaar, vraag 24 (10 dec 2026): liever 5 koppen dan 15, en één advertentie per advertentiegroep is voldoende",
+  weekPiekMinAandeel: "eigen afleiding: een hele week is ongeveer een kwart van de maand; 40% is anderhalf keer zijn deel, en bij een lager aandeel is er geen week die eruit springt",
+  kansMinVerkopen: "specialist 8c (30 conversies per maand is de standaardlat voor slim bieden); daaronder is een omzetbedrag per kans schijnprecisie (jury maandrun 11 december 2026)",
+  kansWijzigingDagen: "eigen afleiding: dezelfde 14 dagen als de regel van de actiepoort voor recente wijzigingen (geen actie tegen een wijziging van de laatste twee weken; leerfase slim bieden ~1-2 weken)",
 };
 
 /**

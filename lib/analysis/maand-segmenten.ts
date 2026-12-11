@@ -474,8 +474,16 @@ export function zonderWeekclaim(regel: string): string {
     .trim();
 }
 
-export function bevatWeekclaim(tekst: string): boolean {
-  return /\b(?:in|sinds) (?:de )?week(?: van)? (?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2})\b/i.test(tekst);
+/**
+ * Een claim over een week ("in week 2026-11-16", "sinds week 47"). `accountWeken`: de week_start-data van de hele weken van
+ * het ACCOUNT binnen de focusmaand (ronde 3, weekverdeling.ts): een claim over precies zo'n week heeft wel een bron en telt
+ * niet. Een weeknummer of een andere datum blijft een claim zonder bron.
+ */
+export function bevatWeekclaim(tekst: string, accountWeken: ReadonlySet<string> = new Set()): boolean {
+  for (const m of tekst.matchAll(/\b(?:in|sinds) (?:de )?week(?: van)? ([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2})\b/gi)) {
+    if (!accountWeken.has(m[1])) return true;
+  }
+  return false;
 }
 
 /** De instructie voor stappen zonder weekdata per entiteit. */
