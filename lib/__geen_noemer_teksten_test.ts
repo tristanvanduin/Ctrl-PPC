@@ -305,6 +305,19 @@ async function main() {
       check("oorzaak uit een analyse: bron en datum, en dat het venster van de analyse is", b.includes("maandanalyse") && b.includes("11 dec 2026") && b.includes("venster van die analyse"), b);
       check("zonder bron: geen regel", bronVanInzicht({}) === undefined);
     }
+    // Aanbevelingen (ronde 11 december 2026): "Budget is nagenoeg op schema" en "Budget Verhoging" bij een
+    // prognose van +37% op het jaarbudget, Engelse titels, "Average Position" en "Check Impression Share" naast IS-cijfers.
+    {
+      const { generateRecommendations } = await import("../components/insights/recommendations-block");
+      const boven = { ...g.f, adSpend: { ...g.f.adSpend, kpi: { ...g.f.adSpend.kpi, diffPct: 37 } }, budgetRecommendation: { ...g.f.budgetRecommendation, behindTarget: true } } as typeof g.f;
+      const is = [{ campaignName: "Search A", campaignType: "SEARCH", searchBudgetLostIS: 0.4, searchRankLostIS: 0.1, budgetUtilization: 0.95, dailyBudget: 84, cost: 5000, conversions: 10 }];
+      const recs = generateRecommendations(boven, "t", is as never);
+      const eff = recs.find((r) => r.source === "Efficiëntie verbeteren");
+      check("budget boven schema: niet 'nagenoeg op schema', wel dat meer budget niet de oplossing is", !!eff && !eff.text.includes("nagenoeg op schema") && eff.text.includes("+37%") && eff.text.includes("niet de oplossing"), eff?.text);
+      check("budget boven schema: geen 'Budget verhogen' voor een campagne met IS-verlies", !recs.some((r) => /^Budget verhogen$/i.test(r.source)), recs.map((r) => r.source).join(", "));
+      check("met IS-cijfers geen 'Check Impression Share'", !recs.some((r) => r.source === "Impression Share"));
+      check("geen Engelse titels en geen 'Average Position'", !recs.some((r) => /Verbetering|Evaluatie|Uitbreiding|Optimalisatie|Opschaling/.test(r.source)) && !recs.some((r) => r.text.includes("Average Position")), recs.map((r) => r.source).join(", "));
+    }
     check("vast doel: 'Doel', niet 'Geschat doel'", /Doel: /.test(gVast.dgm) && !/Geschat doel/.test(gVast.dgm), naNa(gVast.dgm, "oel:", 200));
     check("met de julimaand, vast doel: 'om het jaardoel te halen', zonder haakjes",
       /om het jaardoel te halen, is pas te berekenen/.test(gVast.banner) && !/geschat|vorig jaar/.test(gVast.banner), gVast.banner);
