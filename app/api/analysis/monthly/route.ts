@@ -33,7 +33,7 @@ import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stan
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
-import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
+import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
@@ -97,7 +97,7 @@ import { canonicalizeFindings, clusterFindings, type CoverageDimension, type Nor
 import { enforceSopCoverage, deriveDimensionAvailabilityFromClusters } from "@/lib/analysis/coverage-enforcer";
 import { buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import { persistMonthlyStructuredData, maandOpslagMelding, type MaandOpslag } from "@/lib/analysis/maand-opslag";
-import { metValutateken, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
+import { metValutateken, zetBedragtekensOm, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import {
   accountRijenVoorVergelijking,
@@ -4049,8 +4049,12 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // De hele weken van het account in de focusmaand staan op het blad (ronde 3): een claim over zo'n week heeft een bron.
     const accountWeken = new Set(weekenInMaand(weeklyData as Record<string, unknown>[], analysisMonth).map((w) => w.start));
     const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, accountWeken, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
+    // Ronde 3 (presentatie): het klantdocument is het berekende deel plus per stap één Nederlandse alinea. De lange
+    // stappenbijlage (Engelse koppen, "Thread", "null", dubbele taken) gaat naar het technische deel (sectie
+    // "technisch", vóór "full" opgeslagen), niet meer naar de klant.
+    const technischMarkdown = nabewerkMaandrapport([STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"), nabewerking);
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [berekendBovenaan([googleDekking, samenvatting]), STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })))].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.
@@ -4233,6 +4237,16 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         fullOutput: null,
       }, { status: 422 });
     }
+
+    // Het technische deel (de stappenbijlage) vóór "full": "full" is het afrondingsteken van de run.
+    const { error: technischErr } = await saveAnalysisOutputSection({
+      supabase,
+      row: {
+        client_id: clientId, sop_type: adapter.sopTypeKey, analysis_date: analysisDate, period_start: periodStart, period_end: periodEnd,
+        section: "technisch", output: sanitizeOutput(zetBedragtekensOm(technischMarkdown, valuta)), model_used: steps[0].model, tokens_used: 0, step_number: 0, step_name: "technisch",
+      },
+    });
+    if (technischErr) logger.warn("[monthly] technisch deel niet opgeslagen; het klantdocument gaat door", { clientId, fout: technischErr.message });
 
     const { data: fullRow, error: fullErr } = await saveAnalysisOutputSection({
       supabase,

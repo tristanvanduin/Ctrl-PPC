@@ -39,7 +39,9 @@ check("geen conversies of ROAS in de samenvatting bij een rode telling (eigenaar
 // Regelcodes alleen in de bijlage.
 const nietDoen = tekst.split(NIET_DOEN_KOP)[1]?.split("## ")[0] ?? "";
 check("'Wat we nu bewust niet doen' zonder regelcodes", nietDoen.length > 0 && !/\((?:[A-Z]-\d{2}|R\d)/.test(nietDoen), nietDoen.slice(0, 300));
-check("de bijlage houdt de codes", /\| A-01 \|/.test(tekst));
+// Ronde 3: ook de bijlage van het klantdocument zonder regelcodes (de diagnoses staan met nummer; de codes in de
+// kwaliteitspoort van de run, quality_gate_monthly_v2).
+check("ook de bijlage van het klantdocument zonder regelcodes, wel met het diagnosenummer", !/\| A-01 \|/.test(tekst) && /\| D\d+ \| /.test(tekst));
 check("zonderRegelcodes: losse en samengestelde groepen", zonderRegelcodes("Niet doen (A-01, A-06). En dit (R2, B-06). En (vraag 12). Weg (A-06: geen_slim_bieden_zonder_volume). Blijft (twee weken).")
   === "Niet doen. En dit. En. Weg. Blijft (twee weken).", zonderRegelcodes("Niet doen (A-01, A-06). En dit (R2, B-06). En (vraag 12). Weg (A-06: geen_slim_bieden_zonder_volume). Blijft (twee weken)."));
 check("zonderRegelcodes: een aantal of eenheid tussen haakjes blijft (3x, 4k), een beslisboomcode (8c) niet", zonderRegelcodes("Twee keer (3x) en (4k) bereik; fragmentatie (8c).") === "Twee keer (3x) en (4k) bereik; fragmentatie.", zonderRegelcodes("Twee keer (3x) en (4k) bereik; fragmentatie (8c)."));

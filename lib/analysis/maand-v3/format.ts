@@ -63,6 +63,12 @@ export const NIET_GEZIEN_KOP = "## Wat we niet konden zien";
 export const DIAGNOSES_KOP = "## Bijlage: diagnoses uit de data";
 export const UITGEWERKT_KOP = "## Bijlage: de acties uitgewerkt";
 export const STAPPEN_KOP = "## Bijlage: de stappen";
+/**
+ * Ronde 3 (presentatie): de kop van het korte stappendeel in het KLANTdocument. De lange stappenbijlage (Engelse koppen,
+ * "Thread", "null", dubbele taken; ~390 regels op 11 december) staat sindsdien in het technische deel (sectie
+ * "technisch"), niet meer in het document dat de klant leest.
+ */
+export const STAPPEN_KORT_KOP = "## Per stap in het kort";
 export const MIN_ACTIES = 3;
 export const MAX_ACTIES = 5;
 /** C14: twee hoofddiagnoses mogen ("tracking kapot én grote fragmentatie"), niet meer. */
@@ -386,14 +392,62 @@ export function kiesActies(opts: {
   return { rijen: uit, lot, geweigerd, vragen: [...new Set(biedVragen)] };
 }
 
+/**
+ * De meetregel die maand-aanbevelingen.ts aan elke actie hangt ("Wijzig niets anders aan X in dezelfde twee weken, zodat
+ * het effect te meten is."). In de tabel stond hij in elke rij van de kolom Wanneer; sinds ronde 3 één keer in de kolomkop.
+ */
+export const MEETVENSTER_ZIN = /\s*Wijzig niets anders aan .+? in dezelfde twee weken, zodat het effect te meten is\.\s*/g;
+export const WANNEER_KOP = "Wanneer (daarna per campagne twee weken niets anders wijzigen, zodat het effect te meten is)";
+
 export function actieTabel(rijen: readonly Actierij[]): string {
   if (rijen.length === 0) return `${ACTIES_KOP}\n\nGeen actie die de data draagt.`;
+  const wanneer = (t: string) => t.replace(MEETVENSTER_ZIN, " ").trim() || "Nu";
   return [
     ACTIES_KOP, "",
-    "| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | Wanneer | Wie |",
+    `| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | ${WANNEER_KOP} | Wie |`,
     "|---|---|---|---|---|---|---|---|---|",
-    ...rijen.map((r, i) => `| ${i + 1} | ${cel(LAAG_NAAM[r.laag])} | ${cel(r.campagne)} | ${celHeel(r.ingreep)} | ${cel(r.waarom)} | ${cel(r.verwachtEffect)} | ${cel(r.risico)} | ${celHeel(r.wanneer)} | ${cel(r.wie)} |`),
+    ...rijen.map((r, i) => `| ${i + 1} | ${cel(LAAG_NAAM[r.laag])} | ${cel(r.campagne)} | ${celHeel(r.ingreep)} | ${cel(r.waarom)} | ${cel(r.verwachtEffect)} | ${cel(r.risico)} | ${celHeel(wanneer(r.wanneer))} | ${cel(r.wie)} |`),
   ].join("\n");
+}
+
+/**
+ * Tekst voor de klant: geen regelcodes (zonderRegelcodes), geen interne sleutels (de klant-id "gads-123", namen als
+ * geen_roas_advies), geen "Thread:" en geen losse "null" ("Search IS - null"). De jury van 11 december las ze allemaal
+ * in het document dat naar de klant zou gaan.
+ */
+export function klantTekst(t: string): string {
+  return zonderRegelcodes(t)
+    .replace(/\bgads-\d+\s*:\s*/g, "Account: ")
+    .replace(/\bgads-\d+\b/g, "het account")
+    .replace(/^\s*(?:primary\s+)?thread\s*:.*$/gim, "")
+    .replace(/\s*(?:-|:)\s*null\b\.?/gi, "")
+    .replace(/\(\s*null\s*\)/gi, "")
+    // Alleen een sleutel die helemaal uit kleine letters en underscores bestaat; een product-id (shopify_us_809...) blijft.
+    .replace(/(?<![\w-])[a-z]+(?:_[a-z]+)+(?![\w-])/g, (m) => m.replace(/_/g, " "))
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+const STAP_NAAM_NL: Record<number, string> = {
+  1: "Account en campagnes", 6: "Producten", 7: "Vraag en zoektermen", 8: "Advertenties", 9: "Doelgroepen en regio's",
+  10: "Apparaten", 12: "Checkout, uurschema en netwerken", 13: "Hypotheses en planning",
+};
+
+/**
+ * Per stap één Nederlandse alinea voor het klantdocument: de conclusie van de stap (al door de cijferpoort), of bij een
+ * stap zonder data dat er geen data was. Geen Engelse sjabloonkoppen, geen "null", geen sleutels (klantTekst).
+ */
+export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepName: string; step_conclusion?: string | null; narrative?: string | null; zonderData?: boolean }>): string {
+  const regels = stappen.filter((s) => s.stepNumber !== 13).map((s) => {
+    const naam = STAP_NAAM_NL[s.stepNumber] ?? s.stepName;
+    // Zonder conclusie de eerste twee zinnen van het verhaal van de stap (ook al door de cijferpoort).
+    const conclusie = klantTekst(String(s.step_conclusion ?? "").replace(/^\s*conclusie\s*:\s*/i, ""));
+    const verhaal = klantTekst(String(s.narrative ?? "").split("\n").filter((r) => r.trim() && !/^\s*[-*#]/.test(r)).join(" ")).split(/(?<=[.!?])\s+(?=[A-Z])/).slice(0, 2).join(" ");
+    const tekst = s.zonderData ? "Niet bekeken: geen data voor deze stap." : conclusie || verhaal || "Geen conclusie.";
+    return `**Stap ${s.stepNumber}, ${naam}.** ${tekst}`;
+  });
+  return regels.length > 0 ? [STAPPEN_KORT_KOP, "", ...regels.flatMap((r) => [r, ""])].join("\n").trim() : "";
 }
 
 /** C11: per actie de vier velden van de specialist, in de bijlage (niet op pagina 1). */
@@ -668,10 +722,11 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const tekst = (t: string) => vulVerwijzingenIn(t, invoer.blad).tekst;
   const bijlage = [
     DIAGNOSES_KOP, "",
-    "| Id | Regel | Oordeel | Diagnose | Onderbouwing |",
-    "|---|---|---|---|---|",
-    ...invoer.diagnoses.map((d) => `| ${d.id} | ${d.regel} | ${UITKOMST_LABEL[d.uitkomst]} | ${cel(d.label)} | ${tekst(d.uitkomst === "niet_beoordeeld" ? d.redenNietBeoordeeld ?? "" : d.toelichting).replace(/\|/g, "/").replace(/\s+/g, " ").trim()} |`),
-    ...(invoer.acties.lot.length > 0 ? ["", "Keuze van de acties:", ...invoer.acties.lot.map((l) => `- ${l}`)] : []),
+    // Ronde 3: zonder de kolom met de regelcode (A-01, S-02): bureautaal (jury 11 december, verbeterpunt 6).
+    "| Nr | Oordeel | Diagnose | Onderbouwing |",
+    "|---|---|---|---|",
+    ...invoer.diagnoses.map((d) => `| ${d.id} | ${UITKOMST_LABEL[d.uitkomst]} | ${cel(klantTekst(d.label))} | ${klantTekst(tekst(d.uitkomst === "niet_beoordeeld" ? d.redenNietBeoordeeld ?? "" : d.toelichting)).replace(/\|/g, "/").replace(/\s+/g, " ").trim()} |`),
+    ...(invoer.acties.lot.length > 0 ? ["", "Keuze van de acties:", ...invoer.acties.lot.map((l) => `- ${klantTekst(l)}`)] : []),
     ...(overloop.length > 0 ? ["", `Vragen die niet in de ${MAX_VRAGEN} pasten:`, ...overloop.map((q) => `- ${q}`)] : []),
   ];
   const nietDoen = nietDoenRegels(invoer.diagnoses, [...invoer.acties.geweigerd, ...(invoer.geweigerdeActies ?? [])]);

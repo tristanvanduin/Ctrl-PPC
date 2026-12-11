@@ -53,7 +53,9 @@ check("en de stapvalidatie keurt hem goed", validatie.valid, validatie.errors.jo
 console.log("\nAanbevelingen, keuring en telling");
 check("de eindaanbevelingen komen uit de stapacties", /stapacties: \{\s*stappenZonderData: steps\.filter\(\(step\) => step\.model === "runtime-fallback"\)/.test(src));
 check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = \[[\s\S]{0,200}\.\.\.keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*narrativeSteps: googleNarrativeSteps/.test(src));
-check("de samenvatting staat bovenaan, tussen de berekend-merktekens, de stappen als bijlage", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), STAPPEN_KOP, structured\.deliverable_markdown\]/.test(src));
+// Ronde 3: het klantdocument is het berekende deel plus per stap één alinea; de stappenbijlage is het technische deel.
+check("de samenvatting staat bovenaan, tussen de berekend-merktekens, de stappen kort eronder", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), stapAlineas\(/.test(src));
+check("de stappenbijlage gaat naar het technische deel, vóór full opgeslagen", /technischMarkdown = nabewerkMaandrapport\(\[STAPPEN_KOP, structured\.deliverable_markdown\]/.test(src) && src.indexOf('section: "technisch"') > 0 && src.indexOf('section: "technisch"') < src.indexOf('section: "full"'));
 check("7A en 7B tellen niet dubbel", !/\[\.\.\.steps, \.\.\.machineSteps\]\.reduce/.test(src) && (src.match(/runTotalen\(steps, machineSteps\)/g) ?? []).length >= 3);
 
 console.log("\nFeitenblad en cijferpoort (blok B1)");
@@ -96,7 +98,7 @@ check("C-d: de klantfeiten worden geladen en gaan op het feitenblad", /const kla
 check("C-d: de actiepoort krijgt overal de afspraken met de klant", (src.match(/keurActie\([^)]*afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort \}\)/g) ?? []).length === 3
   && /const afsprakenVoorPoort = diagnoses\.flatMap\(\(d\) => d\.afspraken \?\? \[\]\);/.test(src));
 check("C-d: een doel van de klant in de klantfeiten telt als ingesteld doel", /\|\| klantfeitenRes\.feiten\.some\(\(f\) => f\.waarde\.soort === "doel"\)/.test(src));
-check("C9/C10: het format krijgt de vaste vragen en de geweigerde verboden acties", /vasteVragen: diagnoseUitslag\.klantvragen \?\? \[\], geweigerdeActies \}\)/.test(src) && /VERBODEN_ACTIEREGELS\.has\(p\.regel\)/.test(src));
+check("C9/C10: het format krijgt de vaste vragen en de geweigerde verboden acties", /vasteVragen: diagnoseUitslag\.klantvragen \?\? \[\], geweigerdeActies(?:, kansen: kansenSectie\(kansen\))? \}\)/.test(src) && /VERBODEN_ACTIEREGELS\.has\(p\.regel\)/.test(src));
 check("GO7: zonder ingesteld accounttype een aanname uit de data, niet stil E-commerce (ROAS)", /if \(!accounttypeIngesteld\) \{/.test(src) && /accountType = aanname/.test(src) && /onbekendDoelenBlok\(/.test(src));
 // Review B2: ingesteld is een doel of een primaire actie, niet "er is een rij"; conversieacties bekend als ze er staan.
 check("GO7: accounttypeIngesteld uit de instellingen, niet uit bron !== 'geen'", /const accounttypeIngesteld = clientCtx\.accounttypeIngesteld \?\?/.test(src) && /accounttypeIngesteld,\n\s+doelenIngesteld,\n\s+conversieactiesBekend,/.test(src) && /const conversieactiesBekend = \(clientCtx\.conversieacties \?\? 0\) > 0;/.test(src));
