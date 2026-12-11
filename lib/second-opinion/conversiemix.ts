@@ -1,0 +1,434 @@
+/**
+ * Wat telt de conversiekolom? Per conversieactie: soort (aankoop, lead/call, micro), telling en waarde
+ * per maand, en de meetbreuken (een actie die begint, stopt of een lege offline import).
+ *
+ * WAAROM
+ *
+ * De Second Opinion van 11 december 2026 op een Amerikaans meubelaccount (verkoopt vooral telefonisch)
+ * kreeg een 5/10. "Conversie" werd overal gelezen als verkoop: #27 zag "15,9 Shopping-conversies" als
+ * grond voor PMax, terwijl dat chats en belletjes waren (1,1 aankoop op 80,6 conversies in november);
+ * #50 rekende ROAS en CPA als bij een webshop, en "controleer welke conversieactie de waarde levert"
+ * was met data die er al stond te beantwoorden: een offline import (aankoop) leverde 79% van de waarde
+ * over twaalf maanden, maar alleen in juli t/m oktober, en een GA4-belactie stopte in februari. De
+ * CPA-trend (+111%) en de vergelijking met vorig jaar vergeleken dus maanden met en zonder die acties.
+ *
+ * Bron: ads_conversion_actions (soort, status, type) en ads_conversion_action_monthly (telling en waarde
+ * per actie per campagne per maand; alleen acties in de conversiekolom tellen daar conversies). Geen
+ * van beide gelezen: de aanroeper valt terug op de accountcijfers en zegt niets per actie.
+ */
+
+import { maandBereik, maandNaam } from "./venster";
+
+export type ConversieSoort = "aankoop" | "lead" | "micro" | "overig";
+
+export const SOORT_LABEL: Record<ConversieSoort, string> = {
+  aankoop: "aankoop",
+  lead: "lead/call",
+  micro: "micro",
+  overig: "overig",
+};
+
+// Google's ConversionActionCategory. Een aankoop is geld binnen; een lead of call is een kans erop; een
+// micro-actie (paginabezoek, winkelwagen) is gedrag. CONVERTED_LEAD en QUALIFIED_LEAD zijn leads die
+// verder kwamen, maar nog geen verkoop met een bedrag.
+const AANKOOP = new Set(["PURCHASE", "STORE_SALE", "SUBSCRIBE_PAID"]);
+const LEAD = new Set([
+  "SUBMIT_LEAD_FORM", "CONTACT", "PHONE_CALL_LEAD", "IMPORTED_LEAD", "QUALIFIED_LEAD", "CONVERTED_LEAD",
+  "BOOK_APPOINTMENT", "REQUEST_QUOTE", "SIGNUP", "LEAD",
+]);
+// DEFAULT ("Overig" in Google Ads) staat hier NIET in (review 11 december 2026): een oude aankoopactie in die
+// categorie werd "micro", #9 adviseerde dan het enige biedingsdoel op secundair te zetten, en het account werd "lead".
+const MICRO = new Set([
+  "PAGE_VIEW", "ENGAGEMENT", "ADD_TO_CART", "BEGIN_CHECKOUT", "DOWNLOAD", "OUTBOUND_CLICK", "GET_DIRECTIONS",
+  "STORE_VISIT",
+]);
+
+export function soortVanCategorie(categorie: string | null | undefined): ConversieSoort {
+  const c = String(categorie ?? "").toUpperCase();
+  if (AANKOOP.has(c)) return "aankoop";
+  if (LEAD.has(c)) return "lead";
+  if (MICRO.has(c)) return "micro";
+  return "overig";
+}
+
+/**
+ * De soort van een actie: de categorie, en bij een categorie die niets zegt (DEFAULT, onbekend) het type
+ * (`*_PURCHASE`), de GA4-gebeurtenis (purchase) of een geregistreerde waarde per conversie: dan is het een aankoop.
+ */
+export function soortVanActie(a: Pick<ActieInfo, "category" | "type" | "ga4EventName"> | undefined, heeftWaarde = false): ConversieSoort {
+  const s = soortVanCategorie(a?.category);
+  if (s !== "overig") return s;
+  if (/_PURCHASE$/.test(String(a?.type ?? "").toUpperCase())) return "aankoop";
+  if (String(a?.ga4EventName ?? "").toLowerCase() === "purchase") return "aankoop";
+  if (heeftWaarde) return "aankoop";
+  return "overig";
+}
+
+/** Een conversieactie zoals ads_conversion_actions hem heeft (via conversieactieUitTabel). */
+export interface ActieInfo {
+  id: string;
+  name: string;
+  /** Google's categorie (PURCHASE, CONTACT, ...), niet primair/secundair. */
+  category: string;
+  status: string;
+  type: string;
+  origin?: string;
+  primaryForGoal: boolean;
+  includeInConversionsMetric: boolean;
+  ga4EventName?: string | null;
+}
+
+export interface ActieMaandRij {
+  month: string;
+  campaign_name: string | null;
+  conversion_action_id: string;
+  conversion_action_name: string | null;
+  conversions: number | string | null;
+  conversions_value: number | string | null;
+}
+
+const n = (v: unknown): number => {
+  const x = Number(v ?? 0);
+  return Number.isFinite(x) ? x : 0;
+};
+
+/** Een upload: de cijfers komen pas als iemand (of een koppeling) ze aanlevert. */
+export function isImport(type: string | null | undefined): boolean {
+  return /^(UPLOAD_|STORE_SALES|SALESFORCE)/.test(String(type ?? "").toUpperCase());
+}
+
+export function plusMaanden(maand: string, delta: number): string {
+  const [j, m] = maand.slice(0, 10).split("-").map(Number);
+  const d = new Date(Date.UTC(j, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+}
+
+export interface Mix {
+  telling: Record<ConversieSoort, number>;
+  waarde: Record<ConversieSoort, number>;
+  totaalTelling: number;
+  totaalWaarde: number;
+}
+
+function legeMix(): Mix {
+  return { telling: { aankoop: 0, lead: 0, micro: 0, overig: 0 }, waarde: { aankoop: 0, lead: 0, micro: 0, overig: 0 }, totaalTelling: 0, totaalWaarde: 0 };
+}
+
+/** Acties met een geregistreerde waarde in de rijen. */
+function actiesMetWaarde(rijen: readonly ActieMaandRij[]): Set<string> {
+  return new Set(rijen.filter((r) => n(r.conversions_value) > 0).map((r) => String(r.conversion_action_id)));
+}
+
+/** De soort van een actie-id (soortVanActie); een actie die niet in de lijst staat is "overig". */
+export function soortKaart(acties: readonly ActieInfo[], rijen: readonly ActieMaandRij[] = []): Map<string, ConversieSoort> {
+  const metWaarde = actiesMetWaarde(rijen);
+  return new Map(acties.map((a) => [String(a.id), soortVanActie(a, metWaarde.has(String(a.id)))]));
+}
+
+/**
+ * Telling en waarde per soort over de rijen die door het filter komen. null als er geen enkele rij met
+ * een conversie of waarde is: dan is er niets te splitsen.
+ */
+export function mixVan(
+  rijen: readonly ActieMaandRij[],
+  acties: readonly ActieInfo[],
+  filter: { maanden?: (m: string) => boolean; campagnes?: ReadonlySet<string> } = {},
+): Mix | null {
+  const soort = soortKaart(acties, rijen);
+  const mix = legeMix();
+  for (const r of rijen) {
+    const m = String(r.month).slice(0, 10);
+    if (filter.maanden && !filter.maanden(m)) continue;
+    if (filter.campagnes && !filter.campagnes.has(String(r.campaign_name ?? ""))) continue;
+    const s = soort.get(String(r.conversion_action_id)) ?? "overig";
+    mix.telling[s] += n(r.conversions);
+    mix.waarde[s] += n(r.conversions_value);
+  }
+  mix.totaalTelling = Object.values(mix.telling).reduce((a, b) => a + b, 0);
+  mix.totaalWaarde = Object.values(mix.waarde).reduce((a, b) => a + b, 0);
+  return mix.totaalTelling > 0 || mix.totaalWaarde > 0 ? mix : null;
+}
+
+const eenDecimaal = (v: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(v);
+
+/** "1,1 aankoop, 79,5 lead/call" (alleen soorten met een telling). */
+export function mixTekst(mix: Mix): string {
+  const delen = (Object.keys(SOORT_LABEL) as ConversieSoort[])
+    .filter((s) => mix.telling[s] > 0)
+    .map((s) => `${eenDecimaal(mix.telling[s])} ${SOORT_LABEL[s]}`);
+  return delen.join(", ");
+}
+
+export type AccountSoort = "webshop" | "gemengd" | "lead";
+
+/**
+ * Wat voor account is dit volgens de conversiekolom? Webshop: de helft of meer van de telling zijn
+ * aankopen. Gemengd: er zijn aankopen met waarde, maar de telling bestaat vooral uit leads, calls of
+ * micro-acties. Lead: geen aankoop met waarde. null zonder mix, en ook als acties van een onbekende soort
+ * ("overig") de telling of de waarde domineren: dan is de splitsing geen grond, en geldt de oude regel.
+ */
+export function accountSoort(mix: Mix | null): AccountSoort | null {
+  if (!mix || mix.totaalTelling <= 0) return null;
+  if (mix.telling.overig / mix.totaalTelling >= 0.5) return null;
+  if (mix.totaalWaarde > 0 && mix.waarde.overig / mix.totaalWaarde >= 0.5) return null;
+  if (mix.telling.aankoop / mix.totaalTelling >= 0.5) return "webshop";
+  if (mix.waarde.aankoop > 0) return "gemengd";
+  return "lead";
+}
+
+/**
+ * Wat de niet-aankopen in de kolom zijn, in gewone taal: "leads/calls", "micro-acties" (winkelwagen,
+ * paginabezoek) of beide. Een account dat vooral micro-acties telt, heet geen leadaccount (review 11 december).
+ */
+export function nietAankoopTekst(mix: Mix): string {
+  const lead = mix.telling.lead;
+  const micro = mix.telling.micro;
+  const overig = mix.telling.overig;
+  const rest = lead + micro + overig;
+  if (rest <= 0) return "andere acties";
+  if (lead / rest >= 0.7) return "leads/calls";
+  if (micro / rest >= 0.7) return "micro-acties (zoals winkelwagen of paginabezoek)";
+  if (overig / rest >= 0.7) return "acties van een onbekende soort";
+  return "leads, calls en micro-acties";
+}
+
+// ── Per actie: reeksen en meetbreuken ──────────────────────────────────────
+
+/** Een actie telt mee voor meetbreuken vanaf dit aandeel in telling of waarde over twaalf maanden. */
+export const BREUK_MIN_AANDEEL = 0.05;
+/**
+ * Een tempo uit minder conversies dan dit (in de maanden waarin de actie telde) is geen tempo: één aankoop in april
+ * bij AU$182 kosten "voorspelde" er vier in de maanden erna (review 11 december 2026, een account met vier
+ * conversies in totaal). Gelijk aan de bewijsgrens bij nul (BEWIJS_FACTOR_NUL, -ln 0,05 afgerond).
+ */
+export const BREUK_MIN_TELLING = 3;
+/** Een niet-import stopt pas na zoveel lege maanden aan het eind van het venster. */
+export const BREUK_MIN_LEGE_MAANDEN = 2;
+/**
+ * Een lege periode is pas een breuk als nul conversies daar bij het tempo van de actie onwaarschijnlijk is:
+ * P(0) = e^-verwacht onder deze kans (5%, DREMPELS.bewijsMaxKans; verwacht >= 3). De aanroeper geeft de drempel mee.
+ */
+export const BREUK_STANDAARD_MAX_KANS = 0.05;
+
+export interface ActieReeks {
+  id: string;
+  naam: string;
+  soort: ConversieSoort;
+  import: boolean;
+  /** Telling en waarde per maand ("YYYY-MM-01"), over alle campagnes. */
+  perMaand: Map<string, { telling: number; waarde: number }>;
+  telling12: number;
+  waarde12: number;
+}
+
+export interface Meetbreuk {
+  actieId: string;
+  naam: string;
+  soort: ConversieSoort;
+  import: boolean;
+  /**
+   * Eerste maand met conversies, als die na het begin van de data ligt (de actie begint) en de lege maanden
+   * daarvoor bij het tempo van de actie onwaarschijnlijk zijn. Alleen een voorbehoud bij vergelijkingen: een
+   * actie die erbij kwam en daarna telt, werkt.
+   */
+  begint: string | null;
+  /** Laatste maand met conversies, als het venster daarna aantoonbaar leeg eindigt (de actie stopt of de import is leeg). */
+  stopt: string | null;
+  aandeelTelling: number;
+  aandeelWaarde: number;
+  telling12: number;
+  waarde12: number;
+  /** De waarde die de lege maanden na `stopt` bij het tempo van de actie hadden moeten hebben; 0 zonder stop. */
+  gemisteWaarde: number;
+  tekst: string;
+}
+
+export interface PerActie {
+  reeksen: ActieReeks[];
+  breuken: Meetbreuk[];
+  totaalTelling12: number;
+  totaalWaarde12: number;
+  /** De maanden van het venster (twaalf, oplopend). */
+  venster: string[];
+  /** De eerste maand met een rij per actie: daarvoor weten we per actie niets. */
+  dataVanaf: string;
+}
+
+export interface PerActieOpties {
+  /** Kosten van het account per maand ("YYYY-MM-01"): de verwachting in een lege maand volgt de uitgaven. */
+  kostenPerMaand?: ReadonlyMap<string, number>;
+  /** De eerste maand van het account (eerste maand met kosten); een actie die dan begint, begint niet. */
+  accountVanaf?: string | null;
+  /** De kans waaronder nul conversies in een lege periode een breuk is (DREMPELS.bewijsMaxKans). */
+  maxKans?: number;
+}
+
+function reeksenVan(rijen: readonly ActieMaandRij[], acties: readonly ActieInfo[]): ActieReeks[] {
+  const info = new Map(acties.map((a) => [String(a.id), a]));
+  const metWaarde = actiesMetWaarde(rijen);
+  const per = new Map<string, ActieReeks>();
+  for (const r of rijen) {
+    const id = String(r.conversion_action_id);
+    const a = info.get(id);
+    const reeks = per.get(id) ?? {
+      id,
+      naam: a?.name || r.conversion_action_name || id,
+      soort: soortVanActie(a, metWaarde.has(id)),
+      import: isImport(a?.type),
+      perMaand: new Map(),
+      telling12: 0,
+      waarde12: 0,
+    };
+    const m = String(r.month).slice(0, 10);
+    const t = reeks.perMaand.get(m) ?? { telling: 0, waarde: 0 };
+    t.telling += n(r.conversions);
+    t.waarde += n(r.conversions_value);
+    reeks.perMaand.set(m, t);
+    per.set(id, reeks);
+  }
+  return [...per.values()];
+}
+
+const actiefIn = (r: ActieReeks, m: string) => {
+  const t = r.perMaand.get(m);
+  return !!t && (t.telling > 0 || t.waarde > 0);
+};
+
+/**
+ * Hoeveel conversies (en waarde) had de actie in de maanden `leeg` moeten tellen, bij het tempo dat hij had in de
+ * maanden `actief`? Met kosten per maand naar rato van de uitgaven (een account dat zijn budget stillegt, mist niets);
+ * zonder kosten per maand.
+ */
+function verwachting(r: ActieReeks, actief: readonly string[], leeg: readonly string[], kosten?: ReadonlyMap<string, number>) {
+  const telling = actief.reduce((s, m) => s + (r.perMaand.get(m)?.telling ?? 0), 0);
+  const waarde = actief.reduce((s, m) => s + (r.perMaand.get(m)?.waarde ?? 0), 0);
+  if (kosten && kosten.size > 0) {
+    const kA = actief.reduce((s, m) => s + (kosten.get(m) ?? 0), 0);
+    const kL = leeg.reduce((s, m) => s + (kosten.get(m) ?? 0), 0);
+    if (kA <= 0) return { telling: 0, waarde: 0 };
+    return { telling: (telling / kA) * kL, waarde: (waarde / kA) * kL };
+  }
+  if (actief.length === 0) return { telling: 0, waarde: 0 };
+  return { telling: (telling / actief.length) * leeg.length, waarde: (waarde / actief.length) * leeg.length };
+}
+
+/**
+ * De acties over de twaalf maanden tot en met `eindMaand`, met hun meetbreuken. Een breuk telt alleen bij een
+ * actie die er toe doet (BREUK_MIN_AANDEEL van telling of waarde) en alleen met bewijs (review 11 december 2026:
+ * een account dat in februari begon, had bij elke actie "telt pas vanaf februari"; een actie met vier conversies
+ * en een wegvallend budget "telde niets meer"):
+ *   - begint: de eerste maand met conversies ligt na de eerste maand van de data (de eerste maand met kosten van
+ *     het account, de eerste maand met cijfers per actie, het begin van het venster), en nul conversies in de
+ *     maanden daartussen is bij het tempo van de actie onwaarschijnlijk;
+ *   - stopt: na de laatste maand met conversies is het venster leeg tot het eind, minstens BREUK_MIN_LEGE_MAANDEN
+ *     maanden (bij een import één: een lege upload is een gat, geen rust), en nul is daar onwaarschijnlijk.
+ */
+export function perActieAnalyse(rijen: readonly ActieMaandRij[], acties: readonly ActieInfo[], eindMaand: string, opties: PerActieOpties = {}): PerActie | null {
+  const venster = Array.from({ length: 12 }, (_, i) => plusMaanden(eindMaand, i - 11));
+  const inVenster = new Set(venster);
+  const reeksen = reeksenVan(rijen, acties);
+  for (const r of reeksen) {
+    for (const [m, t] of r.perMaand) {
+      if (!inVenster.has(m)) continue;
+      r.telling12 += t.telling;
+      r.waarde12 += t.waarde;
+    }
+  }
+  const totaalTelling12 = reeksen.reduce((s, r) => s + r.telling12, 0);
+  const totaalWaarde12 = reeksen.reduce((s, r) => s + r.waarde12, 0);
+  const dataVanaf = rijen.reduce((min, r) => { const m = String(r.month).slice(0, 10); return !min || m < min ? m : min; }, "");
+  if (totaalTelling12 <= 0 && totaalWaarde12 <= 0) return null;
+
+  const maxKans = opties.maxKans ?? BREUK_STANDAARD_MAX_KANS;
+  const minVerwacht = -Math.log(maxKans);
+  const kosten = opties.kostenPerMaand;
+  // Het begin van wat we kunnen zien: het venster, de data per actie en het account zelf.
+  const start = [venster[0], dataVanaf, opties.accountVanaf ?? ""].filter(Boolean).sort().at(-1)!;
+
+  const breuken: Meetbreuk[] = [];
+  for (const r of reeksen) {
+    const aandeelTelling = totaalTelling12 > 0 ? r.telling12 / totaalTelling12 : 0;
+    const aandeelWaarde = totaalWaarde12 > 0 ? r.waarde12 / totaalWaarde12 : 0;
+    if (aandeelTelling < BREUK_MIN_AANDEEL && aandeelWaarde < BREUK_MIN_AANDEEL) continue;
+    const actief = venster.filter((m) => actiefIn(r, m));
+    if (actief.length === 0) continue;
+    const eerste = actief[0];
+    const laatste = actief[actief.length - 1];
+    const span = venster.filter((m) => m >= eerste && m <= laatste);
+    if (span.reduce((s, m) => s + (r.perMaand.get(m)?.telling ?? 0), 0) < BREUK_MIN_TELLING) continue;
+
+    const voor = venster.filter((m) => m >= start && m < eerste);
+    const begint = voor.length > 0 && verwachting(r, span, voor, kosten).telling >= minVerwacht ? eerste : null;
+
+    const na = venster.filter((m) => m > laatste);
+    const genoegLeeg = na.length >= BREUK_MIN_LEGE_MAANDEN || (r.import && na.length >= 1);
+    const verwachtNa = genoegLeeg ? verwachting(r, span, na, kosten) : { telling: 0, waarde: 0 };
+    const stopt = genoegLeeg && verwachtNa.telling >= minVerwacht ? laatste : null;
+    if (!begint && !stopt) continue;
+
+    const soortTekst = `${r.import ? "offline import, " : ""}${SOORT_LABEL[r.soort]}`;
+    const delen: string[] = [];
+    if (begint) delen.push(`telt pas vanaf ${maandNaam(begint)}`);
+    if (stopt) {
+      delen.push(r.import && na.length === 1
+        ? `is leeg in ${maandNaam(eindMaand)} (laatste upload: ${maandNaam(stopt)})`
+        : `telt niets meer sinds ${maandNaam(plusMaanden(stopt, 1))}`);
+    }
+    breuken.push({
+      actieId: r.id, naam: r.naam, soort: r.soort, import: r.import, begint, stopt,
+      aandeelTelling, aandeelWaarde, telling12: r.telling12, waarde12: r.waarde12,
+      gemisteWaarde: stopt ? verwachtNa.waarde : 0,
+      tekst: `'${r.naam}' (${soortTekst}) ${delen.join(" en ")}`,
+    });
+  }
+  breuken.sort((a, b) => b.aandeelWaarde + b.aandeelTelling - (a.aandeelWaarde + a.aandeelTelling));
+  return { reeksen, breuken, totaalTelling12, totaalWaarde12, venster, dataVanaf };
+}
+
+/** De telling over de maanden `maanden`, alleen van de acties zonder meetbreuk. */
+export function tellingZonderBreuk(pa: PerActie, maanden: readonly string[]): number {
+  const breuk = new Set(pa.breuken.map((b) => b.actieId));
+  let som = 0;
+  for (const r of pa.reeksen) {
+    if (breuk.has(r.id)) continue;
+    for (const m of maanden) som += r.perMaand.get(m)?.telling ?? 0;
+  }
+  return som;
+}
+
+/**
+ * Is een vergelijking tussen twee perioden over de acties eerlijk? Nee als een actie met minstens
+ * `drempel` van de telling of de waarde in de ene periode in de andere niets telt. Geeft die acties.
+ */
+export function onvergelijkbareActies(pa: PerActie, a: readonly string[], b: readonly string[], drempel = 0.1): string[] {
+  const som = (r: ActieReeks, ms: readonly string[]) => ms.reduce((s, m) => {
+    const t = r.perMaand.get(m);
+    return { telling: s.telling + (t?.telling ?? 0), waarde: s.waarde + (t?.waarde ?? 0) };
+  }, { telling: 0, waarde: 0 });
+  const tot = (ms: readonly string[]) => pa.reeksen.reduce((s, r) => {
+    const x = som(r, ms);
+    return { telling: s.telling + x.telling, waarde: s.waarde + x.waarde };
+  }, { telling: 0, waarde: 0 });
+  const ta = tot(a);
+  const tb = tot(b);
+  const namen: string[] = [];
+  for (const r of pa.reeksen) {
+    const x = som(r, a);
+    const y = som(r, b);
+    const zwaarA = (ta.telling > 0 && x.telling / ta.telling >= drempel) || (ta.waarde > 0 && x.waarde / ta.waarde >= drempel);
+    const zwaarB = (tb.telling > 0 && y.telling / tb.telling >= drempel) || (tb.waarde > 0 && y.waarde / tb.waarde >= drempel);
+    const leegA = x.telling <= 0 && x.waarde <= 0;
+    const leegB = y.telling <= 0 && y.waarde <= 0;
+    if ((zwaarA && leegB) || (zwaarB && leegA)) namen.push(r.naam);
+  }
+  return namen;
+}
+
+/** "jul t/m okt 2026" voor de maanden waarin een actie iets telde binnen het venster. */
+export function actieveMaandenTekst(pa: PerActie, actieId: string): string | null {
+  const r = pa.reeksen.find((x) => x.id === actieId);
+  if (!r) return null;
+  const actief = pa.venster.filter((m) => actiefIn(r, m));
+  if (actief.length === 0) return null;
+  return maandBereik(actief[0], actief[actief.length - 1]);
+}

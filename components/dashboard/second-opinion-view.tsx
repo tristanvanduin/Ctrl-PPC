@@ -6,7 +6,7 @@ import {
   AlertTriangle, MinusCircle, Pencil, Save, X, Shield, Eye,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { computeExecutiveSummary, type AuditScore, type AuditRowResult, type SectionSummary } from "@/lib/second-opinion/types";
+import { computeExecutiveSummary, TOP_ACTIES_UITLEG, type AuditScore, type AuditRowResult, type SectionSummary } from "@/lib/second-opinion/types";
 import { getShortlistTemplate, getLonglistTemplate, type TemplateRow } from "@/lib/second-opinion/template";
 import { useGenerationProgress } from "@/lib/use-generation-progress";
 import { GenerationProgressCard } from "@/components/ui/generation-progress-card";
@@ -321,13 +321,14 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
               </div>
 
               {/* Stats strip */}
-              <div className="px-5 py-3 border-t border-white/60 flex items-center gap-6 text-center">
+              <div className="px-5 py-3 border-t border-white/60 flex flex-wrap items-center gap-x-6 gap-y-2 text-center">
                 {[
                   { n: exec.totalChecks, label: "Totaal", color: "text-gray-900" },
                   { n: exec.goodCount, label: "Goed", color: "text-green-600" },
                   { n: exec.voldoendeCount, label: "Voldoende", color: "text-amber-600" },
                   { n: exec.onvoldoendeCount, label: "Onvoldoende", color: "text-red-600" },
-                  { n: exec.unscoredChecks, label: "Review", color: "text-gray-400" },
+                  { n: exec.unscoredChecks, label: "Niet beoordeeld", color: "text-gray-400" },
+                  { n: exec.handmatigeChecklist.length, label: "Handmatig", color: "text-gray-400" },
                 ].map((s) => (
                   <div key={s.label} className="flex-1">
                     <div className={`text-lg font-bold ${s.color}`}>{s.n}</div>
@@ -335,6 +336,21 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
                   </div>
                 ))}
               </div>
+
+              {/* Top 5 van acties met een bedrag (lib/second-opinion/types.ts, topActies) */}
+              {exec.topActies.length > 0 && (
+                <div className="px-5 py-4 border-t border-white/60">
+                  <h4 className="text-meta font-bold text-gray-800 mb-0.5">Top {exec.topActies.length} acties, op bedrag</h4>
+                  <p className="text-micro text-gray-500 mb-1.5">{TOP_ACTIES_UITLEG}</p>
+                  <ol className="space-y-1 list-decimal pl-4">
+                    {exec.topActies.map((t) => (
+                      <li key={t.templateId} className="text-meta text-gray-700 leading-relaxed">
+                        {t.actie} <span className="text-micro text-gray-400">(#{t.templateId}, {t.section})</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
 
               {/* Priority lists */}
               {(exec.directActions.length > 0 || exec.investigateFirst.length > 0 || exec.manualReviewItems.length > 0) && (

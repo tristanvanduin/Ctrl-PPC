@@ -10,6 +10,7 @@
 // dezelfde soort data: een USD-klant krijgt nergens een €, en de demo (EUR) precies wat hij had.
 // Na de merge met het auditspoor schrijven #17 en #18 andere zinnen ("kosten" in plaats van
 // "spend", "zonder geregistreerde conversie" in plaats van "waste"), maar via dezelfde bedrag(ctx, v).
+// Sinds 11 december 2026 met duizendtalscheiding: "US$3.751", niet "US$3751" (jury: "US$323318").
 
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { runSecondOpinionAudit } from "./evaluator";
@@ -68,9 +69,10 @@ async function main() {
   const metBedrag = usd.filter((r) => /US\$\d/.test(r.tekst));
   check("geen enkel controlepunt met een €", usd.every((r) => !r.tekst.includes("€")), usd.filter((r) => r.tekst.includes("€")).map((r) => `#${r.id}: ${r.tekst}`).join(" | "));
   check("#17 Display netwerk in dollars", usd.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: US$169 kosten")), usd.find((r) => r.id === 17)?.tekst ?? "");
-  check("#18 de zoektermtotalen in dollars", usd.some((r) => r.id === 18 && r.tekst.includes("US$3751 kosten") && r.tekst.includes("US$3238")), usd.find((r) => r.id === 18)?.tekst ?? "");
+  check("#18 de zoektermtotalen in dollars", usd.some((r) => r.id === 18 && r.tekst.includes("US$3.751 kosten") && r.tekst.includes("US$3.238")), usd.find((r) => r.id === 18)?.tekst ?? "");
   check("en de PMax- en productbedragen ook (minstens vier controlepunten met US$)", metBedrag.length >= 4, metBedrag.map((r) => r.id).join(","));
   check("geen enkele Google-aanroep", fetches === 0, String(fetches));
+  check("bedragen met duizendtalscheiding, nergens vier cijfers aaneen na het teken", usd.every((r) => !/US\$\d{4}/.test(r.tekst)), usd.filter((r) => /US\$\d{4}/.test(r.tekst)).map((r) => `#${r.id}: ${r.tekst}`).join(" | "));
 
   console.log("2. Valuta onbekend (migratie 126 nog niet gedraaid): het gedrag van main, in euro");
   // De eerste versie liet dan elk teken weg, ook voor de 29 Nederlandse euroklanten. Onbekend is nu
@@ -82,7 +84,7 @@ async function main() {
   console.log("3. De demo (EUR door constructie): zoals de audit altijd schreef");
   const demo = await audit("demo-greentech", undefined);
   check("#17 met het euroteken, zonder spatie, zoals voorheen", demo.some((r) => r.id === 17 && r.tekst.includes("Display netwerk: €169 kosten")), demo.find((r) => r.id === 17)?.tekst ?? "");
-  check("#18 zoals voorheen", demo.some((r) => r.id === 18 && r.tekst.includes("€3751 kosten") && r.tekst.includes("(€3238;")), demo.find((r) => r.id === 18)?.tekst ?? "");
+  check("#18 zoals voorheen", demo.some((r) => r.id === 18 && r.tekst.includes("€3.751 kosten") && r.tekst.includes("(€3.238)")), demo.find((r) => r.id === 18)?.tekst ?? "");
   check("dezelfde tekst als het USD-account met € in plaats van US$",
     JSON.stringify(demo.map((r) => r.tekst)) === JSON.stringify(usd.map((r) => r.tekst.replace(/US\$/g, "€"))));
 

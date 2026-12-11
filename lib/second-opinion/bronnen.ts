@@ -16,6 +16,7 @@ export type BronStatus = "geladen" | "leeg" | "mislukt" | "niet_opgehaald";
 export type BronSleutel =
   | "accountMaand"
   | "conversieacties"
+  | "conversiePerActie"
   | "campagnes"
   | "zoekwoorden"
   | "impressieaandeel"
@@ -54,6 +55,8 @@ interface BronDefinitie {
 export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
   accountMaand: { label: "accountcijfers per maand", kern: true, venster: true },
   conversieacties: { label: "conversieacties", kern: true, venster: false },
+  // Geen kern: zonder deze bron vallen #9, #10 en #50 terug op de accountcijfers (en zeggen dat).
+  conversiePerActie: { label: "conversies per conversieactie", kern: false, venster: true },
   campagnes: { label: "campagne-instellingen", kern: true, venster: false },
   zoekwoorden: { label: "zoekwoorden", kern: false, venster: true },
   impressieaandeel: { label: "vertoningsaandeel", kern: false, venster: true },
@@ -70,7 +73,8 @@ export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
   pmaxPlaatsingen: { label: "PMax-plaatsingen", kern: false, venster: false },
   locatietargeting: { label: "locatietargeting (live)", kern: false, venster: false },
   urlUitbreiding: { label: "URL-uitbreiding (live)", kern: false, venster: false },
-  shoppingPrioriteit: { label: "Shopping-prioriteiten (live)", kern: false, venster: false },
+  // Uit ads_campaign_metadata, niet live (sinds 10 december 2026; het label zei tot 11 december nog "live").
+  shoppingPrioriteit: { label: "Shopping-prioriteiten", kern: false, venster: false },
   targetingInstellingen: { label: "targetinginstellingen (live)", kern: false, venster: false },
   frequentie: { label: "frequentielimieten (live)", kern: false, venster: false },
 };
@@ -81,9 +85,9 @@ export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
  */
 export const BRONNEN_PER_PUNT: Record<number, readonly BronSleutel[]> = {
   9: ["conversieacties"],
-  10: ["conversieacties", "accountMaand"],
+  10: ["conversieacties", "accountMaand", "conversiePerActie"],
   11: ["campagnes"],
-  12: ["impressieaandeel"],
+  12: ["impressieaandeel", "campagneMaand"],
   13: ["zoekwoorden"],
   14: ["zoekwoorden"],
   15: ["campagnes"],
@@ -105,21 +109,23 @@ export const BRONNEN_PER_PUNT: Record<number, readonly BronSleutel[]> = {
   31: ["shoppingPrioriteit", "campagnes"],
   32: ["netwerk", "campagnes"],
   33: ["producten", "campagnes"],
-  34: ["campagnes"],
+  34: ["campagnes", "campagneMaand"],
   35: ["campagnes"],
   36: ["campagnes"],
-  37: ["campagnes"],
+  37: ["campagnes", "campagneMaand"],
   38: ["targetingInstellingen", "campagnes"],
   39: ["frequentie", "campagnes"],
   40: ["campagnes"],
   42: ["campagnes"],
   43: ["locatietargeting"],
+  44: ["campagnes", "conversieacties"],
   45: ["geo"],
   46: ["pmaxNetwerk", "campagnes"],
   47: ["assetgroepen", "campagnes"],
   48: ["pmaxAssets", "campagnes"],
   49: ["pmaxPlaatsingen", "campagnes"],
   50: ["accountMaand"],
+  51: ["campagnes"],
 };
 
 export function bronLabel(sleutel: BronSleutel): string {
