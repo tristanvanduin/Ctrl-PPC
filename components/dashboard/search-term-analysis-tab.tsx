@@ -83,7 +83,6 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
   const [verdictFilter, setVerdictFilter] = useState<VerdictFilter>("all");
   const { startJob, isRunning } = useAnalysis();
 
-  const googleAdsCustomerId = clientId.replace("gads-", "");
   const jobId = `search-terms-${clientId}`;
   const bgRunning = isRunning(jobId);
 
@@ -126,7 +125,7 @@ export function SearchTermAnalysisTab({ clientId }: Props) {
       const res = await fetch("/api/analysis/search-terms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ client_id: clientId, customerId: googleAdsCustomerId }),
+        body: JSON.stringify({ client_id: clientId }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Analyse mislukt");

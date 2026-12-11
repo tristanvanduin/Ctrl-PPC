@@ -9,9 +9,11 @@
 //   1. Het id van een RIJ (een rapport, een second-opinion-run): de klant staat in die rij, niet
 //      in het verzoek. Zonder opzoeken kon wie een id kende een PDF laten maken van een rapport
 //      van een ander bureau (Supabase-veiligheidsonderzoek 5 december 2026, punt A3).
-//   2. Een Google Ads-klantnummer (customerId): dat IS een klant-id, alleen zonder het voorvoegsel
-//      gads-. De poortwachter herkent het niet, en de route haalde live cijfers op onder de
-//      MCC-koppeling van het platform.
+//   2. Een Google Ads-klantnummer (customerId). Tot 11 december 2026 was dat een klant-id zonder het
+//      voorvoegsel gads-; sinds de gedeelde accounts (docs/gedeelde-accounts.md) kan één nummer bij
+//      meer bureaus een EIGEN klant zijn, dus wijst het nummer geen klant meer aan. Geen route neemt
+//      het nog aan: client-data en de overview vragen het klant-id, en het nummer komt server-side
+//      uit accounts.external_id (externAccountId, lib/tenancy/klanten.ts).
 //   3. Een Meta-advertentieaccount (adAccountId): ook dat wijst een klant aan, via meta_connections.
 //      De route las er met het platformtoken de cijfers van, voor elk account dat het token zag.
 //   4. Een LIJST klant-id's (clientIds, customerIds) voor de feed en het scorebord. Daar weigeren
@@ -27,17 +29,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ALL_CLIENTS, canAccessClient, type Capability } from "./roles";
 import { requireCapability, vereisKlantToegangUitBody } from "./server";
 import { authAfgedwongen } from "./afdwingen";
-
-/**
- * Het klant-id bij een Google Ads-klantnummer. De echte klanten heten gads-<klantnummer>
- * (accounts.client_id = 'gads-' || external_id); de demoklanten hebben geen klantnummer en worden
- * met hun eigen id opgevraagd (demo-greentech, de geo-clones). Een al voorgevoegd nummer blijft
- * gelijk, zodat gads-gads- nooit ontstaat.
- */
-export function klantIdVanGoogleKlant(customerId: string): string {
-  const kaal = customerId.trim().replace(/^gads-/, "");
-  return kaal.startsWith("demo-") ? kaal : `gads-${kaal}`;
-}
 
 /**
  * Recht en scope voor een route die het id van een RIJ krijgt: eerst de client_id van die rij
@@ -66,8 +57,8 @@ export async function vereisKlantToegangVoorRij(
 
 /**
  * Een lijst klant-id's teruggebracht tot wat deze gebruiker mag zien, of een 401/403 als hij het
- * recht zelf niet heeft. `naarKlantId` zet een ander soort id (een Google-klantnummer) om naar het
- * klant-id waarop getoetst wordt; de uitkomst bevat de ids zoals ze binnenkwamen.
+ * recht zelf niet heeft. `naarKlantId` zet een ander soort id om naar het klant-id waarop getoetst
+ * wordt; de uitkomst bevat de ids zoals ze binnenkwamen.
  *
  * Geen CRON_SECRET-doorgang: de lijstroutes hebben geen interne aanroeper, alleen de browser.
  */

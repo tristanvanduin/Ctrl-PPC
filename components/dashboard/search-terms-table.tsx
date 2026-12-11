@@ -77,7 +77,9 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
   const productBleeders = allProductBleeders.filter(
     (p) => geoOk(p.campaignName) && (!countryFilter || campaignMatchesCountry(p.campaignName, countryFilter))
   );
-  const resolvedClientId = clientId || (dataState?.googleAdsCustomerId ? `gads-${dataState.googleAdsCustomerId}` : "");
+  // Het klant-id uit de props; nooit gebouwd uit het klantnummer (bij een gedeeld account heeft elk bureau een eigen
+  // klant op hetzelfde nummer, docs/gedeelde-accounts.md).
+  const resolvedClientId = clientId ?? "";
   const [subtab, setSubtab] = useState<"terms" | "adgroups" | "products" | "ai">("terms");
   const [sortBy, setSortBy] = useState<SortKey>("cost");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");

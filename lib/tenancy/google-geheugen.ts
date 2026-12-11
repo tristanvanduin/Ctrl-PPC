@@ -211,7 +211,6 @@ export interface OntdekStand {
   toegevoegd: number;
   nietActief: number;
   alKlant: number;
-  anderBureau: number;
   verdwenen: number;
   gesloten: number;
   hersteld: number;
@@ -235,7 +234,7 @@ function standUitDb(r: Record<string, unknown>): OntdekStand {
     laatstePogingMcc: r.laatste_poging_mcc == null ? null : String(r.laatste_poging_mcc),
     laatstePogingMccBron: (r.laatste_poging_mcc_bron ?? null) as GeheugenBron | null,
     aanleiding: (r.aanleiding ?? null) as Aanleiding | null,
-    toegevoegd: n(r.toegevoegd), nietActief: n(r.niet_actief), alKlant: n(r.al_klant), anderBureau: n(r.ander_bureau),
+    toegevoegd: n(r.toegevoegd), nietActief: n(r.niet_actief), alKlant: n(r.al_klant),
     verdwenen: n(r.verdwenen), gesloten: n(r.gesloten), hersteld: n(r.hersteld), nietGecontroleerd: n(r.niet_gecontroleerd),
     verdachtVerdwenen: n(r.verdacht_verdwenen),
     fout: r.fout == null ? null : String(r.fout),
@@ -301,7 +300,7 @@ export async function zetOntdekStand(
   agencyId: string,
   deel: {
     aanleiding: Aanleiding; nu: Date; mcc: string | null; mccBron?: GeheugenBron | null; toegevoegd: number; nietActief: number; alKlant: number;
-    anderBureau: number; verdwenen: number; gesloten: number; hersteld: number; nietGecontroleerd: number; verdachtVerdwenen: number; fout?: string | null;
+    verdwenen: number; gesloten: number; hersteld: number; nietGecontroleerd: number; verdachtVerdwenen: number; fout?: string | null;
     geslaagd?: boolean;
   },
 ): Promise<GeheugenSchrijf> {
@@ -309,7 +308,7 @@ export async function zetOntdekStand(
   return upsertStand(db, {
     agency_id: agencyId, ...(deel.geslaagd === false ? {} : { laatste_run_at: nu, laatste_run_mcc: deel.mcc }),
     laatste_poging_at: nu, laatste_poging_mcc: deel.mcc, laatste_poging_mcc_bron: deel.mccBron ?? null, aanleiding: deel.aanleiding,
-    toegevoegd: deel.toegevoegd, niet_actief: deel.nietActief, al_klant: deel.alKlant, ander_bureau: deel.anderBureau,
+    toegevoegd: deel.toegevoegd, niet_actief: deel.nietActief, al_klant: deel.alKlant,
     verdwenen: deel.verdwenen, gesloten: deel.gesloten, hersteld: deel.hersteld, niet_gecontroleerd: deel.nietGecontroleerd,
     verdacht_verdwenen: deel.verdachtVerdwenen,
     fout: deel.fout ? deel.fout.slice(0, 200) : null, bijgewerkt_at: deel.nu.toISOString(),

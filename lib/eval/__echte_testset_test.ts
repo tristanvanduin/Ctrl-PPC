@@ -48,6 +48,10 @@ console.log("1. De samenstelling");
 console.log("\n2. isEindtoetsKlantId");
 {
   check("herkent elk eindtoets-id, ook als kaal klantnummer", EINDTOETS_IDS.every((i) => isEindtoetsKlantId(i) && isEindtoetsKlantId(i.slice(5)) && isEindtoetsKlantId(` ${i} `)));
+  // Gedeelde accounts (11 december 2026): een eigen klant van een ander bureau op hetzelfde account heet
+  // gads-<nummer>-<sleutel>. Dat is hetzelfde account, dus ook eindtoets: anders glipt een kopie door de afscherming.
+  check("herkent ook een klant van een ander bureau op een eindtoets-account (gads-<nummer>-<sleutel>)",
+    EINDTOETS_IDS.every((i) => isEindtoetsKlantId(`${i}-bbbbbbbb`) && isEindtoetsKlantId(`${i}-0123456789ab`)) && !isEindtoetsKlantId(`${ONTWIKKEL_IDS[0]}-bbbbbbbb`));
   check("geen ontwikkelaccount, geen demo, geen toets, geen leeg id",
     ONTWIKKEL_IDS.every((i) => !isEindtoetsKlantId(i)) && !isEindtoetsKlantId("demo-greentech") && !isEindtoetsKlantId("toets-01") && !isEindtoetsKlantId(""));
 }

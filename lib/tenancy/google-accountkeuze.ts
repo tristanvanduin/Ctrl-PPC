@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AuthUser } from "@/lib/auth/server";
 import { can, canAccessClient, type ClientScope } from "@/lib/auth/roles";
-import { klantIdVanGoogleKlant } from "@/lib/auth/klanttoegang";
+import { googleKlantIdVoorNieuweKlant, SLEUTEL_LENGTES } from "./google-klant-id";
 import {
   accountsOnderManager, hierarchieOnderManager, isGeslotenFout, klantGegevens, toegankelijkeKlanten,
   type GoogleAdsCredentials, type GoogleKlantKeuze,
@@ -33,7 +33,7 @@ export type { MccReden } from "./google-geheugen";
 //   (b) Instellingen, sectie "Google Ads-accounts" (components/settings/google-accounts-sectie.tsx):
 //       leesAccountsVoorKeuze toont de accounts onder het MCC (customer_client, geen managers), en
 //       verwerkAccountKeuzes legt ze vast in `accounts` voor HET EIGEN bureau: als nieuwe klant, of
-//       aan de bestaande rij gads-<id> zonder account. Routes: /api/connections/google-ads/mcc en
+//       aan een bestaande eigen rij zonder account. Routes: /api/connections/google-ads/mcc en
 //       /api/connections/google-ads/accounts.
 //   (c) daarna synchroniseert de nachtcron ze vanzelf (synckandidaten: source google-ads met
 //       external_id); "Nu synchroniseren" gebruikt de bestaande POST /api/sync per klant.
@@ -52,23 +52,24 @@ export type { MccReden } from "./google-geheugen";
 // (geen terugval op de omgeving sinds 8 december 2026, docs/google-bureautoken.md): een bureaulijst
 // ophalen met het token van het platform zou de accounts van het platform-MCC aan dit bureau tonen.
 //
-// Eén klant is één Google Ads-account. `accounts.client_id` is uniek (accounts_client_id_key), en een
-// Google-klant heet altijd gads-<klantnummer> (klantIdVanGoogleKlant; de topbalk, het scorebord, de
-// feed en googleKlantnummer leiden klantnummer en klant-id uit elkaar af). De browser stuurt bij
-// "koppelen aan bestaande klant" dus GEEN klant-id: het doel is altijd gads-<id>, en dat kan alleen
-// een eigen rij zonder account zijn. In de praktijk bestaat die rij vandaag niet (alle 70 live rijen
-// hebben een external_id, een nieuw bureau heeft er geen): de keuze is er voor de vorm en voor een
-// rij die het platform zo aanmaakt, en verschijnt vandaag nooit.
+// Eén klant is één Google Ads-account BINNEN EEN BUREAU. `accounts.client_id` is uniek
+// (accounts_client_id_key); met migratie 142 ook (agency_id, source, external_id). Een nieuwe Google-klant
+// heet gads-<klantnummer>-<bureausleutel> (googleKlantIdVoorNieuweKlant, lib/tenancy/google-klant-id.ts); de
+// klanten van vóór 11 december 2026 houden gads-<klantnummer>. Niemand leidt het klantnummer nog uit het
+// klant-id af: het staat in accounts.external_id. De browser stuurt bij "koppelen aan bestaande klant" GEEN
+// klant-id: het doel is een eigen rij zonder account met het id dat bij dit account hoort. In de praktijk
+// bestaat die rij vandaag niet (alle live rijen hebben een external_id): de keuze is er voor de vorm en voor
+// een rij die het platform zo aanmaakt.
 //
-// Twee bureaus, één account: een account dat bij een ANDER bureau staat (client_id gads-<id> of
-// external_id <id>), wordt geweigerd ("ander_bureau"), niet verplaatst, en de melding noemt dat bureau
-// niet. Botsen twee bureaus tegelijk op de unieke sleutel (23505), dan leest de server de rij opnieuw.
-// Wie het eerst komt, legt het account vast; vrijgeven is een platformhandeling (SQL door de
-// platformbeheerder: de rij van het verkeerde bureau verwijderen, met zijn klantdata; er is geen knop).
-// Geaccepteerd risico: ook een login met alleen leestoegang tot een account kan het vastleggen. De UI
-// vraagt daarom een bevestiging met het aantal vóór "Alle nieuwe accounts toevoegen". Open vraag voor
-// de eigenaar (docs/google-accountkeuze.md, open vraag 5): een vrijgeefroute alleen voor de
-// platformbeheerder, of eerst de toegang van de login tot het account controleren.
+// Twee bureaus, één account (besluit eigenaar 11 december 2026, docs/gedeelde-accounts.md): "Als je via google
+// de data binnenhaalt is dat waar jouw account op ctrl ppc toegang tot hebt... nooit verplaatsen, alleen de API
+// uitlezen waar dat MCC toegang tot heeft. Ongeacht of er iets dubbel staat." Elk bureau krijgt dus een EIGEN
+// klant met een eigen client_id, eigen syncdata en eigen analyses vanaf dag 1. Alles hier kijkt ALLEEN naar
+// rijen van het eigen bureau (rijenVoorIds filtert op agency_id in de database): voor B ziet een account dat
+// bij A staat er precies zo uit als een account dat nergens staat, in de stand, de tekst, de volgorde en het
+// aantal lezingen ("Mag B weten dat het gedeeld is? Nee zeker niet."). Er wordt nooit iets verplaatst.
+// Geaccepteerd risico (ongewijzigd): ook een login met alleen leestoegang tot een account kan het toevoegen;
+// dan ziet dat bureau alleen wat die login bij Google ziet, nooit iets van een ander bureau.
 //
 // Een gesloten account (CANCELED, CLOSED) staat wel in de lijst, maar wordt nooit toegevoegd of
 // gekoppeld ("gesloten"): Google geeft op elke query CUSTOMER_NOT_ENABLED, de klant zou elke nacht
@@ -364,16 +365,33 @@ export interface GoogleLijstDeps {
 
 export interface AccountRij { client_id: string; name: string | null; agency_id: string | null; external_id: string | null }
 
-/** Eén leesactie per blok van 100: alle rijen met client_id gads-<id> of external_id <id>. Gooit bij een fout. */
-export async function rijenVoorIds(db: SupabaseClient, ids: readonly string[]): Promise<AccountRij[]> {
+/** De klant-id's die bij dit account in dit bureau kunnen horen: het oude formaat en elke lengte van het nieuwe. */
+function eigenIdsVoorAccount(agencyId: string, id: string): string[] {
+  return [`gads-${id}`, ...SLEUTEL_LENGTES.map((n) => googleKlantIdVoorNieuweKlant(agencyId, id, n))];
+}
+
+const RIJEN_BLOK = 40;
+
+/**
+ * Eén leesactie per blok van 40: de rijen VAN DIT BUREAU met een van de klant-id's van het account (oud of nieuw
+ * formaat) of external_id <id>. Gooit bij een fout.
+ *
+ * Alleen het eigen bureau, in de database (`.eq("agency_id")`), niet achteraf: tot 11 december 2026 las dit de rijen
+ * van ALLE bureaus en weigerde de stand een account dat bij een ander bureau stond ("ander_bureau"). Daarmee wist B
+ * dat het account elders in Ctrl PPC stond. Nu bestaat de rij van A voor deze functie niet, en kost de lezing voor
+ * B even veel, of A het account heeft of niet.
+ */
+export async function rijenVoorIds(db: SupabaseClient, ids: readonly string[], agencyId: string): Promise<AccountRij[]> {
   const uit: AccountRij[] = [];
-  for (let i = 0; i < ids.length; i += 100) {
+  // Blokken van 40: per account vier klant-id's in het filter (zie eigenIdsVoorAccount), zo blijft de URL onder ~6 kB.
+  for (let i = 0; i < ids.length; i += RIJEN_BLOK) {
     // De ids zijn al op 10 cijfers getoetst (normaliseerGoogleId): veilig in een PostgREST-filter.
-    const blok = ids.slice(i, i + 100).filter((id) => GOOGLE_ID.test(id));
+    const blok = ids.slice(i, i + RIJEN_BLOK).filter((id) => GOOGLE_ID.test(id));
     if (blok.length === 0) continue;
     const { data, error } = await db.from("accounts")
       .select("client_id, name, agency_id, external_id")
-      .or(`client_id.in.(${blok.map((id) => klantIdVanGoogleKlant(id)).join(",")}),external_id.in.(${blok.join(",")})`);
+      .eq("agency_id", agencyId)
+      .or(`client_id.in.(${blok.flatMap((id) => eigenIdsVoorAccount(agencyId, id)).join(",")}),external_id.in.(${blok.join(",")})`);
     if (error) throw new Error("accounts lezen mislukt");
     uit.push(...((data ?? []) as AccountRij[]));
   }
@@ -393,7 +411,11 @@ export async function eigenGoogleKlanten(db: SupabaseClient, agencyId: string): 
 
 const leeg = (v: string | null | undefined) => (v ?? "").trim() === "";
 
-export type AccountStand = "nieuw" | "klant_zonder_account" | "gekoppeld" | "conflict" | "ander_bureau";
+/**
+ * De stand van een account voor DIT bureau. Er is geen "ander_bureau" meer (11 december 2026): een account dat bij een
+ * ander bureau staat, is voor dit bureau gewoon "nieuw" (docs/gedeelde-accounts.md).
+ */
+export type AccountStand = "nieuw" | "klant_zonder_account" | "gekoppeld" | "conflict";
 export interface AccountRegel extends GoogleKlantKeuze {
   stand: AccountStand;
   /** Alleen voor een rij van het EIGEN bureau; nooit iets van een ander bureau. */
@@ -406,22 +428,22 @@ export interface AccountRegel extends GoogleKlantKeuze {
 export interface AccountGeheugen { stand: GeheugenStand; bron: GeheugenBron; reden: GeheugenReden | null; kosten90dMicros: number | null }
 
 /**
- * De stand van één account tegen de bestaande rijen. `conflict`: een eigen rij gads-<id> die al een
- * ANDER account draagt (tegen de invariant in; alleen met de hand te herstellen).
+ * De stand van één account tegen de bestaande rijen VAN DIT BUREAU. Een rij van een ander bureau telt niet, ook als
+ * de aanroeper hem toch meegeeft: voor B bestaat de klant van A niet. `conflict`: een eigen rij met het klant-id van
+ * dit account die al een ANDER account draagt (tegen de invariant in; alleen met de hand te herstellen).
  */
 export function standVan(id: string, rijen: readonly AccountRij[], agencyId: string): { stand: AccountStand; klant: AccountRegel["klant"] } {
-  const clientId = klantIdVanGoogleKlant(id);
-  const raak = rijen.filter((r) => r.client_id === clientId || String(r.external_id ?? "").replace(/\D/g, "") === id);
-  if (raak.some((r) => r.agency_id !== agencyId)) return { stand: "ander_bureau", klant: null };
+  const ids = new Set(eigenIdsVoorAccount(agencyId, id));
+  const raak = rijen.filter((r) => r.agency_id === agencyId && (ids.has(r.client_id) || String(r.external_id ?? "").replace(/\D/g, "") === id));
   const metAccount = raak.find((r) => String(r.external_id ?? "").replace(/\D/g, "") === id);
   if (metAccount) return { stand: "gekoppeld", klant: { clientId: metAccount.client_id, naam: metAccount.name ?? metAccount.client_id } };
-  const opId = raak.find((r) => r.client_id === clientId);
+  const opId = raak.find((r) => ids.has(r.client_id));
   if (opId && leeg(opId.external_id)) return { stand: "klant_zonder_account", klant: { clientId: opId.client_id, naam: opId.name ?? opId.client_id } };
   if (opId) return { stand: "conflict", klant: { clientId: opId.client_id, naam: opId.name ?? opId.client_id } };
   return { stand: "nieuw", klant: null };
 }
 
-const STAND_VOLGORDE: Record<AccountStand, number> = { nieuw: 0, klant_zonder_account: 1, gekoppeld: 2, conflict: 3, ander_bureau: 4 };
+const STAND_VOLGORDE: Record<AccountStand, number> = { nieuw: 0, klant_zonder_account: 1, gekoppeld: 2, conflict: 3 };
 
 export type AccountsLezing =
   | { ok: true; mcc: string | null; accounts: AccountRegel[]; afgekapt: boolean; overgeslagen: number; gesloten: number; geheugen?: boolean }
@@ -483,7 +505,7 @@ async function leesAccountsIntern(db: SupabaseClient, agencyId: string, deps: Go
 
   let rijen: AccountRij[];
   try {
-    rijen = await rijenVoorIds(db, lijst.map((k) => k.customerId));
+    rijen = await rijenVoorIds(db, lijst.map((k) => k.customerId), agencyId);
   } catch {
     return { ok: false, status: 500, error: "De klanten van het bureau konden niet gelezen worden." };
   }
@@ -824,7 +846,7 @@ export function valideerKeuzes(body: unknown): { ok: true; keuzes: AccountKeuze[
 }
 
 export type KeuzeUitkomst = "toegevoegd" | "gekoppeld" | "al_gekoppeld" | "overgeslagen"
-  | "ander_bureau" | "niet_onder_mcc" | "klant_bezet" | "gesloten" | "fout" | "uitgezet" | "aangezet";
+  | "niet_onder_mcc" | "klant_bezet" | "gesloten" | "fout" | "uitgezet" | "aangezet";
 
 export interface KeuzeResultaat { customerId: string; uitkomst: KeuzeUitkomst; clientId?: string; naam?: string; melding?: string }
 
@@ -842,11 +864,19 @@ function klantnaam(naam: string, clientId: string): string {
 }
 
 /**
- * Voegt één Google-account toe als NIEUWE klant van dit bureau. De enige insert in `accounts` in de app
+ * Voegt één Google-account toe als NIEUWE klant van dit bureau, met een eigen klant-id
+ * (googleKlantIdVoorNieuweKlant: gads-<nummer>-<bureausleutel>). De enige insert in `accounts` in de app
  * (handmatig via verwerkAccountKeuzes en automatisch via google-automatisch.ts), met sops_enabled false
- * (betaalschakelaar, zie de kop). De aanroeper heeft de stand al getoetst (nieuw, niet gesloten). Botst de
- * insert op de unieke sleutel (twee bureaus of twee tabbladen tegelijk), dan leest hij de rij opnieuw en
- * zegt eerlijk wie hem heeft; een ander bureau wordt nooit genoemd en nooit overschreven. Gooit nooit.
+ * (betaalschakelaar, zie de kop). De aanroeper heeft de stand al getoetst (nieuw, niet gesloten). Gooit nooit.
+ *
+ * Botst de insert op een unieke sleutel (23505), dan leest hij de rijen VAN DIT BUREAU opnieuw:
+ *   - staat het account er nu (een tweede tabblad, of de nacht tegelijk): al_gekoppeld;
+ *   - staat er een eigen rij met dit id zonder of met een ander account: klant_bezet (alleen met de hand);
+ *   - staat er niets van dit bureau: dan botste het id met een klant van een ANDER bureau waarvan het bureau-id met
+ *     dezelfde tekens begint (kans ~1 op 4 miljard per paar met 8 tekens). Dan opnieuw met een langere sleutel
+ *     (12, dan 32 tekens). Dat bureau wordt nooit genoemd, nooit gelezen en nooit overschreven.
+ * Een ander bureau op hetzelfde ACCOUNT botst nooit: zijn klant heeft een ander id, en de unieke sleutel van
+ * migratie 142 geldt per bureau.
  */
 export async function voegGoogleKlantToe(
   db: SupabaseClient,
@@ -854,19 +884,21 @@ export async function voegGoogleKlantToe(
   account: { customerId: string; naam: string },
 ): Promise<KeuzeResultaat> {
   const { customerId } = account;
-  const clientId = klantIdVanGoogleKlant(customerId);
-  const naam = klantnaam(account.naam, clientId);
   try {
-    const { error } = await db.from("accounts").insert({
-      agency_id: agencyId, client_id: clientId, name: naam,
-      source: "google-ads", external_id: customerId, sops_enabled: false,
-    });
-    if (!error) return { customerId, uitkomst: "toegevoegd", clientId, naam };
-    if ((error as { code?: string }).code === "23505") {
-      const opnieuw = standVan(customerId, await rijenVoorIds(db, [customerId]), agencyId);
+    for (const lengte of SLEUTEL_LENGTES) {
+      const clientId = googleKlantIdVoorNieuweKlant(agencyId, customerId, lengte);
+      const naam = klantnaam(account.naam, clientId);
+      const { error } = await db.from("accounts").insert({
+        agency_id: agencyId, client_id: clientId, name: naam,
+        source: "google-ads", external_id: customerId, sops_enabled: false,
+      });
+      if (!error) return { customerId, uitkomst: "toegevoegd", clientId, naam };
+      if ((error as { code?: string }).code !== "23505") return { customerId, uitkomst: "fout", melding: "Opslaan mislukt" };
+      const eigen = await rijenVoorIds(db, [customerId], agencyId);
+      const opnieuw = standVan(customerId, eigen, agencyId);
       if (opnieuw.stand === "gekoppeld") return { customerId, uitkomst: "al_gekoppeld", clientId: opnieuw.klant?.clientId, naam: opnieuw.klant?.naam };
-      if (opnieuw.stand === "ander_bureau") return { customerId, uitkomst: "ander_bureau" };
-      return { customerId, uitkomst: "klant_bezet" };
+      if (opnieuw.stand !== "nieuw") return { customerId, uitkomst: "klant_bezet" };
+      // Niets van dit bureau: een botsing van de sleutel met een ander bureau. Volgende lengte.
     }
     return { customerId, uitkomst: "fout", melding: "Opslaan mislukt" };
   } catch {
@@ -941,7 +973,7 @@ export async function verwerkAccountKeuzes(
     let teOnthouden: string[] = [];
     if (geheugen.ok) {
       try {
-        const rijen = await rijenVoorIds(db, overslaan.map((k) => k.customerId));
+        const rijen = await rijenVoorIds(db, overslaan.map((k) => k.customerId), ctx.agencyId);
         teOnthouden = overslaan.map((k) => k.customerId).filter((id) => standVan(id, rijen, ctx.agencyId).stand === "nieuw");
       } catch {
         teOnthouden = [];
@@ -971,7 +1003,7 @@ export async function verwerkAccountKeuzes(
         try {
           const k = await (deps.enkele ?? klantGegevens)(lezing.credentials, customerId);
           if (k && !k.isManager && k.customerId === customerId) {
-            account = { ...k, ...standVan(customerId, await rijenVoorIds(db, [customerId]), ctx.agencyId) };
+            account = { ...k, ...standVan(customerId, await rijenVoorIds(db, [customerId], ctx.agencyId), ctx.agencyId) };
           }
         } catch (e) {
           zet(isGeslotenFout(e) ? { customerId, uitkomst: "gesloten" } : { customerId, uitkomst: "fout", melding: "Google gaf dit account niet" });
@@ -979,9 +1011,7 @@ export async function verwerkAccountKeuzes(
         }
       }
       if (!account) { zet({ customerId, uitkomst: "niet_onder_mcc" }); continue; }
-      const clientId = klantIdVanGoogleKlant(customerId);
 
-      if (account.stand === "ander_bureau") { zet({ customerId, uitkomst: "ander_bureau" }); continue; }
       if (account.stand === "gekoppeld") {
         zet({ customerId, uitkomst: "al_gekoppeld", clientId: account.klant?.clientId, naam: account.klant?.naam });
         continue;
@@ -991,11 +1021,14 @@ export async function verwerkAccountKeuzes(
       // gesloten account gewoon "al_gekoppeld" blijft.
       if (isGeslotenStatus(account.status)) { zet({ customerId, uitkomst: "gesloten" }); continue; }
 
-      // Een eigen rij gads-<id> zonder account: "nieuw" wordt dan "bestaand", want een tweede rij kan niet.
+      // Een eigen rij met het klant-id van dit account zonder account: "nieuw" wordt dan "bestaand", want een
+      // tweede rij met hetzelfde id kan niet.
       const actie: KeuzeActie = account.stand === "klant_zonder_account" ? "bestaand" : keuze.actie;
 
       if (actie === "bestaand") {
-        if (account.stand !== "klant_zonder_account" || !canAccessClient(ctx.scope, clientId)) {
+        // Het doel is de eigen rij die standVan vond, nooit een id dat hier wordt opgebouwd.
+        const clientId = account.klant?.clientId ?? "";
+        if (account.stand !== "klant_zonder_account" || !clientId || !canAccessClient(ctx.scope, clientId)) {
           zet({ customerId, uitkomst: "klant_bezet" });
           continue;
         }

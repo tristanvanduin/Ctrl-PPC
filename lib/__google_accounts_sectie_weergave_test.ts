@@ -60,15 +60,19 @@ for (const status of ["CANCELED", "CLOSED"] as const) {
     h.includes('href="/client/gads-1234567890"') && h.includes("Nu synchroniseren") && !h.includes("<select"), h);
 }
 {
-  const h = render(regel({ stand: "ander_bureau" }));
-  check("ander_bureau: de melding, geen keuzelijst, geen bureaunaam", h.includes("al aan een ander bureau gekoppeld") && !h.includes("<select"), h);
+  // Sinds 11 december 2026 (gedeelde accounts) bestaat de stand ander_bureau niet meer, en noemt geen enkele
+  // regel nog een ander bureau: een account bij een ander bureau is voor dit bureau gewoon "nieuw".
+  const h = render(regel({}));
+  check("geen enkele regel noemt een ander bureau", !/ander bureau|verplaatsen/i.test(h), h);
+  const bron = readFileSync(join(import.meta.dirname, "..", "components", "settings", "google-accounts-sectie.tsx"), "utf8");
+  check("de sectie kent geen ander_bureau en geen 'verplaatsen' meer", !bron.includes("ander_bureau") && !/ander bureau/i.test(bron));
 }
 {
   const h = render(regel({ stand: "klant_zonder_account", klant: { clientId: "gads-1234567890", naam: "Oude klant" } }), "bestaand");
   check("klant_zonder_account: koppelen aan de bestaande klant", h.includes("Koppelen aan bestaande klant Oude klant"), h);
 }
 {
-  const alle = ["nieuw", "gekoppeld", "ander_bureau"].map((stand) => render(regel({ stand: stand as AccountRegel["stand"], klant: stand === "gekoppeld" ? { clientId: "gads-1", naam: "k" } : null }))).join("");
+  const alle = ["nieuw", "gekoppeld", "conflict"].map((stand) => render(regel({ stand: stand as AccountRegel["stand"], klant: stand === "gekoppeld" ? { clientId: "gads-1", naam: "k" } : null }))).join("");
   check("390 px: geen vaste breedte in px in de kaartjes", !/\b(?:min-)?w-\[\d+px\]/.test(alle), alle.match(/w-\[\d+px\]/)?.[0] ?? "");
   check("390 px: de knop is w-full sm:w-auto", alle.includes("w-full sm:w-auto"));
 }
@@ -93,13 +97,13 @@ console.log("\nhet blok Automatisch (tweede review)");
 {
   const stand: OntdekStand = {
     agencyId: "a", mcc: "1111111111", mccBron: "automatisch", mccReden: "enige", andereTopMccs: 0, laatsteRunAt: "2026-12-09T04:40:00Z",
-    laatsteRunMcc: "1111111111", aanleiding: "nacht", toegevoegd: 3, nietActief: 2, alKlant: 26, anderBureau: 0, verdwenen: 1, gesloten: 0,
+    laatsteRunMcc: "1111111111", aanleiding: "nacht", toegevoegd: 3, nietActief: 2, alKlant: 26, verdwenen: 1, gesloten: 0,
     hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fout: null,
   };
   const antwoord = (extra: Partial<AutomatischOk> = {}): AutomatischOk => ({
     ok: true, droog: false, modus: "mcc", mcc: "1111111111", mccKeuze: null, andereTopMccs: 0, geheugen: true, beperkt: null,
     toegevoegd: [{ clientId: "gads-4000000001", customerId: "4000000001", naam: "A", kosten90dMicros: 1 }, { clientId: "gads-4000000002", customerId: "4000000002", naam: "B", kosten90dMicros: 1 }],
-    kostenchecks: 2, lijstOperaties: 1, quotaOp: false, nietActief: 1, alKlant: 0, anderBureau: 0, handmatig: 0, overgeslagenDoorGebruiker: 0,
+    kostenchecks: 2, lijstOperaties: 1, quotaOp: false, nietActief: 1, alKlant: 0, handmatig: 0, overgeslagenDoorGebruiker: 0,
     nietAutomatisch: 0, uitgezet: 0, verdwenen: 0, gesloten: 0, hersteld: 0, nietGecontroleerd: 0, verdachtVerdwenen: 0, fouten: 0, bovenKlantgrens: 0,
     eersteSync: { nu: ["gads-4000000001", "gads-4000000002"], nacht: [], redenen: [] }, ...extra,
   });

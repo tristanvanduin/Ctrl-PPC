@@ -233,7 +233,7 @@ async function main() {
     const lees = (deps: Parameters<typeof startOverzichtZaad>[1]) => startOverzichtZaad("gads-555", { database: alsDb(database()), ...deps });
     const goed = await lees({ afgedwongen: false, googleRoute: route(200, LICHAAM) }).google;
     check("geslaagd: het lichaam van de route, door JSON heen zoals over de lijn", JSON.stringify(goed?.waarde) === JSON.stringify(LICHAAM) && !!goed && !Object.prototype.hasOwnProperty.call(goed.waarde, "leeg") && goed.waarde.niets === null, JSON.stringify(goed));
-    check("met hetzelfde klantnummer als de browser vraagt (zonder gads-)", gevraagd.at(-1) === "555", gevraagd.join(","));
+    check("met hetzelfde klant-id als de browser vraagt (client_id, niet het klantnummer)", gevraagd.at(-1) === "gads-555", gevraagd.join(","));
     check("een foutstatus: geen zaad (de browser vraagt zelf, met de eigen melding)", (await lees({ afgedwongen: false, googleRoute: route(500, { error: "kapot" }) }).google) === null);
     check("een lichaam met error bij status 200: geen zaad", (await lees({ afgedwongen: false, googleRoute: route(200, { error: "x" }) }).google) === null);
     check("de route gooit: geen zaad, geen afwijzing", (await lees({ afgedwongen: false, googleRoute: async () => { throw new Error("weg"); } }).google) === null);

@@ -35,8 +35,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { capabilityForApi } from "./auth/roles";
-import { kaalMetaAccount, klantIdVanGoogleKlant, toegestaneKlanten, toegestaneMetaAccounts, vereisKlantToegangVoorMetaAccount, vereisKlantToegangVoorRij } from "./auth/klanttoegang";
-import { googleKlantnummer } from "./api/adapter";
+import { kaalMetaAccount, toegestaneKlanten, toegestaneMetaAccounts, vereisKlantToegangVoorMetaAccount, vereisKlantToegangVoorRij } from "./auth/klanttoegang";
+import { googleKlantIdVoorNieuweKlant, isGoogleKlantId } from "./tenancy/google-klant-id";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -60,13 +60,15 @@ export const CONTROLES = [
 /**
  * Accountnummers wijzen een klant aan zonder zijn klant-id te zijn. Een controle op client_id zegt
  * daar niets over; het nummer moet met een van deze hulpjes naar de klant herleid worden, in
- * dezelfde handler. klantIdVanGoogleKlant zet het nummer om naar gads-<nummer> (toets of
- * vergelijking met de getoetste klant); vereisKlantToegangVoorMetaAccount zoekt de klant op in
- * meta_connections.
+ * dezelfde handler. Een Google-klantnummer wordt vergeleken met het nummer van de getoetste klant
+ * (externAccountId: accounts.external_id); het klant-id wordt er NIET meer uit afgeleid, want sinds de
+ * gedeelde accounts (11 december 2026) kan één nummer bij twee bureaus een eigen klant zijn. Vandaag
+ * leest geen route nog een klantnummer (client-data en de overview vragen het klant-id).
+ * vereisKlantToegangVoorMetaAccount zoekt de klant op in meta_connections.
  */
 export const ACCOUNT_BINDING: Record<string, readonly string[]> = {
-  customerId: ["klantIdVanGoogleKlant"],
-  customerIds: ["klantIdVanGoogleKlant"],
+  customerId: ["externAccountId"],
+  customerIds: ["externAccountId"],
   adAccountId: ["vereisKlantToegangVoorMetaAccount"],
 };
 
@@ -293,7 +295,7 @@ async function main(): Promise<void> {
   check("een getoetst client_id naast een vrij customerId: bevinding (de zoektermanalyse)",
     lees(`export async function POST(request) { const body = await request.json(); const c = body.client_id; const k = body.customerId; await vereisKlantToegangUitBody(request, "analysis:run", c); haal(k); }`).includes("customerId"));
   check("... niet als het klantnummer aan de klant gebonden wordt",
-    lees(`export async function POST(request) { const body = await request.json(); const c = body.client_id; const k = body.customerId; await vereisKlantToegangUitBody(request, "analysis:run", c); if (klantIdVanGoogleKlant(k) !== c) return; haal(k); }`).length === 0);
+    lees(`export async function POST(request) { const body = await request.json(); const c = body.client_id; const k = body.customerId; await vereisKlantToegangUitBody(request, "analysis:run", c); if ((await externAccountId(db, c)) !== k) return; haal(k); }`).length === 0);
   check("een controle in een andere tak naast een vrij Meta-account: bevinding (de Meta-route)",
     lees(`export async function GET(request) { if (a === "status") { await vereisKlantToegangUitBody(request, "client:read", c); } const id = request.nextUrl.searchParams.get("adAccountId"); haal(id); }`).includes("?adAccountId"));
   check("... niet als het account via meta_connections getoetst wordt",
@@ -301,15 +303,21 @@ async function main(): Promise<void> {
   check("een hulpje in commentaar telt niet als controle",
     lees(`export async function POST(request) { const body = await request.json(); body.client_id; /* vereisKlantToegangUitBody(request) */ }`).includes("client_id"));
 
-  console.log("\nHet Google-klantnummer wordt het klant-id waarop getoetst wordt");
-  check("123 wordt gads-123", klantIdVanGoogleKlant("123") === "gads-123");
-  check("gads-123 blijft gads-123", klantIdVanGoogleKlant("gads-123") === "gads-123");
-  check("de demo heeft geen voorvoegsel", klantIdVanGoogleKlant("demo-greentech") === "demo-greentech");
-  check("ook niet als hij er een kreeg", klantIdVanGoogleKlant("gads-demo-grt") === "demo-grt");
-  // De browser en het zaad vragen de route met googleKlantnummer(klant-id); de toets moet daar
-  // weer precies die klant van maken, anders weigert hij de eigen klant of toetst hij een andere.
-  for (const klant of ["gads-1234567890", "demo-greentech", "demo-grt"]) {
-    check(`heen en terug: ${klant}`, klantIdVanGoogleKlant(googleKlantnummer(klant)) === klant);
+  console.log("\nGeen Google-route neemt nog een klantnummer aan: het klant-id kiest de klant (gedeelde accounts)");
+  {
+    // Tot 11 december 2026 vroeg de browser client-data?customerId= en overview?customerIds=, en leidde de route
+    // gads-<nummer> af. Met twee bureaus op één account is dat niet meer één klant.
+    const cd = zonderCommentaar(readFileSync(join(wortel, "app", "api", "google-ads", "client-data", "route.ts"), "utf8"));
+    const ov = zonderCommentaar(readFileSync(join(wortel, "app", "api", "google-ads", "overview", "route.ts"), "utf8"));
+    const st = zonderCommentaar(readFileSync(join(wortel, "app", "api", "analysis", "search-terms", "route.ts"), "utf8"));
+    check("client-data leest client_id, geen customerId", /searchParams\.get\("client_id"\)/.test(cd) && !/get\("customerId"\)/.test(cd));
+    check("de overview leest clientIds, geen customerIds", /searchParams\.get\("clientIds"\)/.test(ov) && !/customerIds/.test(ov));
+    check("de zoektermanalyse leest geen customerId meer", !/customerId/.test(st));
+    check("het klantnummer van client-data komt uit accounts (externAccountId)", /externAccountId\(sb, clientId\)/.test(cd));
+    check("de overview leest external_id uit accounts", /from\("accounts"\)[\s\S]{0,80}external_id/.test(ov));
+    check("oud formaat herkend", isGoogleKlantId("gads-1234567890"));
+    check("nieuw formaat herkend", isGoogleKlantId(googleKlantIdVoorNieuweKlant("aaaaaaaa-0000-4000-8000-000000000001", "1234567890")));
+    check("demo is geen Google-klant-id", !isGoogleKlantId("demo-greentech") && !isGoogleKlantId("gads-demo-grt"));
   }
 
   console.log("\nDe rijtoets: hij zoekt de klant van DIE rij op, en weigert zonder sessie");
@@ -340,7 +348,7 @@ async function main(): Promise<void> {
       check("met het CRON_SECRET: door (interne aanroepen blijven werken)", cron === null);
       const fout = await vereisKlantToegangVoorRij(verzoek("Bearer fout"), "analysis:run", nepDb, "client_reports", "bestaat");
       check("met een ander geheim: geweigerd", fout !== null);
-      const lijst = await toegestaneKlanten("client:read", ["1", "2"], klantIdVanGoogleKlant);
+      const lijst = await toegestaneKlanten("client:read", ["gads-1", "gads-2"]);
       check("een lijst zonder sessie: geweigerd, niet stil leeg", lijst instanceof Response && lijst.status === 401);
       const metaVragen: string[] = [];
       const nepMeta = { from: (t: string) => ({ select: (k: string) => ({ in: async (kol: string, w: string[]) => {

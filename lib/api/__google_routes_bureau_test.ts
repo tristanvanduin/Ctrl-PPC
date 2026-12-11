@@ -115,13 +115,13 @@ async function main() {
   let r: Response;
   for (const [naam, maak] of gevallen) {
     staat = maak(); wis();
-    r = await overview.GET(get("/api/google-ads/overview?customerIds=123,456,789&start=2026-01&end=2026-03"));
+    r = await overview.GET(get("/api/google-ads/overview?clientIds=gads-123,gads-456,gads-789&start=2026-01&end=2026-03"));
     const ov = await r.json() as { accounts: { customerId: string; error?: string }[] };
     check(`overview (${naam}): 200, drie accounts, geen fout per account`, r.status === 200 && ov.accounts.length === 3 && ov.accounts.every((x) => !x.error), JSON.stringify(ov));
     check(`overview (${naam}): nul Google-verzoeken, nul tokenwissels`, googleVerzoeken.length === 0 && tokenWissels.length === 0, JSON.stringify({ googleVerzoeken, tokenWissels }));
     check(`overview (${naam}): leest ads_account_monthly`, overig.some((u) => u.includes("/rest/v1/ads_account_monthly")) || staat.vragen.some((u) => u.includes("ads_account_monthly")), JSON.stringify(overig));
     wis();
-    r = await clientData.GET(get("/api/google-ads/client-data?customerId=456"));
+    r = await clientData.GET(get("/api/google-ads/client-data?client_id=gads-456"));
     const cd = await r.json() as { laadgrens?: string | null; error?: string };
     check(`client-data (${naam}): 200 uit de database (nog niets gesynchroniseerd: laadgrens null)`, r.status === 200 && cd.laadgrens === null && !cd.error, `${r.status} ${JSON.stringify(cd).slice(0, 200)}`);
     check(`client-data (${naam}): nul Google-verzoeken, nul tokenwissels, nooit 'verlopen' gezet`, googleVerzoeken.length === 0 && tokenWissels.length === 0 && koppelingUpdates.length === 0, JSON.stringify({ googleVerzoeken, tokenWissels, koppelingUpdates }));

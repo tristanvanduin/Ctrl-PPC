@@ -97,11 +97,23 @@ export const ECHTE_TESTSET: readonly EchtTestAccount[] = [
 export const ONTWIKKEL_IDS: readonly string[] = ECHTE_TESTSET.filter((a) => a.rol === "ontwikkelen").map((a) => a.clientId);
 export const EINDTOETS_IDS: readonly string[] = ECHTE_TESTSET.filter((a) => a.rol === "eindtoets").map((a) => a.clientId);
 
+/** Het klantnummer in een klant-id of een kaal nummer, alleen voor deze vergelijking; anders null. */
+function nummerVoorVergelijking(id: string): string | null {
+  const m = /^(?:gads-)?(\d{10})(?:-[0-9a-f]{8,32})?$/i.exec(id);
+  return m ? m[1] : null;
+}
+
 /**
  * Hoort dit account bij de eindtoets? Dan dient het nooit om prompts, regels, drempels of modellen af te
- * stemmen: geen fixtures, geen proefbank, geen replay. Ook het kale klantnummer telt (zonder "gads-").
+ * stemmen: geen fixtures, geen proefbank, geen replay. Ook het kale klantnummer telt (zonder "gads-"), en sinds de
+ * gedeelde accounts (11 december 2026) ook een eigen klant van een ander bureau op hetzelfde account
+ * (gads-<nummer>-<sleutel>): dat is hetzelfde account, en anders glipte een kopie door capture_fixtures en de proefbank.
+ * Hier wordt het nummer bewust wel uit het id gelezen: het gaat om een afscherming die liever te veel dan te weinig
+ * vangt, niet om het lezen van data.
  */
 export function isEindtoetsKlantId(clientId: string): boolean {
   const id = String(clientId ?? "").trim();
-  return EINDTOETS_IDS.some((e) => id === e || id === e.slice("gads-".length));
+  if (EINDTOETS_IDS.includes(id)) return true;
+  const nummer = nummerVoorVergelijking(id);
+  return nummer !== null && EINDTOETS_IDS.some((e) => nummerVoorVergelijking(e) === nummer);
 }

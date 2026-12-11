@@ -1,4 +1,5 @@
 import type { Finding } from "@/lib/schema/analysis-schema";
+import { GOOGLE_KLANT_ID_RE } from "@/lib/tenancy/google-klant-id";
 
 export type EntityScope =
   | "account"
@@ -89,7 +90,7 @@ export function normalizeScopedEntityName(raw: string, entityType: Finding["enti
   }
 
   if (entityType === "account") {
-    if (/^account(\s+(overall|performance|wide|level))?$/i.test(name) || /^gads-\d+$/i.test(name)) {
+    if (/^account(\s+(overall|performance|wide|level))?$/i.test(name) || GOOGLE_KLANT_ID_RE.test(name)) {
       return "Account";
     }
     return name;
