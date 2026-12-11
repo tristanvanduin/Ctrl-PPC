@@ -9,6 +9,7 @@
  *   2. If Supabase is empty → fetch live from Google Ads API (for new leads)
  */
 
+import { AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, autoApplyLijst, autoApplyStandUitRij, beoordeelAutoApply, type AutoApplyStand } from "@/lib/analysis/auto-apply";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isBrowseNetwork } from "../pmax/network-split";
 import { spendWeightedQualityScore } from "../analysis/metric-cross-checks";
@@ -104,6 +105,11 @@ function bedrag(ctx: Pick<AccountContext, "valuta">, waarde: number): string {
 // ── Account data context (loaded once per audit) ───────────────────────────
 
 interface AccountContext {
+  /**
+   * De Auto-Apply-stand uit de sync (ads_auto_apply_abonnementen, migratie 141; lib/analysis/auto-apply.ts), voor #41.
+   * null of ontbrekend: niet gemeten (geen tabel, nooit opgehaald, te oud, leesfout), dan "Niet beoordeeld".
+   */
+  autoApply?: AutoApplyStand | null;
   /** De live stand van de vier audit-instellingen (lib/google-db/live-uitzondering.ts), voor de run-context. */
   liveInstellingen?: AuditLiveInstellingen;
   clientId: string;
@@ -542,6 +548,18 @@ async function laadUitsluitingen(
   };
 }
 
+/** De Auto-Apply-stand van de klant (lib/analysis/auto-apply.ts), of null als hij niet gemeten is. Gooit nooit. */
+async function laadAutoApply(supabase: SupabaseClient, clientId: string, vandaag: string): Promise<AutoApplyStand | null> {
+  try {
+    const res = await supabase.from("ads_auto_apply_abonnementen").select("abonnementen, actieve_types, opgehaald_op").eq("client_id", clientId).limit(1);
+    if (res.error || !Array.isArray(res.data) || res.data.length === 0) return null;
+    const nu = new Date(`${vandaag}T23:59:59Z`);
+    return autoApplyStandUitRij(res.data[0] as Record<string, unknown>, Number.isFinite(nu.getTime()) ? nu : new Date());
+  } catch {
+    return null;
+  }
+}
+
 /** "2026-11-01" min 11 maanden: "2025-12-01". */
 function maandenTerug(maand: string, n: number): string {
   const [j, m] = maand.slice(0, 7).split("-").map(Number);
@@ -633,9 +651,14 @@ async function loadFromSupabase(
     metStatus(bronnen, "frequentie", !!k, () => live.getCampaignFrequencyCaps(k!.credentials, k!.customerId)),
   ]);
 
+  // Auto-Apply (#41): de stand die de sync wekelijks ophaalt (migratie 141). Een ontbrekende tabel of leesfout is
+  // "niet gemeten", nooit "niets aan".
+  const autoApply = await laadAutoApply(supabase, clientId, basis.vandaag);
+
   return {
     ...basis,
     dataSource: "supabase",
+    autoApply,
     campaigns,
     keywords: (keywordsRes.data ?? []) as AccountContext["keywords"],
     impressionShare: (isRes.data ?? []) as AccountContext["impressionShare"],
@@ -663,6 +686,22 @@ async function loadFromSupabase(
 
 
 // ── Gedeelde hulpjes van de controlepunten ─────────────────────────────────
+
+/** #41: het Auto-Apply-oordeel in de vorm van een controlepunt. Puur (getest in lib/analysis/__auto_apply_test.ts). */
+export function autoApplyOordeel(stand: AutoApplyStand | null): Oordeel {
+  const o = beoordeelAutoApply(stand);
+  if (o.status === "niet_beoordeeld") return { score: "Niet beoordeeld", comments: AUTO_APPLY_NIET_GEMETEN, confidence: "low" };
+  const toegestaan = o.toegestaan.length > 0 ? `Toegestaan en aan: ${autoApplyLijst(o.toegestaan)}.` : "";
+  if (o.status === "goed") {
+    const kern = o.toegestaan.length > 0 ? toegestaan : "Geen automatisch toegepaste aanbevelingen aan.";
+    return { score: "Goed", comments: `${kern} ${AUTO_APPLY_GRENS}`, confidence: "medium" };
+  }
+  return {
+    score: "Onvoldoende",
+    comments: `Automatisch toegepaste aanbevelingen aan die uit horen: ${autoApplyLijst(o.ongewenst)}.${toegestaan ? ` ${toegestaan}` : ""} ${AUTO_APPLY_VRAAG} ${AUTO_APPLY_GRENS}`,
+    confidence: "high",
+  };
+}
 
 /** Een oordeel van een controlepunt, met optioneel het bedrag en de actie voor de top 5 (types.ts, topActies). */
 interface Oordeel {
@@ -1606,12 +1645,10 @@ const evaluators: Record<number, Evaluator> = {
   },
 
   // #41: AAR's (Auto Applied Recommendations)?
-  41: () => {
-    // Google Ads API doesn't expose AAR settings directly in a simple query
-    // But we can give a meaningful "check this" response instead of "niet beoordeeld"
-    // Niet gemeten is niet "Voldoende": die score trok Settings mee omhoog zonder één meting.
-    return { score: "Niet beoordeeld", comments: "AAR-instellingen zijn niet via de API te verifiëren. Controleer in Google Ads onder Aanbevelingen > Automatisch toepassen; zet AAR's die biedingen, zoekwoorden of budgetten wijzigen uit.", confidence: "low" };
-  },
+  // Besluit eigenaar 11 december 2026 (lib/analysis/auto-apply.ts): alleen geoptimaliseerde advertentierotatie en het
+  // verwijderen van conflicterende uitsluitingszoekwoorden mogen aan. Gemeten uit de sync (recommendation_subscription,
+  // migratie 141); zonder stand "Niet beoordeeld", nooit "Goed" (niet gemeten trok Settings anders mee omhoog).
+  41: (ctx) => autoApplyOordeel(ctx.autoApply ?? null),
 
   // #42: Plaatsingen/contentvormen uitgesloten?
   42: (ctx) => {

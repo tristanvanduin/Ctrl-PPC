@@ -424,6 +424,17 @@ heeft één ingang, `planEersteSync` (`lib/sync/eerste-sync.ts`), na handmatig �
 start geen eigen reeks. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
 ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
+## Auto-Apply: bijna alles uit
+
+Besluit eigenaar (11 december 2026): van de automatisch toegepaste aanbevelingen van Google mogen alleen
+geoptimaliseerde advertentierotatie en het verwijderen van conflicterende uitsluitingszoekwoorden aan staan. De regel
+staat in `lib/analysis/auto-apply.ts`; de sync leest `recommendation_subscription` wekelijks (één verzoek per account,
+eenheid `ads_auto_apply_abonnementen` van de wekelijkse laag) in de tabel van migratie 141 (NIET GEDRAAID; zonder 141:
+0 operaties). Elk ander actief type is een bevinding: Second Opinion #41 (Settings) Onvoldoende met de lijst, en in de
+maandanalyse diagnose AA-01 (oranje) met de vraag of de klant dit bewust aan heeft. Zonder stand (geen tabel, nooit
+opgehaald, ouder dan twee weken): niet beoordeeld, nooit goed. De enumnaam van de conflicterende uitsluitingen is niet
+live nagekeken (patroon `CONFLICTING_NEGATIVE`). Toets: `lib/analysis/__auto_apply_test.ts`.
+
 ## Kanalen koppelen per bureau
 
 Sinds 10 december 2026 (besluit eigenaar) koppelt een bureau Meta, LinkedIn en Microsoft één keer op bureauniveau, en

@@ -4424,28 +4424,45 @@ export async function getCampaignFrequencyCaps(
   } catch (e) { recordFetchFailure("getCampaignFrequencyCaps", e); return []; }
 }
 
-/** Check auto-apply recommendation settings */
-export interface AutoApplyRecommendationInfo {
-  hasAutoApply: boolean;
-  types: string[];
+/**
+ * De Auto-Apply-abonnementen van het account (automatisch toegepaste aanbevelingen; besluit eigenaar 11 december 2026:
+ * bijna alles hoort UIT, lib/analysis/auto-apply.ts). Eén verzoek, wekelijks via de wekelijkse laag
+ * (lib/sync/wekelijkse-laag.ts, eenheid ads_auto_apply_abonnementen), alleen als migratie 141 gedraaid is.
+ * Resource en velden: https://developers.google.com/google-ads/api/fields/v23/recommendation_subscription (type,
+ * status). LIVE NIET NAGEKEKEN (11 december 2026, geen live aanroepen in deze bouw): of de API elk type toont dat de
+ * interface onder "Automatisch toepassen" heeft. Wat de API niet toont, is dus niet beoordeeld; de lezer zegt dat.
+ * Gooit bij een fout (een leeg antwoord is echt "geen abonnementen", zoals bij de andere standen).
+ *
+ * Vervangt getAutoApplyRecommendations (tot 11 december 2026): die vroeg FROM customer en gaf altijd
+ * { hasAutoApply: false } terug, een "uit" dat nooit gemeten was. Niemand riep hem aan.
+ */
+export interface AutoApplyAbonnement {
+  /** recommendation_subscription.type (RecommendationType, bv. OPTIMIZE_AD_ROTATION). */
+  type: string;
+  /** recommendation_subscription.status: ENABLED of PAUSED (UNKNOWN/UNSPECIFIED kan). */
+  status: string;
 }
 
-export async function getAutoApplyRecommendations(
-  credentials: GoogleAdsCredentials,
-  customerId: string
-): Promise<AutoApplyRecommendationInfo> {
-  try {
-    const rows = await queryGoogleAds(credentials, customerId, `
-      SELECT
-        customer.auto_tagging_enabled,
-        customer.optimization_score_weight
-      FROM customer
-      LIMIT 1
-    `);
-    // Note: actual AAR settings require the Recommendations API which is complex
-    // This is a proxy check - we report what we can determine
-    return { hasAutoApply: false, types: [] }; // Conservative default
-  } catch (e) { recordFetchFailure("getAutoApplyRecommendations", e); return { hasAutoApply: false, types: [] }; }
+/** De abonnementen uit de rijen van de vraag; rijen zonder type vallen weg. Puur. */
+export function autoApplyAbonnementenUitRijen(rows: readonly Record<string, unknown>[]): AutoApplyAbonnement[] {
+  const uit: AutoApplyAbonnement[] = [];
+  for (const row of rows) {
+    const r = (row.recommendationSubscription ?? row.recommendation_subscription) as Record<string, unknown> | undefined;
+    const type = String(r?.type ?? "").trim().toUpperCase();
+    if (!type) continue;
+    uit.push({ type, status: String(r?.status ?? "").trim().toUpperCase() || "UNSPECIFIED" });
+  }
+  return uit;
+}
+
+export async function getAutoApplyAbonnementen(credentials: GoogleAdsCredentials, customerId: string): Promise<AutoApplyAbonnement[]> {
+  const rows = await queryGoogleAds(credentials, customerId, `
+    SELECT
+      recommendation_subscription.type,
+      recommendation_subscription.status
+    FROM recommendation_subscription
+  `);
+  return autoApplyAbonnementenUitRijen(rows);
 }
 
 export async function getAdSchedulePerformance(

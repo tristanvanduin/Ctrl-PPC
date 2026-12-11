@@ -13,6 +13,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
+import { autoApplyStandUitRij, type AutoApplyStand } from "@/lib/analysis/auto-apply";
 
 type Rij = Record<string, unknown>;
 
@@ -26,6 +27,8 @@ export interface SyncStand {
   accountInstellingen: Rij | null;
   /** De zoektermen van Performance Max (ads_pmax_search_terms_monthly) van `van` t/m `tot`. */
   pmaxZoektermen: Rij[] | null;
+  /** De Auto-Apply-stand (ads_auto_apply_abonnementen, migratie 141); null: niet gemeten (geen tabel, geen rij, te oud). */
+  autoApply: AutoApplyStand | null;
   /** Wat niet te lezen was (geen ontbrekende tabel: die is gewoon "niet gemeten"). */
   fouten: string[];
 }
@@ -97,7 +100,7 @@ export function metGevuldeKolom(rijen: Rij[] | null, kolom: string): Rij[] | nul
  */
 export async function laadSyncStand(supabase: SupabaseClient, clientId: string, van: string, tot: string, nu: Date = new Date()): Promise<SyncStand> {
   const fouten: string[] = [];
-  const [catalogus, advertentieStatus, pmaxAssetStatus, zoekwoordInventaris, doelgroeplijsten, instellingen, pmaxZoektermen] = await Promise.all([
+  const [catalogus, advertentieStatus, pmaxAssetStatus, zoekwoordInventaris, doelgroeplijsten, instellingen, pmaxZoektermen, autoApplyRijen] = await Promise.all([
     veilig(fouten, "ads_shopping_products", async () => (await alleRijen<Rij>(
       (a, b) => supabase.from("ads_shopping_products").select("*").eq("client_id", clientId).order("item_id").range(a, b), "ads_shopping_products", { max: MAX_RIJEN_STAND })).rijen),
     veilig(fouten, "google_ads_ad_meta", async () => (await alleRijen<Rij>(
@@ -111,6 +114,7 @@ export async function laadSyncStand(supabase: SupabaseClient, clientId: string, 
     veilig(fouten, "ads_pmax_search_terms_monthly", async () => (await alleRijen<Rij>(
       (a, b) => supabase.from("ads_pmax_search_terms_monthly").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("search_term").range(a, b),
       "ads_pmax_search_terms_monthly", { max: MAX_RIJEN_STAND })).rijen),
+    veilig(fouten, "ads_auto_apply_abonnementen", async () => ofFout<Rij[]>(await supabase.from("ads_auto_apply_abonnementen").select("abonnementen, actieve_types, opgehaald_op").eq("client_id", clientId).limit(1), "ads_auto_apply_abonnementen")),
   ]);
   // Een rij van vóór migratie 135 (zonder de kolom, of met de kolom nog leeg) telt voor die bron als niet gemeten; een
   // stand van meer dan twee weken oud ook, en van de rest alleen de rijen van de laatste schrijfactie.
@@ -124,6 +128,7 @@ export async function laadSyncStand(supabase: SupabaseClient, clientId: string, 
     doelgroeplijsten: vers(doelgroeplijsten, "opgehaald_op"),
     accountInstellingen: instellingenVers && instellingenVers.length > 0 ? instellingenVers[0] : null,
     pmaxZoektermen,
+    autoApply: autoApplyStandUitRij(autoApplyRijen && autoApplyRijen.length > 0 ? autoApplyRijen[0] : null, nu),
     fouten,
   };
 }

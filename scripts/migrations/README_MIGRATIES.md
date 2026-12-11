@@ -206,6 +206,11 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   voor nu"). Trekt elk recht van anon en authenticated op scripts in en haalt de policy scripts_lezen (115) weg; de
   tabel (0 rijen) en de service-rol blijven. In de code staat de bibliotheek al uit (lib/scripts/beschikbaar.ts).
   Terugweg en nakijken in de kop.
+- 141 auto_apply_abonnementen: NIET GEDRAAID (klaargezet 11 december 2026, besluit eigenaar over Auto-Apply). Nieuwe
+  tabel ads_auto_apply_abonnementen: per klant één rij met de abonnementen uit recommendation_subscription (type,
+  status), de actieve typen en het ophaalmoment; RLS als de tabellen van 135. De sync vult hem wekelijks (één verzoek
+  per account per week); zonder 141 vraagt hij Google niets en zeggen Second Opinion (#41) en maandanalyse "niet
+  beoordeeld". Terugweg (drop table) en nakijken in de kop.
 
 ## De volgorde bij de O1-deploy
 

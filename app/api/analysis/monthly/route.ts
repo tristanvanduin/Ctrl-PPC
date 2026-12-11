@@ -2552,6 +2552,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       zoekwoordInventaris: syncStand.zoekwoordInventaris,
       doelgroeplijsten,
       pmaxZoektermen: syncStand.pmaxZoektermen,
+      // Auto-Apply (migratie 141): de actieve abonnementen als feit; null = niet gemeten, geen feit.
+      autoApply: syncStand.autoApply,
     });
     // Invarianten (review R14): klopt het blad niet met zichzelf, dan geen enkele modelaanroep. Een
     // afgekapte campagnetabel of een rekenfout ging anders als "0 foute getallen" door elke poort.
@@ -2602,6 +2604,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       // Pakket 1 (migratie 135): de meetinstellingen (auto-tagging, conversiemeting) en de doelgroeplijsten; null = niet gemeten.
       accountInstellingen: syncStand.accountInstellingen,
       doelgroeplijsten,
+      // Auto-Apply (besluit eigenaar 11 december 2026): AA-01; null = niet beoordeeld.
+      autoApply: syncStand.autoApply,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;

@@ -61,7 +61,8 @@ import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
 import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
-import { diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
+import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
+import type { AutoApplyStand } from "@/lib/analysis/auto-apply";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
 
 type Rij = Record<string, unknown>;
@@ -124,6 +125,11 @@ export interface DiagnoseContext {
    */
   accountInstellingen?: Rij | null;
   doelgroeplijsten?: readonly Rij[] | null;
+  /**
+   * De Auto-Apply-stand (migratie 141; lib/analysis/auto-apply.ts). Weggelaten of null: niet gemeten, en dan zegt de
+   * diagnose AA-01 "niet beoordeeld", nooit "goed".
+   */
+  autoApply?: AutoApplyStand | null;
   /**
    * Komt een noemenswaardig deel van het verkeer uit de EER (ads_country_monthly)? Alleen dan de vraag naar consent mode
    * en meten via de eigen server (eigenaar, vraag 21 (10 dec 2026)). Weggelaten of null: niet bekend, geen vraag.
@@ -1462,6 +1468,8 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     ...(beleid ? [beleid] : []),
     // Beslisbomen pakket 2 (vraag 16), achteraan zodat de D-ids niet verschuiven: merkverkeer in Performance Max.
     ...(merkInPmax ? [merkInPmax] : []),
+    // Auto-Apply (besluit eigenaar 11 december 2026), achteraan zodat de D-ids niet verschuiven.
+    diagnoseAutoApply(blad, ctx.autoApply),
   ];
 
   // GO7: geen doel is geen "op schema".

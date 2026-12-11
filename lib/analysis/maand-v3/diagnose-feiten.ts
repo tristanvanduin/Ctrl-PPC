@@ -18,6 +18,7 @@
 //
 // Zuiver en zonder IO.
 
+import { beoordeelAutoApply, type AutoApplyStand } from "@/lib/analysis/auto-apply";
 import { maandPlus, type Feit, type SegmentRij } from "@/lib/eval/cijfercontrole";
 import { median } from "@/lib/util/stats";
 import { losPerMatch, lijstKoppelingen, UITSLUITING_MATCHTYPES, type UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
@@ -119,6 +120,10 @@ export const BASIS_PMAX_MERK_CONVERSIES = "van de zoektermconversies van Perform
  */
 export const BASIS_ZW_GROEPEN_TE_VOL = "actieve advertentiegroepen met meer actieve zoekwoorden dan de grens per advertentiegroep (stand)";
 export const BASIS_ZW_IN_VOLLE_GROEPEN = "actieve zoekwoorden in advertentiegroepen boven de grens per advertentiegroep (stand)";
+/** Auto-Apply (besluit eigenaar 11 december 2026, lib/analysis/auto-apply.ts; migratie 141): actieve abonnementen. */
+export const BASIS_AA_ACTIEF = "automatisch toegepaste aanbevelingen aan (Auto-Apply, stand)";
+/** Daarvan niet toegestaan (alles behalve advertentierotatie en conflicterende uitsluitingen verwijderen). */
+export const BASIS_AA_ONGEWENST = "automatisch toegepaste aanbevelingen aan die uit horen (Auto-Apply, stand)";
 
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
@@ -181,6 +186,8 @@ export interface DiagnoseFeitInvoer {
   actieveCampagnes?: ReadonlySet<string> | null;
   /** De zoektermen van Performance Max met kosten (ads_pmax_search_terms_monthly); null: niet gemeten. */
   pmaxZoektermen?: readonly Rij[] | null;
+  /** De Auto-Apply-stand (ads_auto_apply_abonnementen, migratie 141; autoApplyStandUitRij); null: niet gemeten, geen feit. */
+  autoApply?: AutoApplyStand | null;
   /**
    * Merktermen die de klant opgaf (vraag 16). Weggelaten of leeg: de merkwoorden komen alleen uit de zoekwoorden van de
    * merkcampagnes (ads_keyword_inventaris). Nog niet aangesloten in de route (search_console_config.brandTerms is een
@@ -699,6 +706,12 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
       uit.push({ ...basis, waarde: onder("creative_quality"), basis: BASIS_ZW_QS_ADV });
       uit.push({ ...basis, waarde: onder("post_click_quality"), basis: BASIS_ZW_QS_LP });
     }
+  }
+  // Auto-Apply: gemeten (ook nul) alleen met een stand; zonder stand geen feit, en de diagnose zegt "niet beoordeeld".
+  if (inv.autoApply) {
+    const o = beoordeelAutoApply(inv.autoApply);
+    uit.push({ ...basis, waarde: inv.autoApply.actief.length, basis: BASIS_AA_ACTIEF });
+    uit.push({ ...basis, waarde: o.ongewenst.length, basis: BASIS_AA_ONGEWENST });
   }
   if (inv.doelgroeplijsten && inv.doelgroeplijsten.length > 0) {
     uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, lijstTeKlein), basis: BASIS_LIJST_TE_KLEIN });

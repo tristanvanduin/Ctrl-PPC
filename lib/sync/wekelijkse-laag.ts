@@ -104,7 +104,10 @@ export type WekelijkseEenheid =
   | "ads_shopping_products"
   // Review pakket 1, punt 8: de PMax-zoektermen niet elke nacht maar wekelijks, en verplicht in de eerste
   // MAANDBEGIN_DAGEN dagen van de maand (de maandanalyse leest de focusmaand, de vorige maand).
-  | "ads_pmax_search_terms_monthly";
+  | "ads_pmax_search_terms_monthly"
+  // Auto-Apply (besluit eigenaar 11 december 2026, lib/analysis/auto-apply.ts; migratie 141, NIET GEDRAAID): de
+  // abonnementen op automatisch toegepaste aanbevelingen, één verzoek per week. Zonder 141: 0 operaties.
+  | "ads_auto_apply_abonnementen";
 
 export interface EenheidDefinitie {
   /** Voor het feitenblad en de datastand. */
@@ -143,12 +146,16 @@ export const WEKELIJKSE_EENHEDEN: Record<WekelijkseEenheid, EenheidDefinitie> = 
   // De PMax-zoektermen (campaign_search_term_view): cijfers, geen stand, dus geen soort in change_status. De maandanalyse
   // leest alleen de focusmaand; die is compleet na de eerste dagen van de volgende maand (maandbegin).
   ads_pmax_search_terms_monthly: { label: "zoektermen van Performance Max (met kosten)", soorten: [], gebeurtenissen: [], verzoeken: "0 of 1", maandbegin: true },
+  // Auto-Apply: recommendation_subscription heeft geen soort in change_status (en geen in change_event), dus alleen
+  // wekelijks. Wie Auto-Apply aanzet, ziet het dus hoogstens een week later; de wijzigingen die Auto-Apply DOET, staan
+  // wel elke nacht in de wijzigingsgeschiedenis (client_type GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION).
+  ads_auto_apply_abonnementen: { label: "Auto-Apply-instellingen (automatisch toegepaste aanbevelingen)", soorten: [], gebeurtenissen: [], verzoeken: "1" },
 };
 
 export const WEKELIJKSE_EENHEID_NAMEN = Object.keys(WEKELIJKSE_EENHEDEN) as WekelijkseEenheid[];
 
 /** De eenheden van pakket 1 (migratie 135): alleen opgehaald als hun tabel er is (lib/sync/pakket1.ts). */
-export const PAKKET1_EENHEDEN: readonly WekelijkseEenheid[] = ["ads_keyword_inventaris", "ads_user_lists", "ads_shopping_products", "ads_pmax_search_terms_monthly"];
+export const PAKKET1_EENHEDEN: readonly WekelijkseEenheid[] = ["ads_keyword_inventaris", "ads_user_lists", "ads_shopping_products", "ads_pmax_search_terms_monthly", "ads_auto_apply_abonnementen"];
 
 /** De soorten van change_status waar een eenheid van afhangt. */
 export const WEKELIJKS_WIJZIGINGSSOORTEN: readonly string[] = [...new Set(WEKELIJKSE_EENHEID_NAMEN.flatMap((e) => WEKELIJKSE_EENHEDEN[e].soorten))].sort();

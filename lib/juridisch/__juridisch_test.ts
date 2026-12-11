@@ -1432,7 +1432,11 @@ async function main(): Promise<void> {
       // negative_keyword_list.shared_set, NOOIT ip_block: uitgesloten IP-adressen zijn vaak die van medewerkers).
       "customer_negative_criterion",
       "detail_placement_view", "geo_target_constant", "geographic_view", "group_placement_view", "keyword_view",
-      "performance_max_placement_view", "search_term_view", "shared_criterion", "shopping_performance_view",
+      "performance_max_placement_view",
+      // Auto-Apply (besluit eigenaar 11 december 2026, lib/analysis/auto-apply.ts): alleen type en status van de
+      // abonnementen op automatisch toegepaste aanbevelingen (paragraaf 4), wekelijks, migratie 141.
+      "recommendation_subscription",
+      "search_term_view", "shared_criterion", "shopping_performance_view",
       // Blok C-d (C7, 8b): de productprijs; sinds pakket 1 de productcatalogus (status, issues, labels, merk; paragraaf 2.2 en 4).
       "shopping_product",
       // Pakket 1: de doelgroeplijsten (soort, grootte, status; geen leden).
@@ -1465,6 +1469,7 @@ async function main(): Promise<void> {
       ["accessible_bidding_strategy", "ook van gedeelde portfoliostrategieën", "also of shared portfolio strategies"],
       ["customer_negative_criterion", "uitsluitingslijst op accountniveau", "account-level exclusion list"],
       ["change_status", "welke soorten onderdelen van het account", "which kinds of account items"],
+      ["recommendation_subscription", "automatisch toegepaste aanbevelingen van Google (Auto-Apply)", "automatically applied recommendations from Google (Auto-Apply)"],
       ["segments.product_brand", "met titel, merk en producttype", "with title, brand and product type"],
     ];
     // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.

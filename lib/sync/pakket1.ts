@@ -69,13 +69,16 @@ import {
   type ZoekwoordStand, type DoelgroeplijstStand, type ProductStand, type PmaxZoektermRij,
 } from "@/lib/api/google-ads-stand";
 import { normaliseerItemId } from "./productprijzen";
+import { autoApplyNaarDb, type AutoApplyRegel } from "@/lib/analysis/auto-apply";
 
 export const INVENTARIS_TABEL = "ads_keyword_inventaris";
 export const LIJSTEN_TABEL = "ads_user_lists";
 export const PRODUCTEN_TABEL = "ads_shopping_products";
 export const PMAX_TERMEN_TABEL = "ads_pmax_search_terms_monthly";
 export const INSTELLINGEN_TABEL = "ads_account_instellingen";
-export const PAKKET1_TABELLEN: readonly string[] = [INVENTARIS_TABEL, LIJSTEN_TABEL, PRODUCTEN_TABEL, PMAX_TERMEN_TABEL, INSTELLINGEN_TABEL];
+/** De Auto-Apply-abonnementen (migratie 141, NIET GEDRAAID; lib/analysis/auto-apply.ts). Zelfde beperkte modus als 135. */
+export const AUTO_APPLY_TABEL = "ads_auto_apply_abonnementen";
+export const PAKKET1_TABELLEN: readonly string[] = [INVENTARIS_TABEL, LIJSTEN_TABEL, PRODUCTEN_TABEL, PMAX_TERMEN_TABEL, INSTELLINGEN_TABEL, AUTO_APPLY_TABEL];
 
 /** Zoveel dagen tot en met de einddatum tellen de cijfers van de productcatalogus (de vraag zelf mag geen datumsegment). */
 export const PRODUCT_VENSTER_DAGEN = 30;
@@ -170,7 +173,7 @@ export interface Pakket1Deps {
   /** Welke tabellen van migratie 135 er zijn (bestaandeTabellen). */
   tabellen: ReadonlySet<string>;
   /** Of de wekelijkse laag deze eenheid nu ophaalt. */
-  haalt: (eenheid: "ads_keyword_inventaris" | "ads_user_lists" | "ads_pmax_search_terms_monthly") => boolean;
+  haalt: (eenheid: "ads_keyword_inventaris" | "ads_user_lists" | "ads_pmax_search_terms_monthly" | "ads_auto_apply_abonnementen") => boolean;
   /** De typen van de actieve campagnes (metaRaw: elke nacht alle ENABLED campagnes). */
   actieveTypen: readonly string[];
   /** De meetinstellingen uit de maandvraag van deze run, of null. */
@@ -181,6 +184,8 @@ export interface Pakket1Deps {
     inventaris: () => Promise<ZoekwoordStand[]>;
     lijsten: () => Promise<DoelgroeplijstStand[]>;
     pmaxTermen: (van: string, tot: string) => Promise<PmaxZoektermRij[]>;
+    /** De Auto-Apply-abonnementen (recommendation_subscription, één verzoek); gooit bij een fout. */
+    autoApply: () => Promise<AutoApplyRegel[]>;
   };
   schrijf: {
     /** Alle rijen van de klant vervangen, ook zonder rijen (vervangOokLeeg: een stand, de vraag gooit bij een fout). */
@@ -189,6 +194,8 @@ export interface Pakket1Deps {
     vervangVenster: (tabel: string, rijen: Record<string, unknown>[], van: string, tot: string) => Promise<number>;
     /** De meetinstellingen bewaren (ads_account_instellingen, één rij per klant, sleutel client_id). */
     bewaarInstellingen: (rij: Record<string, unknown>) => Promise<number>;
+    /** De Auto-Apply-stand bewaren (ads_auto_apply_abonnementen, één rij per klant, sleutel client_id; ook zonder abonnementen). */
+    bewaarAutoApply: (rij: Record<string, unknown>) => Promise<number>;
   };
   log?: (melding: string) => void;
 }
@@ -202,7 +209,7 @@ const kern = (e: unknown) => foutKern(e instanceof Error ? e.message : String(e)
  */
 export async function syncPakket1(d: Pakket1Deps): Promise<Pakket1Resultaat[]> {
   const uit: Pakket1Resultaat[] = [];
-  const ontbreekt = (tabel: string) => { d.log?.(`${tabel} bestaat nog niet (migratie 135); niet opgehaald, 0 operaties`); };
+  const ontbreekt = (tabel: string) => { d.log?.(`${tabel} bestaat nog niet (migratie ${tabel === AUTO_APPLY_TABEL ? "141" : "135"}); niet opgehaald, 0 operaties`); };
   const stap = async (naam: string, fn: () => Promise<number>) => {
     try { uit.push({ name: naam, rows: await fn(), success: true }); }
     catch (e) { uit.push({ name: naam, rows: 0, success: false, error: kern(e) }); }
@@ -228,6 +235,13 @@ export async function syncPakket1(d: Pakket1Deps): Promise<Pakket1Resultaat[]> {
     if (p.fout) uit.push({ name: PRODUCTEN_TABEL, rows: 0, success: false, error: p.fout });
     else if (p.rijen) await stap(PRODUCTEN_TABEL, () => d.schrijf.vervang(PRODUCTEN_TABEL, p.rijen!.map((r) => productStandNaarDb(r, d.clientId, d.nu, p.venster))));
   } else if (!d.tabellen.has(PRODUCTEN_TABEL)) ontbreekt(PRODUCTEN_TABEL);
+
+  // Auto-Apply (migratie 141): één rij per klant, ook als er niets aan staat (lege lijst = gemeten en niets; geen rij =
+  // niet gemeten). Bij een fout blijft de oude rij staan; de lezer noemt een stand ouder dan twee weken niet gemeten.
+  if (!d.tabellen.has(AUTO_APPLY_TABEL)) ontbreekt(AUTO_APPLY_TABEL);
+  else if (d.haalt(AUTO_APPLY_TABEL)) {
+    await stap(AUTO_APPLY_TABEL, async () => d.schrijf.bewaarAutoApply(autoApplyNaarDb(await d.google.autoApply(), d.clientId, d.nu)));
+  }
 
   if (!d.tabellen.has(PMAX_TERMEN_TABEL)) ontbreekt(PMAX_TERMEN_TABEL);
   else if (heeftPmax(d.actieveTypen) && d.haalt(PMAX_TERMEN_TABEL)) {

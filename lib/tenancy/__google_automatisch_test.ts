@@ -1070,8 +1070,8 @@ async function main(): Promise<void> {
     check("T-AQ1 gewone nacht met de wekelijkse laag past in OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN", nachtLaag <= OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN, `${nachtLaag}`);
     // Sinds pakket 1 (lib/sync/pakket1.ts, migratie 135; de nep-database heeft de tabellen) acht wekelijkse vragen: ook de
     // zoekwoordinventaris en de doelgroeplijsten.
-    check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 8 wekelijkse vragen + 1 poort (de metadata elke nacht)", nachtLaag === nacht0 - 7, `${nachtLaag} tegen ${nacht0}`);
-    check("T-AQ1 pakket 1: een volle nacht is 46 + zoekwoordinventaris + doelgroeplijsten", nacht0 === 48, `${nacht0}`);
+    check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 9 wekelijkse vragen + 1 poort (de metadata elke nacht)", nachtLaag === nacht0 - 8, `${nachtLaag} tegen ${nacht0}`);
+    check("T-AQ1 pakket 1 en Auto-Apply: een volle nacht is 46 + zoekwoordinventaris + doelgroeplijsten + Auto-Apply", nacht0 === 49, `${nacht0}`);
     check("T-AQ1 het slechtste geval (poort plus alles, 49) past in de marge van OPERATIES_PER_NACHTSYNC", OPERATIES_PER_NACHTSYNC - OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES >= nacht0 + 1, `${OPERATIES_PER_NACHTSYNC}`);
   }
   // De eerste sync: één mechanisme, planEersteSync (lib/sync/eerste-sync.ts), ook na het automatisch toevoegen.

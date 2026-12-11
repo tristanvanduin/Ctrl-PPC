@@ -154,6 +154,12 @@
 //       * Zonder migratie 135: 0 van deze verzoeken (de tabellen ontbreken, de sync vraagt niets), en de prijsvraag zoals
 //         hierboven (tot ~25 per nacht).
 //
+//   - AUTO-APPLY (besluit eigenaar 11 december 2026; lib/analysis/auto-apply.ts, migratie 141): de abonnementen op
+//     automatisch toegepaste aanbevelingen (recommendation_subscription), 1 verzoek per account per WEEK (eenheid
+//     ads_auto_apply_abonnementen van de wekelijkse laag): 29 / 7 = ~4 per nacht, ~1.444-1.474. Een volle nacht per
+//     account 49 (OPERATIES_NACHTSYNC_GEMETEN), het slechtste geval 50 (52 met Shopping en PMax); metMarge blijft 60,
+//     de quotasom en A6 veranderen niet. Zonder migratie 141: 0.
+//
 //   - DE HISTORIE: 24 maanden maandcijfers per account en campagne (besluit eigenaar 10 december 2026, vraag 14;
 //     lib/sync/wekelijkse-laag.ts, planHistorie). 0 OPERATIES EXTRA, per nacht en eenmalig. De drie vragen die het
 //     betreft (de accountmaanden, de accountweken en de campagnemaanden; met een conversieselectie elk twee) worden ELKE

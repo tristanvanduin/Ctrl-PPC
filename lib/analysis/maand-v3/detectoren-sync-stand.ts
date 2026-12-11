@@ -24,8 +24,9 @@ import {
   BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD, BASIS_CAT_BEPERKT, BASIS_CAT_LABEL, BASIS_CAT_MET_FOUT,
   BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_PRODUCTEN, BASIS_CAT_ZONDER_VERTONINGEN, BASIS_LIJST_TE_KLEIN, BASIS_ZW_ACTIEF, BASIS_ZW_AFGEKEURD,
   BASIS_ZW_LAGE_QS, BASIS_ZW_ZELDEN, BASIS_LIJST_TE_KLEIN_GETARGET, BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, lijstTeKlein,
-  BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN,
+  BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN, BASIS_AA_ACTIEF, BASIS_AA_ONGEWENST,
 } from "./diagnose-feiten";
+import { AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, autoApplyLijst, beoordeelAutoApply, type AutoApplyStand } from "@/lib/analysis/auto-apply";
 import type { Conversieactie } from "./detectoren-blok-c-data";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
@@ -525,5 +526,44 @@ export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string; metin
     toelichting: `${videoSignaal ? "Er zijn videodoelgroepen of een Video-campagne. " : ""}${verzadigd ? `Search is verzadigd: elke Search-campagne verliest weinig op budget en op rang (${metIs.slice(0, 3).map((x) => `{${x.b.id}} {${x.r.id}}`).join(", ")}). ` : ""}${opts.orders && opts.heeftRemarketing ? "Een orders-account met een remarketingcampagne. " : ""}${bewijs.length > 0 ? `Uit de klantfeiten: ${bewijs.map((i) => `{${i}}`).join(" ")}. ` : ""}Hiervoor is er geen conversiebasis in de data: een vraag of een voorstel, geen oordeel.`,
     bewijs: [...new Set([...bewijs, ...(verzadigd ? metIs.flatMap((x) => [x.b.id, x.r.id]).slice(0, 8) : [])])], zekerheid: "laag",
     gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"], vragen: advies.vragen, kandidaatActies: advies.kandidaten.map((k) => ({ ...k, bewijs: [...new Set([...bewijs, ...k.bewijs])] })) },
+  };
+}
+
+// ── Auto-Apply (besluit eigenaar 11 december 2026; lib/analysis/auto-apply.ts) ──────────────────
+
+/**
+ * De automatisch toegepaste aanbevelingen van Google. Alleen geoptimaliseerde advertentierotatie en het verwijderen van
+ * conflicterende uitsluitingszoekwoorden mogen aan; elk ander actief type is een bevinding (oranje) met de vraag of de
+ * klant dit bewust aan heeft, en de lijst van wat aan staat. Zonder stand of zonder de feiten op het blad: NIET
+ * BEOORDEELD, nooit groen (GO7). Geen kandidaatactie: of het uit moet, beslist de klant; de vraag gaat eerst. Puur.
+ */
+export function diagnoseAutoApply(blad: FeitenBlad, stand: AutoApplyStand | null | undefined): Concept {
+  const fActief = feitOp(blad, BASIS_AA_ACTIEF);
+  const fOngewenst = feitOp(blad, BASIS_AA_ONGEWENST);
+  if (!stand || !fActief || !fOngewenst) {
+    return {
+      regel: "AA-01", detector: "autoapply", uitkomst: "niet_beoordeeld", label: "Auto-Apply niet beoordeeld",
+      toelichting: AUTO_APPLY_NIET_GEMETEN, bewijs: [], zekerheid: "laag",
+      redenNietBeoordeeld: "De Auto-Apply-instellingen zijn niet opgehaald (ads_auto_apply_abonnementen ontbreekt, is leeg of ouder dan twee weken).",
+      gevolgen: geenGevolgen(),
+    };
+  }
+  const o = beoordeelAutoApply(stand);
+  const bewijs = ids(fActief, fOngewenst);
+  const toegestaan = o.toegestaan.length > 0 ? ` Toegestaan en aan: ${autoApplyLijst(o.toegestaan)}.` : "";
+  if (o.status !== "bevinding") {
+    return {
+      regel: "AA-01", detector: "autoapply", uitkomst: "groen",
+      label: o.toegestaan.length > 0 ? "alleen de toegestane automatisch toegepaste aanbevelingen aan" : "geen automatisch toegepaste aanbevelingen aan",
+      toelichting: `Gemeten (stand van de laatste sync): ${v(fActief)} aan, ${v(fOngewenst)} die uit horen.${toegestaan} ${AUTO_APPLY_GRENS}`,
+      bewijs, zekerheid: "middel", gevolgen: geenGevolgen(),
+    };
+  }
+  return {
+    regel: "AA-01", detector: "autoapply", uitkomst: "oranje",
+    label: "automatisch toegepaste aanbevelingen aan die uit horen",
+    toelichting: `Gemeten (stand van de laatste sync): ${v(fOngewenst)} van ${v(fActief)} automatisch toegepaste aanbevelingen horen uit te staan: ${autoApplyLijst(o.ongewenst)}.${toegestaan} Google past deze zonder controle toe; een wijziging in de cijfers kan daarvan komen. ${AUTO_APPLY_GRENS}`,
+    bewijs, zekerheid: "hoog",
+    gevolgen: { ...geenGevolgen(), vragen: [AUTO_APPLY_VRAAG] },
   };
 }
