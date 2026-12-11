@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { POPUP_MERKTEKEN, UITNODIGINGEN, bestemmingVoor, metPopupMerkteken, naSessie } from "./aanmelden-browser";
+import { OPNIEUW_TEKST, beslisSluiten, geldigTot, laadOpenUitnodigingen, uitkomstVanAccepteren } from "./uitnodiging-popup";
 
 let passed = 0;
 let failed = 0;
@@ -52,23 +53,79 @@ async function main() {
     check("P9 het merkteken heet uitnodigingen", POPUP_MERKTEKEN === "uitnodigingen");
   }
 
-  console.log("\n── De popup");
-  const popupBron = lees("components/layout/uitnodiging-popup.tsx");
-  const popup = zonderCommentaar(popupBron);
+  console.log("\n── De popup: gedrag (lib/tenancy/uitnodiging-popup.ts)");
+  {
+    const een = [{ id: "u1", bureau: "Bureau B", rol: "member", uitgenodigdDoor: "a@b.nl", verlooptOp: "2026-12-18T10:00:00Z" }];
+    const gelezen: string[] = [];
+    const haal = async (url: string, init?: RequestInit) => {
+      gelezen.push(`${init?.method ?? "GET"} ${url}`);
+      return new Response(JSON.stringify({ uitnodigingen: een }), { status: 200 });
+    };
+    // StrictMode in `next dev`: het effect draait twee keer; de eerste neemt het merkteken, de tweede vindt er geen.
+    let merkteken = true;
+    const neem = () => { const was = merkteken; merkteken = false; return was; };
+    const eerste = laadOpenUitnodigingen(neem, haal);
+    const tweede = laadOpenUitnodigingen(neem, haal);
+    const [r1, r2] = await Promise.all([eerste, tweede]);
+    check("R1 StrictMode: de eerste run levert de uitnodigingen, de tweede leest niets (een GET)",
+      r1.length === 1 && r1[0].id === "u1" && r2.length === 0 && gelezen.join("|") === "GET /api/uitnodiging", JSON.stringify({ r1, r2, gelezen }));
+    const zonder = await laadOpenUitnodigingen(() => false, haal);
+    check("R2 zonder merkteken: geen lezing", zonder.length === 0 && gelezen.length === 1);
+    const kapot = await laadOpenUitnodigingen(() => true, async () => new Response("x", { status: 500 }));
+    const netwerk = await laadOpenUitnodigingen(() => true, async () => { throw new Error("weg"); });
+    check("R3 een fout bij het lezen geeft geen popup (en gooit niet)", kapot.length === 0 && netwerk.length === 0);
+
+    const u = { bureau: "Bureau B", rol: "member" };
+    const lid = uitkomstVanAccepteren(200, { bureau: "Bureau B", rol: "member", andereBureaus: true }, u);
+    check("R4 geaccepteerd: lid, met 'wissel bovenin' (het actieve bureau verandert niet)",
+      lid.soort === "lid" && lid.tekst.includes("Je bent nu lid van Bureau B") && lid.tekst.includes("wissel bovenin"), JSON.stringify(lid));
+    const enig = uitkomstVanAccepteren(200, { bureau: "Bureau B", rol: "member", andereBureaus: false }, u);
+    check("R5 zonder andere bureaus: geen wisselzin", enig.soort === "lid" && !enig.tekst.includes("wissel"));
+    for (const status of [403, 409, 404, 400, 401]) {
+      const w = uitkomstVanAccepteren(status, { error: `serverreden ${status}` }, u);
+      check(`R6 ${status} is definitief, met de tekst van de server`, w.soort === "geweigerd" && w.tekst === `serverreden ${status}`, JSON.stringify(w));
+    }
+    for (const status of [null, 500, 503, 429]) {
+      const w = uitkomstVanAccepteren(status, { error: "intern" }, u);
+      check(`R7 ${status ?? "netwerkfout"}: opnieuw (knop blijft staan)`, w.soort === "opnieuw" && w.tekst === OPNIEUW_TEKST, JSON.stringify(w));
+    }
+    check("R8 sluiten terwijl Accepteren loopt: genegeerd", beslisSluiten({ bezig: true, iemandAangenomen: false }) === "negeer"
+      && beslisSluiten({ bezig: true, iemandAangenomen: true }) === "negeer");
+    check("R9 sluiten na een acceptatie herlaadt; zonder niet",
+      beslisSluiten({ bezig: false, iemandAangenomen: true }) === "sluit_en_herlaad" && beslisSluiten({ bezig: false, iemandAangenomen: false }) === "sluit");
+    let gooit = false;
+    let leeg = "";
+    try { leeg = geldigTot("geen datum"); } catch { gooit = true; }
+    check("R10 een ongeldige datum gooit niet (geen RangeError in de layout)", !gooit && leeg === "");
+    check("R11 een geldige datum", geldigTot("2026-12-18T10:00:00Z") === ", geldig tot 18 december", geldigTot("2026-12-18T10:00:00Z"));
+  }
+
+  console.log("\n── De popup: bedrading");
+  const popup = zonderCommentaar(lees("components/layout/uitnodiging-popup.tsx"));
   const layout = zonderCommentaar(lees("app/(app)/layout.tsx"));
-  check("Q1 de popup staat in de app-layout", layout.includes("<UitnodigingPopup />") && layout.includes('from "@/components/layout/uitnodiging-popup"'));
-  check("Q2 alleen met het merkteken, en het merkteken gaat uit het adres",
-    popup.includes("POPUP_MERKTEKEN") && popup.includes("history.replaceState") && /if \(!neemMerkteken\(\)\) return;/.test(popup));
-  check("Q3 leest GET /api/uitnodiging en accepteert met POST { id }",
-    popup.includes('fetch("/api/uitnodiging", { cache: "no-store" })') && popup.includes('method: "POST"') && popup.includes("JSON.stringify({ id: u.id })"));
+  const bevat = (re: RegExp) => re.test(popup);
+  check("Q1 de popup staat in de app-layout", /<UitnodigingPopup\s*\/>/.test(layout) && layout.includes("@/components/layout/uitnodiging-popup"));
+  check("Q2 het merkteken gaat uit het adres en de lezing loopt via laadOpenUitnodigingen",
+    bevat(/POPUP_MERKTEKEN/) && bevat(/history\.replaceState/) && bevat(/laadOpenUitnodigingen\(\s*neemMerkteken/));
+  {
+    // Het laad-effect mag geen opruimfunctie hebben die het antwoord weggooit (StrictMode, R1).
+    const effect = popup.slice(popup.indexOf("laadOpenUitnodigingen(neemMerkteken") - 200, popup.indexOf("laadOpenUitnodigingen(neemMerkteken") + 300);
+    check("Q3 het laad-effect gooit het antwoord niet weg", !/return\s*\(\)\s*=>/.test(effect) && !/\bweg\b/.test(effect), effect);
+  }
   check("Q4 geen browseropslag (privacy 10)", !/localStorage|sessionStorage|indexedDB|document\.cookie/.test(popup));
-  check("Q5 de Dialog van Base UI (focus, Escape = Later), met titel en beschrijving",
-    popup.includes('from "@base-ui/react/dialog"') && popup.includes("Dialog.Title") && popup.includes("Dialog.Description") && popup.includes("Dialog.Close"));
-  check("Q6 Later en Accepteren staan erop", popup.includes('"Later"') && popup.includes('"Accepteren"'));
-  check("Q7 wie uitnodigde en de waarschuwing", popup.includes("data-uitnodiger") && popup.includes("data-uitnodiging-waarschuwing") && popup.includes("Accepteer alleen als je dit bureau en deze persoon kent"));
-  check("Q8 het actieve bureau wordt niet omgezet", !popup.includes("/api/bureau/actief") && popup.includes("wissel bovenin"));
-  check("Q9 een weigering toont de tekst van de server", popup.includes("b.error") && popup.includes('"geweigerd"'));
-  check("Q10 mobiel: binnen het scherm met 16 px marge, compact op een laptop", popup.includes("w-[calc(100vw-32px)]") && popup.includes("max-w-md") && popup.includes("max-h-[calc(100dvh-32px)]"));
+  check("Q5 accepteert met POST { id } en de uitkomst via uitkomstVanAccepteren",
+    bevat(/method:\s*"POST"/) && bevat(/JSON\.stringify\(\{\s*id:\s*u\.id\s*\}\)/) && bevat(/uitkomstVanAccepteren\(/));
+  check("Q6 focus begint op de titel, niet op Accepteren", bevat(/initialFocus=\{titelRef\}/) && bevat(/<Dialog\.Title[^>]*ref=\{titelRef\}[^>]*tabIndex=\{-1\}/));
+  check("Q7 buiten de popup tikken sluit hem niet (alleen Later of Escape)", bevat(/<Dialog\.Root\b[\s\S]{0,200}?disablePointerDismissal/));
+  check("Q8 sluiten loopt via beslisSluiten, Later staat uit terwijl Accepteren loopt",
+    bevat(/beslisSluiten\(/) && bevat(/<Dialog\.Close\b[\s\S]{0,120}?disabled=\{bezig !== null\}/));
+  check("Q9 een live region die er vanaf het begin staat, en de focus gaat naar de uitkomst",
+    bevat(/<p role="status" aria-live="polite"[^>]*>\{melding\}<\/p>/) && bevat(/data-uitnodiging-uitkomst-id/) && bevat(/\.focus\(\)/));
+  check("Q10 een renderfout blijft in de popup (OnderdeelGrens) en de datum via geldigTot",
+    bevat(/<OnderdeelGrens onderdeel="uitnodigingen">/) && bevat(/geldigTot\(u\.verlooptOp\)/) && !bevat(/DATUM\.format/));
+  check("Q11 de waarschuwing en wie uitnodigde staan erop, het actieve bureau wordt niet omgezet",
+    bevat(/data-uitnodiger/) && bevat(/Accepteer alleen als je dit bureau en deze persoon kent/) && !popup.includes("/api/bureau/actief"));
+  check("Q12 Later en Accepteren", popup.includes('"Later"') && popup.includes('"Accepteren"'));
 
   console.log(`\n${passed} geslaagd, ${failed} mislukt`);
   if (failed > 0) process.exit(1);

@@ -321,9 +321,12 @@ rol per bureau; alleen de naamvraag na het bevestigen werkt ook zonder.
   `components/layout/uitnodiging-popup.tsx` (in `app/(app)/layout.tsx`, Dialog van Base UI) haalt het merkteken uit
   het adres, leest `GET /api/uitnodiging` en toont per uitnodiging bureau, rol, wie uitnodigde met de waarschuwing,
   Accepteren (`POST { id }`) en Later. Alleen met het merkteken, dus niet per pagina. Later/Escape sluit hem tot de
-  volgende login; er wordt niets bewaard (geen sessionStorage, privacy 10). Na Accepteren: "nu lid, wissel bovenin"
-  (het actieve bureau verandert niet); sluiten laadt de pagina opnieuw zodat de wissel het bureau kent. Weigeringen
-  (403, 409) staan rustig onder de uitnodiging. Wie nog GEEN bureau heeft (`uitnodiging_open`), gaat naar
+  volgende login (buiten de popup tikken niet; sluiten terwijl Accepteren loopt ook niet); er wordt niets bewaard
+  (geen sessionStorage, privacy 10). De focus begint op de titel, niet op Accepteren. Na Accepteren: "nu lid, wissel
+  bovenin" (het actieve bureau verandert niet); sluiten laadt de pagina opnieuw zodat de wissel het bureau kent.
+  Weigeringen (400, 401, 403, 404, 409) staan rustig onder de uitnodiging; bij een netwerkfout, 429 of 5xx blijft de
+  knop staan. De beslissingen (StrictMode-veilig laden, uitkomst, sluiten, datum) staan in
+  `lib/tenancy/uitnodiging-popup.ts`; een renderfout blijft binnen de popup (`OnderdeelGrens`). Wie nog GEEN bureau heeft (`uitnodiging_open`), gaat naar
   `/auth/uitnodiging`, net als de link uit de mail of Beheer. Toets: `lib/tenancy/__uitnodiging_popup_test.ts`.
   Wie al ingelogd was toen de uitnodiging kwam, ziet hem pas bij de volgende login (of op `/auth/uitnodiging`).
 - **Een bureau dat het platform nog niet vrijgaf** (zelf aangemeld, licentie `basis`, `nietVrijgegeven`) haalt geen
