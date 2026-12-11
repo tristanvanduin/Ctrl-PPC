@@ -122,6 +122,8 @@ export function targetWordtVerwachting(tekst: string): string {
 export interface NabewerkingOpties {
   targetsIngesteld: boolean;
   weekdataPerEntiteit: boolean;
+  /** De hele weken van het account in de focusmaand (week_start): een claim over zo'n week heeft een bron (ronde 3). */
+  accountWeken?: ReadonlySet<string>;
   /**
    * De maandtotalen per campagne (momPerCampagne). Met deze kaart wordt elke "KPI X% stijgt/daalt
    * ten opzichte van voorgaande maand" nagerekend en waar nodig vervangen door het berekende getal.
@@ -132,7 +134,7 @@ export interface NabewerkingOpties {
 export function nabewerkMaandrapport(markdown: string, opties: NabewerkingOpties): string {
   let uit = markdown;
   if (!opties.targetsIngesteld) uit = targetWordtVerwachting(uit);
-  if (!opties.weekdataPerEntiteit) uit = uit.split("\n").map((r) => (bevatWeekclaim(r) ? zonderWeekclaim(r) : r)).join("\n");
+  if (!opties.weekdataPerEntiteit) uit = uit.split("\n").map((r) => (bevatWeekclaim(r, opties.accountWeken) ? zonderWeekclaim(r) : r)).join("\n");
   const mom = opties.momPerCampagne;
   if (mom && mom.size > 0) uit = uit.split("\n").map((r) => corrigeerMomClaims(r, mom)).join("\n");
   return uit;
@@ -147,6 +149,8 @@ export interface KeuringContext {
   /** De breukdetector van de diagnoselaag bevestigt een breuk (K9 houdt dan niets tegen). */
   breukBevestigd?: boolean;
   weekdataPerEntiteit?: boolean;
+  /** Zie NabewerkingOpties.accountWeken. */
+  accountWeken?: ReadonlySet<string>;
   targetsIngesteld?: boolean;
   eisSamenvatting?: boolean;
   /** Search-impressies jaar op jaar als fractie (zoekImpressiesYoyFractie); > 0 = Search groeide. */
@@ -271,7 +275,7 @@ export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[
 
   // K10
   if (ctx.weekdataPerEntiteit === false) {
-    const week = markdown.split("\n").filter((r) => bevatWeekclaim(r));
+    const week = markdown.split("\n").filter((r) => bevatWeekclaim(r, ctx.accountWeken));
     if (week.length > 0) fouten.push(`K10 weekclaim zonder weekdata (${week.length} regel(s)), bv. "${week[0].trim().slice(0, 90)}".`);
   }
 

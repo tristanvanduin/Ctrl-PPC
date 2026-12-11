@@ -8,12 +8,17 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { leesMaandrun, maandPlus, feitLabel, type MaandrunDeel, type Niveau } from "../../lib/eval/cijfercontrole";
 import { bouwFeitenblad, type Afkapping, type FeitenInvoer } from "../../lib/analysis/maand-v3/feitenblad";
-import { toetsTekst, type ZinUitslag } from "../../lib/analysis/maand-v3/cijferpoort";
+import { contextVanActie, contextVanBevinding, toetsTekst, type TekstContext, type ZinUitslag } from "../../lib/analysis/maand-v3/cijferpoort";
+import type { FeitenBlad } from "../../lib/analysis/maand-v3/feitenblad";
 import { aggregateAdGroups } from "../../lib/analysis/aggregate-adgroups";
 import { analyseerMaandreeks, type MaandbronRij } from "../../lib/analysis/maandreeks";
 import { campagneStrategieen } from "../../lib/analysis/actiepoort";
 import { normaliseerValuta } from "../../lib/format/bedrag";
 import { valutaDoorConstructie, VALUTA_TERUGVAL } from "../../lib/tenancy/klant-valuta";
+import { MAX_RIJEN_MAANDBRON } from "../../lib/analysis/maand-v3/bronnen-laden";
+
+/** De laatste dag van "JJJJ-MM". */
+const laatsteDag = (m: string): string => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
 
 const argv = process.argv.slice(2);
 const arg = (naam: string): string | null => {
@@ -47,17 +52,19 @@ if (!maand || !/^\d{4}-\d{2}$/.test(maand)) { console.error("Geef --maand JJJJ-M
 type R = Record<string, unknown>;
 
 /** De tekstvelden van een stap: een stapuitvoer is JSON; anders de hele tekst. */
-function tekstvelden(tekst: string): Array<{ veld: string; tekst: string; entiteiten?: string[] }> {
+function tekstvelden(tekst: string, blad: FeitenBlad): Array<{ veld: string; tekst: string; context?: TekstContext }> {
   try {
     const o = JSON.parse(tekst) as R;
-    const uit: Array<{ veld: string; tekst: string; entiteiten?: string[] }> = [];
-    const voeg = (veld: string, v: unknown, entiteiten?: string[]) => { if (typeof v === "string" && v.trim()) uit.push({ veld, tekst: v, entiteiten }); };
+    const uit: Array<{ veld: string; tekst: string; context?: TekstContext }> = [];
+    const voeg = (veld: string, v: unknown, context?: TekstContext) => { if (typeof v === "string" && v.trim()) uit.push({ veld, tekst: v, context }); };
     voeg("narrative", o.narrative);
     voeg("step_conclusion", o.step_conclusion);
     (Array.isArray(o.log_entries) ? o.log_entries : []).forEach((l, i) => voeg(`log ${i + 1}`, l));
-    // Zoals pasCijferpoortToe: de oorzaak van een bevinding hoort bij zijn entiteit, een actie bij zijn campagne.
-    (Array.isArray(o.top_3_findings) ? o.top_3_findings as R[] : []).forEach((f, i) => voeg(`bevinding ${i + 1}`, f.cause, [f.entity_type === "account" ? "account" : String(f.entity_name ?? "")]));
-    (Array.isArray(o.actions) ? o.actions as R[] : []).forEach((a, i) => { const c = [String(a.campagne ?? "")]; voeg(`actie ${i + 1}`, a.actie, c); voeg(`impact ${i + 1}`, a.verwachte_impact, c); });
+    // Met de context van pasCijferpoortToe zelf: de oorzaak van een bevinding hoort bij zijn entiteit (of bij een object
+    // dat het blad niet kent), een actie bij haar campagne. Een eigen benadering liet hier de regel "accountcijfer bij
+    // een object" ongemoeid (review 11 december).
+    (Array.isArray(o.top_3_findings) ? o.top_3_findings as R[] : []).forEach((f, i) => voeg(`bevinding ${i + 1}`, f.cause, contextVanBevinding({ entity_type: String(f.entity_type ?? ""), entity_name: String(f.entity_name ?? "") } as never, blad)));
+    (Array.isArray(o.actions) ? o.actions as R[] : []).forEach((a, i) => { const c = contextVanActie(a.campagne, blad); voeg(`actie ${i + 1}`, a.actie, c); voeg(`impact ${i + 1}`, a.verwachte_impact, c); });
     if (uit.length > 0) return uit;
   } catch { /* geen JSON: de hele tekst */ }
   return [{ veld: "tekst", tekst }];
@@ -73,7 +80,7 @@ async function main(): Promise<void> {
   const k = `'${klant}'`;
   const m = (n: number) => `'${maandPlus(maand!, n)}-01'`;
   const venster = (van: number) => `month >= ${m(van)} and month <= '${maand}-01'`;
-  const [account, campagnes, meta, groepen, termen, zoekwoorden, advertenties, doelgroepen, apparaten, netwerken, landen, schema, is, producten, valutaRij] = await Promise.all([
+  const [account, campagnes, meta, groepen, termen, zoekwoorden, advertenties, doelgroepen, apparaten, netwerken, landen, schema, is, producten, valutaRij, weken, actieMaanden] = await Promise.all([
     vraag(`select * from ads_account_monthly where client_id=${k} and ${venster(-13)} order by month limit 100`),
     vraag(`select * from ads_campaign_monthly where client_id=${k} and ${venster(-13)} order by month limit 20000`),
     vraag(`select * from ads_campaign_metadata where client_id=${k} limit 5000`),
@@ -82,13 +89,18 @@ async function main(): Promise<void> {
     vraag(`select * from ads_keyword_performance_monthly where client_id=${k} and ${venster(-3)} order by month, id limit 25000`),
     vraag(`select * from ads_creative_performance where client_id=${k} and ${venster(-3)} order by impressions desc limit 100`),
     vraag(`select * from ads_audience_performance_monthly where client_id=${k} and ${venster(-3)} order by cost desc limit 100`),
-    vraag(`select * from ads_device_performance_monthly where client_id=${k} and ${venster(-3)} order by month limit 5000`),
+    // Zoals de lezers van de route (bronnen-laden.ts, ronde 3): apparaten alleen van het account, het uurschema alleen
+    // als zijn venster in de focusmaand valt, de producten allemaal (tot het plafond van de lezer).
+    vraag(`select * from ads_device_performance_monthly where client_id=${k} and level='account' and ${venster(-3)} order by month, id limit 5000`),
     vraag(`select * from ads_network_performance_monthly where client_id=${k} and ${venster(-3)} order by cost desc limit 100`),
     vraag(`select * from ads_country_monthly where client_id=${k} and ${venster(-6)} order by month limit 5000`),
-    vraag(`select * from ads_ad_schedule_performance where client_id=${k} limit 10000`),
+    vraag(`select * from ads_ad_schedule_performance where client_id=${k} and period_start >= '${maand}-01' and period_end <= '${laatsteDag(maand!)}' limit 10000`),
     vraag(`select * from ads_campaign_impression_share where client_id=${k} and ${venster(-6)} order by month limit 5000`),
-    vraag(`select * from ads_product_performance_monthly where client_id=${k} and ${venster(-3)} order by cost desc limit 200`),
+    vraag(`select * from ads_product_performance_monthly where client_id=${k} and ${venster(-3)} order by month, id limit ${MAX_RIJEN_MAANDBRON}`),
     vraag(`select currency from accounts where client_id=${k} limit 1`),
+    // Ronde 3: de weken van het account (laadAccountWeken) en de conversieacties per maand (de piekweek).
+    vraag(`select week_start, cost, conversions, conversions_value, clicks, impressions from ads_account_weekly where client_id=${k} and week_start >= ${m(-2)} and week_start <= '${laatsteDag(maand!)}'::date - 6 order by week_start limit 1000`),
+    vraag(`select * from ads_conversion_action_monthly where client_id=${k} and ${venster(-13)} order by month limit 25000`),
   ]);
   // Zoals de route (leesKlantValuta): de bekende valuta, anders de constructie, anders de terugval.
   const valuta = normaliseerValuta(arg("valuta")) ?? normaliseerValuta(valutaRij[0]?.currency) ?? valutaDoorConstructie(klant!) ?? VALUTA_TERUGVAL;
@@ -97,10 +109,10 @@ async function main(): Promise<void> {
   limiet("advertentie", "ads_creative_performance", advertenties, 100);
   limiet("doelgroep", "ads_audience_performance_monthly", doelgroepen, 100);
   limiet("netwerk", "ads_network_performance_monthly", netwerken, 100);
-  limiet("product", "ads_product_performance_monthly", producten, 200);
+  limiet("product", "ads_product_performance_monthly", producten, MAX_RIJEN_MAANDBRON);
   const invoer: FeitenInvoer = {
     focusMaand: maand!, valuta, account, campagnes, campagneMeta: meta, advertentiegroepen: groepen, zoektermen: termen, zoekwoorden,
-    advertenties, apparaten, netwerken, doelgroepen, landen, schema, impressieAandeel: is, producten, afgekapt,
+    advertenties, apparaten, netwerken, doelgroepen, landen, schema, impressieAandeel: is, producten, afgekapt, weken, conversieactieMaanden: actieMaanden,
     advertentiegroepAggregatie: aggregateAdGroups(groepen as never[], []).ad_group_details,
     biedstrategieen: campagneStrategieen(meta, is, maand!),
     maandreeks: analyseerMaandreeks(account as MaandbronRij[], maand!),
@@ -111,8 +123,8 @@ async function main(): Promise<void> {
   const telling = { zinnen: 0, goed: 0, hersteld: 0, weg: 0 };
   const perRegel = new Map<string, number>();
   for (const deel of delen) {
-    for (const veld of tekstvelden(deel.tekst)) {
-      const u = toetsTekst(veld.tekst, blad, { entiteiten: veld.entiteiten });
+    for (const veld of tekstvelden(deel.tekst, blad)) {
+      const u = toetsTekst(veld.tekst, blad, veld.context ?? {});
       for (const z of u.zinnen) {
         telling.zinnen += 1;
         telling[z.uitkomst] += 1;

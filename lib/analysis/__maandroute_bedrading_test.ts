@@ -15,6 +15,7 @@ function check(naam: string, ok: boolean, detail = "") {
 }
 
 const src = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
+const bronnen = readFileSync(new URL("./maand-v3/bronnen-laden.ts", import.meta.url).pathname, "utf8");
 
 console.log("Jaar op jaar en de marktshift");
 check("de YoY-sectie komt uit de maandtabellen (formatMaandreeksSectie)", /accountYoySection = maandreeks\.reeks\.length > 0\s*\?\s*`\\n\\n\$\{formatMaandreeksSectie\(maandreeks, typeYoy\)\}`/.test(src));
@@ -29,17 +30,18 @@ console.log("\nPeriodes en segmenten");
 check("zoektermen per maand gepagineerd (laadZoektermenMaanden), niet de onbegrensde query", /const termsRes = await laadZoektermenMaanden\(supabase, clientId/.test(src) && !/from\("ads_search_terms_monthly"\)/.test(src));
 check("de MoM-claims worden nagerekend op de maandtabel", /momPerCampagne: momPerCampagne\(campaignData/.test(src));
 check("apparaat- en uuracties alleen boven de segmentdrempel", /segmentAdvies: \{\s*apparaten: apparatenMetAdvies\(deviceData/.test(src) && /kostenFocusmaand: kostenPerCampagneInMaand\(campaignData/.test(src));
-check("verspillende zoektermen alleen uit de focusmaand", /ads_search_terms_wasteful"\)\.select\("\*"\)\.eq\("client_id", clientId\)\.gte\("week_start"/.test(src));
+// Ronde 3: via de lezer van bronnen-laden.ts (met de focusmaand als ondergrens, en alle rijen).
+check("verspillende zoektermen alleen uit de focusmaand", /laadVerspillendeTermen\(supabase, clientId, periodEnd\.slice\(0, 7\), periodEnd\)/.test(src) && /ads_search_terms_wasteful"\)\.select\("\*"\)\.eq\("client_id", clientId\)\.gte\("week_start", `\$\{focusMaand\}-01`\)/.test(bronnen));
 check("en per term opgeteld", /verspillendeTermenInFocusmaand\(searchRes\.data/.test(src));
 check("de rangorde komt uit de maandtabel", /rangordeRegel\(zonderConversies\)/.test(src));
 check("geen 'top 30' boven 500 ruwe rijen meer", !/toPromptTable\(searchData\)/.test(src) && !/toPromptTable\(keywordData\)/.test(src));
-check("het uurschema: alle rijen en per dag en dagdeel", /alleRijen<Record<string, unknown>>\(\(van, tot\) => supabase\.from\("ads_ad_schedule_performance"\)/.test(src) && /formatSchemaSectie\(schemaSamenvatting\(scheduleData/.test(src));
+check("het uurschema: alle rijen (van het venster in de focusmaand) en per dag en dagdeel", /laadUurschema\(supabase, clientId/.test(src) && /alleRijen<Rij>\(\s*\(a, b\) => supabase\.from\("ads_ad_schedule_performance"\)/.test(bronnen) && /formatSchemaSectie\(schemaSamenvatting\(scheduleData/.test(src));
 check("apparaten met de drempel", /apparaatDrempelSectie\(deviceData/.test(src));
 check("geen weekclaim zonder weekdata", (src.match(/\$\{GEEN_WEEKDATA_INSTRUCTIE\}/g) ?? []).length >= 3 && /weekdataPerEntiteit: false/.test(src));
 
 console.log("\nDatagaten");
 check("stap 6 krijgt de Shopping-spend", /buildStep6NoDataFallback\(\{\s*shoppingKosten: shopping\.shopping/.test(src));
-check("de dekkingsregel krijgt de ontbrekende dimensies", /dekkingsRegel\(googleNarrativeSteps, ontbrekendeDimensies\(/.test(src));
+check("de dekkingsregel krijgt de ontbrekende dimensies (en de afgekapte invoer)", /dekkingsRegel\(googleNarrativeSteps, \[\s*\.\.\.ontbrekendeDimensies\(/.test(src) && /\.\.\.afgekapteInvoer\(/.test(src));
 const metShopping = buildStep6NoDataFallback({ shoppingKosten: 4781.80, totaleKosten: 28758.10 });
 check("stap 6 met Shopping-spend: geen 'Merchant Center koppeling', wel het aandeel", !/Merchant Center/.test(JSON.stringify(metShopping)) && /16,6%/.test(metShopping.narrative), metShopping.narrative);
 const validatie = validateStepOutput(6, {
@@ -51,7 +53,9 @@ check("en de stapvalidatie keurt hem goed", validatie.valid, validatie.errors.jo
 console.log("\nAanbevelingen, keuring en telling");
 check("de eindaanbevelingen komen uit de stapacties", /stapacties: \{\s*stappenZonderData: steps\.filter\(\(step\) => step\.model === "runtime-fallback"\)/.test(src));
 check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = \[[\s\S]{0,200}\.\.\.keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*narrativeSteps: googleNarrativeSteps/.test(src));
-check("de samenvatting staat bovenaan, tussen de berekend-merktekens, de stappen als bijlage", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), STAPPEN_KOP, structured\.deliverable_markdown\]/.test(src));
+// Ronde 3: het klantdocument is het berekende deel plus per stap één alinea; de stappenbijlage is het technische deel.
+check("de samenvatting staat bovenaan, tussen de berekend-merktekens, de stappen kort eronder", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), stapAlineas\(/.test(src));
+check("de stappenbijlage gaat naar het technische deel, vóór full opgeslagen", /technischMarkdown = nabewerkMaandrapport\(\[STAPPEN_KOP, structured\.deliverable_markdown\]/.test(src) && src.indexOf('section: "technisch"') > 0 && src.indexOf('section: "technisch"') < src.indexOf('section: "full"'));
 check("7A en 7B tellen niet dubbel", !/\[\.\.\.steps, \.\.\.machineSteps\]\.reduce/.test(src) && (src.match(/runTotalen\(steps, machineSteps\)/g) ?? []).length >= 3);
 
 console.log("\nFeitenblad en cijferpoort (blok B1)");
@@ -94,7 +98,7 @@ check("C-d: de klantfeiten worden geladen en gaan op het feitenblad", /const kla
 check("C-d: de actiepoort krijgt overal de afspraken met de klant", (src.match(/keurActie\([^)]*afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort \}\)/g) ?? []).length === 3
   && /const afsprakenVoorPoort = diagnoses\.flatMap\(\(d\) => d\.afspraken \?\? \[\]\);/.test(src));
 check("C-d: een doel van de klant in de klantfeiten telt als ingesteld doel", /\|\| klantfeitenRes\.feiten\.some\(\(f\) => f\.waarde\.soort === "doel"\)/.test(src));
-check("C9/C10: het format krijgt de vaste vragen en de geweigerde verboden acties", /vasteVragen: diagnoseUitslag\.klantvragen \?\? \[\], geweigerdeActies \}\)/.test(src) && /VERBODEN_ACTIEREGELS\.has\(p\.regel\)/.test(src));
+check("C9/C10: het format krijgt de vaste vragen en de geweigerde verboden acties", /vasteVragen: diagnoseUitslag\.klantvragen \?\? \[\], geweigerdeActies(?:, kansen: kansenSectie\(kansen\))? \}\)/.test(src) && /VERBODEN_ACTIEREGELS\.has\(p\.regel\)/.test(src));
 check("GO7: zonder ingesteld accounttype een aanname uit de data, niet stil E-commerce (ROAS)", /if \(!accounttypeIngesteld\) \{/.test(src) && /accountType = aanname/.test(src) && /onbekendDoelenBlok\(/.test(src));
 // Review B2: ingesteld is een doel of een primaire actie, niet "er is een rij"; conversieacties bekend als ze er staan.
 check("GO7: accounttypeIngesteld uit de instellingen, niet uit bron !== 'geen'", /const accounttypeIngesteld = clientCtx\.accounttypeIngesteld \?\?/.test(src) && /accounttypeIngesteld,\n\s+doelenIngesteld,\n\s+conversieactiesBekend,/.test(src) && /const conversieactiesBekend = \(clientCtx\.conversieacties \?\? 0\) > 0;/.test(src));

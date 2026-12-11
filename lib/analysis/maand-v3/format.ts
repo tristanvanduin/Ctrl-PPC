@@ -50,9 +50,11 @@ import { vulVerwijzingenIn } from "./feit-render";
 import type { FeitenBlad } from "./feitenblad";
 import type { Diagnose, KandidaatActie, MeetLichten, PoortRegelId } from "./diagnose-types";
 import { meetLichtenUit } from "./meting-lichten";
+import { VRAAG_VERDWENEN_KERN } from "./detectoren-blok-c-data";
 import { genoemdeCampagnes, isPortfolio, keurBiedOverstap, stapOverOpSlimBieden, strengsteBand } from "./biedlat";
 import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
+import { diagnoseVoorLaag, legLangsEigenRegels } from "./actieregels";
 import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
 
 export const ACTIES_KOP = "## Acties";
@@ -61,6 +63,12 @@ export const NIET_GEZIEN_KOP = "## Wat we niet konden zien";
 export const DIAGNOSES_KOP = "## Bijlage: diagnoses uit de data";
 export const UITGEWERKT_KOP = "## Bijlage: de acties uitgewerkt";
 export const STAPPEN_KOP = "## Bijlage: de stappen";
+/**
+ * Ronde 3 (presentatie): de kop van het korte stappendeel in het KLANTdocument. De lange stappenbijlage (Engelse koppen,
+ * "Thread", "null", dubbele taken; ~390 regels op 11 december) staat sindsdien in het technische deel (sectie
+ * "technisch"), niet meer in het document dat de klant leest.
+ */
+export const STAPPEN_KORT_KOP = "## Per stap in het kort";
 export const MIN_ACTIES = 3;
 export const MAX_ACTIES = 5;
 /** C14: twee hoofddiagnoses mogen ("tracking kapot én grote fragmentatie"), niet meer. */
@@ -129,6 +137,9 @@ export const wachtOpVoorwaarde = (k: Pick<KandidaatActie, "wanneer">): boolean =
 const ERNST: Record<Diagnose["uitkomst"], number> = { rood: 0, oranje: 1, groen: 2, niet_beoordeeld: 3 };
 const kort = (t: string, max = 160) => { const z = t.replace(/\s+/g, " ").trim(); return z.length > max ? `${z.slice(0, max - 1).trimEnd()}…` : z; };
 const cel = (t: string) => kort(t, 260).replace(/\|/g, "/");
+// De ingreep en het moment worden nooit afgekapt: "eerst per…" midden in een woord liet de lezer raden wat de actie was
+// (jury maandrun 11 december 2026, punt i). Liever een lange cel dan een halve actie.
+const celHeel = (t: string) => t.replace(/\s+/g, " ").trim().replace(/\|/g, "/");
 const eersteZin = (t: string) => (t.split(/(?<=[.!?])\s+/)[0] ?? t).trim();
 const gelijk = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -150,6 +161,12 @@ const DRIE_MAANDEN = /\b(?:drie|vier|vijf|zes|twaalf|[3-9]|1[0-2])\s+(?:volle\s+
 // vraag 3, 4 en 13). De herkenning van de handeling staat daar (één huis).
 // Opschalen (A-13): budget omhoog, meer budget, opschalen.
 const OPSCHALEN = /\b(?:verhoog|verhogen|ophogen|verdubbel\w*)\s+(?:\w+\s+){0,3}(?:dag)?budget|\b(?:dag)?budget\s+(?:\w+\s+){0,2}(?:verhogen|verhoogd|ophogen|omhoog|verdubbelen)|\bopschal\w*|\bschaal\s+\w*\s*op\b|\bmeer\s+budget\b|\bincrease\s+(?:the\s+)?budget|\bscale\s+up\b/i;
+
+/** De datum na de piek ("30 december 2026") als de focusmaand een piek is; "de piek" zonder datum; null zonder piek. */
+export function naPiekUitDiagnoses(diagnoses: readonly Diagnose[]): string | null {
+  if (!diagnoses.some((d) => d.gevolgen.verboden.includes("geen_strategiewissel_in_piek"))) return null;
+  return /vanaf (.+)$/.exec(diagnoses.flatMap((d) => d.gevolgen.kandidaatActies).map((k) => k.wanneer).find((w) => /^na de piek, vanaf /.test(w)) ?? "")?.[1] ?? "de piek";
+}
 
 export interface ActieKeuze {
   rijen: Actierij[];
@@ -191,7 +208,7 @@ export function kiesActies(opts: {
   // De lat per campagne (biedlat.ts) en de meetlichten; de piek uit de seizoensdiagnose (A-11).
   const bieden = opts.diagnoses.find((d) => d.detector === "bieden");
   const lichten = meetLichtenUit(opts.diagnoses);
-  const naPiek = verboden.has("geen_strategiewissel_in_piek") ? (/vanaf (.+)$/.exec(opts.diagnoses.flatMap((d) => d.gevolgen.kandidaatActies).map((k) => k.wanneer).find((w) => /^na de piek, vanaf /.test(w)) ?? "")?.[1] ?? "de piek") : null;
+  const naPiek = naPiekUitDiagnoses(opts.diagnoses);
   const biedVragen: string[] = [];
   const rijen: Actierij[] = [];
   // De campagnenamen die de diagnoses kennen: voor merk met generiek en de labelstrategie (actiepoort, vraag 16 en 17).
@@ -249,6 +266,9 @@ export function kiesActies(opts: {
     // C11: de velden van de kandidaat alleen als het dezelfde soort ingreep is (dezelfde laag). "Pauzeer
     // Alfa" van het model is niet de ontleding van de verliespost Alfa die de detector voorstelde.
     const zelfde = k && k.laag === laag ? k : undefined;
+    // Waarom: de diagnose die bij de LAAG van deze actie hoort (actieregels.ts). Op 11 december kregen vier van de vijf
+    // acties "versnipperd" als reden, ook een doelgroep- en een productactie, omdat de structuurdiagnose hun campagne noemde.
+    const dWaarom = diagnoseVoorLaag(a.object, laag, opts.diagnoses);
     rijen.push({
       laag,
       waaromNuZo: zelfde?.waaromNuZo ?? "",
@@ -259,7 +279,7 @@ export function kiesActies(opts: {
       campagne: a.object,
       ingreep: a.handeling,
       // Zonder diagnose: waar het advies vandaan komt, niet de beslisregel ("Als X niet verbetert ..." is geen reden).
-      waarom: d ? d.label : a.bronstap ? `Advies uit stap ${a.bronstap}; de onderbouwing staat in die stap (bijlage)` : "Advies uit de stappen; de onderbouwing staat in de bijlage",
+      waarom: dWaarom ? dWaarom.label : a.bronstap ? `Advies uit stap ${a.bronstap}; de onderbouwing staat in die stap (bijlage)` : "Advies uit de stappen; de onderbouwing staat in de bijlage",
       verwachtEffect: a.doel,
       risico: [a.risico, biedRisico, stapZin].filter(Boolean).join(" ") || a.risico,
       // Een uitgestelde afspraak bepaalt het "wanneer" altijd, ook als het model een eigen voorwaarde noemde (review C-d, punt 7).
@@ -340,6 +360,14 @@ export function kiesActies(opts: {
     rijen.push(rij);
     lot.push(`${d.id} "${k.object}": toegevoegd${verliespost ? " (verliespost die geen stap noemt)" : structuur ? " (de structuur is een hoofddiagnose)" : " (aanvulling tot het minimum)"}`);
   }
+  // De acties langs de eigen regels (actieregels.ts): uitsluiten wordt een eigen groep, een oordeel op conversies wacht op
+  // de meetfix en de piek, en wat er al staat wordt "evalueer vanaf <datum>" (jury maandrun 11 december 2026, fout d).
+  for (let i = 0; i < rijen.length; i++) {
+    const r = legLangsEigenRegels(rijen[i], { verboden, naPiek, diagnoses: opts.diagnoses });
+    if (beschermd.has(rijen[i])) beschermd.add(r.rij);
+    rijen[i] = r.rij;
+    lot.push(...r.notities);
+  }
   // C2: in de volgorde van de lagen; wat na de vijfde valt, is de latere laag.
   const gesorteerd = sorteerOpLaag(rijen);
   for (const r of gesorteerd.slice(MAX_ACTIES)) lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): niet opgenomen, al ${MAX_ACTIES} acties (laag ${LAAG_NAAM[r.laag]})`);
@@ -364,14 +392,127 @@ export function kiesActies(opts: {
   return { rijen: uit, lot, geweigerd, vragen: [...new Set(biedVragen)] };
 }
 
+/**
+ * De meetregel die maand-aanbevelingen.ts aan elke actie hangt ("Wijzig niets anders aan X in dezelfde twee weken, zodat
+ * het effect te meten is."). In de tabel stond hij in elke rij van de kolom Wanneer; sinds ronde 3 één keer in de kolomkop.
+ */
+export const MEETVENSTER_ZIN = /\s*Wijzig niets anders aan .+? in dezelfde twee weken, zodat het effect te meten is\.\s*/g;
+export const WANNEER_KOP = "Wanneer";
+/** Het merkteken in de kolom Wanneer bij een rij met het meetvenster, en de voetnoot eronder (review ronde 3, klein 5). */
+export const MEETVENSTER_MERK = "¹";
+export const MEETVENSTER_VOETNOOT = `${MEETVENSTER_MERK} Daarna twee weken niets anders aan die campagne wijzigen, zodat het effect te meten is.`;
+
+/**
+ * De kolom Wanneer: zonder het meetvenster. Een rij die alleen het meetvenster had, is "Nu" (de regel hoort bij een
+ * ingreep die nu kan); een rij zonder enig moment is "Niet gepland", geen "Nu" (review ronde 3, klein 5). Alleen een rij
+ * met het meetvenster krijgt het merkteken: de voetnoot geldt niet voor een meetactie zonder die regel.
+ */
+function wanneerCel(t: string): string {
+  const metVenster = new RegExp(MEETVENSTER_ZIN.source).test(t);
+  const rest = t.replace(MEETVENSTER_ZIN, " ").trim().replace(/[;,]\s*$/, "").trim();
+  if (!metVenster) return rest || "Niet gepland";
+  return `${rest || "Nu"} ${MEETVENSTER_MERK}`;
+}
+
 export function actieTabel(rijen: readonly Actierij[]): string {
   if (rijen.length === 0) return `${ACTIES_KOP}\n\nGeen actie die de data draagt.`;
+  const cellen = rijen.map((r) => wanneerCel(r.wanneer));
   return [
     ACTIES_KOP, "",
-    "| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | Wanneer | Wie |",
+    `| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | ${WANNEER_KOP} | Wie |`,
     "|---|---|---|---|---|---|---|---|---|",
-    ...rijen.map((r, i) => `| ${i + 1} | ${cel(LAAG_NAAM[r.laag])} | ${cel(r.campagne)} | ${cel(r.ingreep)} | ${cel(r.waarom)} | ${cel(r.verwachtEffect)} | ${cel(r.risico)} | ${cel(r.wanneer)} | ${cel(r.wie)} |`),
+    ...rijen.map((r, i) => `| ${i + 1} | ${cel(LAAG_NAAM[r.laag])} | ${cel(r.campagne)} | ${celHeel(r.ingreep)} | ${cel(r.waarom)} | ${cel(r.verwachtEffect)} | ${cel(r.risico)} | ${celHeel(cellen[i])} | ${cel(r.wie)} |`),
+    ...(cellen.some((c) => c.endsWith(MEETVENSTER_MERK)) ? ["", MEETVENSTER_VOETNOOT] : []),
   ].join("\n");
+}
+
+/**
+ * Tekst voor de klant: geen regelcodes (zonderRegelcodes), geen interne sleutels (de klant-id "gads-123", namen als
+ * geen_roas_advies), geen "Thread:" en geen losse "null" ("Search IS - null"). De jury van 11 december las ze allemaal
+ * in het document dat naar de klant zou gaan.
+ */
+export function klantTekst(t: string): string {
+  return zonderRegelcodes(t)
+    // "account gads-123: x" is "het account: x", niet "account Account: x" (review ronde 3, klein 4).
+    .replace(/\baccount\s+gads-\d+\b/gi, "het account")
+    .replace(/\bgads-\d+\s*:\s*/g, "Account: ")
+    .replace(/\bgads-\d+\b/g, "het account")
+    .replace(/^\s*(?:primary\s+)?thread\s*:.*$/gim, "")
+    // Interne voorvoegsels van de stappen (review ronde 3, K4).
+    .replace(/\b(?:primaire\s+thread|werkwijze\s+[A-Z])\s*:\s*/gi, "")
+    // "Waarde: null" wordt "Waarde: onbekend"; een losse " - null" achter een kolomnaam valt weg (klein 4).
+    .replace(/:\s*null\b\.?/gi, ": onbekend")
+    .replace(/\s*-\s*null\b\.?/gi, "")
+    .replace(/\(\s*null\s*\)/gi, "")
+    // Alleen een bekende interne sleutel wordt gewone taal; een naam van de klant met underscores (een conversieactie
+    // "chat_widget_click GTM", een product-id) blijft zoals hij in Google Ads staat (klein 4).
+    .replace(/(?<![\w-])[a-z]+(?:_[a-z]+)+(?![\w-])/g, (m) => (isInterneSleutel(m) ? m.replace(/_/g, " ") : m))
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Een interne sleutel van de poorten en detectoren ("geen_roas_advies", "budget_weg_op_lage_roas"): de voorvoegsels van de
+ * regels in diagnose-types.ts en actiepoort.ts. Tot ronde 3 werd elke snake_case gewone taal, ook de namen van
+ * conversieacties van zes klanten.
+ */
+const INTERNE_SLEUTEL = /^(?:geen|niet|verboden|rsa|verwijderen|producten|samenvoegen|budget|afspraak|merk|labelstrategie|rendement|search|opschalen|kern|meting|telling|waarde|doel)_[a-z_]+$/;
+const isInterneSleutel = (m: string): boolean => INTERNE_SLEUTEL.test(m);
+
+/** Engelse en interne woorden uit de stappen, met het Nederlandse woord dat de klant kent (review ronde 3, K4). */
+const KLANTWOORDEN: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bad[- ]copy\b/gi, "advertentietekst"],
+  [/\bad schedule\b/gi, "advertentieplanning"],
+  [/\bcheckout funnel\b/gi, "afrekenstappen"],
+  [/\bfunnel\b/gi, "trechter"],
+  [/\bbleeders?\b/gi, "verliesposten"],
+  [/\bspend\b/gi, "kosten"],
+  [/\b(?:ad|advertentie)\s+\d{6,}\b/gi, "een advertentie"],
+  [/\bDESKTOP\b/g, "desktop"], [/\bMOBILE\b/g, "mobiel"], [/\bTABLET\b/g, "tablet"],
+];
+
+/** Een zin die een ingreep voorschrijft: die hoort in de actietabel (door de actiepoort), niet in een stapalinea. */
+const ADVIESZIN = /\b(?:vereist|vereisen|moet(?:en)?\s+(?:\w+\s+){0,3}(?:worden|verhoogd|verlaagd|gepauzeerd|uitgesloten|aangepast)|stop(?=\s|$)|stoppen\b|stopzet\w*|sluit\s+(?:\w+\s+){0,6}uit\b|uitsluiten\b|uitsluiting\s+van|verhoog\b|verhogen\b|verlaag\b|verlagen\b|pauzeer\b|pauzeren\b|schaal\s+(?:\w+\s+){0,3}op\b|opschalen\b|bodcorrectie\w*|biedaanpassing\w*|aanbevolen|raden?\s+(?:\w+\s+){0,3}aan\b|advies\s*:)/i;
+/** Een oordeel over apparaten of ROAS: bij een rode meting niet in het klantdocument (jury punt 168). */
+const APPARAAT_OF_ROAS = /\b(?:desktop|mobiel\w*|mobile|tablet\w*|apparaat\w*|apparaten|device\w*|roas)\b/i;
+
+/**
+ * Een stapalinea voor de klant: de klanttekst, de Engelse en interne woorden vervangen, zonder advieszinnen (die staan
+ * in de actietabel, langs de actiepoort), en bij een rode meting zonder apparaat- of ROAS-oordeel. Leeg als er niets
+ * overblijft.
+ */
+export function stapAlineaTekst(t: string, opties: { metingRood?: boolean } = {}): string {
+  let tekst = klantTekst(t);
+  for (const [patroon, woord] of KLANTWOORDEN) tekst = tekst.replace(patroon, woord);
+  const zinnen = tekst.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/).filter((z) => z.trim() !== "");
+  return zinnen
+    .filter((z) => !ADVIESZIN.test(z))
+    .filter((z) => !(opties.metingRood && APPARAAT_OF_ROAS.test(z)))
+    .join(" ")
+    .trim();
+}
+
+const STAP_NAAM_NL: Record<number, string> = {
+  1: "Account en campagnes", 6: "Producten", 7: "Vraag en zoektermen", 8: "Advertenties", 9: "Doelgroepen en regio's",
+  10: "Apparaten", 12: "Checkout, uurschema en netwerken", 13: "Hypotheses en planning",
+};
+
+/**
+ * Per stap één Nederlandse alinea voor het klantdocument: de conclusie van de stap (al door de cijferpoort), of bij een
+ * stap zonder data dat er geen data was. Geen Engelse sjabloonkoppen, geen "null", geen sleutels (klantTekst).
+ */
+export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepName: string; step_conclusion?: string | null; narrative?: string | null; zonderData?: boolean }>, opties: { metingRood?: boolean } = {}): string {
+  const regels = stappen.filter((s) => s.stepNumber !== 13).map((s) => {
+    const naam = STAP_NAAM_NL[s.stepNumber] ?? s.stepName;
+    // Zonder conclusie de eerste twee zinnen van het verhaal van de stap (ook al door de cijferpoort). Advies en, bij een
+    // rode meting, apparaat- en ROAS-oordelen gaan eruit (stapAlineaTekst, review ronde 3, K4).
+    const conclusie = stapAlineaTekst(String(s.step_conclusion ?? "").replace(/^\s*conclusie\s*:\s*/i, ""), opties);
+    const verhaal = stapAlineaTekst(String(s.narrative ?? "").split("\n").filter((r) => r.trim() && !/^\s*[-*#]/.test(r)).join(" "), opties).split(/(?<=[.!?])\s+(?=[A-Z])/).slice(0, 2).join(" ");
+    const tekst = s.zonderData ? "Niet bekeken: geen data voor deze stap." : conclusie || verhaal || "Geen vaststelling buiten de acties en kansen hierboven.";
+    return `**Stap ${s.stepNumber}, ${naam}.** ${tekst}`;
+  });
+  return regels.length > 0 ? [STAPPEN_KORT_KOP, "", ...regels.flatMap((r) => [r, ""])].join("\n").trim() : "";
 }
 
 /** C11: per actie de vier velden van de specialist, in de bijlage (niet op pagina 1). */
@@ -380,7 +521,7 @@ export function actiesUitgewerkt(rijen: readonly Actierij[], vragen: readonly st
   return [
     UITGEWERKT_KOP, "",
     ...rijen.flatMap((r, i) => [
-      `**${i + 1}. ${kort(r.campagne, 120)}**: ${kort(r.ingreep, 260)}`,
+      `**${i + 1}. ${kort(r.campagne, 120)}**: ${r.ingreep.replace(/\s+/g, " ").trim()}`,
       `- Laag: ${LAAG_NAAM[r.laag]}.`,
       `- Waarom het nu zo is: ${kort(waaromNuTekst(r, vragen), 260)}.`.replace(/\.\.$/, "."),
       `- Conflicten: ${r.conflicten.length > 0 ? r.conflicten.map((c) => kort(c, 220)).join("; ") : "geen bekend conflict"}.`.replace(/\.\.$/, "."),
@@ -430,7 +571,11 @@ export function hoofddiagnoses(diagnoses: readonly Diagnose[]): Diagnose["detect
 
 /** De regels "wat speelt" voor de samenvatting: de hoofddiagnoses eerst, dan wat rood of oranje is, plus de schommeling en de mix. */
 export function speeltRegels(diagnoses: readonly Diagnose[], onbesproken: readonly string[], max: number): string[] {
-  const telt = (d: Diagnose) => d.uitkomst === "rood" || d.uitkomst === "oranje" || ((d.detector === "breuk" || d.detector === "mix") && d.uitkomst === "groen");
+  // Een groene "schommeling binnen de spreiding" naast een rode meting of een ingestort aanbod leest als "niets aan de
+  // hand" (jury maandrun 11 december 2026, verbeterpunt 6): dan staat hij alleen in de bijlage.
+  const roodElders = diagnoses.some((d) => (d.detector === "meting" || d.detector === "aanbod") && d.uitkomst === "rood");
+  const telt = (d: Diagnose) => d.uitkomst === "rood" || d.uitkomst === "oranje" || ((d.detector === "breuk" || d.detector === "mix") && d.uitkomst === "groen" && !(d.detector === "breuk" && roodElders));
+  const metingRood = diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
   const hoofd = hoofddiagnoses(diagnoses);
   const voorvoegsel = (det: Diagnose["detector"]) => (hoofd[0] === det ? "Hoofddiagnose: " : hoofd[1] === det ? "Tweede hoofddiagnose: " : "");
   const regel = (det: Diagnose["detector"], tekst: string) => {
@@ -445,7 +590,8 @@ export function speeltRegels(diagnoses: readonly Diagnose[], onbesproken: readon
       // Eén regel voor alle verliesposten, met de posten die geen stap bespreekt erbij (#40).
       const namen = lijst.flatMap((d) => d.campagnes ?? []);
       const stil = namen.filter((n) => onbesproken.some((o) => o.toLowerCase() === n.toLowerCase()));
-      regels.push(regel(detector, `verliesposten (een groot deel van de kosten tegen veel hogere kosten per conversie): ${namen.join(", ")}${stil.length > 0 ? `; geen stap bespreekt ${stil.join(", ")}` : ""}.`));
+      // Bij een rode meting zijn het kandidaten, geen feit: de kosten per conversie rusten op een telling die niet klopt.
+      regels.push(regel(detector, `verliesposten (${metingRood ? "kandidaten, nog geen bewijs zolang de meting rood is: " : ""}een groot deel van de kosten tegen veel hogere kosten per conversie): ${namen.join(", ")}${stil.length > 0 ? `; geen stap bespreekt ${stil.join(", ")}` : ""}.`));
       continue;
     }
     for (const d of [...lijst].sort((a, b) => ERNST[a.uitkomst] - ERNST[b.uitkomst])) {
@@ -571,7 +717,8 @@ export const MAX_MEETVRAGEN_VOORAAN = 2;
 export function kiesVragen(diagnoses: readonly Diagnose[], vasteVragen: readonly string[]): { vragen: string[]; overloop: string[] } {
   const MEET = new Set<Diagnose["detector"]>(["meting", "breuk", "accounttype"]);
   const uit = (meet: boolean) => diagnoses.filter((d) => MEET.has(d.detector) === meet).flatMap((d) => d.gevolgen.vragen).filter((q) => q !== DOELVRAAG);
-  const meet = [...new Set(uit(true))];
+  // Een verdwenen verkoopactie (de maand is niet te lezen tot de import binnen is) gaat vóór elke andere vraag.
+  const meet = [...new Set(uit(true))].sort((a, b) => Number(b.includes(VRAAG_VERDWENEN_KERN)) - Number(a.includes(VRAAG_VERDWENEN_KERN)));
   const doel = diagnoses.some((d) => d.gevolgen.vragen.includes(DOELVRAAG)) ? [DOELVRAAG] : [];
   const volgorde = [...new Set([...meet.slice(0, MAX_MEETVRAGEN_VOORAAN), ...doel, ...vasteVragen, ...meet.slice(MAX_MEETVRAGEN_VOORAAN), ...uit(false)])];
   return { vragen: volgorde.slice(0, MAX_VRAGEN), overloop: volgorde.slice(MAX_VRAGEN) };
@@ -588,13 +735,45 @@ export interface KlantFormatInvoer {
   vasteVragen?: readonly string[];
   /** C10: verboden acties uit de stapacties die de actiepoort weigerde (naast die van kiesActies). */
   geweigerdeActies?: readonly GeweigerdeActie[];
+  /** Ronde 3: de kansenlaag (kansen.ts, kansenSectie), al als markdown; leeg of weggelaten: geen sectie. */
+  kansen?: string;
+}
+
+/**
+ * Regelcodes (A-01, B-06, R13, L-03, vraag 12, 8c) en poortnamen (geen_roas_advies) zijn bureautaal: ze staan in de
+ * bijlage, niet in de klanttekst bovenaan (jury maandrun 11 december 2026, verbeterpunt 6). Haalt een tussen haakjes
+ * gezette groep weg als die alleen uit codes bestaat, en een code achter een dubbele punt binnen haakjes.
+ */
+const CODE = String.raw`(?:[A-Z]{1,2}-\d{2}|R\d{1,2}|C\d{1,2}[a-z]?|T\d{2}|[1-9][a-e]|vraag \d{1,2}(?: \([A-C]\))?|[a-z]+(?:_[a-z]+)+)`;
+const CODEGROEP = new RegExp(String.raw`\s*\((?:${CODE})(?:\s*[,;:]\s*(?:${CODE}))*\)`, "g");
+const CODE_ACHTER = new RegExp(String.raw`\s*\((?:${CODE})(?:\s*[,;]\s*(?:${CODE}))*:\s*`, "g");
+export function zonderRegelcodes(t: string): string {
+  return t.replace(CODEGROEP, "").replace(CODE_ACHTER, " (");
+}
+
+/**
+ * Bij een rode telling staan conversies, waarde en ROAS niet in de samenvatting (eigenaar, vraag 1). De kosten wel, met
+ * de reden waarom de rest ontbreekt: een samenvatting zonder enig resultaat las als "er is niets gebeurd" (jury maandrun
+ * 11 december 2026, verbeterpunt 6). Null als er geen maandregel met kosten is.
+ */
+export function kostenregelBijRodeTelling(regels: readonly string[], reden: string): string | null {
+  for (const r of regels) {
+    // Een komma met een spatie scheidt de delen; "28.758,10" heeft een komma zonder spatie.
+    const m = /^-\s*([^:]+):\s*kosten\s+(.+?)(?:,\s|\.$)/.exec(r);
+    // Haakjes in de reden worden komma's: anders "(… (een import die nog niet binnen is?))" (review 11 december).
+    if (m) return `- ${m[1]}: kosten ${m[2]}. Conversies, conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (${reden.replace(/\s*\(([^()]*)\)/g, ", $1")}).`;
+  }
+  return null;
 }
 
 /** Samenvatting (hooguit tien regels), acties, vragen, wat we niet zagen, en de diagnoses als bijlage. */
 export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const aannames = invoer.diagnoses.filter((d) => d.aanname).map((d) => `- Aanname: ${d.aanname}`);
   const metingRood = invoer.diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
-  const cijfers = cijferregelsVoorMeting(invoer.cijferregels, metingRood, meetLichtenUit(invoer.diagnoses)).slice(0, 4);
+  const lichtenNu = meetLichtenUit(invoer.diagnoses);
+  const metingDiag = invoer.diagnoses.find((d) => d.detector === "meting");
+  const kostenRegel = lichtenNu?.telling === "rood" && metingDiag ? kostenregelBijRodeTelling(invoer.cijferregels, metingDiag.label) : null;
+  const cijfers = [...(kostenRegel ? [kostenRegel] : []), ...cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu)].slice(0, 4);
   const ruimte = MAX_SAMENVATTING_REGELS - cijfers.length - Math.min(aannames.length, 2);
   const samenvatting = [
     "## Samenvatting", "",
@@ -608,17 +787,19 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const tekst = (t: string) => vulVerwijzingenIn(t, invoer.blad).tekst;
   const bijlage = [
     DIAGNOSES_KOP, "",
-    "| Id | Regel | Oordeel | Diagnose | Onderbouwing |",
-    "|---|---|---|---|---|",
-    ...invoer.diagnoses.map((d) => `| ${d.id} | ${d.regel} | ${UITKOMST_LABEL[d.uitkomst]} | ${cel(d.label)} | ${tekst(d.uitkomst === "niet_beoordeeld" ? d.redenNietBeoordeeld ?? "" : d.toelichting).replace(/\|/g, "/").replace(/\s+/g, " ").trim()} |`),
-    ...(invoer.acties.lot.length > 0 ? ["", "Keuze van de acties:", ...invoer.acties.lot.map((l) => `- ${l}`)] : []),
+    // Ronde 3: zonder de kolom met de regelcode (A-01, S-02): bureautaal (jury 11 december, verbeterpunt 6).
+    "| Nr | Oordeel | Diagnose | Onderbouwing |",
+    "|---|---|---|---|",
+    ...invoer.diagnoses.map((d) => `| ${d.id} | ${UITKOMST_LABEL[d.uitkomst]} | ${cel(klantTekst(d.label))} | ${klantTekst(tekst(d.uitkomst === "niet_beoordeeld" ? d.redenNietBeoordeeld ?? "" : d.toelichting)).replace(/\|/g, "/").replace(/\s+/g, " ").trim()} |`),
+    ...(invoer.acties.lot.length > 0 ? ["", "Keuze van de acties:", ...invoer.acties.lot.map((l) => `- ${klantTekst(l)}`)] : []),
     ...(overloop.length > 0 ? ["", `Vragen die niet in de ${MAX_VRAGEN} pasten:`, ...overloop.map((q) => `- ${q}`)] : []),
   ];
   const nietDoen = nietDoenRegels(invoer.diagnoses, [...invoer.acties.geweigerd, ...(invoer.geweigerdeActies ?? [])]);
   return [
-    samenvatting.join("\n"),
-    actieTabel(invoer.acties.rijen),
-    nietDoen.length > 0 ? [NIET_DOEN_KOP, "", ...nietDoen].join("\n") : "",
+    zonderRegelcodes(samenvatting.join("\n")),
+    actieTabel(invoer.acties.rijen.map((r) => ({ ...r, waarom: zonderRegelcodes(r.waarom), wanneer: zonderRegelcodes(r.wanneer), risico: zonderRegelcodes(r.risico) }))),
+    invoer.kansen ? zonderRegelcodes(invoer.kansen) : "",
+    nietDoen.length > 0 ? [NIET_DOEN_KOP, "", ...nietDoen.map(zonderRegelcodes)].join("\n") : "",
     vragen.length > 0 ? [VRAGEN_KOP, "", ...vragen.map((q, i) => `${i + 1}. ${q}`)].join("\n") : "",
     // De reden kan een verwijzing dragen (S-01: het aandeel van Shopping, {T3}): ingevuld, zoals in de bijlage.
     [NIET_GEZIEN_KOP, "", bronstatusRegel(invoer.blad), ...nietGezien.map((d) => `- ${d.label.charAt(0).toUpperCase()}${d.label.slice(1)}: ${tekst(d.redenNietBeoordeeld ?? "")}`)].join("\n"),

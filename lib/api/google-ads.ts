@@ -9,6 +9,7 @@ import { logger } from "@/lib/logger";
 import type { RuweRegioRij, GeoDoelLabel } from "@/lib/geo/region-rows";
 import { exchangeRefreshToken } from "./google-oauth";
 import { normaliseerValuta } from "@/lib/format/bedrag";
+import { geldigMomentOfNull } from "@/lib/sync/lege-datum";
 import {
   zoekwoordStandUitRij, doelgroeplijstUitRij, productStandUitRij, pmaxZoektermUitRij, eenRijPerProduct,
   type ZoekwoordStand, type DoelgroeplijstStand, type ProductStand, type PmaxZoektermRij,
@@ -1553,7 +1554,8 @@ export function conversieactieUitRij(row: Record<string, unknown>): GoogleAdsCon
     attributionModel: tekst(attributie.attributionModel ?? attributie.attribution_model),
     clickThroughLookbackWindowDays: getalOfNull(a.clickThroughLookbackWindowDays ?? a.click_through_lookback_window_days),
     ga4EventName: tekst(ga4.eventName ?? ga4.event_name),
-    laatsteVerzoekOp: tekst(m.conversionLastReceivedRequestDateTime ?? m.conversion_last_received_request_date_time),
+    // Zonder signaal geeft Google het begin van de Unix-tijd (1969-12-31 in de tijdzone van het account): onbekend.
+    laatsteVerzoekOp: geldigMomentOfNull(m.conversionLastReceivedRequestDateTime ?? m.conversion_last_received_request_date_time),
   };
 }
 

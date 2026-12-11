@@ -28,6 +28,7 @@
 // I/O ingespoten (google, schrijf, leesStand): getest in lib/sync/__conversieacties_sync_test.ts.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { geldigMomentOfNull } from "./lege-datum";
 import type { ConversieactieMaandRij, GoogleAdsConversionAction } from "@/lib/api/google-ads";
 import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 import { foutKern } from "@/lib/api/google-ads-fout";
@@ -100,7 +101,8 @@ export function actieRijen(acties: readonly GoogleAdsConversionAction[], clientI
     ga4_event_name: a.ga4EventName ?? null,
     // Pakket 1 (migratie 135): het laatste signaal van de tag (een metric op conversion_action, 0 operaties). Zonder 135
     // laat de orchestrator hem weg (ACTIE_KOLOMMEN_135, lib/sync/kolom-terugval.ts).
-    last_request_at: a.laatsteVerzoekOp ?? null,
+    // De lege waarde van de API (1969-12-31 in de tijdzone van het account) is geen datum (lib/sync/lege-datum.ts).
+    last_request_at: geldigMomentOfNull(a.laatsteVerzoekOp),
     synced_at: nu,
   }));
 }

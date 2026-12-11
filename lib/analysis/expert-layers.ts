@@ -212,9 +212,26 @@ export async function fetchHypothesisTracking(
 
 // ── LAAG 4: Leading indicators ──────────────────────────────────────────────
 
+/**
+ * De laatste weekstart waarvan de hele week (7 dagen) binnen de analysemaand valt: periodEnd min 6 dagen. Met
+ * week_start <= periodEnd telde de week van maandag 30 november mee, die voor 6 van de 7 dagen in december valt (review
+ * 11 december).
+ */
+export function laatsteHeleWeekStart(periodEnd: string): string {
+  const d = new Date(`${periodEnd.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 6);
+  return d.toISOString().slice(0, 10);
+}
+
 export async function calculateLeadingIndicators(
   supabase: SupabaseClient,
-  clientId: string
+  clientId: string,
+  /**
+   * De maandanalyse: alleen weken die beginnen op of vóór het einde van de analysemaand. Zonder deze grens las de
+   * maandanalyse van november de weken van december (geteld vanaf vandaag), niet de laatste weken van de focusmaand
+   * (jury maandrun 11 december 2026, verbeterpunt 7). Weggelaten: de laatste zes weken tot vandaag, zoals voorheen.
+   */
+  periodEnd?: string
 ): Promise<string> {
   // Fetch conversion lag setting for this client (default: 3 days)
   const { data: settingsRow } = await supabase
@@ -243,10 +260,11 @@ export async function calculateLeadingIndicators(
   // De .limit(6) begrenst het aantal rijen al; wat select("*") erbij haalde waren de kolommen.
   // Deze lus leest er acht, dus die acht staan er nu. De rest van de tabel (afgeleide ratio's die
   // hier niet gebruikt worden, synced_at, id) reisde mee zonder ooit gelezen te worden.
-  const { data: weeklyData } = await supabase
+  const basis = supabase
     .from("ads_account_weekly")
     .select("week_start, clicks, conversions, cost, ctr, avg_cpc, conversion_rate, cost_per_conversion")
-    .eq("client_id", clientId)
+    .eq("client_id", clientId);
+  const { data: weeklyData } = await (periodEnd ? basis.lte("week_start", laatsteHeleWeekStart(periodEnd)) : basis)
     .order("week_start", { ascending: false })
     .limit(6);
 

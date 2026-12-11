@@ -7,7 +7,7 @@
 // Hier gepagineerd met alleRijen (lib/analysis/db-veilig.ts), met een vaste volgorde (maand, id).
 //
 // De bronnen die de route bewust met een limiet laadt omdat ze als ruwe tabel in een prompt gaan
-// (advertenties 100, doelgroepen 100, netwerken 100, producten 200), meldt afkappingBijLimiet: dan
+// (advertenties 100, doelgroepen 100, netwerken 100), meldt afkappingBijLimiet: dan
 // krijgt elk feit van dat niveau status "afgekapt" (feitenblad.ts).
 //
 // Getest in lib/analysis/maand-v3/__bronnen_laden_test.ts met een nep-Supabase die het plafond van
@@ -15,9 +15,11 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alleRijen } from "@/lib/analysis/db-veilig";
+import { addDays } from "@/lib/reporting-date";
 import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 import { productOphalenMislukt } from "@/lib/analysis/maand-dekking";
 import type { Afkapping } from "./feitenblad";
+import type { Niveau } from "@/lib/eval/cijfercontrole";
 import type { ProductdataStand } from "./detectoren-blok-c-data";
 
 type Rij = Record<string, unknown>;
@@ -111,3 +113,187 @@ export function productdataStand(productRijen: readonly Rij[], dimensies: readon
     mislukt: productOphalenMislukt(profiel),
   };
 }
+
+// ── Eén eerlijke lezer voor de bronnen die de route vroeger zelf las (ronde 3, onderzoek stap 1) ──
+//
+// Tot 11 december las de maandroute producten (`.limit(200)`), verspillende zoektermen (`.limit(500)`), het uurschema
+// (zonder periodefilter), de apparaten (account- én campagnerijen) en de weken (geteld tot de focusmaand, maar met een
+// week die erover liep) zelf, buiten deze lezers om. Wat daar afgekapt of uit een ander venster kwam, wist het blad niet:
+// de dekking zei "alle 8 stappen hadden data" bij 300 van 1.270 productrijen, stap 12 gaf een ROAS-oordeel op een
+// uurschema van veertien maanden, en de apparaten van oktober telden dubbel (5 accountrijen plus 38 campagnerijen,
+// 2 x 28.217). Elke lezer hieronder zegt of hij afkapte, en het uurschema of het venster past.
+
+/** Een gelezen bron: de rijen, en of de lezer op zijn plafond stopte. */
+export interface Gelezen { data: Rij[]; afgekapt: boolean }
+
+/** Plafond van de verspillende zoektermen (per week, term, campagne en groep): ruim boven wat één maand oplevert. */
+export const MAX_VERSPILDE_RIJEN = 10_000;
+
+/**
+ * De verspillende zoektermen (ads_search_terms_wasteful) met een week die begint in de focusmaand, ALLE rijen (gepagineerd),
+ * op kosten gesorteerd. Tot 11 december de 500 duurste (894 bij de klant van de jury), zonder dat het blad dat wist.
+ */
+export async function laadVerspillendeTermen(supabase: SupabaseClient, clientId: string, focusMaand: string, tot: string, max = MAX_VERSPILDE_RIJEN): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_search_terms_wasteful").select("*").eq("client_id", clientId).gte("week_start", `${focusMaand}-01`).lte("week_start", tot).order("cost", { ascending: false }).order("id").range(a, b),
+    "ads_search_terms_wasteful",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/** Alle productrijen per maand (ads_product_performance_monthly) van van t/m tot, niet de 200 duurste. */
+export async function laadProductenMaanden(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_product_performance_monthly").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    "ads_product_performance_monthly",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
+ * De apparaten van het ACCOUNT (level = 'account') van van t/m tot. De tabel heeft per maand ook een rij per campagne en
+ * apparaat; zonder dit filter telde elke som die de niveaus niet scheidt (de prompt van stap 10, de drempelsectie) het
+ * account twee keer.
+ */
+export async function laadApparatenAccount(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = 5_000): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_device_performance_monthly").select("*").eq("client_id", clientId).eq("level", "account").gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    "ads_device_performance_monthly",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/** Het uurschema: de rijen als het venster in de focusmaand valt, anders leeg met het venster dat er wel is. */
+export interface GelezenUurschema extends Gelezen {
+  /** Valt een venster van de sync binnen de focusmaand? Nee: `data` is leeg en `beschikbaar` zegt welk venster er is. */
+  past: boolean;
+  /** Het venster dat de sync heeft (het laatste), als het niet past; null: geen uurschema gesynct. */
+  beschikbaar: { van: string; tot: string } | null;
+}
+
+/**
+ * Het uurschema (ads_ad_schedule_performance) ALLEEN als het venster van de sync binnen de focusmaand valt
+ * (period_start >= de 1e, period_end <= de laatste dag). De sync schrijft nu één venster van veertien maanden tot vandaag;
+ * stap 12 gaf daarop een oordeel "in november" (jury 11 december). Past het niet, dan geen rijen en het venster dat er
+ * is: "niet in deze periode beschikbaar", niet stil een ander venster.
+ *
+ * GEVOLG (review ronde 3, K6): op 11 december 2026 had de database voor alle 26 klanten precies één venster
+ * (2025-10-01 t/m 2026-12-11), dus krijgt elke maandrun nu "niet in deze periode beschikbaar" in stap 12 en in de
+ * dekking. Dat is eerlijk, maar het zet het uurschema van stap 12 in de praktijk uit. OPEN, in de sync: een venster per
+ * kalendermaand naast het lange venster (ads_ad_schedule_performance met period_start/period_end van die maand). Pas dan
+ * heeft stap 12 weer een uurschema.
+ */
+export async function laadUurschema(supabase: SupabaseClient, clientId: string, focusMaand: string, tot: string, max = 10_000): Promise<GelezenUurschema> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_ad_schedule_performance").select("*").eq("client_id", clientId).gte("period_start", `${focusMaand}-01`).lte("period_end", tot).order("day_of_week").order("hour_of_day").order("campaign_id").order("id").range(a, b),
+    "ads_ad_schedule_performance",
+    { max },
+  );
+  if (rijen.length > 0) return { data: rijen, afgekapt, past: true, beschikbaar: null };
+  const laatste = await supabase.from("ads_ad_schedule_performance").select("period_start, period_end").eq("client_id", clientId).order("period_end", { ascending: false }).limit(1);
+  const r = (laatste.data ?? [])[0] as Rij | undefined;
+  const beschikbaar = r && r.period_start && r.period_end ? { van: String(r.period_start).slice(0, 10), tot: String(r.period_end).slice(0, 10) } : null;
+  return { data: [], afgekapt: false, past: false, beschikbaar };
+}
+
+/**
+ * De weken van het account (ads_account_weekly) met waarde, van `van` tot en met de laatste HELE week vóór het einde
+ * van de focusmaand (week_start + 6 <= tot). Een week die over het einde van de maand loopt, hoort niet bij de maand:
+ * zijn kosten en waarde vallen deels in de maand erna.
+ */
+export async function laadAccountWeken(supabase: SupabaseClient, clientId: string, van: string, tot: string): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_account_weekly").select("week_start, cost, conversions, conversions_value, clicks, impressions").eq("client_id", clientId).gte("week_start", van).lte("week_start", addDays(tot, -6)).order("week_start").order("id").range(a, b),
+    "ads_account_weekly",
+    { max: 1_000 },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
+ * De campagnes met minstens één doelgroep (ook in observatie) in ads_audience_performance_monthly van van t/m tot, voor
+ * de kans "Search zonder doelgroep" (kansen.ts). Alleen de campagnenaam, alle rijen: de route laadt de doelgroepen
+ * zelf met een limiet van 100 (op kosten), en uit een deel is "geen doelgroep" niet te zeggen. Null bij een leesfout of
+ * een afkapping: dan is het onbekend, en komt er geen kans.
+ *
+ * Ook null (niet gemeten) als de sync de dimensie "audience" niet beschikbaar meldt, of als er in het venster geen
+ * enkele doelgroeprij is (review ronde 3, K1). De sync leest alleen ad_group_audience_view, en alleen rijen met
+ * vertoningen: doelgroepen op campagneniveau en doelgroepen zonder vertoningen ziet hij niet. Op 11 december 2026
+ * hadden 10 van de 12 klanten met Search-kosten nul doelgroeprijen sinds augustus; zonder deze regel kreeg elke
+ * Search-campagne van die klanten "heeft geen enkele doelgroep". Zie campagnesMetDoelgroepUit.
+ */
+export async function laadCampagnesMetDoelgroep(supabase: SupabaseClient, clientId: string, van: string, tot: string): Promise<Set<string> | null> {
+  try {
+    const { data: dim } = await supabase.from("ads_dimension_availability").select("is_available").eq("client_id", clientId).eq("dimension", "audience").maybeSingle();
+    const { rijen, afgekapt } = await alleRijen<Rij>(
+      (a, b) => supabase.from("ads_audience_performance_monthly").select("id, campaign_name").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b),
+      "ads_audience_performance_monthly",
+      { max: MAX_RIJEN_MAANDBRON },
+    );
+    return campagnesMetDoelgroepUit(rijen, { afgekapt, beschikbaar: dim ? dim.is_available === true : null });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Zuiver deel van laadCampagnesMetDoelgroep. `beschikbaar` false (de sync meldt de dimensie niet beschikbaar), een
+ * afkapping of nul rijen: null, niet gemeten. Een lege verzameling zou "geen enkele campagne heeft een doelgroep"
+ * betekenen, en dat zegt de data niet.
+ */
+export function campagnesMetDoelgroepUit(rijen: readonly Rij[], stand: { afgekapt: boolean; beschikbaar: boolean | null }): Set<string> | null {
+  if (stand.afgekapt || stand.beschikbaar === false) return null;
+  const namen = new Set(rijen.map((r) => String(r.campaign_name ?? "").trim()).filter(Boolean));
+  return namen.size > 0 ? namen : null;
+}
+
+/** Zoveel ruwe productrijen (de duurste) krijgt stap 6 als de verrijking ontbreekt; het blad krijgt ze allemaal. */
+export const MAX_PRODUCTRIJEN_RUW = 200;
+
+/** Per niveau van het blad: hoe de dekkingsregel die invoer noemt (met de stap die hem leest). */
+const DEKKING_NAAM: Partial<Record<Niveau, string>> = {
+  product: "producten (stap 6)",
+  zoekterm: "zoektermen (stap 7)",
+  zoekwoordtype: "zoekwoorden (stap 7)",
+  advertentiegroep: "advertentiegroepen (stap 1)",
+  advertentie: "advertenties (stap 8)",
+  doelgroep: "doelgroepen (stap 9)",
+  regio: "regio's (stap 9)",
+  apparaat: "apparaten (stap 10)",
+  netwerk: "netwerken (stap 12)",
+  dag: "uurschema (stap 12)",
+};
+
+/**
+ * De dekkingsregel uit wat het BLAD las (ronde 3): elk niveau met een afkapping wordt "deels", met het aantal rijen dat
+ * werkelijk gelezen is; een uurschema dat niet in de focusmaand valt, is "niet bekeken" met het venster dat er wel is.
+ * Tot 11 december hield de route een eigen lijst met limieten bij ("verspillende zoektermen 500"), los van het blad: wat
+ * de lijst niet noemde (de producten per maand, 300 van 1.270), stond als gedekt.
+ */
+export function dekkingUitBlad(
+  afgekapt: Partial<Record<Niveau, Afkapping>>,
+  opties: { uurschema?: Pick<GelezenUurschema, "past" | "beschikbaar" | "data"> | null; focusMaand?: string } = {},
+): Array<{ naam: string; reden: string }> {
+  const uit: Array<{ naam: string; reden: string }> = [];
+  for (const [niveau, a] of Object.entries(afgekapt) as Array<[Niveau, Afkapping]>) {
+    const naam = DEKKING_NAAM[niveau] ?? `${niveau} (${a.bron})`;
+    uit.push({ naam, reden: `deels: ${nlGetal(a.geladen)} rijen gelezen, daarna stopte de lezer${a.limiet !== null ? ` op zijn limiet van ${nlGetal(a.limiet)}` : " op zijn plafond"}; de rest niet bekeken` });
+  }
+  const u = opties.uurschema;
+  if (u && !u.past) {
+    uit.push({ naam: "uurschema (stap 12)", reden: u.beschikbaar ? `niet in deze periode beschikbaar: de sync heeft ${u.beschikbaar.van} t/m ${u.beschikbaar.tot}${opties.focusMaand ? `, geen venster binnen ${opties.focusMaand}` : ""}` : "niet gesynct" });
+  }
+  return uit;
+}
+
+/** De sectie van stap 12 als het uurschema niet in de focusmaand valt: geen ander venster in de plaats. */
+export function uurschemaNietInPeriode(focusMaand: string, beschikbaar: { van: string; tot: string } | null): string {
+  return beschikbaar
+    ? `## Ad Schedule Performance\nNiet in deze periode beschikbaar: de sync heeft alleen een uurschema van ${beschikbaar.van} t/m ${beschikbaar.tot}, geen venster binnen ${focusMaand}. Geef GEEN oordeel en geen advies over dagen, dagdelen of uren, en noem geen cijfers uit een ander venster.`
+    : `## Ad Schedule Performance\nGeen uurschema gesynct. Geef GEEN oordeel en geen advies over dagen, dagdelen of uren.`;
+}
+
+const nlGetal = (x: number): string => x.toLocaleString("nl-NL");

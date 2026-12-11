@@ -131,7 +131,7 @@ const ACTIES = [
   const a = conversieactiesUitRijen(ACTIES);
   const vind = (n: string) => a.find((x) => x.naam === n) as Conversieactie;
   check("C6a verwijderde acties vallen weg", a.length === 4 && !a.some((x) => x.naam === "Oude tag"));
-  check("C6a soort: telefoon/import, GA4-import, Google-tag", actieSoort("UPLOAD_CALLS") === "telefoon" && actieSoort("GOOGLE_ANALYTICS_4_PURCHASE") === "GA4-import" && actieSoort("WEBPAGE") === "Google-tag op de website" && actieSoort("UPLOAD_CLICKS") === "import (offline of extern)");
+  check("C6a soort: telefoon/import, GA4-import, Google-tag (UPLOAD_CALLS is een upload, dus een import: review 11 december)", actieSoort("UPLOAD_CALLS") === "import (offline of extern)" && actieSoort("AD_CALL") === "telefoon" && actieSoort("GOOGLE_ANALYTICS_4_PURCHASE") === "GA4-import" && actieSoort("WEBPAGE") === "Google-tag op de website" && actieSoort("UPLOAD_CLICKS") === "import (offline of extern)");
   check("C6a waarde: vast, dynamisch, geen", vind("Telefoonverkoop").waarde === "vast" && vind("GA4 aankoop").waarde === "dynamisch" && vind("Formulier verzonden").waarde === "geen");
   check("C6a nieuw: na de eerste sync verschenen, de rest niet", vind("Formulier verzonden").nieuw && !vind("Telefoonverkoop").nieuw && CONVERSIEACTIE_NIEUW_MARGE_DAGEN === 2);
   check("C6a tegenvoorbeeld: de eerste sync maakt niets nieuw", conversieactiesUitRijen([actieRij("a"), actieRij("b", { first_seen_at: "2026-11-03T08:20:00Z" })]).every((x) => !x.nieuw));
@@ -149,7 +149,7 @@ const ACTIES = [
   check("C6a ook de waarde over twaalf maanden", ca.some((f) => f.basis === BASIS_CA_WAARDE && f.naam === "GA4 aankoop" && f.periode.includes("..")));
   const meting = D.find((d) => d.detector === "meting");
   const tekst = vulVerwijzingenIn(meting?.toelichting ?? "", blad).tekst;
-  check("C6a de meetdiagnose noemt de primaire acties bij naam, met soort en waarde", /"Telefoonverkoop" \(telefoon, vaste waarde, elke conversie\)/.test(tekst) && /"GA4 aankoop" \(GA4-import, dynamische waarde/.test(tekst), tekst);
+  check("C6a de meetdiagnose noemt de primaire acties bij naam, met soort en waarde", /"Telefoonverkoop" \(import \(offline of extern\), vaste waarde, elke conversie\)/.test(tekst) && /"GA4 aankoop" \(GA4-import, dynamische waarde/.test(tekst), tekst);
   check("C6a ... en uit welke actie de conversies en de waarde kwamen", /van de conversies uit "Telefoonverkoop"/.test(tekst) && /van de conversiewaarde uit "GA4 aankoop"/.test(tekst), tekst);
   check("C6a ... een nieuwe actie zonder waarde die meetelt", /zonder waarde, maar wel meetellend: "Formulier verzonden"/.test(tekst) && /nieuw: "Formulier verzonden"/.test(tekst), tekst);
   check("C6a de verwijzingen zijn ingevuld en bestaan", !/\{[A-Z]+\d+\}/.test(tekst) && (meting?.bewijs ?? []).every((id) => blad.perId.has(id) || blad.periodes.some((p) => p.id === id)));

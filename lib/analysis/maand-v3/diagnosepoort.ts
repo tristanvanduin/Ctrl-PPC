@@ -86,7 +86,8 @@ import { BASIS_AOV_OMZET, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CP
 import type { Metriek } from "@/lib/eval/cijfercontrole";
 
 export type DiagnosePoortRegel = "breuk_zonder_detector" | "markt_zonder_typeontleding" | "leerfase_claim" | "showroom_zonder_feit" | "bijzaak_als_hoofddiagnose" | "kannibalisatiebedrag"
-  | "feedconclusie_zonder_productdata" | "handmatig_verouderd" | "cpa_te_hoog_binnen_band" | "conversieoordeel_bij_kapotte_telling" | "roas_per_maand";
+  | "feedconclusie_zonder_productdata" | "handmatig_verouderd" | "cpa_te_hoog_binnen_band" | "conversieoordeel_bij_kapotte_telling" | "roas_per_maand"
+  | "roas_kwalificatie_bij_rode_meting";
 export type DiagnoseHerstelRegel = "woordkeus" | "lens_breder_dan_maand" | "cpa_naast_orderwaarde" | "leerfase_onbevestigd" | "roas_per_maand";
 
 export interface DiagnosePoortRapport {
@@ -421,6 +422,18 @@ function breukwoordGedragen(woord: string, zin: string, oordeel: PoortOordeel): 
   return false;
 }
 
+// Jury maandrun 11 december 2026, punt 9: "Desktop levert een gezonde ROAS van 2,13x" bij een rode meting (89% van die
+// waarde kwam uit één maand). Een kwalificatie van de ROAS of het rendement ("gezond", "sterk", "rendabelste") is een
+// oordeel op een getal dat bij een rode meting niets bewijst; OORDEEL vangt de negatieve woorden, dit de positieve.
+const ROAS_KWALIFICATIE = new RegExp(String.raw`\b(?:gezonde?|sterke?|goede?|uitstekende?|prima|solide|mooie?|winstgevende?|rendabele?)\s+(?:\w+\s+){0,2}(?:ROAS|rendement|return)\b|\b(?:ROAS|rendement)\s+(?:\S+\s+){0,5}?(?:is|was|blijft|bleef|ligt|lag)\s+(?:\w+\s+)?(?:gezond|sterk|goed|uitstekend|prima|solide)\b|\b(?:meest\s+rendabele?|rendabelste|winstgevendste|best\s+renderende?)\b`, "i");
+
+/** Kwalificeert deze zin de ROAS of het rendement positief (punt 9)? Geen vraag, vermoeden, tabel of zin over de meting. */
+export function roasKwalificatie(zin: string): boolean {
+  if (/^\s*[|#]/.test(zin) || /\?/.test(zin) || VERMOEDEN.test(zin) || OVER_DE_METING.test(zin)) return false;
+  const m = ROAS_KWALIFICATIE.exec(zin);
+  return !!m && !isOntkend(zin.slice(0, m.index), { zonder: false });
+}
+
 /** Welke regel een zin breekt, of null. */
 export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel | null {
   if (!oordeel.breukToegestaan && breukClaims(zin).some((w) => !breukwoordGedragen(w, zin, oordeel))) return "breuk_zonder_detector";
@@ -433,6 +446,7 @@ export function toetsZin(zin: string, oordeel: PoortOordeel): DiagnosePoortRegel
   if (oordeel.handmatigVerouderdVerboden && handmatigVerouderd(zin)) return "handmatig_verouderd";
   if (oordeel.cpaBinnenBand && cpaTeHoog(zin) && !noemtCampagne(zin, oordeel.campagneNamen ?? [])) return "cpa_te_hoog_binnen_band";
   if (oordeel.tellingRood && conversieoordeel(zin)) return "conversieoordeel_bij_kapotte_telling";
+  if ((oordeel.metingRood || oordeel.roasGeenRendement) && roasKwalificatie(zin)) return "roas_kwalificatie_bij_rode_meting";
   return null;
 }
 

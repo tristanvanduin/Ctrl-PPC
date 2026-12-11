@@ -273,6 +273,8 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   ads_creative_performance: MAAND(),
   ads_audience_performance_monthly: MAAND(),
   ads_country_monthly: MAAND(),
+  // De regio's binnen het land (maandanalyse stap 9, sinds de jury van 11 december 2026).
+  ads_region_monthly: MAAND(),
   ads_network_performance_monthly: MAAND(),
   ads_product_performance_monthly: MAAND(),
   ads_keyword_performance_monthly: {

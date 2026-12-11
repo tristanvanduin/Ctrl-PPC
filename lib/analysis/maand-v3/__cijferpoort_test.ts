@@ -350,5 +350,86 @@ check("bevinding: een venster dat niet op het blad staat wordt leeg, niet stil e
 const kort = toetsTekst(vulVerwijzingenIn(`De ROAS van het account daalde {${roasMomVers.id}:kort}.`, vers).tekst, vers);
 check("{X:kort} wordt niet ingevuld en de poort weigert de zin (onbekende_verwijzing)", kort.zinnen[0]?.uitkomst === "weg" && kort.zinnen[0].fouten.some((f) => f.regel === "onbekende_verwijzing"), JSON.stringify(kort.zinnen[0]));
 
+// ── Jury maandrun 11 december 2026, fout c: het accounttotaal bij één object ──
+//
+// De drie zinnen uit de run, geanonimiseerd: het accounttotaal (US$ 28.758,10 kosten, 9.915 klikken) bij één campagne
+// en bij één advertentie, en de account-CPA (US$ 356,84) bij één product. Op de oude code ging de eerste naar het
+// campagnecijfer "hersteld" (dan stond er "US$ 1.001,71 spend zonder conversies" terwijl die campagne 3 conversies had)
+// en gingen de tweede en derde ongewijzigd door: advertentie en product kent het blad niet, dus las de poort hun
+// getallen als accountcijfers.
+{
+  const camp = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "campaign", entity_name: DELTA, metric: "Conversions", current_value: 0, previous_value: null, change_pct: null,
+    cause: "Campagne realiseerde US$28.758,10 spend zonder conversies doordat de kosten naar een te brede doelgroep gingen." })] }), blad);
+  check("fout c: het accounttotaal bij een campagne valt weg (geen herstel naar het campagnecijfer)", !camp.stap.findings[0].cause, String(camp.stap.findings[0].cause));
+  check("fout c: met de reden 'accounttotaal'", camp.rapport.fouten.some((f) => f.regel === "label_mismatch" && /accounttotaal/.test(f.uitleg)), JSON.stringify(camp.rapport.fouten.map((f) => f.uitleg)));
+  const ad = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "ad", entity_name: `${ALFA} - Ad 100000000001`, metric: "CVR", current_value: 0, previous_value: null, change_pct: null,
+    cause: "Nieuw ingezette sale-copy trok 9.915 klikken en US$ 28.758,10 spend aan zonder een enkele conversie te realiseren." })] }), blad);
+  check("fout c: de accounttotalen bij één advertentie vallen weg", !ad.stap.findings[0].cause, String(ad.stap.findings[0].cause));
+  const product = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "product", entity_name: "Bank Omega, hoekmodel links", metric: "Conversions", current_value: 0.81, previous_value: null, change_pct: null,
+    cause: "Product liet een stijging in conversies zien naar 0,81 met een CPA van US$ 356,84." })] }), blad);
+  check("fout c: de account-CPA bij één product valt weg", !product.stap.findings[0].cause, String(product.stap.findings[0].cause));
+  // Tegenvoorbeelden: het eigen cijfer van de campagne blijft, en een uitdrukkelijke vergelijking met het account ook.
+  const eigen = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "campaign", entity_name: DELTA, metric: "Spend", current_value: 1001.71, previous_value: null, change_pct: null,
+    cause: "De campagne kostte in november US$ 1.001,71." })] }), blad);
+  check("fout c tegenvoorbeeld: het eigen bedrag van de campagne blijft", hs(eigen.stap.findings[0].cause ?? "") === "De campagne kostte in november US$ 1.001,71.", String(eigen.stap.findings[0].cause));
+  const vergelijk = pasCijferpoortToe(stap({ findings: [bevinding({ entity_type: "product", entity_name: "Bank Omega, hoekmodel links", metric: "CPA", current_value: null, previous_value: null, change_pct: null,
+    cause: "De kosten per conversie liggen ruim boven het accountgemiddelde van US$ 356,84." })] }), blad);
+  check("fout c tegenvoorbeeld: een vergelijking met het account bij een product blijft", !!vergelijk.stap.findings[0].cause, String(vergelijk.stap.findings[0].cause));
+  // De ratio bij een genoemde campagne blijft herstelbaar (review B1 (a)): alleen een TOTAAL is nooit van één campagne.
+  check("fout c: de CPA van het account bij een campagne wordt nog steeds hersteld", toets(`De CPA van ${BETA} was US$ 356,84.`).uitkomst === "hersteld");
+}
+
+// ── Review 11 december, B1: dezelfde drie zinnen op een blad zoals dat van de echte run ──
+//
+// Op de echte run kwamen ze er alle drie door, terwijl de test hierboven slaagde: (1) het blad had één land (US, dus
+// land = account) en de herkenner las "US" in "US$" als dat land, zodat het accounttotaal een "landfeit" werd; (2) de
+// niveaus advertentie en product waren afgekapt (limiet 100 en 200) en de poort sloeg elk getal bij een afgekapt object
+// over vóór de objectregel; (3) het product stond wel op het blad (een bekende entiteit), met een ratio (CPA).
+{
+  const PRODUCT = "Bank Omega, hoekmodel links";
+  const RMK = "Remarketing Sigma #2";
+  const basis = lfInvoer();
+  const echt = bouwFeitenblad({
+    ...basis,
+    campagnes: [...(basis.campagnes ?? []), { month: "2026-11-01", campaign_name: RMK, campaign_type: "DISPLAY", cost: 608.37, conversions: 0, conversions_value: 0, clicks: 410, impressions: 90000 }],
+    landen: [
+      { month: "2026-11-01", country_code: "US", cost: 28758.10, conversions: 80.59, conversions_value: 3860.86, clicks: 9915, impressions: 506094 },
+      { month: "2026-10-01", country_code: "US", cost: 28217.45, conversions: 69.82, conversions_value: 87691.60, clicks: 12028, impressions: 610179 },
+    ],
+    advertenties: [{ month: "2026-11-01", ad_id: "100000000001", campaign_name: ALFA, cost: 721.63, clicks: 147, impressions: 3000, conversions: 0, conversions_value: 0 }],
+    producten: [{ month: "2026-11-01", product_title: PRODUCT, campaign_name: GAMMA, cost: 288, conversions: 0.81, conversions_value: 900, clicks: 60, impressions: 4000 }],
+    afgekapt: { advertentie: { bron: "ads_creative_performance", geladen: 100, limiet: 100 }, product: { bron: "ads_product_performance_monthly", geladen: 200, limiet: 200 } },
+  } as FeitenInvoer);
+  const opBlad = (f: Partial<Finding>) => pasCijferpoortToe(stap({ findings: [bevinding(f)] }), echt);
+  const camp = opBlad({ entity_type: "campaign", entity_name: RMK, metric: "Conversies", current_value: 0, previous_value: null, change_pct: null,
+    cause: "Campagne realiseerde US$28.758,10 spend zonder conversies doordat 100,0% van de kosten naar een te brede doelgroep ging." });
+  check("B1: accounttotaal bij een campagne, letterlijk 'US$28.758,10', blad met één land: weg", !camp.stap.findings[0].cause, String(camp.stap.findings[0].cause));
+  const ad = opBlad({ entity_type: "ad", entity_name: `${ALFA} - Ad 100000000001`, metric: "CVR", current_value: 0, previous_value: null, change_pct: null,
+    cause: "Nieuw ingezette sale-copy trok 9.915 klikken en US$ 28.758,10 spend aan zonder een enkele conversie te realiseren." });
+  check("B1: accounttotalen bij een advertentie uit een afgekapte bron: weg", !ad.stap.findings[0].cause, String(ad.stap.findings[0].cause));
+  const prod = opBlad({ entity_type: "product", entity_name: PRODUCT, metric: "Conversies", current_value: 0.81, previous_value: null, change_pct: null,
+    cause: "Product liet een stijging in conversies zien naar 0,81 met een CPA van US$ 356,84." });
+  check("B1: account-CPA bij een bekend product uit een afgekapte bron: weg", !prod.stap.findings[0].cause, String(prod.stap.findings[0].cause));
+  // "US$" is geen land: het accounttotaal is geen landfeit meer.
+  check("B1: 'US' vlak voor '$' is geen entiteit", !controleerCijfers("Het kostte US$28.758,10.", echt.register).getallen[0]?.getal.entiteiten.includes("US"));
+  // Tegenvoorbeelden op hetzelfde blad.
+  const eigenAd = opBlad({ entity_type: "ad", entity_name: `${ALFA} - Ad 100000000001`, metric: "Clicks", current_value: 147, previous_value: null, change_pct: null,
+    cause: "De advertentie trok 147 klikken en kostte US$ 721,63." });
+  check("B1 tegenvoorbeeld: de eigen cijfers van de advertentie blijven", !!eigenAd.stap.findings[0].cause, String(eigenAd.stap.findings[0].cause));
+  const land = opBlad({ entity_type: "country", entity_name: "United States", metric: "Spend", current_value: 28758.10, previous_value: null, change_pct: null,
+    cause: "De Verenigde Staten namen US$ 28.758,10 en 80,59 conversies voor hun rekening." });
+  check("B1 tegenvoorbeeld: het enige land onder zijn volle naam houdt de (gelijke) accounttotalen", !!land.stap.findings[0].cause && land.rapport.fouten.length === 0, JSON.stringify(land.rapport.fouten));
+  // I3: een deel van het geheel.
+  for (const [naam, f] of [
+    ["conversies van de", { entity_type: "campaign", entity_name: DELTA, metric: "Conversions", current_value: 3, cause: `${DELTA} kreeg 3 van de 80,59 conversies.` }],
+    ["kosten van de", { entity_type: "campaign", entity_name: DELTA, metric: "Spend", current_value: 1001.71, cause: `${DELTA} nam US$ 1.001,71 van de US$ 28.758,10 kosten voor zijn rekening.` }],
+    ["klikken van de", { entity_type: "ad", entity_name: `${ALFA} - Ad 100000000001`, metric: "Clicks", current_value: 147, cause: "De advertentie trok 147 van de 9.915 klikken." }],
+    ["out of", { entity_type: "campaign", entity_name: DELTA, metric: "Conversions", current_value: 3, cause: `${DELTA} drove 3 out of 80.59 conversions.` }],
+  ] as const) {
+    const u = opBlad({ ...f, previous_value: null, change_pct: null } as Partial<Finding>);
+    check(`I3: een deel van het accounttotaal ("${naam}") blijft ongewijzigd`, hs(String(u.stap.findings[0].cause ?? "")) === f.cause && u.rapport.fouten.length === 0, `${u.stap.findings[0].cause} ${JSON.stringify(u.rapport.fouten)}`);
+  }
+}
+
 console.log(`cijferpoort: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

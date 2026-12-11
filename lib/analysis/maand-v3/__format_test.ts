@@ -9,7 +9,7 @@
 import { bouwFeitenblad } from "./feitenblad";
 import { DOELVRAAG, koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import {
-  ACTIES_KOP, bronstatusRegel, cijferregelsVoorMeting, DIAGNOSES_KOP, kiesActies, MAX_ACTIES, MIN_ACTIES, NIET_DOEN_KOP, renderKlantFormat, STAPPEN_KOP, VRAGEN_KOP, WIE_MET_KLANT,
+  ACTIES_KOP, bronstatusRegel, cijferregelsVoorMeting, DIAGNOSES_KOP, kiesActies, MAX_ACTIES, MIN_ACTIES, NIET_DOEN_KOP, renderKlantFormat, STAPPEN_KOP, VRAGEN_KOP, WIE_MET_KLANT, WANNEER_KOP,
 } from "./format";
 import { berekendBovenaan, keurMaandrapport, MAX_SAMENVATTING_REGELS, SAMENVATTING_KOP } from "@/lib/analysis/maandrapport";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
@@ -69,10 +69,12 @@ check("samenvatting: de verliesposten, en welke geen stap bespreekt", /verliespo
 // C14: de meting is de hoofddiagnose, de verliesposten de tweede.
 check("samenvatting: de meting rood (hoofddiagnose) en de mix in Shopping, uit code", /- Hoofddiagnose: waardemeting onbruikbaar/.test(samenvatting) && /SHOPPING/.test(samenvatting), samenvatting);
 check("samenvatting: het accounttype als aanname met vraag (GO7)", /Aanname: Het accounttype is niet ingesteld/.test(samenvatting));
-check("de actietabel met de vaste kolommen, met de laag (C2)", md.includes("| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | Wanneer | Wie |"));
+// Ronde 3: het meetvenster staat één keer in de kolomkop van Wanneer, niet in elke rij.
+check("de actietabel met de vaste kolommen, met de laag (C2)", md.includes(`| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | ${WANNEER_KOP} | Wie |`));
 // Review C-a, punt 9: /doel/ alleen ving ook "doelgroepen"; eis de doelvraag zelf.
 check("de vragen aan de klant (welke acties primair, het doel)", md.includes(VRAGEN_KOP) && /primair/.test(md) && md.slice(md.indexOf(VRAGEN_KOP)).includes(DOELVRAAG));
-check("de diagnoses als bijlage, met id en regel", md.includes(DIAGNOSES_KOP) && /\| D1 \| A-03 \|/.test(md));
+// Ronde 3: zonder de regelcode (bureautaal), wel het nummer.
+check("de diagnoses als bijlage, met nummer en zonder regelcode", md.includes(DIAGNOSES_KOP) && /\| D1 \| (?:rood|oranje|groen|niet beoordeeld) \|/.test(md) && !/\| D1 \| A-03 \|/.test(md));
 check("geen verwijzing blijft open staan ({A12} is ingevuld)", !/\{[A-Z]{1,3}\d+\}/.test(md), (md.match(/\{[A-Z]{1,3}\d+\}/g) ?? []).slice(0, 3).join(","));
 check("geen valutateken buiten de valuta van het account", !/€/.test(md));
 
@@ -85,7 +87,7 @@ const mdGroen = renderKlantFormat({ cijferregels, diagnoses: groen, acties: keuz
 check("tegenvoorbeeld: met een groene meting staat ROAS er wel", /ROAS 0,13/.test(mdGroen.slice(0, mdGroen.indexOf(ACTIES_KOP))));
 check("cijferregelsVoorMeting: 'ROAS n.v.t.' gaat er ook uit", cijferregelsVoorMeting(["- x: kosten 1, ROAS n.v.t."], true)[0] === "- x: kosten 1.");
 // Ontwerp 5.1/5.2 en jury 4.10: wie, wat we bewust niet doen, en de bronstatus.
-check("de actietabel heeft een kolom Wie", md.includes("| Wanneer | Wie |") && r.every((x) => x.wie.trim().length > 0));
+check("de actietabel heeft een kolom Wie", md.includes(`| ${WANNEER_KOP} | Wie |`) && r.every((x) => x.wie.trim().length > 0));
 check("de meting doet het bureau met de klant", r[0]?.wie === WIE_MET_KLANT, r[0]?.wie);
 check("'Wat we nu bewust niet doen' uit de verboden: geen waardebieden, geen opschalen op de leadkolom", md.includes(NIET_DOEN_KOP) && /waardebieden/.test(md.slice(md.indexOf(NIET_DOEN_KOP))) && /Niet opschalen/.test(md.slice(md.indexOf(NIET_DOEN_KOP))));
 check("de bronstatus staat onder wat we niet konden zien", /Bronnen: alle tabellen van het feitenblad volledig geladen\./.test(md));

@@ -33,8 +33,12 @@ import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stan
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
-import { kiesActies, renderKlantFormat, STAPPEN_KOP } from "@/lib/analysis/maand-v3/format";
+import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
+import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
+import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
+import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
+import { addDays } from "@/lib/reporting-date";
 import { beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, stapAlsUitvoer, type StapPoortRapport } from "@/lib/analysis/maand-v3/cijferpoort";
 import { notify } from "@/lib/notifications";
 import { getAdapter, type ChannelAdapter } from "@/lib/analysis/channel-adapter";
@@ -92,7 +96,8 @@ import { kanaalMaandDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
 import { canonicalizeFindings, clusterFindings, type CoverageDimension, type NormalizedFinding, type IssueCluster } from "@/lib/analysis/canonicalize";
 import { enforceSopCoverage, deriveDimensionAvailabilityFromClusters } from "@/lib/analysis/coverage-enforcer";
 import { buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
-import { metValutateken, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
+import { persistMonthlyStructuredData, maandOpslagMelding, type MaandOpslag } from "@/lib/analysis/maand-opslag";
+import { metValutateken, zetBedragtekensOm, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import {
   accountRijenVoorVergelijking,
@@ -142,14 +147,14 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
-import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE } from "@/lib/analysis/maand-segmenten";
-import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
+import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, regioSectie, productenGeaggregeerd, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN } from "@/lib/analysis/maand-segmenten";
+import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, afgekapteInvoer, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, laadAdvertentiegroepenMaanden, laadConversieacties, laadProductLabels, laadZoekwoordenMaanden, productdataStand } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
-import { conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
+import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
 import type { Niveau as FeitNiveau } from "@/lib/eval/cijfercontrole";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
@@ -891,114 +896,9 @@ interface AssessedSearchTermRow {
 // acceptance-rapport en de quality-gate. Meta/LinkedIn draaien (nog) zonder checkpoints en zonder
 // per-stap step-validations, dus die gaan als leeg mee; de coverage-, aanbevelings- en taak-
 // criteria van het acceptance-rapport blijven volledig van kracht, net als bij Google.
-// Schrijft findings/recommendations/tasks naar sop_insights/sop_recommendations/sop_tasks.
-// Gedeeld door Google's inline pad en finalizeChannelMonthlySynthesis (Meta/LinkedIn): tot deze
-// extractie riep alleen het Google-pad dit aan, dus Meta/LinkedIn's synthese werd wel berekend
-// (structured_monthly_v2, de PDF-deliverable) maar nooit in deze drie tabellen gezet. sop_insights
-// en sop_recommendations hebben al een sop_type-kolom (geen migratie nodig, al zichtbaar in de
-// bestaande Google-schrijfcode); sop_tasks koppelt alleen via recommendation_id.
-async function persistMonthlyStructuredData(opts: {
-  supabase: SupabaseClient;
-  clientId: string;
-  analysisId: string | null;
-  sopType: string;
-  analysisDate: string;
-  curatedFindings: NormalizedFinding[];
-  structured: Pick<ReturnType<typeof buildStructuredMonthlyOutput>, "recommendations" | "tasks" | "clusters">;
-}): Promise<void> {
-  const { supabase, clientId, analysisId, sopType, analysisDate, curatedFindings: findings, structured } = opts;
-  if (findings.length === 0) return;
-
-  const findingIndexById = new Map(findings.map((finding, index) => [finding.finding_id, index]));
-  const recs = structured.recommendations.map((recommendation) => ({
-    ...recommendation,
-    finding_index: findingIndexById.get(structured.clusters.find((cluster) => cluster.cluster_id === recommendation.cluster_id)?.related_finding_ids[0] || "") ?? null,
-  }));
-  const tasks = structured.tasks;
-
-  try {
-    // Zelfde scheiding als in de korte cadans (normaliseerDoelVeld): een doel of benchmark in
-    // previous_value is geen vorige waarde, en hoort op het scherm niet als "was" te staan.
-    const insightRows = findings.map((f) => normaliseerDoelVeld(f)).map((finding) => ({
-      client_id: clientId,
-      analysis_id: analysisId,
-      sop_type: sopType,
-      analysis_date: analysisDate,
-      insight_type: finding.insight_type,
-      title: `[Stap ${finding.step}][${finding.issue_cluster}] ${finding.display_label ?? finding.entity_name}: ${finding.metric}`.slice(0, 80),
-      description: `${finding.display_label ?? finding.entity_name} — ${finding.metric}: ${finding.current_value ?? "n.v.t."}${finding.previous_value != null ? ` (was ${finding.previous_value})` : ""}${finding.target_value != null ? ` tegenover ${(finding.benchmark_type && MAATSTAF_LABEL[finding.benchmark_type]) || "doel"} ${finding.target_value}` : ""}. Cluster: ${finding.issue_cluster}. Oorzaak: ${finding.cause}`,
-      severity: finding.severity,
-      affected_entity: finding.display_label ?? finding.entity_name,
-      affected_entity_type: finding.entity_type,
-      metric: finding.metric,
-      current_value: finding.current_value ?? null,
-      previous_value: finding.previous_value ?? null,
-      change_pct: finding.change_pct ?? null,
-      is_seasonal: finding.is_seasonal,
-      is_structural: finding.is_structural,
-      action_required: finding.action_required,
-    }));
-
-    const { data: insertedInsights } = await supabase
-      .from("sop_insights")
-      .insert(insightRows)
-      .select("id");
-
-    const insightIds = (insertedInsights ?? []).map((row: { id: string }) => row.id);
-
-    const recRows = recs.map((rec) => ({
-      client_id: clientId,
-      analysis_id: analysisId,
-      insight_id: rec.finding_index !== null ? (insightIds[rec.finding_index] ?? null) : null,
-      sop_type: sopType,
-      analysis_date: analysisDate,
-      hypothesis: rec.hypothesis,
-      expected_result: rec.expected_result,
-      measurement_metric: rec.measurement_metric,
-      timeframe: rec.timeframe,
-      rationale: `${rec.rationale} Thread: ${rec.thread_id ?? "geen"}. Phase: ${rec.phase}.`,
-      ice_impact: rec.ice_impact,
-      ice_confidence: rec.ice_confidence,
-      ice_ease: rec.ice_ease,
-      ice_total: rec.ice_total,
-      status: "open",
-    }));
-
-    const { data: insertedRecs } = await supabase
-      .from("sop_recommendations")
-      .insert(recRows)
-      .select("id");
-
-    const recIds = (insertedRecs ?? []).map((row: { id: string }) => row.id);
-
-    const taskRows = tasks.map((task) => {
-      const dueDate = analyseNu();
-      dueDate.setDate(dueDate.getDate() + task.due_date_days);
-      return {
-        client_id: clientId,
-        recommendation_id: recIds[task.recommendation_index] ?? null,
-        sop_type: sopType,
-        analysis_date: analysisDate,
-        title: task.title,
-        description: `${task.description} Thread: ${task.thread_id ?? "geen"}. Phase: ${task.phase}.`,
-        action_type: task.action_type,
-        affected_campaign: task.affected_campaign,
-        affected_adgroup: task.affected_adgroup,
-        affected_keyword: task.affected_keyword,
-        current_value: task.current_value,
-        target_value: task.target_value,
-        priority: task.priority,
-        frequency: task.frequency,
-        status: "open",
-        due_date: dueDate.toISOString().split("T")[0],
-      };
-    });
-
-    await supabase.from("sop_tasks").insert(taskRows);
-  } catch (e) {
-    logger.error("Failed to save structured data:", e instanceof Error ? e.message : e);
-  }
-}
+// Het wegschrijven naar sop_insights/sop_recommendations/sop_tasks staat sinds 11 december 2026 in
+// lib/analysis/maand-opslag.ts (persistMonthlyStructuredData), met de afronding van de ICE-delen,
+// de controle van elke insert en het samenvoegen van taken met dezelfde handeling.
 
 // F5 fase1.4: Meta's en LinkedIn's prepared-facts-lagen zetten voor sommige stappen al
 // `{ available: false, note: "..." }` als de onderliggende data ontbreekt (bv. Meta stap 5
@@ -1027,6 +927,24 @@ function isChannelStepFactsUnavailable(facts: unknown): { unavailable: boolean; 
 const CHECKPOINT_JSON_SCHEMA = { name: "monthly_checkpoint_output", schema: buildCheckpointJsonSchema() };
 
 // Geexporteerd voor lib/analysis/__kanaalcheckpoint_test.ts, die hem met een nep-database draait.
+/**
+ * Het antwoord als de deliverable wel, maar de bevindingen, aanbevelingen en taken NIET in de
+ * tabellen staan. Tot 11 december 2026 ging de run dan door als "gereed" (de insert-fout werd niet
+ * gelezen) en stonden er voor de maandcadansen 0 aanbevelingen in de database. Nu: de job op
+ * mislukt met de reden, partialOutputExists (de stap-uitvoer en de deliverable staan er wel), en
+ * een 502, net als de korte cadans (lib/analysis/run-afronding.ts). Geen cross-channel-synthese.
+ */
+async function opslagMisluktAntwoord(supabase: SupabaseClient, opts: { jobId: string; analysisDate: string; sopType: string; opslag: MaandOpslag }): Promise<Response> {
+  const melding = maandOpslagMelding(opts.opslag);
+  await markProgressFailed(supabase, {
+    jobId: opts.jobId,
+    errorMessage: melding,
+    metadata: { analysis_date: opts.analysisDate, sop_type: opts.sopType, structured_saved: false, opslag: opts.opslag },
+    partialOutputExists: true,
+  });
+  return Response.json({ ok: false, jobId: opts.jobId, analysisDate: opts.analysisDate, sopType: opts.sopType, error: melding, opslag: opts.opslag }, { status: 502 });
+}
+
 export async function finalizeChannelMonthlySynthesis(opts: {
   supabase: SupabaseClient;
   adapter: ChannelAdapter;
@@ -1129,7 +1047,7 @@ export async function finalizeChannelMonthlySynthesis(opts: {
   // kosten geld. Ze weggooien maakt diagnose duurder zonder iets veiliger te maken -- het gaat om
   // de SAMENGESTELDE deliverable, want die wordt gelezen alsof hij klopt.
   if (!qualityGate.passed) {
-    return { structured, acceptanceReport, qualityGate, geblokkeerd: true as const };
+    return { structured, acceptanceReport, qualityGate, geblokkeerd: true as const, opslag: null };
   }
 
   await save("full", sanitizeOutput(structured.deliverable_markdown));
@@ -1162,12 +1080,14 @@ export async function finalizeChannelMonthlySynthesis(opts: {
     what_is_not_the_problem: structured.what_is_not_the_problem,
   }));
 
-  await persistMonthlyStructuredData({
+  // De uitkomst gaat mee terug: de kanaalpaden zetten de run op mislukt als het opslaan mislukte
+  // (opslagMisluktAntwoord), in plaats van "gereed" met 0 aanbevelingen in de database.
+  const opslag = await persistMonthlyStructuredData({
     supabase, clientId, analysisId: null, sopType: adapter.sopTypeKey, analysisDate,
     curatedFindings, structured,
   });
 
-  return { structured, acceptanceReport, qualityGate, geblokkeerd: false as const };
+  return { structured, acceptanceReport, qualityGate, geblokkeerd: false as const, opslag };
 }
 
 // M2 route-wiring: het additieve Meta-pad. Draait de 11-staps Meta SOP op de gedeelde route-helpers
@@ -1416,6 +1336,10 @@ async function runMetaMonthlyAnalysis(
   // dat telde wel mee in maxDuration, en op een zware analyse kon de opgetelde tijd de client's
   // kant van de wachttijd over de 300s heen duwen, met Vercel's platte foutpagina i.p.v. JSON als
   // gevolg ("Unexpected token 'A'...", live gezien op demo-greentech).
+  if (!synthesis.opslag.ok) {
+    return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag: synthesis.opslag });
+  }
+
   // De kanaal-maandpaden riepen markProgressCompleted nergens aan: veertien geslaagde runs
   // (uitvoer en kwaliteitspoort opgeslagen) bleven daardoor op "running" staan.
   await markProgressCompleted(supabase, {
@@ -1426,6 +1350,7 @@ async function runMetaMonthlyAnalysis(
       sop_type: adapter.sopTypeKey,
       quality_gate: synthesis.qualityGate,
       structured_saved: true,
+      opslag: synthesis.opslag,
     },
   });
 
@@ -1696,6 +1621,10 @@ async function runLinkedinMonthlyAnalysis(
   // dat telde wel mee in maxDuration, en op een zware analyse kon de opgetelde tijd de client's
   // kant van de wachttijd over de 300s heen duwen, met Vercel's platte foutpagina i.p.v. JSON als
   // gevolg ("Unexpected token 'A'...", live gezien op demo-greentech).
+  if (!synthesis.opslag.ok) {
+    return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag: synthesis.opslag });
+  }
+
   // De kanaal-maandpaden riepen markProgressCompleted nergens aan: veertien geslaagde runs
   // (uitvoer en kwaliteitspoort opgeslagen) bleven daardoor op "running" staan.
   await markProgressCompleted(supabase, {
@@ -1706,6 +1635,7 @@ async function runLinkedinMonthlyAnalysis(
       sop_type: adapter.sopTypeKey,
       quality_gate: synthesis.qualityGate,
       structured_saved: true,
+      opslag: synthesis.opslag,
     },
   });
 
@@ -1955,6 +1885,10 @@ async function runMicrosoftMonthlyAnalysis(
     }, { status: 422 });
   }
 
+  if (!synthesis.opslag.ok) {
+    return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag: synthesis.opslag });
+  }
+
   // De kanaal-maandpaden riepen markProgressCompleted nergens aan: veertien geslaagde runs
   // (uitvoer en kwaliteitspoort opgeslagen) bleven daardoor op "running" staan.
   await markProgressCompleted(supabase, {
@@ -1965,6 +1899,7 @@ async function runMicrosoftMonthlyAnalysis(
       sop_type: adapter.sopTypeKey,
       quality_gate: synthesis.qualityGate,
       structured_saved: true,
+      opslag: synthesis.opslag,
     },
   });
 
@@ -2123,6 +2058,11 @@ export async function POST(request: NextRequest) {
       phaseKey: "fetch_data",
       message: "Analyse-data voor account, campagnes en dimensies ophalen...",
     });
+    // Een lezer die faalt, is "geen rijen" met een logregel, geen afgebroken run (zoals vóór ronde 3).
+    const leesFout = (bron: string) => (e: unknown): Gelezen => {
+      logger.warn(`[monthly] ${bron} niet geladen`, { clientId, fout: e instanceof Error ? e.message : String(e) });
+      return { data: [], afgekapt: false };
+    };
     const [
       accountRes, weeklyRes, campaignRes, adgroupRes, isRes, searchRes,
       accountYoyRes, campaignYoyRes, campaignMetaRes,
@@ -2133,9 +2073,9 @@ export async function POST(request: NextRequest) {
       usePreparedSummary
         ? Promise.resolve({ data: [] as Record<string, unknown>[] })
         : supabase.from("ads_account_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
-      usePreparedSummary
-        ? Promise.resolve({ data: [] as Record<string, unknown>[] })
-        : supabase.from("ads_account_weekly").select("*").eq("client_id", clientId).gte("week_start", monthsAgo(2)).lte("week_start", periodEnd).order("week_start"),
+      // Alleen hele weken tot en met het einde van de focusmaand, met waarde (ronde 3): de week van 30 november liep
+      // anders als week van november mee, en de weekverdeling binnen de maand had geen waarde.
+      laadAccountWeken(supabase, clientId, monthsAgo(2), periodEnd).catch(leesFout("accountweken")),
       usePreparedSummary
         ? Promise.resolve({ data: [] as Record<string, unknown>[] })
         : supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
@@ -2143,8 +2083,9 @@ export async function POST(request: NextRequest) {
       // groepen binnen (review B1, GO4). Het feitenblad rekent met deze rijen.
       laadAdvertentiegroepenMaanden(supabase, clientId, periodStart, periodEnd),
       supabase.from("ads_campaign_impression_share").select("*").eq("client_id", clientId).gte("month", monthsAgo(6)).lte("month", periodEnd).order("month"),
-      // Alleen de focusmaand: zonder dit filter kwamen er rijen uit de lopende maand mee (maandrun 8 december).
-      supabase.from("ads_search_terms_wasteful").select("*").eq("client_id", clientId).gte("week_start", `${periodEnd.slice(0, 7)}-01`).lte("week_start", periodEnd).order("cost", { ascending: false }).limit(500),
+      // Alleen de focusmaand: zonder dit filter kwamen er rijen uit de lopende maand mee (maandrun 8 december). Alle rijen
+      // (gepagineerd), niet de 500 duurste: bij de klant van de jury waren het er 894, en het blad wist dat niet.
+      laadVerspillendeTermen(supabase, clientId, periodEnd.slice(0, 7), periodEnd).catch(leesFout("verspillende zoektermen")),
       usePreparedSummary
         ? Promise.resolve({ data: [] as Record<string, unknown>[] })
         : supabase.from("ads_account_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd).order("month"),
@@ -2155,21 +2096,27 @@ export async function POST(request: NextRequest) {
       // Dimensional data for new steps
       supabase.from("ads_creative_performance").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("impressions", { ascending: false }).limit(100),
       supabase.from("ads_audience_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
-      supabase.from("ads_device_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("month"),
+      // Alleen het account (level = 'account'): de tabel heeft per maand ook een rij per campagne en apparaat, en de tabel
+      // in de prompt van stap 10 telde het account zo twee keer (oktober 2026: 5 accountrijen plus 38 campagnerijen).
+      laadApparatenAccount(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("apparaten")),
       supabase.from("ads_country_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(6)).lte("month", periodEnd).order("month"),
       supabase.from("ads_country_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd),
       supabase.from("ads_network_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
-      // Alle uurcellen, niet de 200 duurste: van zondag 12-16 vielen er anders uren weg (maandrun 8 december).
-      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_ad_schedule_performance").select("*").eq("client_id", clientId).order("day_of_week").order("hour_of_day").order("campaign_id").order("id").range(van, tot), "ads_ad_schedule_performance", { max: 10_000 })
-        .then((r) => {
-          if (r.afgekapt) logger.warn("[monthly] uurschema afgekapt op 10.000 rijen; dag- en uurverdeling onvolledig", { clientId });
-          return { data: r.rijen };
-        }, (e: unknown) => { logger.warn("[monthly] uurschema niet geladen", e); return { data: [] as Record<string, unknown>[] }; }),
-      supabase.from("ads_product_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(200),
+      // Alle uurcellen, niet de 200 duurste (maandrun 8 december), en ALLEEN als het venster van de sync in de focusmaand
+      // valt: de sync schrijft één venster van veertien maanden tot vandaag, en stap 12 gaf daarop een oordeel "in
+      // november" (jury 11 december). Past het niet, dan geen rijen en "niet in deze periode beschikbaar".
+      laadUurschema(supabase, clientId, periodEnd.slice(0, 7), periodEnd)
+        .catch((e: unknown): GelezenUurschema => { logger.warn("[monthly] uurschema niet geladen", e); return { data: [], afgekapt: false, past: false, beschikbaar: null }; }),
+      // Alle productrijen van de drie maanden, niet de 200 duurste: het blad en de dekking weten nu of het er meer waren.
+      laadProductenMaanden(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("producten per maand")),
       // Alle rijen, niet de 300 duurste: de matchtypevergelijking en het feitenblad tellen op over alle
       // zoekwoorden (8 december: EXACT november 9.526,61 uit 300 rijen, werkelijk 12.904,71; GO4 #21).
       laadZoekwoordenMaanden(supabase, clientId, monthsAgo(3), periodEnd),
-      supabase.from("google_ads_product_performance").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).limit(300),
+      // Alle productrijen van de drie maanden, met alleen de kolommen die stap 6 leest; stap 6 krijgt ze per product
+      // opgeteld (productenGeaggregeerd). Tot 11 december: de 300 duurste DAGrijen met select * (91k tokens, een deel van
+      // de producten; jury verbeterpunt 10).
+      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select(PRODUCT_KOLOMMEN).eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).order("id").range(van, tot), "google_ads_product_performance", { max: 20_000 })
+        .then((r) => ({ data: r.rijen, afgekapt: r.afgekapt }), (e: unknown) => { logger.warn("[monthly] productrijen niet geladen", e); return { data: [] as Record<string, unknown>[], afgekapt: false }; }),
       supabase.from("google_ads_checkout_funnel").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("date"),
       fetchClientContext(supabase, clientId),
       computeAnalysisTargets(supabase, clientId),
@@ -2381,12 +2328,23 @@ export async function POST(request: NextRequest) {
     const doelgroeplijsten = markeerGetargeteLijsten(syncStand.doelgroeplijsten, audienceData as Record<string, unknown>[]);
     const deviceData = deviceRes.data ?? [];
     const countryData = countryRes.data ?? [];
+    // De regio's binnen het land (jury maandrun 11 december 2026, fout h): stap 9 en het feitenblad. Een ontbrekende tabel
+    // of een fout is "geen regio's", geen afgebroken run.
+    const REGIO_LIMIET = 2000;
+    const regioRes = await supabase.from("ads_region_monthly")
+      .select("region_name, region_code, country_code, month, cost, conversions, conversions_value, clicks, impressions")
+      .eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd)
+      .order("month").order("cost", { ascending: false }).order("id").limit(REGIO_LIMIET);
+    if (regioRes.error) logger.warn("[monthly] regio's niet geladen; stap 9 ziet alleen de landen", { clientId, fout: regioRes.error.message });
+    const regioData = (regioRes.error ? [] : regioRes.data ?? []) as Record<string, unknown>[];
     const countryYoyData = countryYoyRes.data ?? [];
     const networkData = networkRes.data ?? [];
     const scheduleData = scheduleRes.data ?? [];
+    if (scheduleRes.afgekapt) logger.warn("[monthly] uurschema afgekapt op zijn plafond; dag- en uurverdeling onvolledig", { clientId });
     const productData = productRes.data ?? [];
     const keywordData = keywordRes.data ?? [];
     const enrichedProductData = enrichedProductRes.data ?? [];
+    const productenStap6 = productenGeaggregeerd(enrichedProductData as Record<string, unknown>[], MAX_PRODUCT_RIJEN, { focusMaand: analysisMonth });
     // G4: live-termenset (campagnenamen, zoektermen, productnamen) voor de wereldkennis-check.
     const liveTermSet = Array.from(new Set([
       ...campaignData.map((row: Record<string, unknown>) => String(row.campaign_name || "")),
@@ -2538,8 +2496,14 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     zetAfgekapt("advertentie", afkappingBijLimiet("ads_creative_performance", creativeData, 100));
     zetAfgekapt("doelgroep", afkappingBijLimiet("ads_audience_performance_monthly", audienceData, 100));
     zetAfgekapt("netwerk", afkappingBijLimiet("ads_network_performance_monthly", networkData, 100));
-    zetAfgekapt("product", afkappingBijLimiet("ads_product_performance_monthly", productData, 200));
+    // Uit de lezer zelf (ronde 3): een bron die op zijn plafond stopte, niet "precies de limiet van de query".
+    if (productRes.afgekapt) zetAfgekapt("product", { bron: "ads_product_performance_monthly", geladen: productData.length, limiet: null });
+    zetAfgekapt("regio", afkappingBijLimiet("ads_region_monthly", regioData, REGIO_LIMIET));
     if (termsRes.afgekapt) zetAfgekapt("zoekterm", { bron: "ads_search_terms_monthly", geladen: (termsRes.data ?? []).length, limiet: null });
+    // De verspillende zoektermen staan ook op niveau zoekterm: stopte hun lezer, dan is dat niveau onvolledig.
+    else if (searchRes.afgekapt) zetAfgekapt("zoekterm", { bron: "ads_search_terms_wasteful", geladen: (searchRes.data ?? []).length, limiet: null });
+    if (scheduleRes.afgekapt) zetAfgekapt("dag", { bron: "ads_ad_schedule_performance", geladen: scheduleData.length, limiet: null });
+    if (deviceRes.afgekapt) zetAfgekapt("apparaat", { bron: "ads_device_performance_monthly", geladen: deviceData.length, limiet: null });
     if (adgroupRes.afgekapt) zetAfgekapt("advertentiegroep", { bron: "ads_adgroup_monthly", geladen: adgroupData.length, limiet: null });
     if (keywordRes.afgekapt) zetAfgekapt("zoekwoordtype", { bron: "ads_keyword_performance_monthly", geladen: keywordData.length, limiet: null });
     const feitenblad = bouwFeitenblad({
@@ -2558,6 +2522,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       netwerken: networkData as Record<string, unknown>[],
       doelgroepen: audienceData as Record<string, unknown>[],
       landen: countryData as Record<string, unknown>[],
+      regios: regioData,
       schema: scheduleData as Record<string, unknown>[],
       impressieAandeel: isData as Record<string, unknown>[],
       producten: productData as Record<string, unknown>[],
@@ -2572,6 +2537,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       // C6: het aandeel per conversieactie; C5: de custom labels over ALLE productrijen (laadProductLabels), niet de
       // 300 duurste die stap 6 krijgt (review C-c, punt 6).
       conversieactieMaanden: conversieRes.maanden ?? undefined,
+      // Ronde 3: de hele weken van de focusmaand als niveau "week" (weekverdeling.ts), zodat de poort weekgetallen kent.
+      weken: weeklyData as Record<string, unknown>[],
       productLabels: labelRes?.data,
       productLabelsAfgekapt: labelRes?.afgekapt,
       // Klantfeiten: KF1.. op het blad; een marge gaat in de CPA-band, een doel van de klant telt als doel.
@@ -3599,6 +3566,8 @@ periode is. Advertentiegroepen met \`active_last_3m: false\` lagen stil: die zij
 underperformer, daar valt niets over te zeggen. Baseer geen aanbeveling op een \`null\`.`
       : `## NIVEAU 3 DATA — Ad Groups\n\nGeen ad group data beschikbaar voor deze periode. Volg de instructie voor het ontbrekende Niveau 3 hierboven.`;
 
+    // Ronde 3: de weken van het account binnen de focusmaand, met de piekweek en wat die waarde was (weekverdeling.ts).
+    const weekverdeling = weekverdelingSectie(feitenblad, weeklyData as Record<string, unknown>[], conversieRes.maanden ?? []);
     await runNarrativeStep(1, "Macro & Portfolio Performance", `Analyseer de macro- en portfolio-performance (account, campagnes en ad groups) voor client "${clientId}".
 De analyse draait op de laatste volledige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][lastCompleteMonth - 1]} ${analysisYear}).${enrichment.strategicContext}${targetText}${dimAvailText}
 
@@ -3614,7 +3583,7 @@ ${preparedContext?.kpi_chain_text || ""}
 
 Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}
 
-${GEEN_WEEKDATA_INSTRUCTIE}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
+${GEEN_WEEKDATA_INSTRUCTIE}${weekverdeling ? `\n\n${weekverdeling}` : ""}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
 
 ## NIVEAU 2 DATA — Campagnes
 
@@ -3676,9 +3645,10 @@ ${adgroupSection}`);
 ## Merchant snapshot status
 ${merchantSync.message}
 
-## Product Performance (verrijkt, laatste 3 maanden)
+## Product Performance (verrijkt, per product en campagne; de ${productenStap6.rijen.length} duurste van ${productenStap6.totaal} in ${analysisMonth}${enrichedProductRes.afgekapt ? ", de productrijen zelf afgekapt" : ""})
+De kolommen met een maand (${analysisMonth} en de maand ervoor) zijn die maand; kosten, conversies, waarde en roas ZONDER maand zijn de som over de laatste 3 maanden, geen cijfer van ${analysisMonth}.
 \`\`\`
-${toPromptTable(enrichedProductData)}
+${toPromptTable(productenStap6.rijen)}
 \`\`\``
         // C5 (S-01): de custom labels ontbreken in ONZE data (de productsync of de verrijking), niet in het
         // account. "Door ontbrekende Merchant Center koppeling" was een premisse die de data niet draagt (T06).
@@ -3687,9 +3657,9 @@ ${toPromptTable(enrichedProductData)}
 ## Merchant snapshot status
 ${merchantSync.message}
 
-## Product Performance (ruw, laatste 3 maanden)
+## Product Performance (ruw, laatste 3 maanden${productData.length > MAX_PRODUCTRIJEN_RUW ? `; de ${MAX_PRODUCTRIJEN_RUW} duurste van ${productData.length} rijen, tel ze niet op` : ""})
 \`\`\`
-${toPromptTable(productData)}
+${toPromptTable(duursteRijen(productData as Record<string, unknown>[], MAX_PRODUCTRIJEN_RUW))}
 \`\`\``);
     }
 
@@ -3792,7 +3762,8 @@ ${toPromptTable(creativeData)}
     const countryYoySectionEarly = countryYoyData.length > 0
       ? `\n\n## Land YoY Vergelijking (uit de landentabel, niet elk campagnetype telt mee)\nGebruik deze tabel niet voor de jaar-op-jaarbeweging van de impressies van het account of de markt: daarvoor geldt de maandreeks per campagnetype hieronder.\n\`\`\`\n${toPromptTable(countryYoyData)}\n\`\`\``
       : "";
-    if (audienceData.length === 0 && countryData.length === 0) {
+    const regioTekst = regioSectie(regioData, analysisMonth);
+    if (audienceData.length === 0 && countryData.length === 0 && !regioTekst) {
       await pushNoDataFallbackStep(buildStepNoDataFallback({
         stepNumber: 9,
         stepName: "Doelgroep- & Geosegmenten",
@@ -3829,7 +3800,8 @@ ${toPromptTable(doelgroepRijenMetNaam(audienceData as Record<string, unknown>[])
 ## Land Performance (maandelijks, tot 6 maanden)
 \`\`\`
 ${toPromptTable(countryData)}
-\`\`\`${countryYoySectionEarly}`
+\`\`\`${countryYoySectionEarly}${regioTekst ? `\n\n${regioTekst}` : ""}`
+        : regioTekst ? `## NIVEAU 2 DATA — Geografisch\n\n${regioTekst}`
         : `## NIVEAU 2 DATA — Geografisch\n\nGeografische data niet beschikbaar. Schrijf EXACT "Niveau 2 (Geografisch): data niet beschikbaar." en ga door.`;
 
       await runNarrativeStep(9, "Doelgroep- & Geosegmenten", `Analyseer de doelgroep- en geografische segmenten (audience en land/regio) voor client "${clientId}".
@@ -3884,7 +3856,9 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
     // Per dag en dagdeel over ALLE uurcellen, met de echte periode in de kop en een minimum aantal
     // conversies per blok. De maandrun noemde één periode van veertien maanden "de laatste 2
     // maanden" en adviseerde "zondag +20%" op twee uurcellen.
-    const scheduleSection = formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]), undefined, analysisMonth);
+    const scheduleSection = scheduleRes.past
+      ? formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]), undefined, analysisMonth)
+      : `\n\n${uurschemaNietInPeriode(analysisMonth, scheduleRes.beschikbaar)}`;
     const checkoutSection = checkoutData.length > 0
       ? `\n\n## Checkout Funnel (laatste 3 maanden)\n\`\`\`\n${toPromptTable(checkoutData)}\n\`\`\``
       : "\n\nGeen checkout funnel data beschikbaar.";
@@ -3988,6 +3962,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       coverage: enforcedCoverage.coverage,
       conclusionText: parsedConclusion.narrative,
       editieFeitenMarkdown: editieFeitenRapport,
+      // Het evaluatievenster van de hypotheses uit de actie, de piek en de bron (jury 11 december 2026, punt 8): een offline
+      // import die primair meetelt, vraagt 30 tot 45 dagen; in een piek telt het venster vanaf de datum na de piek.
+      evaluatie: {
+        naPiek: naPiekUitDiagnoses(diagnoses),
+        offlineImport: (conversieRes.acties ?? []).some((r) => String(r.status ?? "").toUpperCase() === "ENABLED" && r.primary_for_goal === true
+          && actieSoort(String(r.type ?? "")).startsWith("import")),
+      },
       // Aanbevelingen uit de stapacties; stappen zonder data zijn nooit een bron.
       stapacties: {
         stappenZonderData: steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber),
@@ -4020,7 +4001,16 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Stappen zonder data staan bovenaan de uitvoer, met naam (AC-19 eist het): op 19 augustus
     // noemden drie runs met elk 5 van 12 lege stappen een hoofdoorzaak zonder dat te zeggen.
     const heeftPmax = campaignMetaData.some((m: Record<string, unknown>) => String(m.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX"));
-    const googleDekking = dekkingsRegel(googleNarrativeSteps, ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax }));
+    // De invoer die op zijn limiet stopte, hoort in de dekking: "alle stappen hadden data" is anders niet waar (jury 11 december).
+    // Ronde 3: de dekking volgt uit wat het BLAD las (zijn afkappingen per niveau) en uit het uurschema, plus de
+    // plafonds van de prompts zelf (stap 6 krijgt de duurste producten); geen eigen lijst met limieten meer.
+    const googleDekking = dekkingsRegel(googleNarrativeSteps, [
+      ...ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax }),
+      ...dekkingUitBlad(feitenblad.afgekapt, { uurschema: scheduleRes, focusMaand: analysisMonth }),
+      ...afgekapteInvoer([
+        { naam: "productprestaties (stap 6)", geladen: productenStap6.totaal, limiet: MAX_PRODUCT_RIJEN, op: "kosten", afgekapt: productenStap6.totaal > MAX_PRODUCT_RIJEN || !!enrichedProductRes.afgekapt },
+      ]),
+    ]);
     // Bovenaan een samenvatting van hooguit tien regels uit berekende cijfers en de eindaanbevelingen,
     // daarna de nabewerking (geen "target" zonder ingestelde doelen, geen weekclaim zonder weekdata)
     // en de keuring van de tekst zoals de lezer hem krijgt (AC-21).
@@ -4041,11 +4031,33 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort });
       return p.uitkomst === "weg" && p.regel && VERBODEN_ACTIEREGELS.has(p.regel) ? [{ actie: a.actie, object: a.campagne, regel: p.regel, reden: p.reden ?? "" }] : [];
     });
-    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies });
+    // Ronde 3: de kansenlaag (kansen.ts): een rangorde met een vraag, geen omzetbedragen op minder dan 30 verkopen; bij
+    // een rode meting met lage zekerheid in plaats van weg; nooit tegen een wijziging van de laatste 14 dagen in.
+    const vandaagKans = analyseNu().toISOString().slice(0, 10);
+    // Vanaf de eerste dag van de focusmaand: een wijziging van de laatste 14 dagen houdt een budgetkans aan, een oudere
+    // in of na de focusmaand staat in de onderbouwing (review ronde 3, klein 2).
+    const recenteWijzigingen = gewijzigdNaPeriode(
+      [...changeHistoryRows as unknown as Record<string, unknown>[], ...((wijzigingenNaRes.data ?? []) as Record<string, unknown>[])],
+      addDays(`${analysisMonth}-01`, -1),
+    );
+    const kansen = bouwKansen({
+      focusMaand: analysisMonth, valuta, campagnes: campaignData as Record<string, unknown>[], actieMaanden: conversieRes.maanden, acties: conversieRes.acties,
+      budgetActieCampagnes: new Set(actieKeuze.rijen.filter((r) => /budget/i.test(r.ingreep)).map((r) => r.campagne.trim().toLowerCase())),
+      impressieAandeel: isData as Record<string, unknown>[], campagneMeta: campaignMetaData as Record<string, unknown>[],
+      catalogus: syncStand.catalogus, campagnesMetDoelgroep: await laadCampagnesMetDoelgroep(supabase, clientId, monthsAgo(3), periodEnd),
+      metingRood: metingRoodVoorPoort, wijzigingen: recenteWijzigingen, vandaag: vandaagKans,
+    });
+    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen) });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
-    const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
+    // De hele weken van het account in de focusmaand staan op het blad (ronde 3): een claim over zo'n week heeft een bron.
+    const accountWeken = new Set(weekenInMaand(weeklyData as Record<string, unknown>[], analysisMonth).map((w) => w.start));
+    const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, accountWeken, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
+    // Ronde 3 (presentatie): het klantdocument is het berekende deel plus per stap één Nederlandse alinea. De lange
+    // stappenbijlage (Engelse koppen, "Thread", "null", dubbele taken) gaat naar het technische deel (sectie
+    // "technisch", vóór "full" opgeslagen), niet meer naar de klant.
+    const technischMarkdown = nabewerkMaandrapport([STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"), nabewerking);
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [berekendBovenaan([googleDekking, samenvatting]), STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort })].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.
@@ -4065,6 +4077,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         // Breuktaal mag als de breukdetector (diagnose.ts, A-02) hem bevestigt.
         breukBevestigd: breukBevestigd(diagnoses),
         weekdataPerEntiteit: false,
+        accountWeken,
         targetsIngesteld,
         eisSamenvatting: true,
         zoekImpressiesYoy: zoekImpressiesYoyFractie(typeYoy),
@@ -4102,6 +4115,9 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     Object.assign(structured, zetBedragtekensOmDiep({ ...structured }, valuta));
     curatedFindings.splice(0, curatedFindings.length, ...zetBedragtekensOmDiep(curatedFindings, valuta));
     const fullOutput = sanitizeOutput(structured.deliverable_markdown);
+    // Het technische deel ook in structured_monthly_v2 (technisch_markdown): de PDF-export valideert en leest dat, want
+    // het klantdocument heeft de koppen van final_sop en operating_detail niet meer (review ronde 3, B1).
+    const technischVoorOpslag = sanitizeOutput(zetBedragtekensOm(technischMarkdown, valuta));
 
     await updateProgressPhase(supabase, {
       jobId,
@@ -4228,6 +4244,16 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       }, { status: 422 });
     }
 
+    // Het technische deel (de stappenbijlage) vóór "full": "full" is het afrondingsteken van de run.
+    const { error: technischErr } = await saveAnalysisOutputSection({
+      supabase,
+      row: {
+        client_id: clientId, sop_type: adapter.sopTypeKey, analysis_date: analysisDate, period_start: periodStart, period_end: periodEnd,
+        section: "technisch", output: technischVoorOpslag, model_used: steps[0].model, tokens_used: 0, step_number: 0, step_name: "technisch",
+      },
+    });
+    if (technischErr) logger.warn("[monthly] technisch deel niet opgeslagen; het klantdocument gaat door", { clientId, fout: technischErr.message });
+
     const { data: fullRow, error: fullErr } = await saveAnalysisOutputSection({
       supabase,
       row: {
@@ -4304,6 +4330,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
           tasks: structured.tasks,
           executive_markdown: structured.executive_markdown,
           deliverable_markdown: structured.deliverable_markdown,
+          technisch_markdown: technischVoorOpslag,
           coverage_markdown: structured.coverage_markdown,
           appendix_markdown: structured.appendix_markdown,
           ...(structured.editie_feiten_markdown ? { editie_feiten_markdown: structured.editie_feiten_markdown } : {}),
@@ -4346,11 +4373,14 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       throw new Error("Opslaan structured_monthly_v2 leverde geen save receipt op.");
     }
 
-    const structuredSaved = Boolean(qualityGateReceipt && fullReceipt && structuredReceipt);
-    await persistMonthlyStructuredData({
+    const opslag = await persistMonthlyStructuredData({
       supabase, clientId, analysisId, sopType: adapter.sopTypeKey, analysisDate,
       curatedFindings, structured,
     });
+    if (!opslag.ok) {
+      return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag });
+    }
+    const structuredSaved = Boolean(qualityGateReceipt && fullReceipt && structuredReceipt);
 
     // Fase 2 (docs/MASTERPLAN.md): eerste, bewust niet-blokkerende observatie van de negen
     // kwaliteitspoorten op deze echte run. Zie de kop van migratie 083 en
@@ -4424,6 +4454,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         analysis_date: analysisDate,
         sop_type: adapter.sopTypeKey,
         structured_saved: structuredSaved,
+        opslag,
         save_receipts: {
           quality_gate_monthly_v2: qualityGateReceipt,
           full: fullReceipt,
@@ -4482,6 +4513,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         recommendations: structured.recommendations.length,
         tasks: structured.tasks.length,
         saved: structuredSaved,
+        opslag,
         findingsParseOk: parsedSteps.every((step) => Array.isArray(step.findings)),
         recsParseOk: true,
         clusters: structured.clusters.length,

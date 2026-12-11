@@ -43,9 +43,12 @@ export function dekkingsRegel(
   const leeg = stappenZonderData(narrativeSteps);
   if (leeg.length === 0 && ontbrekend.length === 0) return null;
   const metData = narrativeSteps.length - leeg.length;
-  const extra = ontbrekend.length > 0
-    ? ` Ook niet bekeken: ${ontbrekend.map((d) => `${d.naam} (${d.reden})`).join(", ")}.`
-    : "";
+  // Invoer die op zijn limiet stopte (reden "deels: ...") is niet "niet bekeken" maar deels: een eigen zin, anders zei de
+  // regel "alle 8 stappen hadden data. Ook niet bekeken: productprestaties (stap 6) (deels: ...)" (review 11 december).
+  const deels = ontbrekend.filter((d) => /^deels:\s*/.test(d.reden));
+  const niet = ontbrekend.filter((d) => !/^deels:\s*/.test(d.reden));
+  const extra = (niet.length > 0 ? ` Ook niet bekeken: ${niet.map((d) => `${d.naam} (${d.reden})`).join(", ")}.` : "")
+    + (deels.length > 0 ? ` Deels bekeken: ${deels.map((d) => `${d.naam} (${d.reden.replace(/^deels:\s*/, "")})`).join(", ")}.` : "");
   if (leeg.length === 0) {
     return `> **Dekking:** alle ${narrativeSteps.length} stappen hadden data.${extra} Een oorzaak in die dimensies is met deze analyse niet uitgesloten.`;
   }

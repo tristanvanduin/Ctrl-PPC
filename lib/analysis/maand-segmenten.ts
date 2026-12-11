@@ -474,9 +474,143 @@ export function zonderWeekclaim(regel: string): string {
     .trim();
 }
 
-export function bevatWeekclaim(tekst: string): boolean {
-  return /\b(?:in|sinds) (?:de )?week(?: van)? (?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2})\b/i.test(tekst);
+/**
+ * Een claim over een week ("in week 2026-11-16", "sinds week 47"). `accountWeken`: de week_start-data van de hele weken van
+ * het ACCOUNT binnen de focusmaand (ronde 3, weekverdeling.ts): een claim over precies zo'n week heeft wel een bron en telt
+ * niet. Een weeknummer of een andere datum blijft een claim zonder bron.
+ */
+export function bevatWeekclaim(tekst: string, accountWeken: ReadonlySet<string> = new Set()): boolean {
+  // Eerst de week in gewone taal ("in de week van 23 november", "de week van 23 t/m 29 november 2026"): een dag binnen
+  // een hele week van het account heeft een bron (review ronde 3, K3: stap 1 krijgt de weekverdeling en schrijft zo).
+  let rest = tekst;
+  for (const m of tekst.matchAll(WEEK_IN_WOORDEN)) {
+    if (!weekVanDag(Number(m[1]), m[2], m[3] ? Number(m[3]) : null, accountWeken)) return true;
+    rest = rest.replace(m[0], " ");
+  }
+  for (const m of rest.matchAll(/\b(?:in|sinds) (?:de )?week(?: van)? ([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2})\b/gi)) {
+    if (!accountWeken.has(m[1])) return true;
+  }
+  return false;
+}
+
+const MAAND_NR: Record<string, number> = {
+  januari: 1, jan: 1, january: 1, februari: 2, feb: 2, february: 2, maart: 3, mrt: 3, march: 3, mar: 3, april: 4, apr: 4,
+  mei: 5, may: 5, juni: 6, jun: 6, june: 6, juli: 7, jul: 7, july: 7, augustus: 8, aug: 8, august: 8, september: 9, sep: 9, sept: 9,
+  oktober: 10, okt: 10, october: 10, oct: 10, november: 11, nov: 11, december: 12, dec: 12,
+};
+const MAAND_WOORD = Object.keys(MAAND_NR).sort((a, b) => b.length - a.length).join("|");
+/** "week van 23 november", "week van 23 t/m 29 november 2026", "week van 23-29 nov". */
+const WEEK_IN_WOORDEN = new RegExp(`\\bweek van (\\d{1,2})(?:\\s*(?:t\\/m|tot en met|-|–)\\s*\\d{1,2})?\\s+(${MAAND_WOORD})\\.?(?:\\s+(\\d{4}))?\\b`, "gi");
+
+/**
+ * De week_start van de hele week van het account (accountWeken) waarin die dag valt, of null. Zonder jaar elk jaar van
+ * de accountweken; een dag in geen enkele week (of een maand die niet bestaat) is null.
+ */
+export function weekVanDag(dag: number, maand: string, jaar: number | null, accountWeken: ReadonlySet<string>): string | null {
+  const mnd = MAAND_NR[maand.toLowerCase()];
+  if (!mnd || dag < 1 || dag > 31) return null;
+  for (const start of accountWeken) {
+    const j = jaar ?? Number(start.slice(0, 4));
+    const datum = `${j}-${String(mnd).padStart(2, "0")}-${String(dag).padStart(2, "0")}`;
+    const t = Date.parse(`${datum}T00:00:00Z`), b = Date.parse(`${start}T00:00:00Z`);
+    if (!Number.isFinite(t) || !Number.isFinite(b) || new Date(t).toISOString().slice(0, 10) !== datum) continue;
+    if (t >= b && t <= b + 6 * 86_400_000) return start;
+  }
+  return null;
 }
 
 /** De instructie voor stappen zonder weekdata per entiteit. */
 export const GEEN_WEEKDATA_INSTRUCTIE = "Er is geen weekdata per campagne, advertentiegroep of doelgroep. Laat in de logregels het weekdeel ('In week ... is een breuklijn te identificeren ...', 'sinds week ...') weg en eindig na de maandvergelijking.";
+
+// ── Regio's binnen het land (jury maandrun 11 december 2026, fout h) ─────────
+
+/** Hoeveel regio's stap 9 ziet: de duurste van de focusmaand. Herkomst: eigen afleiding: genoeg voor de grote staten van een groot land, klein genoeg voor de prompt. */
+export const MAX_REGIO_RIJEN = 15;
+
+/**
+ * De regio's van de focusmaand voor stap 9 (ads_region_monthly), opgeteld per regio en de duurste eerst, met het aandeel
+ * in de kosten. Stap 9 schreef "één land in de data; geen geografische vergelijking" terwijl er 51 staten gesynct waren en
+ * de campagnes "Top Locations" heetten: de route las de regio's niet. Leeg zonder regio's in de focusmaand.
+ */
+export function regioSectie(rijen: readonly Record<string, unknown>[], focusMaand: string, max = MAX_REGIO_RIJEN): string {
+  const per = new Map<string, { kosten: number; conversies: number; waarde: number; klikken: number }>();
+  let totaal = 0;
+  for (const r of rijen) {
+    if (String(r.month ?? "").slice(0, 7) !== focusMaand) continue;
+    const naam = String(r.region_name ?? r.region_code ?? "").trim();
+    if (!naam) continue;
+    const t = per.get(naam) ?? { kosten: 0, conversies: 0, waarde: 0, klikken: 0 };
+    const k = Number(r.cost) || 0;
+    t.kosten += k; t.conversies += Number(r.conversions) || 0; t.waarde += Number(r.conversions_value) || 0; t.klikken += Number(r.clicks) || 0;
+    totaal += k;
+    per.set(naam, t);
+  }
+  if (per.size === 0) return "";
+  const gesorteerd = [...per.entries()].sort((a, b) => b[1].kosten - a[1].kosten || a[0].localeCompare(b[0]));
+  const regels = gesorteerd.slice(0, max).map(([naam, t]) => `| ${naam} | ${nl(t.kosten, 2)} | ${nl(safeDiv(t.kosten * 100, totaal), 1)}% | ${nl(t.klikken)} | ${nl(t.conversies, 2)} | ${nl(t.waarde, 2)} |`);
+  return [
+    `## Regio's binnen het land (${focusMaand}, de ${Math.min(max, per.size)} duurste van ${per.size})`,
+    "Bedragen in de valuta van het account. Lees een regio niet op conversies of ROAS als de meting rood is; de verdeling van de kosten mag wel.",
+    "| Regio | Kosten | Aandeel kosten | Klikken | Conversies | Conversiewaarde |",
+    "|---|---|---|---|---|---|",
+    ...regels,
+  ].join("\n");
+}
+
+// ── Producten voor stap 6, per product opgeteld (jury maandrun 11 december 2026, verbeterpunt 10) ──
+
+/** Hoeveel producten stap 6 ziet: de duurste over de geladen maanden. Herkomst: eigen afleiding: ruim de helft van een catalogus van een paar honderd actieve producten, klein genoeg voor de prompt. */
+export const MAX_PRODUCT_RIJEN = 150;
+/** De kolommen die stap 6 leest uit google_ads_product_performance (geen select *: 35 kolommen per dagrij). */
+export const PRODUCT_KOLOMMEN = "id, date, campaign_name, product_item_id, product_title, product_brand, product_type_l1, product_type_l2, custom_label_0, custom_label_1, custom_label_2, custom_label_3, custom_label_4, mc_price, impressions, clicks, cost, conversions, conversion_value";
+
+/** De maand vóór "JJJJ-MM". */
+function vorigeMaand(maand: string): string {
+  const [j, m] = maand.split("-").map(Number);
+  return m === 1 ? `${j - 1}-12` : `${j}-${String(m - 1).padStart(2, "0")}`;
+}
+
+/**
+ * De productrijen (per dag of per maand) opgeteld per product en campagne, de duurste eerst, hoogstens `max`. Stap 6 kreeg
+ * op 11 december de 300 duurste DAGrijen met alle 35 kolommen (91k tokens invoer) en zag zo maar een deel van de producten.
+ * Lege kolommen (custom labels zonder waarde) vallen weg.
+ *
+ * Met `focusMaand` staan de focusmaand en de maand ervoor in eigen kolommen naast het totaal van de geladen maanden, en is
+ * de volgorde die van de kosten in de focusmaand: met alleen een driemaandsom zag stap 6 geen november tegen oktober meer,
+ * en kon een driemaandsom als novembercijfer in de tekst komen (review 11 december, I4).
+ */
+export function productenGeaggregeerd(rijen: readonly Record<string, unknown>[], max = MAX_PRODUCT_RIJEN, opts: { focusMaand?: string } = {}): { rijen: Record<string, unknown>[]; totaal: number } {
+  const focus = opts.focusMaand && /^\d{4}-\d{2}$/.test(opts.focusMaand) ? opts.focusMaand : null;
+  const vorige = focus ? vorigeMaand(focus) : null;
+  type Som = { kosten: number; klikken: number; conversies: number; waarde: number };
+  const nul = (): Som => ({ kosten: 0, klikken: 0, conversies: 0, waarde: 0 });
+  const per = new Map<string, Record<string, unknown> & Som & { vertoningen: number; f: Som; v: Som }>();
+  for (const r of rijen) {
+    const id = s(r.product_item_id).trim() || s(r.product_title).trim();
+    if (!id) continue;
+    const k = `${id}|${s(r.campaign_name)}`;
+    const t = per.get(k) ?? {
+      product: s(r.product_title).trim() || id, item_id: id, campagne: s(r.campaign_name), merk: s(r.product_brand), type: s(r.product_type_l1),
+      labels: [0, 1, 2, 3, 4].map((i) => s(r[`custom_label_${i}`]).trim()).filter(Boolean).join(" / "), prijs: r.mc_price ?? null,
+      kosten: 0, vertoningen: 0, klikken: 0, conversies: 0, waarde: 0, f: nul(), v: nul(),
+    };
+    t.kosten += n(r.cost); t.vertoningen += n(r.impressions); t.klikken += n(r.clicks); t.conversies += n(r.conversions); t.waarde += n(r.conversion_value);
+    const maand = s(r.date ?? r.month).slice(0, 7);
+    const doel = focus && maand === focus ? t.f : vorige && maand === vorige ? t.v : null;
+    if (doel) { doel.kosten += n(r.cost); doel.klikken += n(r.clicks); doel.conversies += n(r.conversions); doel.waarde += n(r.conversion_value); }
+    per.set(k, t);
+  }
+  const alle = [...per.values()].sort((a, b) => (focus ? b.f.kosten - a.f.kosten : 0) || b.kosten - a.kosten || String(a.item_id).localeCompare(String(b.item_id)));
+  const leegWeg = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([, w]) => w !== "" && w !== null && w !== undefined));
+  const maandKolommen = (t: { f: Som; v: Som }): Record<string, unknown> => !focus || !vorige ? {} : {
+    [`kosten ${focus}`]: r2(t.f.kosten), [`conversies ${focus}`]: r2(t.f.conversies), [`waarde ${focus}`]: r2(t.f.waarde), [`klikken ${focus}`]: t.f.klikken,
+    [`kosten ${vorige}`]: r2(t.v.kosten), [`conversies ${vorige}`]: r2(t.v.conversies), [`waarde ${vorige}`]: r2(t.v.waarde),
+  };
+  return {
+    totaal: alle.length,
+    rijen: alle.slice(0, max).map(({ f, v, ...t }) => leegWeg({
+      ...t, ...maandKolommen({ f, v }),
+      kosten: r2(t.kosten), conversies: r2(t.conversies), waarde: r2(t.waarde), roas: t.kosten > 0 ? r2(t.waarde / t.kosten) : null,
+    })),
+  };
+}

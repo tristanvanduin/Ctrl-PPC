@@ -7,7 +7,7 @@
 // de klant net zelf had gedaan. Nep-data die dat patroon naspeelt; namen geanonimiseerd.
 
 import { readFileSync } from "node:fs";
-import { splitsWijzigingen, wijzigingenSectie, afgekaptUitRuns, laadWijzigingenVoorMaand, type WijzigingRij } from "./wijzigingen";
+import { splitsWijzigingen, wijzigingenSectie, afgekaptUitRuns, laadWijzigingenVoorMaand, zonderMicros, type WijzigingRij } from "./wijzigingen";
 import { bladerWijzigingen, type ChangeEvent } from "../api/google-ads";
 
 let passed = 0, failed = 0;
@@ -41,7 +41,8 @@ console.log("\n2. De sectie voor de prompt: twee gelabelde blokken, geen 'recent
   check("blok 'NA de analysemaand (al uitgevoerd)'", /### Wijzigingen NA de analysemaand \(al uitgevoerd, 2026-12-01 t\/m 2026-12-01\)/.test(tekst));
   check("opdracht: niet opnieuw adviseren, evalueren", /Adviseer ze niet opnieuw/.test(tekst) && /evalueer het effect/.test(tekst));
   check("de stand van vandaag is niet die van de analysemaand", /NIET de stand van de analysemaand/.test(tekst));
-  check("de budgetwijziging staat er letterlijk", /Alfa TOF, van \{"amountMicros":"425000000"\} naar \{"amountMicros":"65000000"\}/.test(tekst));
+  // Sinds de jury van 11 december 2026 omgerekend (zonderMicros): "425000000 micros" belandde anders zo in het rapport.
+  check("de budgetwijziging staat erin, in bedragen", /Alfa TOF, van budget 425,00 naar budget 65,00/.test(tekst), tekst);
   check("de rest geteld per dag, campagne en soort (geen 200 regels)", /- en 175 meer, geteld:/.test(tekst) && /\dx 2026-12-01: AD_GROUP_CRITERION CREATE op Alfa Sofa Dec 2026/.test(tekst) && tekst.split("\n").length < 60, String(tekst.split("\n").length));
   check("geen 'recent'", !/\brecent/i.test(tekst));
   check("geen e-mailadres in de prompt", !/@/.test(tekst));
@@ -163,6 +164,15 @@ console.log("\n5. Bedrading");
   const en = readFileSync(new URL("./enrichment.ts", import.meta.url).pathname, "utf8");
   check("de verrijking geeft de analysemaand mee bij de maandanalyse", /fetchEnhancedChangeHistory\(supabase, clientId, 60, sopType === "monthly" \? analysisDate : undefined\)/.test(en));
 }
+
+// Jury maandrun 11 december 2026, punt i: "budgetverhoging naar 425000000 micros". De sync bewaart de ruwe JSON van
+// Google; de sectie voor het model rekent de micros om.
+check("micros: een budget in micros wordt een bedrag", zonderMicros('{"campaignBudget":{"amountMicros":"425000000"}}') === "budget 425,00", zonderMicros('{"campaignBudget":{"amountMicros":"425000000"}}'));
+check("micros: de andere velden blijven, met het bedrag omgerekend", /^budget 20,00 \(/.test(zonderMicros('{"campaignBudget":{"name":"Remarketing","amountMicros":"20000000"}}')) && !/20000000/.test(zonderMicros('{"campaignBudget":{"name":"Remarketing","amountMicros":"20000000"}}')));
+check("micros: kale tekst met micros", zonderMicros("425000000 micros") === "425,00");
+check("micros: gewone tekst blijft", zonderMicros("ENABLED") === "ENABLED");
+const microsSectie = wijzigingenSectie({ rijen: [{ change_datetime: "2026-11-24T10:00:00", change_type: "UPDATE", resource_type: "CAMPAIGN_BUDGET", campaign_name: "Search Omega", old_value: '{"campaignBudget":{"amountMicros":"175000000"}}', new_value: '{"campaignBudget":{"amountMicros":"425000000"}}' }], periodEnd: "2026-11-30", afgekapt: false });
+check("micros: de sectie voor het model noemt geen micros meer", /van budget 175,00 naar budget 425,00/.test(microsSectie) && !/Micros/.test(microsSectie), microsSectie);
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

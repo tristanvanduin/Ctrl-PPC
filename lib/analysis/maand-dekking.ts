@@ -118,3 +118,28 @@ export function productOphalenMislukt(profiel: Map<string, { isAvailable?: boole
   const notes = [profiel?.get("product_performance")?.notes, profiel?.get("product")?.notes].filter(Boolean).join(" ");
   return /ophalen mislukt|getProductPerformanceByMonth/i.test(notes);
 }
+
+// ── Invoer die op zijn limiet stopte (jury maandrun 11 december 2026, fout h) ──
+
+export interface InvoerLimiet {
+  /** Wat de lezer ziet: "productprestaties (stap 6)". */
+  naam: string;
+  /** Hoeveel rijen de route las. */
+  geladen: number;
+  /** De limiet van de query: geladen >= limiet betekent dat er meer was. */
+  limiet: number;
+  /** Op welke maat de rijen gesorteerd waren ("kosten"). */
+  op: string;
+  /** Wist de route zelf dat er meer was (een telling of een opgeteld totaal)? Dan geldt dit, niet geladen >= limiet. */
+  afgekapt?: boolean;
+}
+
+/**
+ * De invoer die op zijn limiet stopte, voor de dekkingsregel: de kop zei op 11 december "alle 8 stappen hadden data",
+ * terwijl stap 6 de 300 duurste van 1.270 productrijen kreeg en stap 7 de 500 duurste van 894 verspillende zoektermen.
+ * Een stap met een deel van de data is niet "gedekt"; hij is deels gedekt, en dat staat erbij.
+ */
+export function afgekapteInvoer(limieten: readonly InvoerLimiet[]): Array<{ naam: string; reden: string }> {
+  return limieten.filter((l) => l.limiet > 0 && (l.afgekapt ?? l.geladen >= l.limiet))
+    .map((l) => ({ naam: l.naam, reden: `deels: alleen de ${nl(l.limiet)} rijen met de hoogste ${l.op}, de rest niet bekeken` }));
+}

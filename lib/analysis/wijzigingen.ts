@@ -60,8 +60,39 @@ export function splitsWijzigingen(rijen: readonly WijzigingRij[], periodEnd: str
   return { inMaand: inMaand.sort(nieuwsteEerst), naMaand: naMaand.sort(nieuwsteEerst) };
 }
 
+const MICROS_LABEL: Record<string, string> = { amount: "budget", cpcBid: "max. CPC", targetCpa: "doel-CPA", cpmBid: "max. CPM", targetCpm: "doel-CPM" };
+const NL2 = new Intl.NumberFormat("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/**
+ * Een bedrag in micros (de eenheid van de API: 425000000 is 425) als bedrag. Op 11 december 2026 stond in de analyse
+ * "budgetverhoging naar 425000000 micros" (jury, punt i): het model kreeg de ruwe JSON van de wijzigingsgeschiedenis.
+ * Een waarde met alleen micros-velden wordt "budget 425,00"; anders blijven de andere velden staan, met de micros
+ * omgerekend. Bedragen in de valuta van het account.
+ */
+export function zonderMicros(v: string): string {
+  const velden: string[] = [];
+  let alleenMicros = true;
+  const loop = (x: unknown): void => {
+    if (!x || typeof x !== "object") return;
+    for (const [k, w] of Object.entries(x as Record<string, unknown>)) {
+      const m = /^(\w+)Micros$/.exec(k);
+      if (m && w !== null && w !== "" && Number.isFinite(Number(w))) velden.push(`${MICROS_LABEL[m[1]] ?? m[1]} ${NL2.format(Number(w) / 1e6)}`);
+      else if (w && typeof w === "object") loop(w);
+      else alleenMicros = false;
+    }
+  };
+  try {
+    const json = JSON.parse(v);
+    loop(json);
+  } catch {
+    return v.replace(/\b(\d{5,})\s*micros\b/gi, (_m, n: string) => NL2.format(Number(n) / 1e6));
+  }
+  if (velden.length === 0) return v;
+  return alleenMicros ? velden.join(", ") : `${velden.join(", ")} (${v.replace(/"(\w+)Micros":"?(\d+)"?/g, (_m, k: string, n: string) => `"${k}":${Number(n) / 1e6}`)})`;
+}
+
 function waarde(v: string | null | undefined): string {
-  return v && v !== '""' ? v : "-";
+  return v && v !== '""' ? zonderMicros(v) : "-";
 }
 
 function regel(r: WijzigingRij): string {

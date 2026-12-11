@@ -83,7 +83,8 @@ FORMAT Custom Label / Categorie:
 FORMAT SKU-niveau:
 "[X]% van de Ad Spend gaat naar 'under-index' items, terwijl [Y]% van de omzet uit 'over-index' komt - [SKU A], [SKU B], [SKU C] presteren ondermaats in [Campagne X]; deze sku's kennen een Ad Spend van €[bedrag] met een ROAS van [waarde]"
 
-Als productdata ontbreekt: schrijf EXACT "Werkwijze A (Custom Labels/Categories): productdata niet beschikbaar." en ga door.`,
+Staan er productrijen maar zonder custom labels of categorieën: schrijf EXACT "Werkwijze A (Custom Labels/Categories): geen custom labels in de productdata; de producten staan hieronder per SKU." en ga door met het SKU-niveau.
+Alleen als er GEEN enkele productrij is: schrijf EXACT "Werkwijze A (Custom Labels/Categories): productdata niet beschikbaar." en ga door.`,
   // F4 fase3: stap 7 (Demand & Search Intelligence) bundelt oud 4 (Auction) + 5 (Keyword) +
   // 7 (Search Term) -- log-format is de unie van de drie oude formats.
   7: `${LOGFORMAT_KADER}

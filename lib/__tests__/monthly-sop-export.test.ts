@@ -1,5 +1,9 @@
 import { buildMonthlyPdfViewModel } from "../analysis/sop-pdf-renderer";
+import { readFileSync } from "node:fs";
+import { stapAlineas } from "../analysis/maand-v3/format";
+import { berekendBovenaan } from "../analysis/maandrapport";
 import {
+  markdownVoorExport,
   validateMonthlyDeliverableCompleteness,
   type FinalSopSynthesis,
   type OperatingDetailLayer,
@@ -513,6 +517,32 @@ console.log("3. Deliverable completeness gate fails on final-only export and pas
     deliverable_markdown: `${finalSop.markdown}\n\n${operatingDetail.markdown}`,
   });
   assert(completeErrors.length === 0, `two-layer export should pass completeness gate, got: ${completeErrors.join("; ")}`);
+}
+
+console.log("4. Review ronde 3, B1: de opgeslagen vorm van de maandroute gaat door de exportpoort");
+{
+  // Zo slaat de route sinds ronde 3 op: het klantdocument als deliverable_markdown, de oude deliverable (met de koppen
+  // van final_sop en operating_detail) als technisch_markdown.
+  const klantdocument = [berekendBovenaan(["Dekking: alles gelezen.", "## Samenvatting\n\nDe meting is het probleem."]), stapAlineas([{ stepNumber: 1, stepName: "Macro", step_conclusion: "Het volume valt binnen de spreiding." }])].join("\n\n");
+  const opgeslagen = {
+    final_sop: finalSop,
+    operating_detail: operatingDetail,
+    deliverable_markdown: klantdocument,
+    technisch_markdown: `## Stappen\n\n${finalSop.markdown}\n\n${operatingDetail.markdown}`,
+  };
+  const zonder = validateMonthlyDeliverableCompleteness({ final_sop: finalSop, operating_detail: operatingDetail, executive_markdown: finalSop.markdown, deliverable_markdown: klantdocument });
+  assert(zonder.some((e) => /missing final SOP section|missing operating detail section/.test(e)), "het klantdocument alleen faalt de exportpoort (zo faalde de export voor B1)");
+  const met = validateMonthlyDeliverableCompleteness({ final_sop: finalSop, operating_detail: operatingDetail, executive_markdown: finalSop.markdown, deliverable_markdown: markdownVoorExport(opgeslagen) });
+  assert(met.length === 0, `de opgeslagen vorm gaat door de exportpoort, got: ${met.join("; ")}`);
+  const oud = { final_sop: finalSop, operating_detail: operatingDetail, deliverable_markdown: `${finalSop.markdown}\n\n${operatingDetail.markdown}` };
+  assert(markdownVoorExport(oud) === oud.deliverable_markdown, "een run van vóór ronde 3 (zonder technisch_markdown) houdt zijn deliverable");
+  assert(markdownVoorExport({ final_sop: finalSop, operating_detail: operatingDetail }).includes(operatingDetail.markdown), "zonder beide: final_sop en operating_detail");
+
+  // De bedrading: de route zet technisch_markdown in structured_monthly_v2, de PDF-route leest via markdownVoorExport.
+  const route = readFileSync("app/api/analysis/monthly/route.ts", "utf8");
+  const pdf = readFileSync("app/api/analysis/pdf/route.ts", "utf8");
+  assert(/technisch_markdown: technischVoorOpslag,/.test(route), "de maandroute slaat technisch_markdown op");
+  assert(/const deliverableMarkdown = markdownVoorExport\(structuredPayload\);/.test(pdf), "de PDF-route valideert via markdownVoorExport");
 }
 
 console.log(`\n=== Results: ${passed} passed, ${failed} failed ===\n`);

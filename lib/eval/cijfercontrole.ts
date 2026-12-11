@@ -92,7 +92,9 @@ export type Niveau =
   // Producten uit ads_product_performance_monthly (stap 6 van de maandanalyse, het feitenblad).
   | "product"
   // Conversieacties uit ads_conversion_action_monthly (blok C6 van de maandanalyse, migratie 127).
-  | "conversieactie";
+  | "conversieactie"
+  // Hele weken van het account binnen de focusmaand (ads_account_weekly; lib/analysis/maand-v3/weekverdeling.ts).
+  | "week";
 
 export interface Feit {
   soort: GetalSoort;
@@ -582,7 +584,9 @@ const ALIASSEN: Array<[RegExp, string]> = [
   // Search-netwerk kostte ..." als een getal zonder entiteit (en dus als een accountgetal).
   [/\bsearch[- ]?netwerk\w*|\bzoeknetwerk\w*|\bsearch network\b/i, "SEARCH"],
   [/\bzoekpartner\w*|\bsearch partners?\b/i, "SEARCH_PARTNERS"],
-  [/\bUS\b|\bVS\b|Verenigde Staten/, "US"],
+  // "US" vlak vóór een dollarteken is de valuta ("US$ 28.758,10"), niet het land (review 11 december: zo werd elk
+  // bedrag in een Amerikaans account een landcijfer, en een accounttotaal bij een campagne een "landfeit").
+  [/\bUS\b(?!\s?\$)|\bVS\b|Verenigde Staten|\bUnited States\b/, "US"],
   [/\bzondag/i, "SUNDAY"], [/\bmaandag/i, "MONDAY"], [/\bdinsdag/i, "TUESDAY"], [/\bwoensdag/i, "WEDNESDAY"],
   [/\bdonderdag/i, "THURSDAY"], [/\bvrijdag/i, "FRIDAY"], [/\bzaterdag/i, "SATURDAY"],
 ];

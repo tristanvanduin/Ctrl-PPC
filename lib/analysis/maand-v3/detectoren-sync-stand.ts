@@ -19,6 +19,7 @@
 
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { opsomming } from "@/lib/util/tekst";
+import { geldigMomentOfNull } from "@/lib/sync/lege-datum";
 import {
   BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD, BASIS_CAT_BEPERKT, BASIS_CAT_LABEL, BASIS_CAT_MET_FOUT,
   BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_PRODUCTEN, BASIS_CAT_ZONDER_VERTONINGEN, BASIS_LIJST_TE_KLEIN, BASIS_ZW_ACTIEF, BASIS_ZW_AFGEKEURD,
@@ -101,6 +102,27 @@ const DAG_MS = 86_400_000;
 const opDag = (t: string): number => Date.parse(`${t.slice(0, 10)}T00:00:00Z`);
 
 /**
+ * Een actie met een eigen tag of telefoonmeting. Een import (offline, CRM, GA4) stuurt geen verzoek van de website: het
+ * "laatste signaal" van Google zegt daar niets over de tag (jury maandrun 11 december 2026, fout b). Of een import
+ * achterloopt, leest verdwenenWaardeacties uit de maandreeks.
+ */
+const heeftEigenTag = (a: Conversieactie): boolean => a.soort !== "GA4-import" && !/^import\b/.test(a.soort) && !/analytics/i.test(a.soort);
+
+/**
+ * De tijdstempel spreekt de data tegen: de actie had conversies in een maand die NA het laatste signaal begint. Dan is de
+ * stempel oud (of fout) en is de actie niet stil. Valt het laatste signaal in (of na) de laatste maand met conversies,
+ * dan is hij met de data in overeenstemming en telt hij. Eerder rekende dit met de laatste dag van die maand: een
+ * conversie op 1 november hield de actie dan tot 30 december "niet stil" (review 11 december); de maandreeks zegt niet
+ * welke dag, de stempel wel.
+ */
+function stempelOuderDanConversies(a: Conversieactie): boolean {
+  const m = a.laatsteMaandMetConversies;
+  if (!m || !/^\d{4}-\d{2}$/.test(m) || !a.laatsteVerzoekOp) return false;
+  const [j, mm] = m.split("-").map(Number);
+  return opDag(a.laatsteVerzoekOp) < Date.UTC(j, mm - 1, 1);
+}
+
+/**
  * De gemeten meetsignalen (zie de kop). Geen enkele bron: alles leeg (dan zegt de meetdiagnose wat zij zonder pakket 1
  * zei). `instellingen` is de rij uit ads_account_instellingen. Puur.
  */
@@ -129,8 +151,9 @@ export function meetSignalen(inp: {
     }
   }
   const nu = opDag(inp.vandaag);
-  const stil = (inp.acties ?? []).filter((a) => a.actief && a.primair && a.inConversies !== false && a.laatsteVerzoekOp
-    && Number.isFinite(nu) && Number.isFinite(opDag(a.laatsteVerzoekOp)) && (nu - opDag(a.laatsteVerzoekOp)) / DAG_MS > DREMPELS.conversieactieStilDagen);
+  const stil = (inp.acties ?? []).filter((a) => a.actief && a.primair && a.inConversies !== false && heeftEigenTag(a)
+    && !!geldigMomentOfNull(a.laatsteVerzoekOp) && !stempelOuderDanConversies(a)
+    && Number.isFinite(nu) && Number.isFinite(opDag(a.laatsteVerzoekOp!)) && (nu - opDag(a.laatsteVerzoekOp!)) / DAG_MS > DREMPELS.conversieactieStilDagen);
   if (stil.length > 0) {
     rood.push(`de tag van ${opsomming(stil.slice(0, 4).map((a) => q(a.naam)))} stuurde al meer dan dertig dagen niets (gemeten, het laatste signaal van Google Ads)`);
   }
