@@ -883,7 +883,10 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const haalt = (e: WekelijkseEenheid) => plan[e].ophalen;
   // Een tabel met maandrijen die tot nu toe per klant VERVANGEN werd: bij een kort venster alleen de maanden van deze
   // run vervangen, anders wiste elke gewone nacht de afgesloten maanden (replaceBatch wist alles van de klant).
-  const vervangVenster = (tabel: string, rijen: Record<string, unknown>[], maandKolom = "month") =>
+  // maandKolom is een vaste set namen: een losse string liet op 11 december 2026 een vergeten clientId door als derde
+  // argument (ads_region_monthly), waarna elke nacht met een kort venster "column ads_region_monthly.gads-... does not
+  // exist" gaf. Met dit type faalt tsc op zo'n aanroep.
+  const vervangVenster = (tabel: string, rijen: Record<string, unknown>[], maandKolom: "month" | "date" = "month") =>
     maandPlan.volledig ? replaceBatch(supabase, tabel, rijen, clientId) : vervangMaanden(supabase, tabel, rijen, clientId, maandKolom);
   // De maandkolom voor de terugval van appendBatch, alleen bij een kort venster.
   const kort = (maandKolom = "month") => (maandPlan.volledig ? undefined : maandKolom);
@@ -1260,8 +1263,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
           cost_per_conversion: r.conversions > 0 ? r.cost / r.conversions : 0,
           roas: roas(r.conversions_value, r.cost),
           synced_at: now,
-        })),
-        clientId);
+        })));
     }),
     // user_list_id (de doelgroeplijst, voor de grootte uit ads_user_lists): migratie 135.
     syncDataset("ads_audience_performance_monthly", () => schrijfMetTerugval("ads_audience_performance_monthly", "migratie 135",
