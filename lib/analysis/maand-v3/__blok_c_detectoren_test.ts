@@ -544,7 +544,8 @@ check("C7 poort tegenvoorbeeld: zonder orderwaardediagnose geen aanvulling", !(z
 
 console.log("format");
 const md = renderKlantFormat({ cijferregels: [], diagnoses: D, acties: kiesActies({ aanbevelingen: [], diagnoses: D }), onbesprokenVerliesposten: [], blad, vasteVragen: vragen });
-check("format: de nieuwe diagnoses staan in de bijlage", ["B-06", "R13", "R7"].every((r) => md.includes(`| ${r} |`)) && md.includes(NIET_DOEN_KOP));
+// Ronde 3: de bijlage noemt de diagnose met haar nummer, niet met de regelcode (bureautaal).
+check("format: de nieuwe diagnoses staan in de bijlage", ["B-06", "R13", "R7"].every((r) => { const d = D.find((x) => x.regel === r); return !!d && md.includes(`| ${d.id} |`) && !md.includes(`| ${r} |`); }) && md.includes(NIET_DOEN_KOP));
 check("format: elke verwijzing in de bijlage is ingevuld", !/\{[A-Z]+\d+\}/.test(md.slice(md.indexOf("## Bijlage: diagnoses"))), (md.match(/\{[A-Z]+\d+\}/g) ?? []).join(","));
 check("format: de uitsluitingen (bijzaak) komen in wat speelt na de rest", (() => { const s = speeltRegels(D, [], 20); const i = s.findIndex((r) => /uitsluitingen/i.test(r)); return i < 0 || i === s.length - 1; })());
 
