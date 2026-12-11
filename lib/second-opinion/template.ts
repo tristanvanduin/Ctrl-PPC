@@ -101,7 +101,7 @@ export const AUDIT_TEMPLATE: TemplateRow[] = [
 
   // ── Settings (6 items) ──
   { id: 40, section: "Settings", controlPoint: "Is de Campagnestructuur logisch en conform Best Practices?", impact: "Hoog", complexity: "Midden", isShortlist: true, supportStatus: "supported", dataSources: ["ads_campaign_metadata"] },
-  { id: 41, section: "Settings", controlPoint: "Staan er AAR's aan?", impact: "Hoog", complexity: "Simpel", isShortlist: true, supportStatus: "partial", dataSources: ["manual_check"] },
+  { id: 41, section: "Settings", controlPoint: "Staan er AAR's aan?", impact: "Hoog", complexity: "Simpel", isShortlist: true, supportStatus: "supported", dataSources: ["ads_auto_apply_abonnementen", "ads_change_history"] },
   { id: 42, section: "Settings", controlPoint: "Zijn er plaatsingen / contentvormen uitgesloten? (irrelevante / gevoelige)", impact: "Midden", complexity: "Simpel", isShortlist: true, supportStatus: "partial", dataSources: ["ads_campaign_metadata"] },
   { id: 43, section: "Settings", controlPoint: "Is de Locatie targeting logisch en correct ingesteld?", impact: "Hoog", complexity: "Simpel", isShortlist: true, supportStatus: "supported", dataSources: ["getCampaignLocationTargets"] },
   { id: 44, section: "Settings", controlPoint: "Zijn alle belangrijke accounts gekoppeld (GA4, GMC, My Business, etc.)?", impact: "Hoog", complexity: "Simpel", isShortlist: false, supportStatus: "partial", dataSources: ["ads_campaign_metadata"] },

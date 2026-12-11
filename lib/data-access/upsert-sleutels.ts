@@ -108,6 +108,7 @@ export const DYNAMISCHE_PLEKKEN: readonly DynamischePlek[] = [
 export const KLAARGEZETTE_TABELLEN: Readonly<Record<string, string>> = {
   meta_app_gebruikers: "migratie 112; de Meta-callback vangt een ontbrekende tabel op (lib/meta/gegevensverwijdering.ts)",
   ads_account_instellingen: "migratie 135 (GEDRAAID op 10 december 2026); zonder tabel schrijft de sync er niets in (lib/sync/pakket1.ts, bestaandeTabellen)",
+  ads_auto_apply_abonnementen: "migratie 141 (NIET GEDRAAID); zonder tabel vraagt en schrijft de sync niets (lib/sync/pakket1.ts, bestaandeTabellen). Sleutel: de primaire sleutel client_id",
   meta_verwijderbevestigingen: "migratie 112; de verwijderroute antwoordt 503 zonder tabel (lib/meta/gegevensverwijdering.ts)",
 };
 

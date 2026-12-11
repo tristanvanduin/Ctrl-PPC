@@ -215,6 +215,8 @@ async function keten(): Promise<void> {
     JSON.stringify(met.tables.google_ads_product_performance));
   check("P8 de PMax-zoekterm met kosten", met.tables.ads_pmax_search_terms_monthly?.[0]?.cost === 3.5);
   check("P8 de wekelijkse laag noteert de nieuwe eenheden (ook de PMax-zoektermen)", ["ads_keyword_inventaris", "ads_user_lists", "ads_shopping_products", "ads_pmax_search_terms_monthly"].every((n) => ds(n)?.laag?.soort === "wekelijks"));
+  check("P8 Auto-Apply: één vraag, één rij geschreven (ook zonder abonnementen)", vragen.filter((q) => /FROM recommendation_subscription/.test(q)).length === 1 && ds("ads_auto_apply_abonnementen")?.success === true && (met.tables.ads_auto_apply_abonnementen ?? []).length === 1,
+    JSON.stringify(met.tables.ads_auto_apply_abonnementen));
   check("P8 geen mislukte dataset", r1.datasetResults.filter((d) => !d.success).length === 0, JSON.stringify(r1.datasetResults.filter((d) => !d.success)));
 
   console.log("P9 zonder de tabellen (migratie 135 niet gedraaid)");
@@ -229,7 +231,8 @@ async function keten(): Promise<void> {
     && zonder.tables.google_ads_product_performance?.some((r) => r.product_item_id === "sku-1" && r.mc_price === 499) === true);
   check("P9 geen mislukte dataset en geen dataset van een ontbrekende tabel", r2.datasetResults.filter((d) => !d.success).length === 0
     && !r2.datasetResults.some((d) => PAKKET1_TABELLEN.includes(d.name)), JSON.stringify(r2.datasetResults.filter((d) => !d.success || PAKKET1_TABELLEN.includes(d.name))));
-  check("P9 precies drie verzoeken minder dan met de tabellen (inventaris, lijsten, PMax-zoektermen; de catalogus blijft als prijsvraag)", vragen.length - vragen2.length === 3, `${vragen.length} / ${vragen2.length}`);
+  check("P9 geen Auto-Apply gevraagd zonder migratie 141", vragen2.filter((q) => /FROM recommendation_subscription/.test(q)).length === 0);
+  check("P9 precies vier verzoeken minder dan met de tabellen (inventaris, lijsten, PMax-zoektermen, Auto-Apply; de catalogus blijft als prijsvraag)", vragen.length - vragen2.length === 4, `${vragen.length} / ${vragen2.length}`);
 
   // ── P11 (review punt 10): de tabellen van 135 wel, de KOLOMMEN van 135 in de zeven bestaande tabellen niet ──
   console.log("P11 zonder de kolommen van 135 (PGRST204 per tabel)");
@@ -315,8 +318,8 @@ async function ookLeeg(): Promise<void> {
   const deps: Pakket1Deps = {
     clientId: "k", nu: "2026-12-10T08:15:00Z", eind: "2026-12-10", tabellen: new Set(PAKKET1_TABELLEN), haalt: () => true, actieveTypen: ["SEARCH"],
     instellingen: null, producten: { rijen: [], fout: null, venster: productVenster("2026-12-10") },
-    google: { inventaris: async () => [], lijsten: async () => [], pmaxTermen: async () => [] },
-    schrijf: { vervang: async (t, r) => { geschreven.push([t, r.length]); return r.length; }, vervangVenster: async (t, r) => { geschreven.push([t, r.length]); return r.length; }, bewaarInstellingen: async () => 1 },
+    google: { inventaris: async () => [], lijsten: async () => [], pmaxTermen: async () => [], autoApply: async () => [] },
+    schrijf: { vervang: async (t, r) => { geschreven.push([t, r.length]); return r.length; }, vervangVenster: async (t, r) => { geschreven.push([t, r.length]); return r.length; }, bewaarInstellingen: async () => 1, bewaarAutoApply: async (r) => { geschreven.push(["ads_auto_apply_abonnementen", (r.abonnementen as unknown[]).length]); return 1; } },
   };
   const uit = await syncPakket1(deps);
   check("P12 syncPakket1: lege inventaris, lijsten en catalogus worden vervangen (0 rijen, geslaagd)", ["ads_keyword_inventaris", "ads_user_lists", "ads_shopping_products"].every((t) => geschreven.some(([n, k]) => n === t && k === 0) && uit.find((d) => d.name === t)?.success === true), JSON.stringify(geschreven));
@@ -324,6 +327,17 @@ async function ookLeeg(): Promise<void> {
   const geschreven2: string[] = [];
   const uit2 = await syncPakket1({ ...deps, google: { ...deps.google, lijsten: async () => { throw new Error("HTTP 500"); } }, schrijf: { ...deps.schrijf, vervang: async (t, r) => { geschreven2.push(t); return r.length; } } });
   check("P12 een fout van Google wist de stand niet", !geschreven2.includes("ads_user_lists") && uit2.find((d) => d.name === "ads_user_lists")?.success === false);
+  // Auto-Apply (migratie 141): zonder abonnementen toch een rij (gemeten en niets aan); een fout schrijft niets.
+  check("P12 Auto-Apply: geen abonnementen is een geschreven, lege stand", geschreven.some(([n, k]) => n === "ads_auto_apply_abonnementen" && k === 0) && uit.find((d) => d.name === "ads_auto_apply_abonnementen")?.success === true, JSON.stringify(geschreven));
+  let aaGeschreven = false;
+  const uit3 = await syncPakket1({ ...deps, google: { ...deps.google, autoApply: async () => { throw new Error("HTTP 500"); } }, schrijf: { ...deps.schrijf, bewaarAutoApply: async () => { aaGeschreven = true; return 1; } } });
+  check("P12 Auto-Apply: een fout van Google schrijft niets en faalt eerlijk", !aaGeschreven && uit3.find((d) => d.name === "ads_auto_apply_abonnementen")?.success === false);
+  let aaGevraagd = false;
+  await syncPakket1({ ...deps, tabellen: new Set(PAKKET1_TABELLEN.filter((t) => t !== "ads_auto_apply_abonnementen")), google: { ...deps.google, autoApply: async () => { aaGevraagd = true; return []; } } });
+  check("P12 Auto-Apply zonder migratie 141: Google wordt niets gevraagd", !aaGevraagd);
+  let aaNietDezeWeek = false;
+  await syncPakket1({ ...deps, haalt: (e) => e !== "ads_auto_apply_abonnementen", google: { ...deps.google, autoApply: async () => { aaNietDezeWeek = true; return []; } } });
+  check("P12 Auto-Apply: niet op een nacht die de wekelijkse laag overslaat", !aaNietDezeWeek);
 }
 
 // ── P13: de PMax-zoektermen in de wekelijkse laag (review punt 8) ───────────

@@ -50,13 +50,15 @@ export type CronBron = "google" | SyncKanaal;
  * Provider in agency_connections en de omgevingsvariabele met het terugval-token, per bron. Google
  * heeft er sinds 8 december 2026 geen (null): het token van het platform leest de app niet meer
  * (lib/tenancy/credentials.ts), dus een Google-account van een bureau zonder (of met een ingetrokken)
- * koppeling wordt overgeslagen, ook met GOOGLE_ADS_REFRESH_TOKEN in de omgeving.
+ * koppeling wordt overgeslagen, ook met GOOGLE_ADS_REFRESH_TOKEN in de omgeving. Meta, LinkedIn en Microsoft sinds
+ * 11 december 2026 ook niet meer (lib/tenancy/kanaal-credentials.ts, "Geen terugval op de omgeving"): het veld blijft
+ * voor de vorm, overal null.
  */
 export const KOPPELING_VAN_BRON: Record<CronBron, { provider: Provider; terugvalToken: string | null; naam: string }> = {
   google: { provider: "google_ads", terugvalToken: null, naam: "Google Ads" },
-  meta: { provider: "meta", terugvalToken: "META_ADS_ACCESS_TOKEN", naam: "Meta" },
-  linkedin: { provider: "linkedin", terugvalToken: "LINKEDIN_REFRESH_TOKEN", naam: "LinkedIn" },
-  microsoft: { provider: "microsoft_ads", terugvalToken: "MICROSOFT_ADS_REFRESH_TOKEN", naam: "Microsoft Ads" },
+  meta: { provider: "meta", terugvalToken: null, naam: "Meta" },
+  linkedin: { provider: "linkedin", terugvalToken: null, naam: "LinkedIn" },
+  microsoft: { provider: "microsoft_ads", terugvalToken: null, naam: "Microsoft Ads" },
 };
 
 export const ZONDER_BUREAU = "(geen bureau)";

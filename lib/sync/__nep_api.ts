@@ -196,3 +196,25 @@ export function maakCheck(): { check: (label: string, cond: boolean, detail?: st
     uitslag: () => ({ passed, failed }),
   };
 }
+
+/**
+ * Sinds 11 december 2026 is er geen terugval op het token van de omgeving meer (lib/tenancy/kanaal-credentials.ts,
+ * review C1): een kettingtest geeft zijn klanten daarom een bureau met een eigen koppeling. `geheim` is wat de kluis
+ * (lees_oauth_geheim) op dat moment teruggeeft; een functie, omdat LinkedIn en Microsoft hun token per test verversen.
+ * Het app-deel (client id/secret, developer token) mag uit de omgeving blijven komen.
+ */
+export function zaaiBureauKoppeling(
+  sb: { seed: (t: string, r: Record<string, unknown>[]) => void; rpc: (naam: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }> },
+  clientIds: readonly string[],
+  provider: "meta" | "linkedin" | "microsoft_ads",
+  geheim: () => string | null,
+): void {
+  const bureau = "bureau-ketting";
+  sb.seed("accounts", clientIds.map((client_id, i) => ({ id: `uuid-ketting-${i}`, client_id, name: client_id, source: provider, external_id: null, agency_id: bureau })));
+  sb.seed("agency_connections", [{
+    agency_id: bureau, provider, external_id: null, token_ref: `oauth_${provider}_${bureau}`, scopes: [], status: "actief",
+    expires_at: null, connected_at: null, last_refreshed_at: null, last_error: null,
+  }]);
+  const rpc = sb.rpc.bind(sb);
+  sb.rpc = async (naam, args) => (naam === "lees_oauth_geheim" ? { data: geheim(), error: null } : rpc(naam, args));
+}

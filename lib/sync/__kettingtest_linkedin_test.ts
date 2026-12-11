@@ -22,7 +22,7 @@
 // adCampaignGroups/adCampaigns/creatives kloppen, is alleen met een echte koppeling te bewijzen.
 
 import { FakeSupabase } from "../decision/__fake_supabase";
-import { installeerNepFetch, installeerDirecteTimers, nepProjectie, zaaiBeide, foto, wisKanaalEnv, maakCheck, type NepRegel, type NepVerzoek, type NepAntwoord } from "./__nep_api";
+import { installeerNepFetch, installeerDirecteTimers, nepProjectie, zaaiBeide, foto, wisKanaalEnv, zaaiBureauKoppeling, maakCheck, type NepRegel, type NepVerzoek, type NepAntwoord } from "./__nep_api";
 import { draaiLinkedinSync, type KanaalRunUitkomst } from "./kanaal-runs";
 import { dagstandVoorKlant } from "./datastand";
 import { leesKanaalKoppelingen } from "./kanaal-koppeling";
@@ -89,7 +89,12 @@ function linkedin(opts: {
 let tokenTeller = 0;
 function nieuwToken(): void { process.env.LINKEDIN_REFRESH_TOKEN = `li-rt-${++tokenTeller}`; }
 
-function nieuweSb(): FakeSupabase { return new FakeSupabase({ upsertOpSleutel: true }); }
+function nieuweSb(): FakeSupabase {
+  const sb = new FakeSupabase({ upsertOpSleutel: true });
+  // Geen terugval op het omgevingstoken meer (11 december 2026): het token komt uit de kluis van het bureau.
+  zaaiBureauKoppeling(sb, ["k1", "k2"], "linkedin", () => process.env.LINKEDIN_REFRESH_TOKEN ?? null);
+  return sb;
+}
 function koppel(sb: FakeSupabase, clientId: string, urn: string): void {
   sb.seed("linkedin_connections", [{ client_id: clientId, ad_account_urn: urn, status: "active", last_sync_at: OUDE_SYNC }]);
 }

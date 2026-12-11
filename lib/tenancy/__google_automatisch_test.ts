@@ -1070,9 +1070,23 @@ async function main(): Promise<void> {
     check("T-AQ1 gewone nacht met de wekelijkse laag past in OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN", nachtLaag <= OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN, `${nachtLaag}`);
     // Sinds pakket 1 (lib/sync/pakket1.ts, migratie 135; de nep-database heeft de tabellen) acht wekelijkse vragen: ook de
     // zoekwoordinventaris en de doelgroeplijsten.
-    check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 8 wekelijkse vragen + 1 poort (de metadata elke nacht)", nachtLaag === nacht0 - 7, `${nachtLaag} tegen ${nacht0}`);
-    check("T-AQ1 pakket 1: een volle nacht is 46 + zoekwoordinventaris + doelgroeplijsten", nacht0 === 48, `${nacht0}`);
-    check("T-AQ1 het slechtste geval (poort plus alles, 49) past in de marge van OPERATIES_PER_NACHTSYNC", OPERATIES_PER_NACHTSYNC - OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES >= nacht0 + 1, `${OPERATIES_PER_NACHTSYNC}`);
+    check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 9 wekelijkse vragen + 1 poort (de metadata elke nacht)", nachtLaag === nacht0 - 8, `${nachtLaag} tegen ${nacht0}`);
+    check("T-AQ1 pakket 1 en Auto-Apply: een volle nacht is 46 + zoekwoordinventaris + doelgroeplijsten + Auto-Apply", nacht0 === 49, `${nacht0}`);
+    check("T-AQ1 het slechtste geval (poort plus alles, 50) past in de marge van OPERATIES_PER_NACHTSYNC", OPERATIES_PER_NACHTSYNC - OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES >= nacht0 + 1, `${OPERATIES_PER_NACHTSYNC}`);
+    // De teksten noemen de bovengrens van de eerste sync zoals de constante (review 11 december 2026: na Auto-Apply stond
+    // er op vier plekken nog 219); een historische meting staat er met "meting van" bij.
+    const bovengrensTeksten: Array<[string, RegExp]> = [
+      ["lib/tenancy/google-accountkeuze-tekst.ts", /eerste sync \(13 maanden, dagpad aan\):\s+(\d+)/],
+      ["lib/tenancy/google-accountkeuze-tekst.ts", /(\d+) blijft de bovengrens/],
+      ["lib/sync/eerste-sync.ts", /eerste sync van een leeg account kost (\d+) verzoeken/],
+      ["docs/google-accountkeuze.md", /een eerste sync \(13 maanden, dagpad\) kost (\d+)/],
+      ["docs/google-accountkeuze.md", /(\d+) blijft de\s+bovengrens/],
+    ];
+    for (const [pad, re] of bovengrensTeksten) {
+      const m = re.exec(readFileSync(join(process.cwd(), pad), "utf8"));
+      check(`T-AQ1 ${pad} noemt de bovengrens van de eerste sync als OPERATIES_EERSTE_SYNC_GEMETEN (${re.source.slice(0, 30)})`, !!m && Number(m[1]) === OPERATIES_EERSTE_SYNC_GEMETEN, m ? m[1] : "niet gevonden");
+    }
+    check("T-AQ1 het label van het slechtste geval noemt nacht0 + 1", /slechtste geval \(poort plus alles, (\d+)\)/.exec(readFileSync(join(process.cwd(), "lib/tenancy/__google_automatisch_test.ts"), "utf8"))?.[1] === String(nacht0 + 1));
   }
   // De eerste sync: één mechanisme, planEersteSync (lib/sync/eerste-sync.ts), ook na het automatisch toevoegen.
   check("T-AQ2 het dagplafond van de eerste sync is de waarde uit de quotasom (één bron)", EERSTE_SYNC_PER_DAG === OVERDAG_SYNCS_PER_DAG && MAX_SYNC_ALLE === OVERDAG_SYNCS_PER_DAG);

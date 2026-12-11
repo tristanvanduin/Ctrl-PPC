@@ -13,6 +13,7 @@
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { getAuthUser } from "@/lib/auth/server";
 import { can, canAccessClient } from "@/lib/auth/roles";
+import { SCRIPTBIBLIOTHEEK_AAN, SCRIPTBIBLIOTHEEK_UIT_TEKST } from "@/lib/scripts/beschikbaar";
 import { isWriteOperation, policyFor, validateWrite, type WriteOperation } from "@/lib/data-access/write-policy";
 import { validateRead, readPolicyFor, type ReadFilter } from "@/lib/data-access/read-policy";
 import { leesFoutAntwoord } from "@/lib/data-access/lees-fout";
@@ -53,6 +54,9 @@ export async function POST(request: Request, context: { params: Promise<{ table:
 
   const policy = policyFor(table);
   if (!policy) return Response.json({ error: `tabel ${table} is niet schrijfbaar` }, { status: 400 });
+  // De scriptbibliotheek staat uit (besluit eigenaar 11 december 2026, lib/scripts/beschikbaar.ts): ook het platform
+  // schrijft er niet in tot de vlag weer aan staat.
+  if (table === "scripts" && !SCRIPTBIBLIOTHEEK_AAN) return Response.json({ error: SCRIPTBIBLIOTHEEK_UIT_TEKST }, { status: 404 });
 
   // Rechten en scope: alleen wanneer de enforcement aan staat (zie de kop).
   let inScope = true;

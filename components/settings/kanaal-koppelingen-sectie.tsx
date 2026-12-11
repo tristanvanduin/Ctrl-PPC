@@ -19,7 +19,7 @@ import Link from "next/link";
 
 type Kanaal = "meta" | "linkedin" | "microsoft";
 
-interface BureauStand { status: string | null; heeftToken: boolean; bruikbaar: boolean; bron: "bureau" | "omgeving" | null; opnieuwKoppelen?: boolean; reden?: string | null }
+interface BureauStand { status: string | null; heeftToken: boolean; bruikbaar: boolean; bron: "bureau" | null; opnieuwKoppelen?: boolean; reden?: string | null }
 interface KanaalStand {
   kanaal: Kanaal;
   label: string;
@@ -274,7 +274,7 @@ function KanaalKaart({ clientId, stand, bureau, onGewijzigd }: { clientId: strin
   // Een kapotte bureaukoppeling ('verlopen', 'fout', of 'actief' zonder bruikbaar token, R19) valt
   // niet terug op de omgeving; dan zegt deze regel wat er is en dat opnieuw koppelen de oplossing is.
   const bureauTekst = bureau.bruikbaar
-    ? `Bureautoken: ${bureau.bron === "bureau" ? "verbonden via OAuth" : "uit de omgevingsvariabelen"}`
+    ? "Bureautoken: verbonden via OAuth"
     : bureau.opnieuwKoppelen
       ? `De ${hint.bureauLabel}-koppeling van het bureau ${bureau.reden ?? `staat op '${bureau.status}'`}. Opnieuw koppelen hierboven; tot dan synchroniseert dit kanaal niet.`
       : `Geen bruikbaar ${hint.bureauLabel}-token voor het bureau (status: ${bureau.status ?? "niet verbonden"}). Verbind het platform eerst hierboven.`;

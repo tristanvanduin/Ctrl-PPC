@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { SCRIPTBIBLIOTHEEK_AAN } from "@/lib/scripts/beschikbaar";
 import { Search, ListChecks, LayoutGrid, Settings, Terminal, Building2, Radar, Crown } from "lucide-react";
 import { useKlanten } from "@/lib/clients";
 import { useAccess } from "@/lib/auth/use-access";
@@ -28,7 +29,8 @@ function staticItems(godView: boolean): Item[] {
     { id: "portfolio", label: "Portfolio", sub: "Klantoverzicht", href: "/portfolio", icon: LayoutGrid },
     ...(godView ? [{ id: "god-view", label: "God View", sub: "Portfolio- en marktbeeld", href: GOD_VIEW_PAD, icon: Crown }] : []),
     { id: "instellingen", label: "Instellingen", href: "/settings", icon: Settings },
-    { id: "scripts", label: "Scripts", href: "/scripts", icon: Terminal },
+    // De scriptbibliotheek staat uit (besluit eigenaar 11 december 2026, lib/scripts/beschikbaar.ts).
+    ...(SCRIPTBIBLIOTHEEK_AAN ? [{ id: "scripts", label: "Scripts", href: "/scripts", icon: Terminal }] : []),
     { id: "decision-terminal", label: "Decision Terminal", sub: "Hypotheses, attributie, decision log", href: "/decision-terminal", icon: Radar },
   ];
 }

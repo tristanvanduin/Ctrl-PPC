@@ -28,7 +28,9 @@ export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix
   // Beslisbomen pakket 2 (detectoren-blok-c.ts): merkverkeer in Performance Max (eigenaar, vraag 16; regel "V16").
   | "merk"
   // Beslisbomen pakket 3 (detectoren-sync-stand.ts): grenzen van het advies, Video en nieuwe klanten (eigenaar, vraag 25; regel "V25").
-  | "grenzen";
+  | "grenzen"
+  // Auto-Apply (besluit eigenaar 11 december 2026, detectoren-sync-stand.ts; regel "AA-01").
+  | "autoapply";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 

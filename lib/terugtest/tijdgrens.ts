@@ -366,6 +366,8 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   ads_user_lists: { soort: "momentopname", kolom: "opgehaald_op", uitleg: "opgehaald_op < P 00:00 (stand van na P valt weg)" },
   ads_shopping_products: { soort: "momentopname", kolom: "opgehaald_op", uitleg: "opgehaald_op < P 00:00 (stand van na P valt weg)" },
   ads_pmax_search_terms_monthly: MAAND(),
+  // Auto-Apply (migratie 141): de stand van het syncmoment, zonder geschiedenis. Een stand van na P valt weg.
+  ads_auto_apply_abonnementen: { soort: "momentopname", kolom: "opgehaald_op", uitleg: "opgehaald_op < P 00:00 (stand van na P valt weg)" },
   // De advertenties (google_ads_ad_meta, met de beoordeling van migratie 135): de stand van het syncmoment.
   google_ads_ad_meta: { soort: "momentopname", kolom: "updated_at", uitleg: "updated_at < P 00:00 (stand van na P valt weg)" },
   client_sync_status: { soort: "momentopname", kolom: "updated_at", uitleg: "updated_at < P 00:00 (stand van na P valt weg)" },

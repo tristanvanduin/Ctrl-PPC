@@ -23,7 +23,7 @@
 // te bewijzen (docs/kettingtest.md).
 
 import { FakeSupabase } from "../decision/__fake_supabase";
-import { installeerNepFetch, installeerDirecteTimers, nepProjectie, zaaiBeide, foto, wisKanaalEnv, maakCheck, type NepRegel, type NepVerzoek, type NepAntwoord } from "./__nep_api";
+import { installeerNepFetch, installeerDirecteTimers, nepProjectie, zaaiBeide, foto, wisKanaalEnv, zaaiBureauKoppeling, maakCheck, type NepRegel, type NepVerzoek, type NepAntwoord } from "./__nep_api";
 import { draaiMetaSync, type KanaalRunUitkomst } from "./kanaal-runs";
 import { dagstandVoorKlant } from "./datastand";
 import { leesKanaalKoppelingen } from "./kanaal-koppeling";
@@ -117,6 +117,8 @@ const dagen = (vanaf: number, tot: number): string[] => {
 function nieuweSb(): FakeSupabase {
   const sb = new FakeSupabase({ upsertOpSleutel: true });
   sb.faalOp("meta_period_reach", "Could not find the table 'public.meta_period_reach' in the schema cache");
+  // Geen terugval op het omgevingstoken meer (11 december 2026): het token komt uit de kluis van het bureau.
+  zaaiBureauKoppeling(sb, ["k1", "k2"], "meta", () => process.env.META_ADS_ACCESS_TOKEN ?? null);
   return sb;
 }
 

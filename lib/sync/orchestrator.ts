@@ -102,6 +102,7 @@ import {
   getZoekwoordInventaris,
   getDoelgroeplijsten,
   getPmaxZoektermenByMonth,
+  getAutoApplyAbonnementen,
   accountInstellingenUitRijen,
   getDevicePerformanceByMonth,
   getGeoPerformanceByMonth,
@@ -1690,11 +1691,13 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       inventaris: () => getZoekwoordInventaris(credentials, customerId),
       lijsten: () => getDoelgroeplijsten(credentials, customerId),
       pmaxTermen: (van, tot) => getPmaxZoektermenByMonth(credentials, customerId, van, tot),
+      autoApply: () => getAutoApplyAbonnementen(credentials, customerId),
     },
     schrijf: {
       vervang: (tabel, rijen) => vervangOokLeeg(supabase, tabel, rijen, clientId),
       vervangVenster: (tabel, rijen, van, tot) => vervangVensterOokLeeg(supabase, tabel, rijen, clientId, van, tot),
       bewaarInstellingen: (rij) => upsertBatch(supabase, "ads_account_instellingen", [rij], "client_id"),
+      bewaarAutoApply: (rij) => upsertBatch(supabase, "ads_auto_apply_abonnementen", [rij], "client_id"),
     },
     log: (melding) => logger.info(`[sync] ${clientId}: ${melding}`),
   }));

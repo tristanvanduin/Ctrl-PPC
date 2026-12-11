@@ -64,6 +64,10 @@ const KLAARGEZET = {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel bewaart de Meta-callback de koppeling met een waarschuwing en antwoordt de verwijderroute 503; getest in lib/meta/__gegevensverwijdering_test.ts.",
   },
+  ads_auto_apply_abonnementen: {
+    migratie: "scripts/migrations/141_auto_apply_abonnementen.sql",
+    reden: "Zonder tabel vraagt de sync Google niets (lib/sync/pakket1.ts, bestaandeTabellen) en zeggen de Second Opinion (#41) en de maandanalyse 'niet beoordeeld'; getest in lib/analysis/__auto_apply_test.ts.",
+  },
   meta_verwijderbevestigingen: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel geeft de verwijderroute geen bevestigingscode (503) en de statuspagina geen 'afgerond'; getest in lib/meta/__gegevensverwijdering_test.ts.",

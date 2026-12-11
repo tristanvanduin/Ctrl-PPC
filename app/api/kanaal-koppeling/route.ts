@@ -19,7 +19,7 @@ import { realServerClient, supabaseForClient, isDemoRequest } from "@/lib/demo/s
 import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import {
   leesKanaalKoppelingen, bureauKoppelingStand, valideerKoppelVerzoek, koppelKanaal, ontkoppelKanaal,
-  isKoppelKanaal, KANAAL_LABEL, KOPPEL_KANALEN, AccountBezetFout,
+  isKoppelKanaal, KANAAL_LABEL, KOPPEL_KANALEN, AccountBezetFout, accountInLijstBesluit,
 } from "@/lib/sync/kanaal-koppeling";
 import { oudeWegGeblokkeerd } from "@/lib/kanaal-koppelen/opslag";
 import { kanaalAccounts } from "@/lib/sync/kanaal-accounts";
@@ -27,6 +27,11 @@ import { kanaalAccounts } from "@/lib/sync/kanaal-accounts";
 export const maxDuration = 60;
 
 const ACCOUNTLIJST_STATUS = { geen_credentials: 409, token_probleem: 502, api_fout: 502, handmatig: 422 } as const;
+
+// Geen terugval op de sleutels van het platform (11 december 2026, lib/tenancy/kanaal-credentials.ts): de accountlijst
+// en het koppelen gaan alleen over de eigen bureaukoppeling, ook voor een platformbeheerder. En koppelen eist dat het
+// account in de lijst van dat bureau staat (accountInLijstBesluit): de vorm alleen liet een bureau elk account-id
+// koppelen (review 11 december 2026, C1; docs/gedeelde-accounts.md).
 
 export async function GET(request: NextRequest) {
   const clientId = request.nextUrl.searchParams.get("client_id");
@@ -80,10 +85,15 @@ export async function POST(request: NextRequest) {
     const stand = bureau.perKanaal[verzoek.kanaal];
     if (!stand.bruikbaar) {
       return Response.json({
-        error: `Het bureau heeft geen actieve ${KANAAL_LABEL[verzoek.kanaal]}-koppeling (status: ${stand.status ?? "geen"}). Verbind het platform eerst bij Instellingen → Koppelingen, of zet de omgevingsvariabelen.`,
+        error: `Het bureau heeft geen actieve ${KANAAL_LABEL[verzoek.kanaal]}-koppeling (status: ${stand.status ?? "geen"}). Verbind het platform eerst bij Instellingen → Koppelingen.`,
         bureau: stand,
       }, { status: 409 });
     }
+    // Het account moet in de lijst van het bureau staan (vóór koppelKanaal). Bij Microsoft onder het customer-id uit het
+    // verzoek (dat leest de sync straks), anders dat uit de kluis; zonder beide geen lijst en dus 422 ("handmatig").
+    const lijst = await kanaalAccounts(supabase, verzoek.clientId, verzoek.kanaal, { microsoftCustomerId: verzoek.customerId });
+    const besluit = accountInLijstBesluit(lijst, verzoek.accountId, verzoek.kanaal);
+    if (!besluit.ok) return Response.json({ error: besluit.fout }, { status: besluit.status });
     // Met migratie 137: een koppeling uit het scherm Koppelingen (het grootboek) wijzigt alleen daar, anders raken
     // grootboek en koppeltabel uit de pas (review 10 december 2026).
     const blok = await oudeWegGeblokkeerd(supabase, verzoek.clientId, verzoek.kanaal, verzoek.accountId);

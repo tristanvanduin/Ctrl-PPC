@@ -214,7 +214,7 @@ async function main() {
   ] as const) {
     const sb = new FakeSupabase();
     sb.seed("agency_connections", [{ agency_id: "bureau-a", provider: "google_ads", status: "actief" }]);
-    const r = await verwerkGoogleToegang(sb as never, { toegangsfout: soort, bron: bronCred, agencyId: bureau, melding: "invalid_grant: dood" });
+    const r = await verwerkGoogleToegang(sb as never, { toegangsfout: soort, bron: bronCred as never, agencyId: bureau, melding: "invalid_grant: dood" });
     const k = (sb.tables.agency_connections ?? [])[0];
     check(`${id}: ${verwacht ? "gemarkeerd" : "ongemoeid"}`, r.gemarkeerd === verwacht && (verwacht ? k.status === "verlopen" && String(k.last_error).includes("invalid_grant") : k.status === "actief"), JSON.stringify(k));
   }

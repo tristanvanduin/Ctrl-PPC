@@ -783,10 +783,10 @@ async function main(): Promise<void> {
         JSON.stringify([d.overgebleven, d.ongeldig, d.ontbrekend, d.tekstwijzigingNodig]));
     }
     const nlT = tekst(html(nl.markdown, "nl")), enT = tekst(html(en.markdown, "en"));
-    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "10 december 2026", "Versie 1.3"]) {
+    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "11 december 2026", "Versie 1.4"]) {
       check(`T39b nl: bevat ${s}`, nlT.includes(s));
     }
-    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "10 December 2026", "Version 1.3"]) {
+    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "11 December 2026", "Version 1.4"]) {
       check(`T39b en: bevat ${s}`, enT.includes(s));
     }
     check("T39b: geen KvK-nummer op de pagina (er is geen)", !nlT.includes("KvK-nummer 1") && !enT.includes("(KvK) number"));
@@ -1432,7 +1432,11 @@ async function main(): Promise<void> {
       // negative_keyword_list.shared_set, NOOIT ip_block: uitgesloten IP-adressen zijn vaak die van medewerkers).
       "customer_negative_criterion",
       "detail_placement_view", "geo_target_constant", "geographic_view", "group_placement_view", "keyword_view",
-      "performance_max_placement_view", "search_term_view", "shared_criterion", "shopping_performance_view",
+      "performance_max_placement_view",
+      // Auto-Apply (besluit eigenaar 11 december 2026, lib/analysis/auto-apply.ts): alleen type en status van de
+      // abonnementen op automatisch toegepaste aanbevelingen (paragraaf 4), wekelijks, migratie 141.
+      "recommendation_subscription",
+      "search_term_view", "shared_criterion", "shopping_performance_view",
       // Blok C-d (C7, 8b): de productprijs; sinds pakket 1 de productcatalogus (status, issues, labels, merk; paragraaf 2.2 en 4).
       "shopping_product",
       // Pakket 1: de doelgroeplijsten (soort, grootte, status; geen leden).
@@ -1465,6 +1469,7 @@ async function main(): Promise<void> {
       ["accessible_bidding_strategy", "ook van gedeelde portfoliostrategieën", "also of shared portfolio strategies"],
       ["customer_negative_criterion", "uitsluitingslijst op accountniveau", "account-level exclusion list"],
       ["change_status", "welke soorten onderdelen van het account", "which kinds of account items"],
+      ["recommendation_subscription", "automatisch toegepaste aanbevelingen van Google (Auto-Apply)", "automatically applied recommendations from Google (Auto-Apply)"],
       ["segments.product_brand", "met titel, merk en producttype", "with title, brand and product type"],
     ];
     // Ook de segmenten (per apparaat, netwerk, tijdstip, conversieactie) en de instellingen die de second-opinion leest.

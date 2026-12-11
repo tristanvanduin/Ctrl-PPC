@@ -24,8 +24,12 @@ import {
   BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD, BASIS_CAT_BEPERKT, BASIS_CAT_LABEL, BASIS_CAT_MET_FOUT,
   BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_PRODUCTEN, BASIS_CAT_ZONDER_VERTONINGEN, BASIS_LIJST_TE_KLEIN, BASIS_ZW_ACTIEF, BASIS_ZW_AFGEKEURD,
   BASIS_ZW_LAGE_QS, BASIS_ZW_ZELDEN, BASIS_LIJST_TE_KLEIN_GETARGET, BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, lijstTeKlein,
-  BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN,
+  BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN, BASIS_AA_ACTIEF, BASIS_AA_ONGEWENST, BASIS_AA_WIJZIGINGEN,
 } from "./diagnose-feiten";
+import {
+  AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, AUTO_APPLY_VRAAG_GESCHIEDENIS, autoApplyBronZin, autoApplyDekkingZin,
+  autoApplyLijst, autoApplyVensterTekst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs,
+} from "@/lib/analysis/auto-apply";
 import type { Conversieactie } from "./detectoren-blok-c-data";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
@@ -525,5 +529,66 @@ export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string; metin
     toelichting: `${videoSignaal ? "Er zijn videodoelgroepen of een Video-campagne. " : ""}${verzadigd ? `Search is verzadigd: elke Search-campagne verliest weinig op budget en op rang (${metIs.slice(0, 3).map((x) => `{${x.b.id}} {${x.r.id}}`).join(", ")}). ` : ""}${opts.orders && opts.heeftRemarketing ? "Een orders-account met een remarketingcampagne. " : ""}${bewijs.length > 0 ? `Uit de klantfeiten: ${bewijs.map((i) => `{${i}}`).join(" ")}. ` : ""}Hiervoor is er geen conversiebasis in de data: een vraag of een voorstel, geen oordeel.`,
     bewijs: [...new Set([...bewijs, ...(verzadigd ? metIs.flatMap((x) => [x.b.id, x.r.id]).slice(0, 8) : [])])], zekerheid: "laag",
     gevolgen: { ...geenGevolgen(), verboden: ["geen_bijzaak_als_hoofddiagnose"], vragen: advies.vragen, kandidaatActies: advies.kandidaten.map((k) => ({ ...k, bewijs: [...new Set([...bewijs, ...k.bewijs])] })) },
+  };
+}
+
+// ── Auto-Apply (besluit eigenaar 11 december 2026; lib/analysis/auto-apply.ts) ──────────────────
+
+/**
+ * De automatisch toegepaste aanbevelingen van Google. Alleen geoptimaliseerde advertentierotatie en het verwijderen van
+ * conflicterende uitsluitingszoekwoorden mogen aan; elk ander actief type, en elke andere wijziging die Auto-Apply in het
+ * venster deed (wijzigingsgeschiedenis, vanaf het begin van de focusmaand: review 11 december 2026), is een bevinding
+ * (oranje) met de vraag of de klant dit bewust aan heeft, en de lijst. Komt de bevinding alleen uit de geschiedenis, dan
+ * in de verleden tijd: dat het nu nog aan staat, is niet gemeten. Groen alleen met BEIDE bronnen gemeten en niets
+ * ongewensts (review B1), en de geschiedenis over het hele venster gesynchroniseerd. Anders NIET BEOORDEELD, nooit groen (GO7). Zonder tabel 141 en zonder bevinding uit de geschiedenis: null, geen diagnose (review K6: anders
+ * stond er tot 141 in elke maandanalyse een "niet beoordeeld" met een controle-instructie). Geen kandidaatactie: of het
+ * uit moet, beslist de klant; de vraag gaat eerst. Puur.
+ */
+export function diagnoseAutoApply(blad: FeitenBlad, bewijs: AutoApplyBewijs | null | undefined): Concept | null {
+  const o = beoordeelAutoApply(bewijs);
+  if (bewijs && !bewijs.abonnementenTabel && o.status !== "bevinding") return null;
+  const fActief = feitOp(blad, BASIS_AA_ACTIEF);
+  const fOngewenst = feitOp(blad, BASIS_AA_ONGEWENST);
+  const fWijz = feitOp(blad, BASIS_AA_WIJZIGINGEN);
+  const abGemeten = !!bewijs?.abonnementen && !!fActief && !!fOngewenst;
+  const gs = bewijs?.geschiedenis ?? null;
+  // Gemeten (voor groen): gelezen EN het hele venster gedekt door geslaagde syncs; een bevinding mag uit een deel ervan.
+  const gsGemeten = !!gs && gs.volledig && !!fWijz;
+  const nietBeoordeeld = (reden: string): Concept => ({
+    regel: "AA-01", detector: "autoapply", uitkomst: "niet_beoordeeld", label: "Auto-Apply niet beoordeeld",
+    toelichting: AUTO_APPLY_NIET_GEMETEN, bewijs: [], zekerheid: "laag", redenNietBeoordeeld: reden, gevolgen: geenGevolgen(),
+  });
+  const toegestaan = o.toegestaan.length > 0 ? ` Toegestaan en aan: ${autoApplyLijst(o.toegestaan)}.` : "";
+  const abBevinding = abGemeten && o.ongewenst.length > 0;
+  const gsBevinding = !!gs && !!fWijz && o.ongewensteWijzigingen.length > 0;
+  if (abBevinding || gsBevinding) {
+    const delen: string[] = [];
+    if (abBevinding) delen.push(`${v(fOngewenst)} van ${v(fActief)} automatisch toegepaste aanbevelingen staan aan en horen uit te staan: ${autoApplyLijst(o.ongewenst)}.${toegestaan}`);
+    if (gsBevinding && gs) delen.push(`Auto-Apply deed ${autoApplyVensterTekst(gs)} ${v(fWijz)} wijzigingen die niet onder de toegestane vallen: ${autoApplyWijzigingenLijst(o.ongewensteWijzigingen)}${autoApplyDekkingZin(gs)}.`);
+    const bronZin = abBevinding ? null : autoApplyBronZin(bewijs, o);
+    if (bronZin) delen.push(bronZin);
+    return {
+      regel: "AA-01", detector: "autoapply", uitkomst: "oranje",
+      // Alleen uit de geschiedenis: verleden tijd (review 11 december 2026), de instellingen zeggen niet dat het nu aan staat.
+      label: abBevinding ? "automatisch toegepaste aanbevelingen aan die uit horen" : "Auto-Apply paste aanbevelingen toe die uit horen",
+      toelichting: `Gemeten (stand van de laatste sync): ${delen.join(" ")} Google past deze zonder controle toe; een wijziging in de cijfers kan daarvan komen. ${AUTO_APPLY_GRENS}`,
+      bewijs: ids(abBevinding ? fActief : null, abBevinding ? fOngewenst : null, gsBevinding ? fWijz : null), zekerheid: "hoog",
+      gevolgen: { ...geenGevolgen(), vragen: [abBevinding ? AUTO_APPLY_VRAAG : AUTO_APPLY_VRAAG_GESCHIEDENIS] },
+    };
+  }
+  if (!abGemeten || !gsGemeten) {
+    return nietBeoordeeld(!abGemeten && !gsGemeten
+      ? "De Auto-Apply-instellingen en de wijzigingsgeschiedenis zijn niet opgehaald."
+      : !abGemeten
+        ? "De Auto-Apply-instellingen zijn niet opgehaald (ads_auto_apply_abonnementen ontbreekt, is leeg of ouder dan twee weken); de wijzigingsgeschiedenis alleen zegt niet dat er niets aan staat."
+        : gs && !gs.volledig
+          ? `De wijzigingsgeschiedenis is niet voor het hele venster (${autoApplyVensterTekst(gs)}) door geslaagde syncs opgehaald; de instellingen alleen zeggen niet dat Auto-Apply niets anders deed.`
+          : "De wijzigingsgeschiedenis was niet te lezen of niet gesynchroniseerd; de instellingen alleen zeggen niet dat Auto-Apply niets anders deed.");
+  }
+  return {
+    regel: "AA-01", detector: "autoapply", uitkomst: "groen",
+    label: o.toegestaan.length > 0 ? "alleen de toegestane automatisch toegepaste aanbevelingen aan" : "geen automatisch toegepaste aanbevelingen aan",
+    toelichting: `Gemeten (stand van de laatste sync): ${v(fActief)} aan, ${v(fOngewenst)} die uit horen, en ${v(fWijz)} ongewenste Auto-Apply-wijzigingen ${gs ? autoApplyVensterTekst(gs) : ""}.${toegestaan} ${AUTO_APPLY_GRENS}`,
+    bewijs: ids(fActief, fOngewenst, fWijz), zekerheid: "middel", gevolgen: geenGevolgen(),
   };
 }

@@ -874,6 +874,7 @@ export default function SettingsPage() {
           onGewijzigd={naKoppelingWijziging}
           envFallback={!isPlatform ? null : 
             <div className="space-y-4">
+              <p>Let op: sinds 11 december 2026 leest de sync geen token uit de omgeving meer; elke klant synct met de koppeling van zijn bureau (knop Verbinden). Het token hieronder gebruikt alleen nog de verbindingstest (alleen voor het platform).</p>
               <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
               <div className="space-y-2">
                 <div className="flex items-center justify-between"><EnvVar name="META_ADS_ACCESS_TOKEN" /><span className="text-micro">Verplicht</span></div>
@@ -909,17 +910,15 @@ export default function SettingsPage() {
           onGewijzigd={naKoppelingWijziging}
           envFallback={!isPlatform ? null : 
             <div className="space-y-4">
-              <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
+              <p>Sinds 11 december 2026 leest de app geen LinkedIn-token uit de omgeving: elke klant synct met de koppeling van zijn bureau (knop Verbinden). Uit de omgeving komen alleen de app-sleutels voor die knop:</p>
               <div className="space-y-2">
                 <div className="flex items-center justify-between"><EnvVar name="LINKEDIN_CLIENT_ID" /><span className="text-micro">Verplicht</span></div>
                 <div className="flex items-center justify-between"><EnvVar name="LINKEDIN_CLIENT_SECRET" /><span className="text-micro">Verplicht</span></div>
-                <div className="flex items-center justify-between"><EnvVar name="LINKEDIN_REFRESH_TOKEN" /><span className="text-micro">Verplicht</span></div>
               </div>
               <ol className="space-y-1.5 list-decimal list-inside">
                 <li>Maak een app aan in het <a href="https://www.linkedin.com/developers/apps" target="_blank" rel="noopener" className="text-brand-blue-ink hover:underline inline-flex items-center gap-0.5">LinkedIn Developer Portal <ExternalLink className="w-3 h-3" /></a></li>
-                <li>Vraag toegang aan tot de Advertising API (Marketing Developer Platform)</li>
-                <li>Genereer via OAuth2 een refresh token met scope <code className="font-mono text-micro">r_ads, r_ads_reporting</code></li>
-                <li>Kopieer alles naar <code className="font-mono">.env.local</code> en herstart de dev server</li>
+                <li>Vraag toegang aan tot de Advertising API (Marketing Developer Platform), met scope <code className="font-mono text-micro">r_ads, r_ads_reporting</code></li>
+                <li>Zet client id en secret in Vercel (of <code className="font-mono">.env.local</code>) en koppel daarna met de knop Verbinden</li>
               </ol>
             </div>
           }

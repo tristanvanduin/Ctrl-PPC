@@ -312,10 +312,10 @@ Een leesfout op het geheugen die geen ontbrekende tabel is, telt als "zonder" (f
 
 ### Quota (Explorer: 2.880 operaties per dag, platformbreed)
 
-Gemeten met de nep-API van de kettingtest (T-AQ1): een eerste sync (13 maanden, dagpad) kost 219 searchStream-
+Gemeten met de nep-API van de kettingtest (T-AQ1): een eerste sync (13 maanden, dagpad) kost 220 searchStream-
 verzoeken plus 2 per actieve PMax-campagne; een gewone nachtsync 44 plus 2 per PMax-campagne. Sinds de
-quotumreparatie van main (9 december 2026) meet de eerste sync 188 (begrensde regio-inhaalslag; 219 blijft de
-bovengrens) en kost een PMax-campagne twee verzoeken in plaats van één (de zoekcategorieën, 1 + 2N per account).
+quotumreparatie van main (9 december 2026) meet de eerste sync 188 (begrensde regio-inhaalslag; 220 blijft de
+bovengrens: 219 tot 11 december 2026, +1 voor de Auto-Apply-abonnementen, migratie 141) en kost een PMax-campagne twee verzoeken in plaats van één (de zoekcategorieën, 1 + 2N per account).
 Met migratie 127 (de conversieacties, blok C6 van de maandanalyse) komen er per sync twee verzoeken bij: de
 nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk. Met marge en 20 aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 304, `OPERATIES_PER_NACHTSYNC` 100 (waren 284 en
 80). Daaruit:
@@ -351,7 +351,7 @@ nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk.
   grote login elke nacht als eerste het budget en kwam een bureau erachter nooit aan de beurt.
 - `BESTAANDE_KLANTEN_BINNEN_QUOTA` = 1 (was 0 met 3 eerste syncs per nacht, 14 met de browserreeks van 2 per
   koppeling): wat er na 6 syncs overdag, 2 eerste syncs per dagsync en de ontdekking overblijft voor de gewone
-  dagsync van bestaande klanten, conservatief gerekend (304 per eerste sync, 100 per dagsync). Met de gemeten aantallen zonder PMax (219 en 44)
+  dagsync van bestaande klanten, conservatief gerekend (304 per eerste sync, 100 per dagsync). Met de gemeten aantallen zonder PMax (meting van 9 december 2026: 219 en 44)
   is het ongeveer 13. Tristan Performance heeft er al 29. **Besluit nodig**, zie open vraag A6.
 - De rem: een run (koppelen, MCC gewijzigd, Opnieuw zoeken) hoogstens eens per 10 minuten per bureau, voor elke
   aanleiding. De aanleiding komt uit de body; alleen wat de server zelf kan bewijzen gaat erlangs: `koppelen` als

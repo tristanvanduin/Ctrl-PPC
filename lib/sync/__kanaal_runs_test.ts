@@ -7,6 +7,7 @@
 import { draaiMetaSync, draaiLinkedinSync, draaiMicrosoftSync, kanaalKoppelingen, noteerKanaalRunMislukt } from "./kanaal-runs";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { DataLaagFout } from "../analysis/db-veilig";
+import { zaaiBureauKoppeling } from "./__nep_api";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -72,7 +73,7 @@ async function main() {
     const microsoft = await draaiMicrosoftSync(sb as never, "k1", "daily");
     check("alle drie: geen_credentials", meta.soort === "geen_credentials" && linkedin.soort === "geen_credentials" && microsoft.soort === "geen_credentials", JSON.stringify([meta, linkedin, microsoft]));
     const metaMelding = meta.soort === "klaar" ? "" : meta.melding;
-    check("meta: melding zegt waar de credentials horen te staan", metaMelding.includes("agency_connections") && metaMelding.includes("META_ADS_ACCESS_TOKEN"), metaMelding);
+    check("meta: melding zegt waar de credentials horen te staan, en niet meer dat de omgeving een uitweg is (11 december 2026)", metaMelding.includes("agency_connections") && !metaMelding.includes("META_ADS_ACCESS_TOKEN"), metaMelding);
     for (const [tabel, scope] of [["meta_sync_runs", "backfill"], ["linkedin_sync_runs", "daily"], ["microsoft_sync_runs", "daily"]] as const) {
       const runs = sb.tables[tabel] ?? [];
       check(`${tabel}: één failed-run met reden, scope ${scope} en einde`, runs.length === 1 && runs[0].status === "failed" && String(runs[0].error).includes("credentials") && runs[0].scope === scope && typeof runs[0].finished_at === "string", JSON.stringify(runs));
@@ -87,6 +88,8 @@ async function main() {
     process.env.META_ADS_ACCESS_TOKEN = "dood";
     fetchGeeft({ error: { code: 190, message: "Error validating access token: Session has expired" } });
     const sb = new FakeSupabase();
+    // Geen terugval op het omgevingstoken meer (11 december 2026): het dode token zit in de kluis van het bureau.
+    zaaiBureauKoppeling(sb, ["k1"], "meta", () => "dood");
     sb.seed("meta_connections", [{ client_id: "k1", ad_account_id: "act_123", status: "active", last_sync_at: "2026-04-17T04:00:00Z" }]);
     const uit = await draaiMetaSync(sb as never, "k1", "daily");
     check("token_probleem met de Graph-melding", uit.soort === "token_probleem" && uit.melding.includes("expired"), JSON.stringify(uit));
@@ -100,6 +103,7 @@ async function main() {
   {
     fetchGeeft({ account_status: 1 });
     const sb = new FakeSupabase();
+    zaaiBureauKoppeling(sb, ["k1"], "meta", () => "levend");
     sb.seed("meta_connections", [{ client_id: "k1", ad_account_id: "act_123", status: "active" }]);
     sb.faalOp("meta_sync_runs", "permission denied for table meta_sync_runs");
     let fout: unknown = null;

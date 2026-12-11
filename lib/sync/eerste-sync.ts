@@ -28,7 +28,7 @@
 //
 // DE GRENZEN, en waarom:
 //   - QUOTA. Explorer-toegang: 2.880 operaties per dag (één searchStream-verzoek is één operatie). Een
-//     eerste sync van een leeg account kost 219 verzoeken (gemeten: syncClient tegen de nep-API van de
+//     eerste sync van een leeg account kost 220 verzoeken (gemeten: syncClient tegen de nep-API van de
 //     kettingtest, 13 maanden plus het dagpad vanaf nul), plus twee per actieve PMax-campagne. Een
 //     handmatige sync (POST /api/sync, triggered_by 'api') haalt OOK 13 maanden op en kost dus hetzelfde.
 //     Daarom telt het dagplafond (EERSTE_SYNC_PER_DAG per QUOTUMDAG, platformbreed) BEIDE: de automatische
