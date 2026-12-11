@@ -82,3 +82,14 @@ export function metriekLabel(metriek: string | null | undefined): string | null 
   if (!sleutel) return null;
   return METRIEK_LABEL[sleutel.toLowerCase()] ?? sleutel;
 }
+
+/**
+ * Afkappen op een woordgrens, met "…" (uit lib/weergave/analysetekst.ts, sinds 11 december 2026 gedeeld met de
+ * maandroute: die kapte taaktitels hard op 80 tekens af, midden in een woord: "… voordat bied-").
+ */
+export function kapAfOpWoord(t: string, max: number): string {
+  if (t.length <= max) return t;
+  const kort = t.slice(0, max);
+  const grens = kort.replace(/\s+\S*$/, "");
+  return `${(grens.length >= max * 0.5 ? grens : kort).replace(/[\s,;:.-]+$/, "")}…`;
+}

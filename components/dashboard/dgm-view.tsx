@@ -29,7 +29,7 @@ import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { geenBeursfilterTekst } from "@/lib/overzicht/beursfilter";
 import { nevendoelen, nevendoelenVoorReeks, nevendoelenZin, nevendoelSlecht, type NevenDoel } from "@/lib/doel/nevendoelen";
-import { analyseThema, ernstLabel, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
+import { analyseThema, ernstLabel, isAfgeslotenStatus, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
 
 // ─── Account type vocabulary ─────────────────────────────────────────
 
@@ -679,7 +679,7 @@ interface ActionItem {
   metric?: string;
 }
 
-function computeActions(
+export function computeActions(
   forecast: ClientForecast,
   doelGeldt: boolean,
   dbRecs?: DbRecommendation[],
@@ -691,7 +691,8 @@ function computeActions(
   if (dbTasks && dbTasks.length > 0) {
     const priorityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
     const sorted = [...dbTasks]
-      .filter((t) => t.status !== "completed" && t.status !== "afgerond")
+      // Alleen wat loopt: niet afgerond, afgewezen, verlopen of vervangen door een nieuwere run (isAfgeslotenStatus).
+      .filter((t) => !isAfgeslotenStatus(t.status))
       .sort((a, b) => (priorityOrder[a.priority] ?? 99) - (priorityOrder[b.priority] ?? 99));
 
     for (const task of ontdubbel(sorted, (t) => t.title, (t) => t.priority, { beschrijving: (t) => t.description }).slice(0, 3)) {

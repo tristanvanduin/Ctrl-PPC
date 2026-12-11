@@ -24,7 +24,7 @@ import { NIET_HERLEIDBAAR_LABEL } from "@/lib/analysis/bevinding-weergave";
 import { formatRoas } from "@/lib/forecast-format";
 import type { IssueCluster } from "@/lib/schema/analysis-schema";
 import { dagLabel } from "@/lib/overzicht/logboek";
-import { metriekLabel } from "@/lib/util/tekst";
+import { kapAfOpWoord, metriekLabel } from "@/lib/util/tekst";
 import { bronInGewoneTaal } from "@/lib/voorstel-herkomst";
 
 // ── Voorloop-labels ──────────────────────────────────────────────────────────
@@ -37,6 +37,14 @@ export const LABEL_VOORLOOP = /^(\s*\[[^\]]*\])+\s*/;
 
 /** De lengte waarop de maandroute een titel afkapt (`.slice(0, 80)`). */
 export const PIJPLIJN_TITEL_MAX = 80;
+
+/**
+ * De voorloop van een taaktitel uit de maandroute (strategyLabel in monthly-structured.ts): "Validatie: …",
+ * "Recovery (hypothese-gedreven): …". Ook die werden op 80 tekens afgekapt, zonder "[Stap]": op Taken en
+ * Lopende acties stond drie keer "Validatie: Valideer tracking … voordat bied-" (ronde op een echte klant,
+ * 11 december 2026). Met deze voorloop is een titel van precies 80 tekens zonder slotteken dus ook afgekapt.
+ */
+export const TAAKROUTE_VOORLOOP = /^(Containment|Recovery|Validatie|Monitoring)( \(hypothese-gedreven\))?: /;
 
 // ── Labels ───────────────────────────────────────────────────────────────────
 
@@ -96,7 +104,19 @@ const STATUS: Record<string, string> = {
   backlog: "Backlog",
   in_planning: "In planning",
   ongoing: "Loopt",
+  vervangen: "Vervangen",
+  superseded: "Vervangen",
 };
+
+/**
+ * Een status die NIET meer loopt: afgerond, afgewezen, verlopen, of vervangen door een nieuwere run
+ * (extract-structured.ts en maand-opslag.ts zetten oude open punten op "vervangen"). Onder "Lopende acties"
+ * op Doelen stonden zulke taken met het label "Vervangen" (ronde op een echte klant, 11 december 2026).
+ */
+const AFGESLOTEN = new Set(["completed", "done", "afgerond", "rejected", "dismissed", "afgewezen", "expired", "verlopen", "vervangen", "superseded"]);
+export function isAfgeslotenStatus(status: string | null | undefined): boolean {
+  return AFGESLOTEN.has(String(status ?? "").trim().toLowerCase());
+}
 
 export function statusLabel(status: string | null | undefined): string {
   const k = String(status ?? "").trim().toLowerCase();
@@ -484,13 +504,6 @@ export function analyseThema(titel: string | null | undefined, beschrijving?: st
   return k && k !== "uncategorized" ? clusterLabel(k) : null;
 }
 
-/** Afkappen op een woordgrens, met "…". */
-function kapAfOpWoord(t: string, max: number): string {
-  if (t.length <= max) return t;
-  const kort = t.slice(0, max);
-  const grens = kort.replace(/\s+\S*$/, "");
-  return `${(grens.length >= max * 0.5 ? grens : kort).replace(/[\s,;:.-]+$/, "")}…`;
-}
 
 /**
  * Een titel zonder voorloop-labels. Een titel MET "[Stap n]"-voorloop van precies 80 tekens zonder
@@ -507,7 +520,7 @@ export function schoneTitel(titel: string | null | undefined, opties: { max?: nu
   const nietHerleidbaar = kop.toLowerCase().includes(NIET_HERLEIDBAAR_LABEL);
   let tekst = zonderPlaatshouders.slice(kop.length).trim();
   let afgekapt = false;
-  if (ruw.length === PIJPLIJN_TITEL_MAX && /\[Stap\b/i.test(kop) && !/[.!?)…"']$/.test(ruw)) {
+  if (ruw.length === PIJPLIJN_TITEL_MAX && (/\[Stap\b/i.test(kop) || TAAKROUTE_VOORLOOP.test(zonderPlaatshouders)) && !/[.!?)…"']$/.test(ruw)) {
     tekst = `${tekst.replace(/\s+\S*$/, "").replace(/[\s,;:.-]+$/, "")}…`;
     afgekapt = true;
   }

@@ -25,6 +25,9 @@ import {
   analyseThema,
 } from "./analysetekst";
 import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { kapAfOpWoord } from "@/lib/util/tekst";
 
 let passed = 0;
 let failed = 0;
@@ -197,6 +200,24 @@ console.log("\nReview visueel #5: alleen een pijplijntitel wordt als afgekapt ge
   check("testtitel is 80 tekens", tachtig.length === 80);
   const v = schoneTitel(tachtig);
   check("vrije tekst van 80 tekens blijft heel", !v.afgekapt && !v.tekst.endsWith("…"), JSON.stringify(v));
+}
+
+console.log("\nRonde op een echte klant (11 december 2026): een taaktitel van de maandroute is ook afgekapt");
+{
+  // Zoals hij in de database staat: `${strategyLabel}: ${actie}`.slice(0, 80).
+  const opgeslagen = "Validatie: Valideer tracking en conversiemeting voor Heel account voordat bied- of budgetwijzigingen live gaan".slice(0, 80);
+  check("testtitel is 80 tekens en eindigt midden in een woord", opgeslagen.length === 80 && opgeslagen.trimEnd().endsWith("bied-"));
+  const t = schoneTitel(opgeslagen);
+  check("de taaktitel krijgt … op een woordgrens", t.afgekapt && t.tekst.endsWith("voordat…") && !t.tekst.includes("bied-"), t.tekst);
+  const herstel = schoneTitel("Recovery: Voeg negatieve zoekwoorden toe op exact/modifier-niveau voor irrelevante termen".slice(0, 80));
+  check("ook Recovery", herstel.afgekapt && !/irrelevan…$/.test(herstel.tekst) && herstel.tekst.endsWith("…"), herstel.tekst);
+}
+{
+  // En bij het maken: de maandroute kapt op een woordgrens.
+  const bron = readFileSync(join(process.cwd(), "lib/analysis/monthly-structured.ts"), "utf8");
+  check("de maandroute kapt de taaktitel op een woordgrens (kapAfOpWoord), niet met .slice(0, 80)",
+    /const title = kapAfOpWoord\(`\$\{strategyLabel\(/.test(bron) && !/const title = `\$\{strategyLabel[^\n]*\.slice\(0, 80\)/.test(bron));
+  check("kapAfOpWoord: op een woordgrens met …", kapAfOpWoord("Valideer tracking voordat bied- of budgetwijzigingen live gaan", 30) === "Valideer tracking voordat…");
 }
 
 console.log("\nReview visueel #6: namen blijven zoals ze zijn");

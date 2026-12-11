@@ -291,6 +291,13 @@ async function main() {
       const heelJaar = /Heel jaar [\d.]+ [\d.]+ [\d.]+ (\S+%)/.exec(g.dgm)?.[1];
       check("Maandoverzicht op Doelen: het hele jaar als jaarprognose tegen het doel, zoals op Prognose", heelJaar === verwacht, `${heelJaar} tegen ${verwacht}: ${naNa(g.dgm, "Heel jaar", 80)}`);
     }
+    // Lopende acties: een taak die door een nieuwere run vervangen is, loopt niet (ronde 11 december 2026).
+    {
+      const { computeActions } = await import("../components/dashboard/dgm-view");
+      const taak = (id: string, title: string, status: string) => ({ id, title, description: "d", action_type: "audit", affected_campaign: null, priority: "high", frequency: "direct", status, due_date: null });
+      const a = computeActions(g.f, true, [], [taak("1", "Oude taak die vervangen is", "vervangen"), taak("2", "Open taak", "open"), taak("3", "Afgewezen taak", "rejected")] as never);
+      check("Lopende acties: geen vervangen of afgewezen taak", a.some((x) => x.title === "Open taak") && !a.some((x) => /vervangen|Afgewezen taak/.test(x.title) || x.status === "Vervangen"), JSON.stringify(a.map((x) => [x.title, x.status])));
+    }
     check("vast doel: 'Doel', niet 'Geschat doel'", /Doel: /.test(gVast.dgm) && !/Geschat doel/.test(gVast.dgm), naNa(gVast.dgm, "oel:", 200));
     check("met de julimaand, vast doel: 'om het jaardoel te halen', zonder haakjes",
       /om het jaardoel te halen, is pas te berekenen/.test(gVast.banner) && !/geschat|vorig jaar/.test(gVast.banner), gVast.banner);
