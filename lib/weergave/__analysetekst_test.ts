@@ -19,6 +19,7 @@ import {
   toonAnalyseTitel,
   toonDatum,
   verwachteImpactZin,
+  iceGetal,
 } from "./analysetekst";
 import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
 
@@ -151,6 +152,12 @@ console.log("\nA12: ontdubbelen");
   check("twee gelijke titels worden één", uit.length === 2, JSON.stringify(uit));
   check("de zwaarste blijft, op de plek van de eerste", uit[0].severity === "critical");
 }
+
+console.log("\nA14: ICE");
+gelijk("7.7 wordt 7,7", iceGetal(7.7), "7,7");
+gelijk("7.66 wordt 7,7", iceGetal(7.66), "7,7");
+gelijk("8 blijft 8", iceGetal(8), "8");
+gelijk("geen score", iceGetal(null), "—");
 
 console.log("\nA13: datums");
 gelijk("Deadline", toonDatum("2026-09-04"), "4 sep 2026");

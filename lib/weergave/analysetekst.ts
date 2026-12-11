@@ -310,6 +310,11 @@ export function nlDecimalen(tekst: string): string {
   );
 }
 
+/** Een ICE-score zoals hij op het scherm staat: 7.7 -> "7,7" (stond als "7.7" op Bevindingen, #47). */
+export function iceGetal(n: number | null | undefined): string {
+  return typeof n === "number" && Number.isFinite(n) ? nlGetal(Math.round(n * 10) / 10) : "—";
+}
+
 // ── Plaatshouders ────────────────────────────────────────────────────────────
 
 const ONBEKEND: Record<CijferSoort, string> = {
