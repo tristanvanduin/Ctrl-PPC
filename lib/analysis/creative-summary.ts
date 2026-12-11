@@ -1,5 +1,8 @@
 
-import { median } from "@/lib/util/stats";// Deterministische creative-samenvatting en -aanbevelingen voor de Creative Performance-view.
+import { median } from "@/lib/util/stats";
+import { formatBedrag } from "@/lib/format/bedrag";
+import { formatConversies } from "@/lib/format/conversies";
+// Deterministische creative-samenvatting en -aanbevelingen voor de Creative Performance-view.
 // Puur: geen LLM, geen IO. Vat de creatives van een kanaal samen (totalen, beste/zwakste op
 // CTR en CPA) en leidt concrete aanbevelingen af (pauzeer dure niet-converterende creatives,
 // schaal bewezen winners). Ratio's UIT TOTALEN; drempels relatief t.o.v. de account-mediaan
@@ -39,8 +42,11 @@ export interface CreativeSummary {
   summaryText: string;
 }
 
-const pct = (v: number | null): string => (v == null ? "n.v.t." : `${Math.round(v * 1000) / 10}%`);
-const eur = (v: number | null): string => (v == null ? "n.v.t." : `€${Math.round((v ?? 0) * 100) / 100}`);
+// Nederlandse notatie (ronde op een echte klant, 11 december 2026): hier stond "€56994.71" en "CTR 1.5%",
+// met de punt als decimaalteken, naast kaarten met "€ 56.995" en "1,5%". Het euroteken blijft zoals de
+// kaarten erboven (die hebben nog geen klantvaluta); de valuta van het dashboard is een eigen ronde.
+const pct = (v: number | null): string => (v == null ? "n.v.t." : `${new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(v * 100)}%`);
+const eur = (v: number | null): string => (v == null ? "n.v.t." : formatBedrag(v, "EUR"));
 
 export function summarizeCreatives(rows: CreativeRow[]): CreativeSummary {
   const totals = rows.reduce(
@@ -67,15 +73,17 @@ export function summarizeCreatives(rows: CreativeRow[]): CreativeSummary {
     for (const c of rated.filter((c) => (ctrOf(c) ?? 0) < medianCtr * WEAK_CTR_FRAC).sort((a, b) => (ctrOf(a) ?? 0) - (ctrOf(b) ?? 0)).slice(0, 2)) {
       recommendations.push({ kind: "vervang", creativeName: c.name, detail: `CTR ${pct(ctrOf(c))} ligt ver onder de mediaan (${pct(medianCtr)}) — ververs de creative.` });
     }
-    // 3. Sterke CTR + converteert: schaal op.
-    for (const c of rated.filter((c) => (ctrOf(c) ?? 0) >= medianCtr * STRONG_CTR_FRAC && c.conversions > 0).sort((a, b) => (ctrOf(b) ?? 0) - (ctrOf(a) ?? 0)).slice(0, 2)) {
-      recommendations.push({ kind: "schaal", creativeName: c.name, detail: `CTR ${pct(ctrOf(c))} boven de mediaan met ${Math.round(c.conversions)} conversies (CPA ${eur(cpaOf(c))}) — geef meer budget of dupliceer het concept.` });
+    // 3. Sterke CTR + converteert, en niet duurder per conversie dan de creatives samen: schaal op.
+    //    Zonder die laatste eis kreeg de duurste advertentie (CPA ruim vier keer die van de rest) het
+    //    advies "geef meer budget", alleen omdat er veel op geklikt werd (ronde 11 december 2026).
+    for (const c of rated.filter((c) => (ctrOf(c) ?? 0) >= medianCtr * STRONG_CTR_FRAC && c.conversions > 0 && (totCpa == null || (cpaOf(c) ?? Infinity) <= totCpa)).sort((a, b) => (ctrOf(b) ?? 0) - (ctrOf(a) ?? 0)).slice(0, 2)) {
+      recommendations.push({ kind: "schaal", creativeName: c.name, detail: `CTR ${pct(ctrOf(c))} boven de mediaan met ${formatConversies(c.conversions)} conversies (CPA ${eur(cpaOf(c))}) — geef meer budget of dupliceer het concept.` });
     }
   }
 
   const summaryText = rows.length === 0
     ? "Geen creative-data beschikbaar voor dit kanaal in de gekozen periode."
-    : `${rows.length} creatives, samen ${eur(totals.cost)} kosten en ${Math.round(totals.conversions)} conversies (CTR ${pct(totCtr)}, CPA ${eur(totCpa)}).` +
+    : `${rows.length} creatives, samen ${eur(totals.cost)} kosten en ${formatConversies(totals.conversions)} conversies (CTR ${pct(totCtr)}, CPA ${eur(totCpa)}).` +
       (best ? ` Sterkste op CTR: "${best.name}" (${pct(best.ctr)}).` : "") +
       (recommendations.some((r) => r.kind === "pauzeer") ? " Er zijn dure niet-converterende creatives die aandacht vragen." : "");
 

@@ -73,5 +73,25 @@ console.log("randgevallen:");
   assert(withZero.best?.name === "Echt", "nul-impressie-creative telt niet als beste");
 }
 
+console.log("notatie en de schaalregel (ronde op een echte klant, 11 december 2026):");
+{
+  const rows = [
+    c("Duur-klikker", { impressions: 4000, clicks: 400, cost: 7081.35, conversions: 4.5 }),  // CTR 10%, CPA ~1.574
+    c("Goedkoop-1", { impressions: 4000, clicks: 80, cost: 20000, conversions: 60 }),
+    c("Goedkoop-2", { impressions: 4000, clicks: 60, cost: 29913.36, conversions: 75.5 }),
+  ];
+  const s = summarizeCreatives(rows);
+  assert(!/\d\.\d{2}\b/.test(s.summaryText) && /€\s?56\.995/.test(s.summaryText), `bedrag in Nederlandse notatie: ${s.summaryText}`);
+  assert(/CTR 4,5%/.test(s.summaryText), `CTR met een komma: ${s.summaryText}`);
+  assert(!s.recommendations.some((r) => r.kind === "schaal" && r.creativeName === "Duur-klikker"), "geen 'geef meer budget' voor een creative die duurder per conversie is dan het geheel");
+  const sterk = summarizeCreatives([
+    c("Sterk", { impressions: 4000, clicks: 320, cost: 100, conversions: 4.5 }),
+    c("Midden", { impressions: 4000, clicks: 160, cost: 100, conversions: 2 }),
+    c("Laag", { impressions: 4000, clicks: 100, cost: 100, conversions: 1 }),
+  ]);
+  const r = sterk.recommendations.find((x) => x.kind === "schaal");
+  assert(!!r && r.detail.includes("4,5 conversies"), `conversies zoals op de kaart (4,5, niet 5): ${r?.detail}`);
+}
+
 if (failed > 0) { console.error(`\n${failed} assertie(s) gefaald`); process.exit(1); }
 console.log("\nalle creative-summary-tests geslaagd");
