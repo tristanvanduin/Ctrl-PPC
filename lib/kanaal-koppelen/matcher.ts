@@ -291,7 +291,8 @@ export interface ToewijzingInvoer {
   klantBezet: ReadonlySet<string>; // sleutel `${platform}|${clientId}`
   /**
    * Accounts die al bij een klant VAN DIT BUREAU horen: die worden niet nog eens toegewezen. Een klant van een ander
-   * bureau telt niet (gedeelde accounts, 11 december 2026): leesKoppelRijen leest alleen de eigen klanten.
+   * bureau telt niet (gedeelde accounts, 11 december 2026): met migratie 142 leest leesKoppelRijen alleen de eigen
+   * klanten; zonder 142 nog alle bureaus (de index van 137 houdt een tweede bureau dan toch tegen).
    */
   accountBezet: ReadonlySet<string>; // sleutel `${platform}|${accountId}`
   /** Paren die een mens afwees: die komen niet terug als voorstel. */

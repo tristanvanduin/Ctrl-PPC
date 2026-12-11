@@ -75,5 +75,55 @@ check("met actieve klanten staat het blok er", pulseTonen(q));
 check("zonder evaluatiedatum geen getoetste uitkomst", !isGetoetst({ client_id: "x", outcome: "uitgevoerd_en_gehaald", result_met: true, evaluated_at: null }));
 check("een sync in de toekomst telt niet", actieveKlanten({ googleStatus: [{ client_id: "x", last_successful_sync_at: "2027-01-01T00:00:00Z" }], kanaalRuns: [] }, nu).size === 0);
 
+// Gedeelde accounts (review 11 december 2026): één Google-account met EUR 10.000 per maand bij bureau A (gads-1234567890)
+// en bureau B (gads-1234567890-bbbbbbbb), allebei deze week gesynct. Dat is één adverteerder: één actieve klant en
+// EUR 10.000, niet twee en EUR 20.000. De Meta-spend van B op een EIGEN account blijft wel staan.
+{
+  const gedeeld: PulseInvoer = {
+    googleStatus: [
+      { client_id: "gads-1234567890", last_successful_sync_at: dagenGeleden(1) },
+      { client_id: "gads-1234567890-bbbbbbbb", last_successful_sync_at: dagenGeleden(1) },
+      { client_id: "gads-555", last_successful_sync_at: dagenGeleden(2) },
+    ],
+    kanaalRuns: [],
+    spend: [
+      { client_id: "gads-1234567890", channel: "google_ads", spend: 10_000 },
+      { client_id: "gads-1234567890-bbbbbbbb", channel: "google_ads", spend: 10_000 },
+      { client_id: "gads-1234567890-bbbbbbbb", channel: "meta_ads", spend: 700 },
+      { client_id: "gads-555", channel: "google_ads", spend: 300 },
+    ],
+    hypotheses: [],
+    analyses: [{ client_id: "gads-1234567890" }, { client_id: "gads-1234567890-bbbbbbbb" }],
+    accounts: [
+      { client_id: "gads-1234567890", agency_id: "A", source: "google-ads", external_id: "1234567890", created_at: "2025-01-01T00:00:00Z" },
+      { client_id: "gads-1234567890-bbbbbbbb", agency_id: "B", source: "google-ads", external_id: "1234567890", created_at: "2026-12-11T00:00:00Z" },
+      { client_id: "gads-555", agency_id: "A", source: "google-ads", external_id: "555", created_at: "2025-01-01T00:00:00Z" },
+    ],
+    koppelingen: { meta: [{ client_id: "gads-1234567890-bbbbbbbb", ad_account_id: "act_9", status: "active" }] },
+  };
+  const g = berekenPulse(gedeeld, nu);
+  check("P-G1 een account bij twee bureaus telt als één actieve klant (plus gads-555: twee)", g.activeClients === 2, JSON.stringify(g));
+  check("P-G1 ... en zijn spend één keer (de eigen Meta-spend van B blijft)", g.adSpendOptimized === 11_000, JSON.stringify(g));
+  check("P-G1 ... analyses per bureau: elk bureau draaide ze echt", g.analysesRun === 2, JSON.stringify(g));
+  const losseAccounts = { ...gedeeld, accounts: gedeeld.accounts!.map((a) => (a.client_id.endsWith("bbbbbbbb") ? { ...a, external_id: "999" } : a)) };
+  const l = berekenPulse(losseAccounts, nu);
+  check("P-G2 twee verschillende accounts: allebei", l.activeClients === 3 && l.adSpendOptimized === 21_000, JSON.stringify(l));
+  // Ook een gedeeld Meta-account telt één keer, als er geen Google-account is.
+  const metaGedeeld = berekenPulse({
+    googleStatus: [], hypotheses: [], analyses: [],
+    kanaalRuns: [
+      { client_id: "m-a", status: "completed", finished_at: dagenGeleden(1) },
+      { client_id: "m-b", status: "completed", finished_at: dagenGeleden(1) },
+    ],
+    spend: [{ client_id: "m-a", channel: "meta_ads", spend: 400 }, { client_id: "m-b", channel: "meta_ads", spend: 400 }],
+    accounts: [
+      { client_id: "m-a", agency_id: "A", source: "meta", external_id: null, created_at: "2025-01-01T00:00:00Z" },
+      { client_id: "m-b", agency_id: "B", source: "meta", external_id: null, created_at: "2026-01-01T00:00:00Z" },
+    ],
+    koppelingen: { meta: [{ client_id: "m-a", ad_account_id: "act_1", status: "active" }, { client_id: "m-b", ad_account_id: "1", status: "active" }] },
+  }, nu);
+  check("P-G3 een Meta-account bij twee bureaus: één klant, één keer de spend", metaGedeeld.activeClients === 1 && metaGedeeld.adSpendOptimized === 400, JSON.stringify(metaGedeeld));
+}
+
 console.log(`platform pulse: ${passed} geslaagd, ${failed} mislukt`);
 if (failed > 0) process.exit(1);

@@ -7,7 +7,7 @@
 // tellen (Code Rood, kosten, quotum, macrotrends per bureau) blijft dubbel, bewust: elk bureau betaalt zijn klant.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { externeSleutel, ontdubbelPerKanaal, teTellenKlanten } from "./gedeeld";
+import { externeSleutel, kanaalSleutelsUit, ontdubbelPerKanaal, poolVoorBureau, teTellenKlanten } from "./gedeeld";
 import { fetchGodViewInvoerRijen } from "./god-view-data";
 import { bouwGodViewCellen } from "./god-view";
 import { TEST_DREMPELS } from "./cel";
@@ -52,7 +52,6 @@ async function main() {
   const sleutel = (id: string) => (id.startsWith("gads-1") ? "google|1" : "google|2");
   check("zonder voorkeur: het oudste exemplaar", [...teTellenKlanten(klanten, sleutel)].sort().join() === "gads-1,gads-2");
   check("deterministisch, ook in een andere volgorde", [...teTellenKlanten([...klanten].reverse(), sleutel)].sort().join() === "gads-1,gads-2");
-  check("met voorKlant: zijn eigen exemplaar, nooit de kopie van een ander bureau", [...teTellenKlanten(klanten, sleutel, "gads-1-bbbbbbbb")].sort().join() === "gads-1-bbbbbbbb,gads-2");
   check("zonder aanmaakdatum: telt als laatste, dan op id", [...teTellenKlanten([{ clientId: "b", aangemaakt: null }, { clientId: "a", aangemaakt: null }], () => "x")].join() === "a");
 
   console.log("\nper kanaal: alleen het gedeelde kanaal valt weg");
@@ -83,10 +82,76 @@ async function main() {
     check("het oudste exemplaar (b1) telt, de kopie van b2 niet", r.some((x) => x.clientId === "gads-1111111111") && !r.some((x) => x.agencyId === "b2"));
     const cel = bouwGodViewCellen(r, TEST_DREMPELS).find((c) => c.sleutel.channel === "google_ads" && c.sleutel.model === "b2b" && !c.sleutel.niche);
     check("de cel telt 3 accounts en 3 bureaus", cel?.telling.accounts === 3 && cel?.telling.bureaus === 3, JSON.stringify(cel?.telling));
-    const voorB = await fetchGodViewInvoerRijen(db, { voorKlant: "gads-1111111111-b2b2b2b2" });
+    const voorB = await fetchGodViewInvoerRijen(db, { voorBureauVanKlant: "gads-1111111111-b2b2b2b2" });
     check("voor de analyse van b2: zijn eigen exemplaar, niet dat van b1", voorB.some((x) => x.clientId === "gads-1111111111-b2b2b2b2") && !voorB.some((x) => x.clientId === "gads-1111111111") && voorB.length === 3);
     const zonderDelen = mock({ agencies: bureaus, accounts: accounts.map((a, i) => (i === 1 ? { ...a, external_id: "2222222222" } : a)), client_settings: instellingen, blended_account_monthly: maand });
     check("twee verschillende accounts: allebei", (await fetchGodViewInvoerRijen(zonderDelen)).length === 4);
+  }
+
+  console.log("\nper vragend BUREAU, niet per klant (review 11 december 2026)");
+  {
+    // A (opt-in) heeft account 111 sinds 2024, in niche x. B (opt-in) voegt 111 toe in b2b/n en heeft ook Y_B in b2b/n.
+    // C en D zitten in b2b/n. De eerste versie koos per vragende KLANT: de PDF van B's 111 telde zijn eigen exemplaar
+    // (n = 4 in b2b/n), die van Y_B het oudste, dat van A in niche x (n = 3). Het verschil vertelde B dat 111 elders stond.
+    const MAAND = monthsAgo(1);
+    const A = "a0000000", B = "b0000000", C = "c0000000", D = "d0000000";
+    const bureaus = (bOptin: boolean) => [A, B, C, D].map((id) => ({ id, benchmark_optin_at: id === B && !bOptin ? null : "2026-07-01" }));
+    const acc = (client_id: string, agency_id: string, external_id: string, created_at: string) => ({ client_id, agency_id, source: "google-ads", external_id, created_at });
+    const metA = [
+      acc("gads-111", A, "111", "2024-01-01"),
+      acc("gads-111-b0000000", B, "111", "2026-12-11"),
+      acc("gads-222-b0000000", B, "222", "2026-12-01"),
+      acc("gads-333", C, "333", "2025-01-01"),
+      acc("gads-444", D, "444", "2025-01-01"),
+    ];
+    const segment: Record<string, { bedrijfsmodel: string | null; niche: string | null }> = {
+      "gads-111": { bedrijfsmodel: null, niche: "x" },
+    };
+    const wereld = (accounts: typeof metA, bOptin = true) => mock({
+      agencies: bureaus(bOptin),
+      accounts,
+      client_settings: accounts.map((a) => ({ client_id: a.client_id, ...(segment[a.client_id] ?? { bedrijfsmodel: "b2b", niche: "n" }) })),
+      blended_account_monthly: accounts.map((a, i) => ({ client_id: a.client_id, channel: "google_ads", month: MAAND, spend: 1000 + i * 100, conversions: 10 + i, conversion_value: 0 })),
+    });
+    const cel = async (db: SupabaseClient, voor: string) => {
+      const r = await fetchGodViewInvoerRijen(db, { voorBureauVanKlant: voor });
+      const c = bouwGodViewCellen(r, TEST_DREMPELS).find((x) => x.sleutel.channel === "google_ads" && x.sleutel.model === "b2b" && x.sleutel.niche === "n");
+      return JSON.stringify({ telling: c?.telling ?? null, metrics: c?.metrics ?? null });
+    };
+    const zonderA = metA.filter((a) => a.client_id !== "gads-111");
+    const eigenKlant = await cel(wereld(metA), "gads-111-b0000000");
+    const andereKlant = await cel(wereld(metA), "gads-222-b0000000");
+    const zonderAEigen = await cel(wereld(zonderA), "gads-111-b0000000");
+    const zonderAAndere = await cel(wereld(zonderA), "gads-222-b0000000");
+    check("G1 twee klanten van B in hetzelfde segment: dezelfde celtelling en mediaan", eigenKlant === andereKlant, `${eigenKlant} | ${andereKlant}`);
+    check("G1 ... en gelijk aan de toestand zonder A", eigenKlant === zonderAEigen && andereKlant === zonderAAndere, `${eigenKlant} | ${zonderAEigen}`);
+    // B doet niet mee: zijn exemplaar valt uit de pool. De kopie van A hoort er dan ook niet in te komen.
+    const nietOptin = await fetchGodViewInvoerRijen(wereld(metA, false), { voorBureauVanKlant: "gads-222-b0000000" });
+    check("G2 B doet niet mee: de kopie van A van zijn eigen account zit niet in zijn pool", !nietOptin.some((x) => x.clientId === "gads-111"), JSON.stringify(nietOptin.map((x) => x.clientId)));
+    const nietOptinZonderA = await fetchGodViewInvoerRijen(wereld(zonderA, false), { voorBureauVanKlant: "gads-222-b0000000" });
+    check("G2 ... en zijn pool is die zonder A", JSON.stringify(nietOptin.map((x) => x.clientId).sort()) === JSON.stringify(nietOptinZonderA.map((x) => x.clientId).sort()));
+    // Voor een ander bureau (C) en zonder voorkeur (God View van het platform) telt het oudste exemplaar: dat van A.
+    const voorC = await fetchGodViewInvoerRijen(wereld(metA), { voorBureauVanKlant: "gads-333" });
+    check("G3 voor een derde bureau: het oudste exemplaar", voorC.some((x) => x.clientId === "gads-111") && !voorC.some((x) => x.clientId === "gads-111-b0000000"));
+  }
+
+  console.log("\npoolVoorBureau en de kanaalsleutels");
+  {
+    const s = kanaalSleutelsUit(
+      [{ client_id: "k1", agency_id: "A", source: "google-ads", external_id: "1" }],
+      { meta: [{ client_id: "k1", ad_account_id: "act_5", status: "active" }], microsoft: [{ client_id: "k2", account_id: "77", status: "active" }, { client_id: "k3", account_id: "88", status: "disabled" }] },
+    );
+    check("sleutels per kanaal, ook Microsoft", s.sleutelVan("k1", "google_ads") === "google|1" && s.sleutelVan("k1", "meta_ads") === "meta|5" && s.sleutelVan("k2", "microsoft_ads") === "microsoft|77");
+    check("een uitgezette koppeling telt niet", s.sleutelVan("k3", "microsoft_ads") === null);
+    check("alle sleutels van een klant", s.sleutelsVanKlant("k1").sort().join() === "google|1,meta|5");
+    const rijen = [
+      { clientId: "a1", agencyId: "A", channel: "google_ads" },
+      { clientId: "b1", agencyId: "B", channel: "google_ads" },
+      { clientId: "a2", agencyId: "A", channel: "google_ads" },
+    ];
+    const sl = (id: string) => (id === "a2" ? "google|2" : "google|1");
+    check("een rij van een ander bureau op een eigen account valt weg, de rest blijft",
+      poolVoorBureau(rijen, sl, "B", new Set(["google|1"])).map((r) => r.clientId).join() === "b1,a2");
   }
 
   console.log(`\n${passed} geslaagd, ${failed} mislukt`);

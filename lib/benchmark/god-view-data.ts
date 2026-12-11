@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { monthsAgo } from "@/lib/reporting-date";
 import type { Bedrijfsmodel } from "./segment";
 import type { GodViewInvoerRij } from "./god-view";
-import { externeSleutel, googleSleutels, ontdubbelPerKanaal, type AccountRijVoorTelling } from "./gedeeld";
+import { googleSleutels, kanaalSleutelsUit, ontdubbelPerKanaal, poolVoorBureau, type AccountRijVoorTelling, type KoppelRijVoorTelling } from "./gedeeld";
 
 // IO-laag voor de God View-kernlaag (lib/benchmark/god-view.ts, masterplan 16.7). Haalt de rijen
 // op die god-view.ts nodig heeft: alleen accounts van OPT-IN-bureaus (agencies.benchmark_optin_at,
@@ -19,18 +19,21 @@ import { externeSleutel, googleSleutels, ontdubbelPerKanaal, type AccountRijVoor
 // GEDEELDE ACCOUNTS (11 december 2026, docs/gedeelde-accounts.md): één advertentieaccount kan bij twee bureaus een
 // eigen klant zijn. Per kanaal en account telt hier één exemplaar (ontdubbelPerKanaal, lib/benchmark/gedeeld.ts), NA
 // het filter op opt-in en afbakening: anders telde het account twee keer in de mediaan en als twee bureaus in de
-// k-anonimiteitsdrempel. `voorKlant`: de klant voor wie een analyse de benchmark leest; zit zijn account in een groep,
-// dan telt zijn eigen exemplaar (nooit de kopie van een ander bureau).
-export async function fetchGodViewInvoerRijen(supabase: SupabaseClient, opties: { voorKlant?: string | null } = {}): Promise<GodViewInvoerRij[]> {
+// k-anonimiteitsdrempel. `voorBureauVanKlant`: de klant voor wie een analyse of de kanaalgaten de benchmark lezen. De
+// pool volgt dan het BUREAU van die klant (poolVoorBureau): voor een account dat dat bureau zelf heeft, tellen alleen
+// zijn eigen exemplaren, ook als het zelf niet meedoet. Elke klant van het bureau ziet zo dezelfde pool, gelijk aan de
+// pool zonder het andere bureau (review 11 december 2026; per klant kiezen verraadde het gedeelde account).
+export async function fetchGodViewInvoerRijen(supabase: SupabaseClient, opties: { voorBureauVanKlant?: string | null } = {}): Promise<GodViewInvoerRij[]> {
   const month = monthsAgo(1);
 
-  const [{ data: bureaus }, { data: accounts }, { data: instellingen }, { data: maandrijen }, { data: meta }, { data: linkedin }] = await Promise.all([
+  const [{ data: bureaus }, { data: accounts }, { data: instellingen }, { data: maandrijen }, { data: meta }, { data: linkedin }, { data: microsoft }] = await Promise.all([
     supabase.from("agencies").select("id, benchmark_optin_at"),
     supabase.from("accounts").select("client_id, agency_id, source, external_id, created_at"),
     supabase.from("client_settings").select("client_id, bedrijfsmodel, niche"),
     supabase.from("blended_account_monthly").select("client_id, channel, spend, conversions, conversion_value").eq("month", month),
     supabase.from("meta_connections").select("client_id, ad_account_id, status"),
     supabase.from("linkedin_connections").select("client_id, ad_account_urn, status"),
+    supabase.from("microsoft_connections").select("client_id, account_id, status"),
   ]);
 
   const meedoen = new Set((bureaus ?? []).filter((b) => (b as { benchmark_optin_at: string | null }).benchmark_optin_at).map((b) => String((b as { id: string }).id)));
@@ -67,27 +70,17 @@ export async function fetchGodViewInvoerRijen(supabase: SupabaseClient, opties: 
       conversionValue: n(r.conversion_value),
     });
   }
-  return ontdubbelPerKanaal(rijen, kanaalSleutels(accounts, meta, linkedin), googleSleutels((accounts ?? []) as AccountRijVoorTelling[]).aangemaakt, opties.voorKlant ?? null);
-}
-
-/** Klant en kanaal (zoals blended_account_monthly het noemt) -> de accountsleutel, of null. */
-function kanaalSleutels(accounts: unknown[] | null, meta: unknown[] | null, linkedin: unknown[] | null): (clientId: string, kanaal: string) => string | null {
-  const google = googleSleutels((accounts ?? []) as AccountRijVoorTelling[]).sleutel;
-  const koppel = (rijen: unknown[] | null, kolom: string, bron: string) => {
-    const m = new Map<string, string>();
-    for (const r of (rijen ?? []) as Record<string, unknown>[]) {
-      if (r.status === "disabled") continue;
-      const s = externeSleutel(bron, r[kolom] as string | null);
-      if (s) m.set(String(r.client_id), s);
-    }
-    return m;
-  };
-  const metaSleutel = koppel(meta, "ad_account_id", "meta");
-  const linkedinSleutel = koppel(linkedin, "ad_account_urn", "linkedin");
-  return (clientId, kanaal) => {
-    if (kanaal.startsWith("google")) return google.get(clientId) ?? null;
-    if (kanaal.startsWith("meta")) return metaSleutel.get(clientId) ?? null;
-    if (kanaal.startsWith("linkedin")) return linkedinSleutel.get(clientId) ?? null;
-    return null;
-  };
+  const accountRijen = (accounts ?? []) as AccountRijVoorTelling[];
+  const sleutels = kanaalSleutelsUit(accountRijen, {
+    meta: meta as KoppelRijVoorTelling[] | null, linkedin: linkedin as KoppelRijVoorTelling[] | null, microsoft: microsoft as KoppelRijVoorTelling[] | null,
+  });
+  const vragendBureau = opties.voorBureauVanKlant ? (agencyPerKlant.get(opties.voorBureauVanKlant) || null) : null;
+  let pool = rijen;
+  if (vragendBureau) {
+    // Alle accounts van het vragende bureau, ook van klanten die niet meedoen (geen opt-in, geen afbakening).
+    const eigen = new Set<string>();
+    for (const [clientId, agencyId] of agencyPerKlant) if (agencyId === vragendBureau) for (const s of sleutels.sleutelsVanKlant(clientId)) eigen.add(s);
+    pool = poolVoorBureau(rijen, sleutels.sleutelVan, vragendBureau, eigen);
+  }
+  return ontdubbelPerKanaal(pool, sleutels.sleutelVan, googleSleutels(accountRijen).aangemaakt);
 }

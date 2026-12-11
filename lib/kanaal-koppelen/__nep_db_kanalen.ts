@@ -5,7 +5,7 @@
 // nagebouwd, met dezelfde regels (catalogus, bureau, klant al gekoppeld, unieke indexen), zodat de tests de code
 // eromheen toetsen; de SQL zelf toetsen scripts/proef-137 en scripts/proef-142. De unieke indexen "een account bij een
 // klant" gelden standaard PER BUREAU (migratie 142, gedeelde accounts); `zonder142: true` zet die van 137 terug (over
-// alle bureaus), de beperkte modus.
+// alle bureaus), de beperkte modus; dan ontbreekt ook de kolom agency_id in de drie koppeltabellen (42703 op een SELECT).
 
 export type Rij = Record<string, unknown>;
 
@@ -42,8 +42,10 @@ export function maakNepDb(start: Record<string, Rij[]>, opties: { ontbrekend?: s
     let enkel = false;
     const sorteer: [string, boolean][] = [];
 
+    let ontbrekendeKolom: string | null = null;
     const voer = () => {
       if (ontbrekend.has(tabel)) return fout("42P01", `relation "${tabel}" does not exist`);
+      if (ontbrekendeKolom) return fout("42703", `column ${tabel}.${ontbrekendeKolom} does not exist`);
       const rijen = t(tabel);
       if (soort === "select") {
         let uit = rijen.filter((r) => filters.every((f) => f(r)));
@@ -83,7 +85,11 @@ export function maakNepDb(start: Record<string, Rij[]>, opties: { ontbrekend?: s
     };
 
     const q: Record<string, unknown> = {
-      select: () => q,
+      select: (kolommen?: string) => {
+        // Zonder 142 bestaat agency_id niet in de koppeltabellen: een SELECT die hem noemt geeft 42703, zoals Postgres.
+        if (opties.zonder142 && /^(meta|linkedin|microsoft)_connections$/.test(tabel) && /\bagency_id\b/.test(kolommen ?? "")) ontbrekendeKolom = "agency_id";
+        return q;
+      },
       insert: (p: unknown) => { soort = "insert"; payload = p; return q; },
       update: (p: unknown) => { soort = "update"; payload = p; return q; },
       upsert: (p: unknown, o?: { onConflict?: string }) => { soort = "upsert"; payload = p; onConflict = (o?.onConflict ?? "id").split(","); return q; },

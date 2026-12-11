@@ -8,7 +8,8 @@
 #
 # DE ZELFTEST: daarna draait dezelfde proef op een database met 137 en ALLEEN de accounts-index van 142 (de indexen van
 # 137 over alle bureaus blijven). Daar moet hij falen op eis 4 (B legt hetzelfde Meta-account vast bij zijn eigen
-# klant): doet hij dat niet, dan zei "GESLAAGD" hierboven niets over de kanalen.
+# klant): doet hij dat niet, dan zei "GESLAAGD" hierboven niets over de kanalen. En een tweede: 142 ZONDER punt 0 (de
+# primaire sleutels van de entiteittabellen) moet falen op eis 14 (de sync van B schuift de rijen van A naar zich toe).
 #
 # Exitcodes: 0 geslaagd, 1 gefaald, 3 niet gedraaid (geen Postgres gevonden; overgeslagen is niet groen).
 set -euo pipefail
@@ -63,4 +64,16 @@ if [[ $CODE -ne 0 ]] && echo "$UIT2" | grep -q "EIS MISLUKT: 4 B legt hetzelfde 
 else
   echo "$UIT2" | tail -5; echo "ZELFTEST GEFAALD: de proef keurde een database zonder 142 niet af"; exit 1
 fi
-echo "PROEF 142 EN ZELFTEST GESLAAGD"
+echo "== zelftest 2: 142 zonder punt 0 (de entiteitsleutels) moet falen op eis 14"
+ZONDER_PUNT0="$MAP/zonder-punt0.sql"
+sed '/^-- ── 0\. de entiteittabellen/,/^end \$\$;/d' "$M142" > "$ZONDER_PUNT0"
+if grep -q "client_id, group_urn" "$ZONDER_PUNT0" || ! grep -q "accounts_bureau_bron_extern" "$ZONDER_PUNT0"; then echo "ZELFTEST ONGELDIG: punt 0 niet precies weggehaald"; exit 1; fi
+set +e
+UIT3="$(draai zelftest2 "$M137" "$ZONDER_PUNT0")"; CODE=$?
+set -e
+if [[ $CODE -ne 0 ]] && echo "$UIT3" | grep -q "EIS MISLUKT: 14 twee bureaus syncen"; then
+  echo "ok  zelftest 2: zonder punt 0 valt de proef op eis 14"
+else
+  echo "$UIT3" | tail -5; echo "ZELFTEST 2 GEFAALD: de proef keurde 142 zonder entiteitsleutels niet af"; exit 1
+fi
+echo "PROEF 142 EN ZELFTESTEN GESLAAGD"

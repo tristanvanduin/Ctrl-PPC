@@ -6,7 +6,9 @@
 --   - accounts: hetzelfde Google-account bij twee bureaus mag, twee keer in één bureau niet;
 --   - agency_id in de koppeltabellen komt altijd uit accounts (ook als de aanroeper iets anders meegeeft), en volgt een
 --     wijziging van het bureau van de klant;
---   - de oude indexen van 137 zijn weg.
+--   - de oude indexen van 137 zijn weg;
+--   - de entiteittabellen van de kanalen: twee klanten op hetzelfde account syncen elk hun eigen rij (een upsert op de
+--     primaire sleutel, zoals PostgREST zonder onConflict doet) en houden die, ook na de sync van de ander.
 \set ON_ERROR_STOP 1
 \set QUIET 1
 create function pg_temp.eis(ok boolean, wat text) returns void language plpgsql as $$
@@ -82,5 +84,47 @@ select pg_temp.eis((select count(*) from pg_indexes where indexname in ('meta_co
 select pg_temp.eis((select count(*) from pg_indexes where indexname like '%een_klant_per_account_per_bureau') = 4, '12 de vier indexen per bureau bestaan');
 select pg_temp.eis((select count(*) from information_schema.columns where column_name = 'agency_id' and is_nullable = 'NO'
   and table_name in ('meta_connections','linkedin_connections','microsoft_connections')) = 3, '13 agency_id is NOT NULL in de drie koppeltabellen');
+
+-- ── de entiteittabellen: elk bureau houdt zijn eigen rijen ───────────────────
+-- Een upsert zonder onConflict botst in PostgREST op de primaire sleutel; hier "on conflict on constraint <pkey>".
+-- A synct, B synct hetzelfde account (zelfde id's, eigen naam), dan A nog eens: elke klant houdt zijn eigen rij.
+create function pg_temp.sync(tabel text, idkol text, extra text, klant text, id text, waarde text) returns void language plpgsql as $$
+declare pk text;
+begin
+  select conname into pk from pg_constraint where conrelid = tabel::regclass and contype = 'p';
+  execute format('insert into %I (%I, client_id, %I) values ($1, $2, $3) on conflict on constraint %I do update set client_id = excluded.client_id, %I = excluded.%I',
+    tabel, idkol, extra, pk, extra, extra) using id, klant, waarde;
+end $$;
+do $$
+declare
+  t record;
+  ok boolean := true;
+  fout text := '';
+begin
+  for t in select * from (values
+    ('linkedin_campaign_groups','group_urn','name'), ('linkedin_campaigns','campaign_urn','name'), ('linkedin_creatives','creative_urn','format'),
+    ('linkedin_lead_forms','form_urn','name'), ('meta_campaigns','campaign_id','name'), ('meta_adsets','adset_id','name'), ('meta_ads','ad_id','name'),
+    ('meta_creatives','creative_id','title'), ('microsoft_campaigns','campaign_id','name'), ('microsoft_adgroups','adgroup_id','name')
+  ) as v(tabel, idkol, extra) loop
+    perform pg_temp.sync(t.tabel, t.idkol, t.extra, 'gads-1234567890', 'X1', 'van A');
+    perform pg_temp.sync(t.tabel, t.idkol, t.extra, 'gads-1234567890-bbbbbbbb', 'X1', 'van B');
+    perform pg_temp.sync(t.tabel, t.idkol, t.extra, 'gads-1234567890', 'X1', 'van A, later');
+    execute format('select (select count(*) from %1$I where %2$I = %3$L) = 2
+      and (select %4$I from %1$I where %2$I = %3$L and client_id = %5$L) = %6$L
+      and (select %4$I from %1$I where %2$I = %3$L and client_id = %7$L) = %8$L',
+      t.tabel, t.idkol, 'X1', t.extra, 'gads-1234567890', 'van A, later', 'gads-1234567890-bbbbbbbb', 'van B') into ok;
+    if not ok then fout := fout || ' ' || t.tabel; end if;
+  end loop;
+  -- De beeldanalyse: (creative_id, asset_key) per klant.
+  insert into meta_creative_visual_features (creative_id, asset_key, client_id, style) values ('C1','img','gads-1234567890','A')
+    on conflict on constraint meta_creative_visual_features_pkey do update set client_id = excluded.client_id, style = excluded.style;
+  insert into meta_creative_visual_features (creative_id, asset_key, client_id, style) values ('C1','img','gads-1234567890-bbbbbbbb','B')
+    on conflict on constraint meta_creative_visual_features_pkey do update set client_id = excluded.client_id, style = excluded.style;
+  if (select count(*) from meta_creative_visual_features where creative_id = 'C1') <> 2 then fout := fout || ' meta_creative_visual_features'; end if;
+  perform pg_temp.eis(fout = '', '14 twee bureaus syncen hetzelfde account en houden elk hun eigen entiteitrijen' || case when fout <> '' then ' (geschoven:' || fout || ')' else '' end);
+end $$;
+select pg_temp.eis((select count(*) from pg_constraint c where c.contype = 'p' and pg_get_constraintdef(c.oid) like 'PRIMARY KEY (client_id, %'
+  and c.conrelid::regclass::text in ('linkedin_campaign_groups','linkedin_campaigns','linkedin_creatives','linkedin_lead_forms','meta_campaigns','meta_adsets',
+    'meta_ads','meta_creatives','meta_creative_visual_features','microsoft_campaigns','microsoft_adgroups')) = 11, '14 elf entiteittabellen hebben client_id voorop in de primaire sleutel');
 
 \echo PROEF 142 GESLAAGD

@@ -60,10 +60,22 @@ niet meer geschreven of gelezen (default 0).
 
 ### Meta, LinkedIn en Microsoft
 
-"Bezet" geldt alleen binnen het eigen bureau: `leesKoppelRijen` leest alleen de koppelingen van de eigen klanten (anders
-ontbrak het account van A in de lijst "vrij" en in de voorstellen van B: een signaal door afwezigheid), en de oude
-koppelweg (`oudeWegGeblokkeerd`) weigert alleen op het grootboek van het eigen bureau. In de database maakt migratie 142
-de unieke indexen van 137 per bureau (zie hieronder).
+"Bezet" geldt alleen binnen het eigen bureau: met migratie 142 leest `leesKoppelRijen` alleen de koppelingen van de
+eigen klanten (anders ontbrak het account van A in de lijst "vrij" en in de voorstellen van B: een signaal door
+afwezigheid), en de oude koppelweg (`oudeWegGeblokkeerd`) weigert alleen op het grootboek van het eigen bureau. In de
+database maakt migratie 142 de unieke indexen van 137 per bureau (zie hieronder). Zonder 142 (`perBureauKoppelen`
+false) leest `leesKoppelRijen` nog over alle bureaus, zie "Migratie 142".
+
+**Eigen syncdata, ook bij de kanalen.** De entiteittabellen die de sync vult (campagnes, campagnegroepen, advertentie-
+groepen, ads, creatives, leadformulieren, de beeldanalyse van Meta-creatives) hadden een primaire sleutel op het id van
+het platform alleen. Twee klanten op hetzelfde account deelden dan één rij, en de upsert zette die op de klant die het
+laatst synct: A verloor door de sync van B zijn campagnenamen en budgetten, en B zag aan het verdwijnen dat er een
+tweede eigenaar was (review 11 december 2026). Migratie 142 zet client_id in die sleutels (punt 0), en de code upsert
+op de primaire sleutel, zonder onConflict (`lib/sync/kanaal-runs.ts`, `lib/microsoft/sync.ts`, de beeldanalyse), zodat
+dezelfde code vóór en na 142 klopt. Bewust gedeeld: `linkedin_urn_labels` (namen van LinkedIn-taxonomieën, geen
+accountdata). De metriektabellen `meta_metrics` en `linkedin_metrics` hangen aan `accounts.id` en zijn al per klant. Voor
+Google speelde het niet: elke Google-sleutel bevat client_id. Toets: `lib/sync/__entiteit_per_klant_test.ts`, eis 14
+van `scripts/proef-142`.
 
 ### Geen signaal
 
@@ -83,8 +95,9 @@ data zou precies de scheiding breken. "Elk bureau betaalt voor zijn eigen klante
 
 | Plek | Wat | Waarom |
 |---|---|---|
-| God View (`lib/benchmark/god-view-data.ts`), de churn per segment, de benchmarkdekking | een account telt één keer (`lib/benchmark/gedeeld.ts`): per kanaal en extern account het oudste exemplaar, na het filter op opt-in en afbakening | anders twee keer in de mediaan en als twee bureaus in de k-anonimiteitsdrempel |
-| God View-context in de analyses, de kanaalgaten | zit het account van de klant zelf in een groep, dan telt zijn EIGEN exemplaar (`voorKlant`) | de analyse van B leest nooit de kopie van A |
+| God View (`lib/benchmark/god-view-data.ts`), de churn per segment, de benchmarkdekking | een account telt één keer (`lib/benchmark/gedeeld.ts`): per kanaal (Google, Meta, LinkedIn, Microsoft) en extern account het oudste exemplaar, na het filter op opt-in en afbakening | anders twee keer in de mediaan en als twee bureaus in de k-anonimiteitsdrempel |
+| God View-context in de analyses (ook de PDF), de kanaalgaten | de pool volgt het BUREAU van de klant (`poolVoorBureau`): voor een account dat dat bureau zelf heeft alleen zijn eigen exemplaren (ook als het zelf niet meedoet), voor de rest het oudste | elke klant van B ziet dezelfde celtelling, gelijk aan die zonder A; de analyse van B leest nooit de kopie van A. Review 11 december 2026: per vragende KLANT kiezen gaf twee klanten van B in één segment een andere telling ("n accounts / n bureaus"), en dat verschil verraadde het gedeelde account |
+| De publieke platformteller (`/api/public/platform-pulse`, `lib/marketing/platform-pulse.ts`) | actieve klanten en spend: een account één keer (het oudste exemplaar, spend per kanaal); analyses en getoetste hypotheses per bureau | het is één adverteerder (review 11 december 2026: twee actieve klanten en dubbele spend op een publieke pagina); een analyse van B is wel een echte, eigen analyse |
 | Code Rood, kosten (`llm_usage`), uitgavenplafond, quotum, macrotrends en churn per bureau, datastand, God Mode, segmentatie | per bureau (dubbel) | elk bureau synct, analyseert en betaalt zijn eigen klant |
 | De leerlaag (`agency_memory_events`, `sprint_hypotheses`, trackrecord, `agency_analysis_output`, portfolio-synthese) | per klant of per bureau; niets gaat van A naar B | "Dat is gewoon privé en is op bureau niveau opgeslagen" |
 
@@ -95,6 +108,8 @@ een mediaan boven de drempels, nooit een account.
 
 `scripts/migrations/142_gedeelde_accounts.sql`, in gewone taal:
 
+0. (vóór de rest, in dezelfde transactie) De elf entiteittabellen van Meta, LinkedIn en Microsoft krijgen client_id in
+   hun primaire sleutel, zie "Eigen syncdata, ook bij de kanalen".
 1. In `accounts` kan een extern account binnen één bureau en bron maar één keer voorkomen; tussen bureaus mag het.
 2. De drie koppeltabellen (Meta, LinkedIn, Microsoft) krijgen een kolom met het bureau van de klant. Een trigger vult
    hem altijd uit `accounts` (wat de aanroeper meegeeft telt niet), en verandert het bureau van een klant, dan volgt
@@ -102,11 +117,20 @@ een mediaan boven de drempels, nooit een account.
 3. "Een account bij een klant" geldt daarna per bureau, in de koppeltabellen en in het grootboek.
 4. Geen bestaande rij in `accounts` verandert. Idempotent, één transactie, met de terugweg in de kop.
 
+**Volgorde: eerst de deploy van deze code, dan 142.** Niet andersom: de oude code upsert de LinkedIn- en
+Microsoft-entiteiten met onConflict op het platform-id alleen, en na punt 0 past daar geen sleutel meer bij. De code van
+deze bouw werkt met en zonder 142.
+
 Zonder 142 (de beperkte modus): Google werkt volledig (het eigen klant-id botst niet tussen bureaus). Bij de andere
-kanalen leest de code al alleen de eigen klanten, maar houdt de index van 137 een tweede bureau op hetzelfde account
-tegen: B ziet dan "Dit account is al aan een andere klant gekoppeld". Dat is het enige signaal dat zonder 142
-overblijft; live hingen er op 11 december 2026 geen actieve kanaalkoppelingen. Proef: `bash scripts/proef-142/proef.sh`
-(wegwerp-Postgres, 137 en dan 142 twee keer, met een zelftest die met de indexen van 137 moet falen).
+kanalen houdt de index van 137 een tweede bureau op hetzelfde account tegen, en daarom leest de code de koppelingen dan
+nog over alle bureaus, zoals vóór deze bouw (`perBureauKoppelen` in `lib/kanaal-koppelen/opslag.ts`, herkend aan de kolom
+agency_id; review 11 december 2026). Per bureau gelezen bood het scherm B het account van A eerst aan en weigerde het
+daarna met "Dit account is al aan een andere klant gekoppeld": een sterker signaal dan vroeger. Wat zonder 142 overblijft,
+is het signaal van vóór deze bouw: het account van A ontbreekt in de lijst "vrij" en in de voorstellen van B. Daarom kort
+na de deploy draaien. Live hingen er op 11 december 2026 geen actieve kanaalkoppelingen. Proef:
+`bash scripts/proef-142/proef.sh` (wegwerp-Postgres, 137 en dan 142 twee keer, met twee zelftesten: met de indexen van
+137 moet hij falen op eis 4, en 142 zonder punt 0 op eis 14). Toets van de code zonder 142: X5 en X7 in
+`lib/kanaal-koppelen/__kanalen_route_test.ts`.
 
 ### Toetsen
 
@@ -116,12 +140,13 @@ overblijft; live hingen er op 11 december 2026 geen actieve kanaalkoppelingen. P
   eigen bureautoken; het klant-id.
 - `lib/tenancy/__google_accountkeuze_test.ts` (T-K2, T-K5a, T-K14, T-L3, T-L4), `__google_automatisch_test.ts` (T-AO1,
   T-AO1b), `lib/kanaal-koppelen/__kanalen_route_test.ts` (X1 tot X6, OW3b), `lib/benchmark/__gedeeld_test.ts`,
-  `lib/eval/__echte_testset_test.ts` (een kopie van een eindtoets-account is ook eindtoets),
+  `lib/eval/__echte_testset_test.ts` (een kopie van een eindtoets-account is ook eindtoets), `lib/sync/__entiteit_per_klant_test.ts`,
+  `lib/__platform_pulse_test.ts` (P-G1 tot P-G3),
   `lib/__geen_klantid_afleiding_test.ts`, `scripts/proef-142/proef.sh`.
 
 ## Wat open blijft
 
-- **Migratie 142 draaien** (akkoord eigenaar), na de deploy.
+- **Migratie 142 draaien** (akkoord eigenaar), kort na de deploy (niet ervoor, zie "Migratie 142").
 - **rls-scheiding met twee bureaus op één account.** De databasepoort (`scripts/gates.sh database`) maakt proefgebruikers
   in twee bureaus; een geval met hetzelfde account bij beide is nog niet toegevoegd. De RLS-grens zelf
   (`app_zichtbare_klanten()`) is per `client_id` en verandert niet.

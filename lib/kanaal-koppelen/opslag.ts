@@ -8,6 +8,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alleRijen, DataLaagFout, eis } from "@/lib/analysis/db-veilig";
 import { isOntbrekendeTabel } from "@/lib/meta/sync";
+import { isOntbrekendeKolom } from "@/lib/analysis/o2-targets-cost";
 import { domeinProfiel } from "./domein";
 import { isMerkCampagne } from "@/lib/second-opinion/zoektermen";
 import { naamWoorden } from "./naam";
@@ -178,35 +179,67 @@ export async function leesGrootboek(db: SupabaseClient, agencyId: string): Promi
   }));
 }
 
+/** De kolom die migratie 142 aan de koppeltabellen toevoegt (in een constante: check-datagrond toetst tegen het live schema). */
+const KOLOM_VAN_142 = "agency_id";
+
 /**
- * Elke koppeling in de drie koppeltabellen die niet uitgezet is, van de klanten VAN DIT BUREAU.
+ * Staat migratie 142 (gedeelde accounts) erin? Alleen dan geldt "een account bij een klant" per bureau in de database.
+ * Herkend aan de kolom agency_id in meta_connections; een andere fout is een fout.
+ */
+export async function perBureauKoppelen(db: SupabaseClient): Promise<boolean> {
+  const r = await db.from("meta_connections").select(KOLOM_VAN_142).limit(1);
+  if (!r.error) return true;
+  if (isOntbrekendeKolom(r.error as { code?: string; message?: string })) return false;
+  throw new DataLaagFout("meta_connections (migratie 142?)", r.error.message);
+}
+
+/**
+ * Elke koppeling in de drie koppeltabellen die niet uitgezet is. MET migratie 142: van de klanten VAN DIT BUREAU.
+ * ZONDER 142: van ALLE bureaus, zoals vóór 11 december 2026.
  *
- * Tot 11 december 2026 las dit de koppelingen van ALLE bureaus ("wie een account heeft, heeft het"): een Meta-, LinkedIn-
- * of Microsoft-account dat bij een klant van bureau A hing, stond voor bureau B dan niet in de lijst "vrij" en kwam
- * niet in zijn voorstellen. Dat was een signaal door afwezigheid: B kon zien dat het account elders in Ctrl PPC stond.
- * Besluit eigenaar 11 december 2026 (docs/gedeelde-accounts.md): elk bureau leest wat zijn eigen koppeling ziet,
- * "ongeacht of er iets dubbel staat", en B mag niet weten dat het gedeeld is. Nu bestaan de klanten van A hier niet.
+ * Waarom per bureau (besluit eigenaar 11 december 2026, docs/gedeelde-accounts.md): elk bureau leest wat zijn eigen
+ * koppeling ziet, "ongeacht of er iets dubbel staat", en B mag niet weten dat het gedeeld is. Over alle bureaus gelezen
+ * ontbrak een account dat bij een klant van A hing in de lijst "vrij" en in de voorstellen van B: een signaal door
+ * afwezigheid.
  *
- * Op de klant-id's van het bureau (uit accounts), niet op een kolom agency_id in de koppeltabellen: die komt pas met
- * migratie 142, en zo werkt het met en zonder. Zonder 142 geldt in de database nog de unieke index van 137 over alle
- * bureaus; een koppeling die daarop botst, geeft dan bij het vastleggen "account_bezet" (de beperkte modus, zie
- * docs/gedeelde-accounts.md).
+ * Waarom zonder 142 tóch over alle bureaus (review 11 december 2026): zonder 142 houdt de unieke index van 137 in de
+ * database een tweede bureau op hetzelfde account tegen. Per bureau gelezen bood het scherm B het account van A eerst
+ * aan (vrij, voorstel), en weigerde het daarna met "Dit account is al aan een andere klant gekoppeld", terwijl geen klant
+ * van B het had: een sterker signaal dan de afwezigheid van vóór deze bouw. Dus pas per bureau als de database het ook is.
+ *
+ * Per bureau op de klant-id's van het bureau (uit accounts), niet op de kolom agency_id: zo hangt de lezing niet aan de
+ * trigger van 142.
  */
 export async function leesKoppelRijen(db: SupabaseClient, agencyId: string): Promise<KoppelRij[]> {
-  const eigen = (eis(await db.from("accounts").select("client_id").eq("agency_id", agencyId), "accounts (eigen klanten)") as { client_id: string }[])
-    .map((r) => String(r.client_id)).filter(Boolean);
-  if (eigen.length === 0) return [];
+  let delen: (string[] | null)[] = [null];
+  if (await perBureauKoppelen(db)) {
+    const eigen = (eis(await db.from("accounts").select("client_id").eq("agency_id", agencyId), "accounts (eigen klanten)") as { client_id: string }[])
+      .map((r) => String(r.client_id)).filter(Boolean);
+    if (eigen.length === 0) return [];
+    delen = [];
+    for (let i = 0; i < eigen.length; i += 100) delen.push(eigen.slice(i, i + 100));
+  }
   // Drie letterlijke query's (geen tabel in een variabele): zo legt check-datagrond.mjs elke kolom tegen het schema.
-  const lezers: Record<Platform, (deel: string[], van: number, tot: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>> = {
-    meta: (deel, van, tot) => db.from("meta_connections").select("client_id, ad_account_id, status").in("client_id", deel).order("client_id").range(van, tot),
-    linkedin: (deel, van, tot) => db.from("linkedin_connections").select("client_id, ad_account_urn, status").in("client_id", deel).order("client_id").range(van, tot),
-    microsoft: (deel, van, tot) => db.from("microsoft_connections").select("client_id, account_id, status").in("client_id", deel).order("client_id").range(van, tot),
+  // `deel` null: alle bureaus (zonder 142).
+  type Lezing = PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>;
+  const lezers: Record<Platform, (deel: string[] | null, van: number, tot: number) => Lezing> = {
+    meta: (deel, van, tot) => {
+      const q = db.from("meta_connections").select("client_id, ad_account_id, status");
+      return (deel ? q.in("client_id", deel) : q).order("client_id").range(van, tot);
+    },
+    linkedin: (deel, van, tot) => {
+      const q = db.from("linkedin_connections").select("client_id, ad_account_urn, status");
+      return (deel ? q.in("client_id", deel) : q).order("client_id").range(van, tot);
+    },
+    microsoft: (deel, van, tot) => {
+      const q = db.from("microsoft_connections").select("client_id, account_id, status");
+      return (deel ? q.in("client_id", deel) : q).order("client_id").range(van, tot);
+    },
   };
   const uit: KoppelRij[] = [];
   for (const platform of ["meta", "linkedin", "microsoft"] as const) {
     const { tabel, kolom } = KOPPELTABEL[platform];
-    for (let i = 0; i < eigen.length; i += 100) {
-      const deel = eigen.slice(i, i + 100);
+    for (const deel of delen) {
       const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
         (van, tot) => lezers[platform](deel, van, tot) as PromiseLike<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>, tabel, { max: 50_000 });
       if (afgekapt) throw new DataLaagFout(tabel, "meer dan 50.000 koppelingen");

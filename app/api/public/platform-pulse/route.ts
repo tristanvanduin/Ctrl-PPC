@@ -11,11 +11,15 @@
 // staat nu in lib/marketing/platform-pulse.ts: klanten met een geslaagde sync in de laatste zeven
 // dagen, hun spend en analyses, en hypotheses met een vastgelegde getoetste uitkomst.
 //
+// Gedeelde accounts (11 december 2026): een account bij twee bureaus telt één keer als actieve klant en in de spend
+// (berekenPulse, lib/marketing/platform-pulse.ts); daarvoor leest de route accounts en de drie koppeltabellen erbij.
+//
 // Een fout in een van de leesacties geeft de lege pulse en geen gedeeltelijke: een teller die stil
 // een bron mist is weer een getal dat niet waar is. De homepage verbergt het blok dan.
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { ACTIEF_DAGEN, LEGE_PULSE, berekenPulse, type PulseInvoer } from "@/lib/marketing/platform-pulse";
+import type { KoppelRijVoorTelling } from "@/lib/benchmark/gedeeld";
 
 export async function GET() {
   const admin = getSupabaseAdmin();
@@ -44,13 +48,19 @@ export async function GET() {
   // Zonder actieve klant is er niets te tonen; de rest niet eens lezen.
   if (actief.length === 0) return Response.json(LEGE_PULSE);
 
-  const [spendRes, hypRes, analysesRes] = await Promise.all([
-    admin.from("blended_account_monthly").select("client_id, spend").in("client_id", actief).limit(100000),
+  const [spendRes, hypRes, analysesRes, accountsRes, metaKRes, linkedinKRes, microsoftKRes] = await Promise.all([
+    admin.from("blended_account_monthly").select("client_id, channel, spend").in("client_id", actief).limit(100000),
     admin.from("sprint_hypotheses").select("client_id, outcome, result_met, evaluated_at")
       .not("evaluated_at", "is", null).not("client_id", "ilike", "demo-%").limit(100000),
     admin.from("sop_analysis_output").select("client_id").in("client_id", actief).limit(100000),
+    admin.from("accounts").select("client_id, agency_id, source, external_id, created_at").in("client_id", actief).limit(5000),
+    admin.from("meta_connections").select("client_id, ad_account_id, status").in("client_id", actief).limit(5000),
+    admin.from("linkedin_connections").select("client_id, ad_account_urn, status").in("client_id", actief).limit(5000),
+    admin.from("microsoft_connections").select("client_id, account_id, status").in("client_id", actief).limit(5000),
   ]);
-  if (spendRes.error || hypRes.error || analysesRes.error) return Response.json(LEGE_PULSE);
+  if (spendRes.error || hypRes.error || analysesRes.error || accountsRes.error || metaKRes.error || linkedinKRes.error || microsoftKRes.error) {
+    return Response.json(LEGE_PULSE);
+  }
 
   return Response.json(berekenPulse({
     googleStatus,
@@ -58,5 +68,11 @@ export async function GET() {
     spend: (spendRes.data ?? []) as PulseInvoer["spend"],
     hypotheses: (hypRes.data ?? []) as PulseInvoer["hypotheses"],
     analyses: (analysesRes.data ?? []) as PulseInvoer["analyses"],
+    accounts: (accountsRes.data ?? []) as NonNullable<PulseInvoer["accounts"]>,
+    koppelingen: {
+      meta: (metaKRes.data ?? []) as KoppelRijVoorTelling[],
+      linkedin: (linkedinKRes.data ?? []) as KoppelRijVoorTelling[],
+      microsoft: (microsoftKRes.data ?? []) as KoppelRijVoorTelling[],
+    },
   }, nu));
 }

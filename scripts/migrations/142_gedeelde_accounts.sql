@@ -1,7 +1,10 @@
 -- 142_gedeelde_accounts.sql
 --
 -- STATUS: NIET GEDRAAID. Klaargezet 11 december 2026. Draaien pas met akkoord van de eigenaar, NA de deploy van de code
--- die ermee werkt (de code werkt ook zonder, zie "ZONDER DEZE MIGRATIE"), in de SQL-editor van Supabase (als postgres):
+-- die ermee werkt, in de SQL-editor van Supabase (als postgres). NIET ervoor: de code van vóór deze bouw upsert de
+-- entiteiten van LinkedIn en Microsoft met onConflict op het platform-id alleen, en na punt 0 hieronder past daar geen
+-- unieke sleutel meer bij (42P10). De code van deze bouw upsert op de primaire sleutel en werkt met en zonder; zonder
+-- 142 leest hij de koppelingen voor "vrij" en de voorstellen nog over alle bureaus (zie "ZONDER DEZE MIGRATIE").
 --   node scripts/supabase-sql.mjs --file scripts/migrations/142_gedeelde_accounts.sql
 -- Idempotent: twee keer draaien geeft hetzelfde resultaat. Alles in één transactie.
 --
@@ -18,6 +21,21 @@
 --
 -- ── WAT ──────────────────────────────────────────────────────────────────────
 --
+--   0. De entiteittabellen die de sync van Meta, LinkedIn en Microsoft vult, krijgen client_id in hun primaire sleutel:
+--      linkedin_campaign_groups, linkedin_campaigns, linkedin_creatives, linkedin_lead_forms, meta_campaigns,
+--      meta_adsets, meta_ads, meta_creatives, meta_creative_visual_features, microsoft_campaigns, microsoft_adgroups.
+--      Tot nu toe was de sleutel het id van het platform alleen (review 11 december 2026, live nagekeken in
+--      pg_constraint). Twee klanten op hetzelfde account deelden dan één rij, en de upsert van de sync zette die rij op
+--      de klant die het laatst synct: de rijen van A schoven elke nacht naar B en terug, A verloor campagnenamen,
+--      budgetten en biedstrategieën door wat B deed, en B zag aan het verdwijnen dat er een tweede eigenaar was. Na punt
+--      3 kunnen twee bureaus hetzelfde account koppelen, dus punt 0 moet er eerst (in dezelfde transactie) zijn. De
+--      code upsert deze tabellen op de primaire sleutel (zonder onConflict; lib/sync/kanaal-runs.ts,
+--      lib/microsoft/sync.ts, de beeldanalyse in app/api/analysis/meta-creatives), dus dezelfde code klopt vóór en na.
+--      Er verandert geen rij: elke bestaande rij is ook uniek op (client_id, id). Live op 11 december 2026: 31 rijen
+--      over deze elf tabellen, allemaal van de demo. Er wijst geen foreign key naar deze sleutels.
+--      BEWUST GEDEELD: linkedin_urn_labels (urn -> naam van een LinkedIn-taxonomie, zoals een regio of branche). Dat is
+--      geen accountdata en heeft geen client_id; elk bureau dat het urn tegenkomt, schrijft hetzelfde label.
+--      meta_metrics en linkedin_metrics hangen aan accounts.id (één rij per klant) en zijn dus al per klant.
 --   1. accounts: uniek (agency_id, source, external_id) als external_id niet leeg is. Binnen één bureau blijft één
 --      Google-account één klant; tussen bureaus mag het. Tot vandaag was er GEEN unieke sleutel op external_id (alleen
 --      op client_id, en die blijft: een nieuwe Google-klant heet gads-<nummer>-<bureausleutel>, zie
@@ -42,11 +60,13 @@
 --
 -- Google: werkt volledig. Een nieuwe klant heeft een eigen klant-id (gads-<nummer>-<bureausleutel>), dus accounts_
 -- client_id_key botst niet tussen bureaus; binnen een bureau voorkomt de code dubbel (standVan, rijenVoorIds).
--- Meta, LinkedIn, Microsoft: de code leest al alleen de eigen klanten (leesKoppelRijen) en weigert alleen binnen het
--- eigen bureau (oudeWegGeblokkeerd). Maar de database houdt de index van 137 over alle bureaus: koppelt B een account
--- dat bij een klant van A hangt, dan geeft de database 23505 en ziet B "Dit account is al aan een andere klant
--- gekoppeld" (account_bezet). Dat is het enige signaal dat zonder 142 overblijft. Live hingen er op 11 december 2026
--- geen actieve kanaalkoppelingen, dus het kan vandaag niet voorkomen.
+-- Meta, LinkedIn, Microsoft: zonder 142 houdt de database de index van 137 over alle bureaus. De code ziet dat (de kolom
+-- agency_id in meta_connections ontbreekt; perBureauKoppelen in lib/kanaal-koppelen/opslag.ts) en leest de koppelingen
+-- voor "vrij" en de voorstellen dan nog over ALLE bureaus, zoals vóór deze bouw: een account dat bij een klant van A
+-- hangt, wordt B niet aangeboden, dus ook niet eerst aangeboden en dan geweigerd met "Dit account is al aan een andere
+-- klant gekoppeld" (review 11 december 2026: dat zou het signaal sterker maken dan het was). Wat zonder 142 overblijft,
+-- is het signaal van vóór deze bouw: het account ontbreekt in de lijst van B. Pas met 142 leest de code per bureau.
+-- Live hingen er op 11 december 2026 geen actieve kanaalkoppelingen.
 --
 -- ── TERUGDRAAIEN ─────────────────────────────────────────────────────────────
 --
@@ -54,6 +74,9 @@
 -- bij twee bureaus gekoppeld staat; zo ja, dan eerst bij een van de twee ontkoppelen (status disabled).
 --
 --   begin;
+--   (punt 0 terugdraaien kan alleen als er geen id meer bij twee klanten staat; per tabel, bijvoorbeeld:
+--    alter table linkedin_campaigns drop constraint linkedin_campaigns_pkey, add constraint linkedin_campaigns_pkey primary key (campaign_urn);
+--    en dan ook de code terug naar de oude onConflict. Liever laten staan: (client_id, id) is altijd juist.)
 --   drop index if exists accounts_bureau_bron_extern;
 --   drop index if exists meta_connections_een_klant_per_account_per_bureau;
 --   drop index if exists linkedin_connections_een_klant_per_account_per_bureau;
@@ -75,6 +98,39 @@
 --   commit;
 
 begin;
+
+-- ── 0. de entiteittabellen van de kanalen: client_id in de primaire sleutel ─
+do $$
+declare
+  t record;
+  pk_naam text;
+  pk_def text;
+begin
+  for t in select * from (values
+    ('linkedin_campaign_groups', 'client_id, group_urn'),
+    ('linkedin_campaigns', 'client_id, campaign_urn'),
+    ('linkedin_creatives', 'client_id, creative_urn'),
+    ('linkedin_lead_forms', 'client_id, form_urn'),
+    ('meta_campaigns', 'client_id, campaign_id'),
+    ('meta_adsets', 'client_id, adset_id'),
+    ('meta_ads', 'client_id, ad_id'),
+    ('meta_creatives', 'client_id, creative_id'),
+    ('meta_creative_visual_features', 'client_id, creative_id, asset_key'),
+    ('microsoft_campaigns', 'client_id, campaign_id'),
+    ('microsoft_adgroups', 'client_id, adgroup_id')
+  ) as v(tabel, sleutel) loop
+    if to_regclass('public.' || t.tabel) is null then
+      raise exception '142: tabel % bestaat niet; deze migratie verwacht hem (zie punt 0)', t.tabel;
+    end if;
+    select c.conname, pg_get_constraintdef(c.oid) into pk_naam, pk_def
+      from pg_constraint c where c.conrelid = ('public.' || t.tabel)::regclass and c.contype = 'p';
+    if pk_def = 'PRIMARY KEY (' || t.sleutel || ')' then continue; end if;  -- al gedaan (idempotent)
+    if pk_naam is not null then
+      execute format('alter table %I drop constraint %I', t.tabel, pk_naam);
+    end if;
+    execute format('alter table %I add constraint %I primary key (%s)', t.tabel, t.tabel || '_pkey', t.sleutel);
+  end loop;
+end $$;
 
 -- ── 1. accounts: een extern account hoogstens één keer per bureau en bron ────
 create unique index if not exists accounts_bureau_bron_extern

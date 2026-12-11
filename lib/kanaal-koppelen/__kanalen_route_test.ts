@@ -197,6 +197,21 @@ async function main() {
       uit.beschikbaar && (uit.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.accountId === "act_1001" || uit.matrix.vrij.meta.some((a) => a.accountId === "act_1001")));
     check("X2 en de naam van die klant staat nergens in het antwoord", !JSON.stringify(uit).includes("gads-9") && !JSON.stringify(uit).includes("Ander Bureau"));
     check("X3 de koppeltabellen worden alleen voor de eigen klanten gelezen", JSON.stringify(nep.schrijf).indexOf("gads-9") === -1);
+
+    // X7 (review 11 december 2026): ZONDER 142 houdt de index van 137 een tweede bureau op hetzelfde account tegen. Dan
+    // mag het scherm het account niet eerst aanbieden (vrij, voorstel) en daarna weigeren met "al aan een andere klant
+    // gekoppeld": dat zei B duidelijker dan de afwezigheid van vóór deze bouw dat het account elders hangt. Zonder 142
+    // dus de oude lezing over alle bureaus: het account staat er voor A niet, zoals vroeger.
+    const zonder = await leesMatrix(sb(maakNepDb(start, { zonder142: true }).db), gA);
+    const cel = zonder.beschikbaar ? zonder.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta : null;
+    check("X7 zonder 142: een account bij een klant van een ander bureau wordt niet voorgesteld",
+      zonder.beschikbaar && cel?.accountId !== "act_1001", JSON.stringify(cel));
+    check("X7 ... en staat niet in de lijst vrij", zonder.beschikbaar && !zonder.matrix.vrij.meta.some((a) => a.accountId === "act_1001"));
+    check("X7 ... en de naam van die klant staat ook dan nergens in het antwoord", !JSON.stringify(zonder).includes("gads-9") && !JSON.stringify(zonder).includes("Ander Bureau"));
+    const zonderAnderZonder142 = await leesMatrix(sb(maakNepDb(basis(), { zonder142: true }).db), gA);
+    const vrijZonderAnder = zonderAnderZonder142.beschikbaar ? zonderAnderZonder142.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.accountId : null;
+    check("X7 (controle) zonder dat andere bureau wordt het account zonder 142 wel voorgesteld", vrijZonderAnder === "act_1001"
+      || (zonderAnderZonder142.beschikbaar && zonderAnderZonder142.matrix.vrij.meta.some((a) => a.accountId === "act_1001")));
   }
   {
     // Vastleggen: A koppelt act_1001, daarna B hetzelfde account bij zijn eigen klant. Met 142 mag dat; zonder 142 (de
@@ -216,7 +231,9 @@ async function main() {
     const nep2 = maakNepDb(metB(), { zonder142: true });
     await koppelHandmatig(sb(nep2.db), gA, { clientId: "gads-1", platform: "meta", accountId: "act_1001" });
     const b2 = await koppelHandmatig(sb(nep2.db), gB, { clientId: "gads-9", platform: "meta", accountId: "act_1001" });
-    check("X5 zonder 142 (beperkte modus): de index van 137 houdt het tegen", !b2.ok && b2.reden === "account_bezet", JSON.stringify(b2));
+    // Zonder 142 leest de code de koppelingen weer over alle bureaus (X7), dus weigert al de code ("bezet"), zoals vóór
+    // deze bouw; anders de index van 137 ("account_bezet"). Hoe dan ook: geen tweede bureau op het account zonder 142.
+    check("X5 zonder 142 (beperkte modus): een tweede bureau op hetzelfde account wordt geweigerd", !b2.ok && (b2.reden === "bezet" || b2.reden === "account_bezet"), JSON.stringify(b2));
     const dubbel = await koppelHandmatig(sb(nep.db), gA, { clientId: "gads-2", platform: "meta", accountId: "act_1001" });
     check("X6 binnen één bureau blijft het één klant per account", !dubbel.ok && dubbel.reden === "bezet", JSON.stringify(dubbel));
   }

@@ -314,6 +314,8 @@ export function vindUpserts(
     // De Microsoft-upsert neemt de context als eerste argument; een andere losse upsert( is iets anders.
     if (m[2] === "upsert" && args[0] !== "ctx") continue;
     if (args.length <= ki) continue;
+    // `null` als kolommen: de upsert botst op de primaire sleutel (de entiteiten van de Microsoft-sync).
+    if (args[ki].trim() === "null") continue;
     voegToe(m.index! + m[1].length, args[ti], args[ki]);
   }
 
