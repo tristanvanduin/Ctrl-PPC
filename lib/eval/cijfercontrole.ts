@@ -582,7 +582,9 @@ const ALIASSEN: Array<[RegExp, string]> = [
   // Search-netwerk kostte ..." als een getal zonder entiteit (en dus als een accountgetal).
   [/\bsearch[- ]?netwerk\w*|\bzoeknetwerk\w*|\bsearch network\b/i, "SEARCH"],
   [/\bzoekpartner\w*|\bsearch partners?\b/i, "SEARCH_PARTNERS"],
-  [/\bUS\b|\bVS\b|Verenigde Staten/, "US"],
+  // "US" vlak vóór een dollarteken is de valuta ("US$ 28.758,10"), niet het land (review 11 december: zo werd elk
+  // bedrag in een Amerikaans account een landcijfer, en een accounttotaal bij een campagne een "landfeit").
+  [/\bUS\b(?!\s?\$)|\bVS\b|Verenigde Staten|\bUnited States\b/, "US"],
   [/\bzondag/i, "SUNDAY"], [/\bmaandag/i, "MONDAY"], [/\bdinsdag/i, "TUESDAY"], [/\bwoensdag/i, "WEDNESDAY"],
   [/\bdonderdag/i, "THURSDAY"], [/\bvrijdag/i, "FRIDAY"], [/\bzaterdag/i, "SATURDAY"],
 ];

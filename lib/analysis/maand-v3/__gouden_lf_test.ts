@@ -215,7 +215,7 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
 {
   const t = ingevuld(een("meting"));
   const vragen = een("meting")?.gevolgen.vragen ?? [];
-  check("T11", "de acties bij naam, met soort: alle vier", /"Telefoonverkoop" \(telefoon/.test(t) && /"Website-aankoop" \(Google-tag op de website/.test(t) && /"GA4 aankoop" \(GA4-import/.test(t) && /"Formulier verzonden" \(Google-tag op de website, zonder waarde/.test(t), t);
+  check("T11", "de acties bij naam, met soort: alle vier", /"Telefoonverkoop" \(import \(offline of extern\)/.test(t) && /"Website-aankoop" \(Google-tag op de website/.test(t) && /"GA4 aankoop" \(GA4-import/.test(t) && /"Formulier verzonden" \(Google-tag op de website, zonder waarde/.test(t), t);
   check("T11", "vraag: 'verkeerd ingesteld' (de API geeft het niet)", vragen.some((q) => /verkeerd ingesteld/.test(q)));
   check("T11", "vraag: GA4-import of tag, en Enhanced Conversions", vragen.some((q) => /GA4-import of via een Google-tag/.test(q) && /Enhanced Conversions/.test(q)));
   check("T11", "GA4 primair naast een tag: de vraag naar dubbeltelling en welke leidend is", vragen.some((q) => /Zowel een GA4-import/.test(q) && /leidend/.test(q)));

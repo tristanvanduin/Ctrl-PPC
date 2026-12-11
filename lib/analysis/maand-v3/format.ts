@@ -623,7 +623,7 @@ export interface KlantFormatInvoer {
  * bijlage, niet in de klanttekst bovenaan (jury maandrun 11 december 2026, verbeterpunt 6). Haalt een tussen haakjes
  * gezette groep weg als die alleen uit codes bestaat, en een code achter een dubbele punt binnen haakjes.
  */
-const CODE = String.raw`(?:[A-Z]{1,2}-\d{2}|R\d{1,2}|C\d{1,2}[a-z]?|T\d{2}|[0-9][a-z]|vraag \d{1,2}(?: \([A-C]\))?|[a-z]+(?:_[a-z]+)+)`;
+const CODE = String.raw`(?:[A-Z]{1,2}-\d{2}|R\d{1,2}|C\d{1,2}[a-z]?|T\d{2}|[1-9][a-e]|vraag \d{1,2}(?: \([A-C]\))?|[a-z]+(?:_[a-z]+)+)`;
 const CODEGROEP = new RegExp(String.raw`\s*\((?:${CODE})(?:\s*[,;:]\s*(?:${CODE}))*\)`, "g");
 const CODE_ACHTER = new RegExp(String.raw`\s*\((?:${CODE})(?:\s*[,;]\s*(?:${CODE}))*:\s*`, "g");
 export function zonderRegelcodes(t: string): string {
@@ -639,7 +639,8 @@ export function kostenregelBijRodeTelling(regels: readonly string[], reden: stri
   for (const r of regels) {
     // Een komma met een spatie scheidt de delen; "28.758,10" heeft een komma zonder spatie.
     const m = /^-\s*([^:]+):\s*kosten\s+(.+?)(?:,\s|\.$)/.exec(r);
-    if (m) return `- ${m[1]}: kosten ${m[2]}. Conversies, conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (${reden}).`;
+    // Haakjes in de reden worden komma's: anders "(… (een import die nog niet binnen is?))" (review 11 december).
+    if (m) return `- ${m[1]}: kosten ${m[2]}. Conversies, conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (${reden.replace(/\s*\(([^()]*)\)/g, ", $1")}).`;
   }
   return null;
 }

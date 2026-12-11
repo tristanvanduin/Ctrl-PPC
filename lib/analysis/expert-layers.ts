@@ -212,6 +212,17 @@ export async function fetchHypothesisTracking(
 
 // ── LAAG 4: Leading indicators ──────────────────────────────────────────────
 
+/**
+ * De laatste weekstart waarvan de hele week (7 dagen) binnen de analysemaand valt: periodEnd min 6 dagen. Met
+ * week_start <= periodEnd telde de week van maandag 30 november mee, die voor 6 van de 7 dagen in december valt (review
+ * 11 december).
+ */
+export function laatsteHeleWeekStart(periodEnd: string): string {
+  const d = new Date(`${periodEnd.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 6);
+  return d.toISOString().slice(0, 10);
+}
+
 export async function calculateLeadingIndicators(
   supabase: SupabaseClient,
   clientId: string,
@@ -253,7 +264,7 @@ export async function calculateLeadingIndicators(
     .from("ads_account_weekly")
     .select("week_start, clicks, conversions, cost, ctr, avg_cpc, conversion_rate, cost_per_conversion")
     .eq("client_id", clientId);
-  const { data: weeklyData } = await (periodEnd ? basis.lte("week_start", periodEnd.slice(0, 10)) : basis)
+  const { data: weeklyData } = await (periodEnd ? basis.lte("week_start", laatsteHeleWeekStart(periodEnd)) : basis)
     .order("week_start", { ascending: false })
     .limit(6);
 

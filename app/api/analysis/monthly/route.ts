@@ -2400,7 +2400,7 @@ export async function POST(request: NextRequest) {
     const productData = productRes.data ?? [];
     const keywordData = keywordRes.data ?? [];
     const enrichedProductData = enrichedProductRes.data ?? [];
-    const productenStap6 = productenGeaggregeerd(enrichedProductData as Record<string, unknown>[]);
+    const productenStap6 = productenGeaggregeerd(enrichedProductData as Record<string, unknown>[], MAX_PRODUCT_RIJEN, { focusMaand: analysisMonth });
     // G4: live-termenset (campagnenamen, zoektermen, productnamen) voor de wereldkennis-check.
     const liveTermSet = Array.from(new Set([
       ...campaignData.map((row: Record<string, unknown>) => String(row.campaign_name || "")),
@@ -3692,7 +3692,8 @@ ${adgroupSection}`);
 ## Merchant snapshot status
 ${merchantSync.message}
 
-## Product Performance (verrijkt, laatste 3 maanden, per product en campagne opgeteld; de ${productenStap6.rijen.length} duurste van ${productenStap6.totaal}${enrichedProductRes.afgekapt ? ", de productrijen zelf afgekapt" : ""})
+## Product Performance (verrijkt, per product en campagne; de ${productenStap6.rijen.length} duurste van ${productenStap6.totaal} in ${analysisMonth}${enrichedProductRes.afgekapt ? ", de productrijen zelf afgekapt" : ""})
+De kolommen met een maand (${analysisMonth} en de maand ervoor) zijn die maand; kosten, conversies, waarde en roas ZONDER maand zijn de som over de laatste 3 maanden, geen cijfer van ${analysisMonth}.
 \`\`\`
 ${toPromptTable(productenStap6.rijen)}
 \`\`\``

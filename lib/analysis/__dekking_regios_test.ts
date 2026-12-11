@@ -27,7 +27,7 @@ const af = afgekapteInvoer([
 check("een bron op zijn limiet staat erin, een bron eronder niet", af.length === 1 && af[0].naam.startsWith("productprestaties") && /alleen de 300 rijen/.test(af[0].reden), JSON.stringify(af));
 const stappen = [{ stepNumber: 6, stepName: "Product", model: "x" }, { stepNumber: 7, stepName: "Zoektermen", model: "x" }] as never;
 const regel = dekkingsRegel(stappen, af) ?? "";
-check("de dekkingsregel noemt de afkapping", /Ook niet bekeken: productprestaties \(stap 6\) \(deels: alleen de 300 rijen met de hoogste kosten/.test(regel), regel);
+check("de dekkingsregel noemt de afkapping als deels bekeken, in een eigen zin", /Deels bekeken: productprestaties \(stap 6\) \(alleen de 300 rijen met de hoogste kosten/.test(regel ?? "") && !/Ook niet bekeken: productprestaties/.test(regel ?? "") && !/\(deels:/.test(regel ?? ""), regel ?? "");
 const route = readFileSync("app/api/analysis/monthly/route.ts", "utf8");
 check("de maandroute geeft de limieten van stap 6, 7 en 8 aan de dekking", /afgekapteInvoer\(\[/.test(route) && /limiet: MAX_PRODUCT_RIJEN/.test(route) && /limiet: 500/.test(route));
 check("een opgeteld totaal boven de limiet telt als afgekapt, ook als geladen kleiner lijkt", afgekapteInvoer([{ naam: "p", geladen: 120, limiet: 150, op: "kosten", afgekapt: true }]).length === 1
@@ -42,6 +42,19 @@ const dagen = [
 const pr = productenGeaggregeerd(dagen, 1);
 check("stap 6: per product opgeteld, de duurste eerst, hoogstens max", pr.totaal === 2 && pr.rijen.length === 1 && pr.rijen[0].item_id === "sku-1" && pr.rijen[0].kosten === 25 && pr.rijen[0].waarde === 4500, JSON.stringify(pr));
 check("stap 6: lege kolommen vallen weg", !("labels" in pr.rijen[0]));
+// Review 11 december, I4: de rijen zijn bij deze klanten MAANDrijen (date = de 1e); met alleen een driemaandsom zag stap 6
+// geen focusmaand tegen de maand ervoor.
+const maandrijen = [
+  { date: "2026-09-01", campaign_name: "Shopping Omega", product_item_id: "sku-1", product_title: "Bank Omega", cost: 900, clicks: 90, impressions: 9000, conversions: 3, conversion_value: 13500 },
+  { date: "2026-10-01", campaign_name: "Shopping Omega", product_item_id: "sku-1", product_title: "Bank Omega", cost: 600, clicks: 60, impressions: 6000, conversions: 2, conversion_value: 9000 },
+  { date: "2026-11-01", campaign_name: "Shopping Omega", product_item_id: "sku-1", product_title: "Bank Omega", cost: 100, clicks: 10, impressions: 1000, conversions: 0, conversion_value: 0 },
+  { date: "2026-11-01", campaign_name: "Shopping Omega", product_item_id: "sku-2", product_title: "Stoel Omega", cost: 300, clicks: 30, impressions: 3000, conversions: 1, conversion_value: 900 },
+];
+const pm = productenGeaggregeerd(maandrijen, 10, { focusMaand: "2026-11" });
+const bank = pm.rijen.find((r) => r.item_id === "sku-1");
+check("I4: de focusmaand en de maand ervoor in eigen kolommen", !!bank && bank["kosten 2026-11"] === 100 && bank["kosten 2026-10"] === 600 && bank["conversies 2026-10"] === 2 && bank.kosten === 1600, JSON.stringify(bank));
+check("I4: de volgorde is die van de focusmaand (de stoel kostte in november meer)", pm.rijen[0].item_id === "sku-2", JSON.stringify(pm.rijen.map((r) => r.item_id)));
+check("I4: de route geeft de focusmaand mee en zegt wat de kolommen zonder maand zijn", /productenGeaggregeerd\([^)]*\{ focusMaand: analysisMonth \}\)/.test(route) && /ZONDER maand zijn de som over de laatste 3 maanden/.test(route));
 check("stap 6: geen select * meer op de productrijen", !/google_ads_product_performance"\)\.select\("\*"\)/.test(route) && /select\(PRODUCT_KOLOMMEN\)/.test(route) && /toPromptTable\(productenStap6\.rijen\)/.test(route));
 
 // ── De regio's ───────────────────────────────────────────────────────────────

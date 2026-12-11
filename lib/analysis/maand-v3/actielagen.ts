@@ -50,7 +50,8 @@ export const inKeten = (laag: ActieLaag): boolean => KETEN.includes(laag);
 // De herkenning van een stapactie uit de modeltekst. De volgorde telt: "conversieacties nalopen voor
 // de remarketinglijst" is meting, "remarketing dynamisch maken met de feed" is doelgroepen (de feed
 // is daar het middel, niet het onderwerp).
-const METING = /\bconversie-?(?:acties?|meting|tracking|tag|waarde|doel(?:en)?)\b|\btracking\b|\btag(?:ging|s)?\b|\bGTM\b|tag ?manager|\bGA4\b|enhanced conversions|verbeterde conversies|offline (?:conversie|import)\w*|\bmeet(?:fix|audit|probleem|instelling\w*)\b|\bmeting\b/i;
+// "GA4-doelgroeplijsten" zijn doelgroepen, geen meting (review 11 december, I1).
+const METING = /\bconversie-?(?:acties?|meting|tracking|tag|waarde|doel(?:en)?)\b|\btracking\b|\btag(?:ging|s)?\b|\bGTM\b|tag ?manager|\bGA4\b(?!-?\s*(?:doelgroep|audience|lijst))|enhanced conversions|verbeterde conversies|offline (?:conversie|import)\w*|\bmeet(?:fix|audit|probleem|instelling\w*)\b|\bmeting\b/i;
 const DOELGROEPEN = /\bremarketing\w*|\bretarget\w*|\bdoelgroep\w*|\bRLSA\b|\baudience\w*|\bklantenlijst\w*|\bperformance max\b|\bPMax\b|\bdemand gen\b/i;
 // "Titels" alleen bij producten of de feed: "herschrijf de titels van de RSA's" is advertentietekst
 // (review C-a, punt 6).

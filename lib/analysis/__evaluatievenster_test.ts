@@ -20,6 +20,7 @@ check("de meetfix: een volle maand", evaluatieVenster("validation", "Controleer 
 check("met een offline import en een actie op conversies: 30 tot 45 dagen", evaluatieVenster("validation", "Conversies en conversiewaarde per conversieactie", { offlineImport: true }) === "30 tot 45 dagen");
 check("de import in de tekst telt ook", evaluatieVenster("recovery", "Telefoonverkopen opnieuw importeren; Conversies") === "30 tot 45 dagen");
 check("in de piek: vanaf de datum na de piek", evaluatieVenster("containment", "Pauzeer advertentie A; Conversies", { naPiek: "30 december 2026" }) === "14 dagen, te tellen vanaf 30 december 2026");
+check("een piek zonder datum: na de piek, niet 'vanaf de piek'", evaluatieVenster("containment", "Pauzeer advertentie A; Conversies", { naPiek: "de piek" }) === "14 dagen, te tellen na de piek");
 check("controlled scale: 14 dagen", evaluatieVenster("controlled scale", "Verhoog het budget; Klikken") === "14 dagen");
 
 const bron = readFileSync("lib/analysis/monthly-structured.ts", "utf8");

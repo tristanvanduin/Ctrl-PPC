@@ -18,6 +18,7 @@
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__actieregels_test.ts.
 
 import type { ActieLaag } from "./actielagen";
+import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
 import type { Diagnose, PoortRegelId } from "./diagnose-types";
 
 /** De velden van een actierij die deze poort leest en aanpast (Actierij in format.ts). */
@@ -65,7 +66,11 @@ const OP_CONVERSIES = /\bconverte\w*|\bconversie\w*|\bconversies\b|\bCVR\b|\bCPA
 
 // ── Iets bouwen dat er al staat ─────────────────────────────────────────────
 
-const BOUWT = /\bbouw\w*|\bopzet\w*|\bzet\s+(?:\w+\s+){0,3}op\b|\bmaak\w*\s+(?:\w+\s+){0,3}(?:nieuw\w*|aan)\b|\bnieuwe\s+(?:\w+\s+){0,2}(?:structuur|campagne|opzet)\b|\bvoorbereiding\b|\bherstructur\w*/i;
+// Alleen het bouwen of aanmaken van een campagne, structuur, lijst of assetgroep (review 11 december, I2: "zet ... op" en
+// "opzet" lieten "Zet een frequentielimiet op" en de eigen detectortekst "Opzet nalopen" meetellen).
+const BOUWT = /\b(?:bouw\w*|maak|maakt|aanmaken|creëer\w*|richt|start|lanceer\w*)\b[^.;]{0,80}?\b(?:\w*campagne\w*|\w*structuur\w*|\w*lijst(?:en)?\b|\w*doelgroep\w*|assetgroep\w*|asset group\w*|remarketing\w*)|\bnieuwe\s+(?:\w+\s+){0,2}(?:\w*structuur|\w*campagne|opzet)\b|\bvoorbereiding\s+op\b|\bherstructur\w*/i;
+// Een ingreep op een bod, limiet, budget of uitsluiting is nooit "iets bouwen dat er al staat".
+const NOOIT_GEBOUWD = /\bbod\w*|\bbied\w*|\bboden\b|\blimiet\w*|\bfrequentie\w*|\bbudget\w*|\buitsluit\w*|\bsluit\b[^.;]*\buit\b|\bnegatie\w*|\bexclu\w*|\bt-?cpa\b|\bt-?roas\b/i;
 
 /** De kern van een campagnenaam: kleine letters, zonder nummers, datums en scheidingstekens ("Remarketing #3" -> "remarketing"). */
 export function naamKern(naam: string): string {
@@ -77,16 +82,21 @@ export function naamKern(naam: string): string {
     .trim();
 }
 
-/** Een nieuwe campagne die hetzelfde is als wat de actie wil bouwen: dezelfde naamkern als het object, of de kern staat in de ingreep. */
+/**
+ * Een nieuwe campagne die hetzelfde is als wat de actie wil bouwen. De kern van die campagne moet in de ingreep staan
+ * (helemaal, of bij een gelijke naamkern van het object het eerste woord ervan: "remarketingstructuur" bij "Remarketing
+ * #3"): een gelijke objectkern alleen zette ook "Zet het bod op mobiel op -20%" om (review 11 december, I2).
+ */
 function alGebouwd(rij: RegelRij, nieuw: readonly string[]): string | null {
-  if (!BOUWT.test(rij.ingreep)) return null;
+  if (!BOUWT.test(rij.ingreep) || NOOIT_GEBOUWD.test(rij.ingreep)) return null;
   const object = naamKern(rij.campagne);
   const ingreep = rij.ingreep.toLowerCase();
   for (const n of nieuw) {
     if (n.trim().toLowerCase() === rij.campagne.trim().toLowerCase()) continue;
     const kern = naamKern(n);
     if (kern.length < 4) continue;
-    if (kern === object || ingreep.includes(kern)) return n;
+    const eersteWoord = kern.split(" ")[0];
+    if (ingreep.includes(kern) || (kern === object && eersteWoord.length >= 4 && ingreep.includes(eersteWoord))) return n;
   }
   return null;
 }
@@ -130,7 +140,10 @@ export function diagnoseVoorLaag(object: string, laag: ActieLaag, diagnoses: rea
 export function legLangsEigenRegels<T extends RegelRij>(rij: T, ctx: RegelContext): RegelUitkomst<T> {
   const notities: string[] = [];
   let uit: T = { ...rij, conflicten: [...rij.conflicten] };
-  if (uit.laag === "meting" || uit.laag === "evaluatie") return { rij: uit, notities };
+  // De meetactie zelf (het meetobject) en een evaluatie gaan ongemoeid door. Een actie in de laag meting op een campagne
+  // ("Bouw ... GA4-doelgroeplijsten op ter voorbereiding op de nieuwe remarketingstructuur") gaat wel langs "al gebouwd"
+  // (review 11 december, I1), niet langs de conversieregel: een meetactie wacht niet op zichzelf.
+  if (uit.laag === "evaluatie" || uit.campagne === MEETOBJECT || /conversiemeting/i.test(uit.campagne)) return { rij: uit, notities };
 
   // 1. Al gebouwd in de laatste weken: evalueren vanaf de datum van de wijzigingsdiagnose, niet opnieuw bouwen.
   const wijz = ctx.diagnoses.find((d) => d.detector === "wijzigingen" && d.recent);
@@ -152,6 +165,8 @@ export function legLangsEigenRegels<T extends RegelRij>(rij: T, ctx: RegelContex
     };
     return { rij: uit, notities };
   }
+
+  if (uit.laag === "meting") return { rij: uit, notities };
 
   // 2. Een product uitsluiten terwijl de eigen regel zegt: niet uitsluiten, maar een eigen groep met een laag bod.
   if (ctx.verboden.has("geen_producten_verwijderen") && PRODUCT.test(uit.ingreep) && UITSLUITEN.test(uit.ingreep)) {

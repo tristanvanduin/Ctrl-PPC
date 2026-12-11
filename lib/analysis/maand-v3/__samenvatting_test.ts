@@ -42,6 +42,8 @@ check("'Wat we nu bewust niet doen' zonder regelcodes", nietDoen.length > 0 && !
 check("de bijlage houdt de codes", /\| A-01 \|/.test(tekst));
 check("zonderRegelcodes: losse en samengestelde groepen", zonderRegelcodes("Niet doen (A-01, A-06). En dit (R2, B-06). En (vraag 12). Weg (A-06: geen_slim_bieden_zonder_volume). Blijft (twee weken).")
   === "Niet doen. En dit. En. Weg. Blijft (twee weken).", zonderRegelcodes("Niet doen (A-01, A-06). En dit (R2, B-06). En (vraag 12). Weg (A-06: geen_slim_bieden_zonder_volume). Blijft (twee weken)."));
+check("zonderRegelcodes: een aantal of eenheid tussen haakjes blijft (3x, 4k), een beslisboomcode (8c) niet", zonderRegelcodes("Twee keer (3x) en (4k) bereik; fragmentatie (8c).") === "Twee keer (3x) en (4k) bereik; fragmentatie.", zonderRegelcodes("Twee keer (3x) en (4k) bereik; fragmentatie (8c)."));
+check("de kostenregel: geen haakjes in haakjes als de reden zelf haakjes heeft", kostenregelBijRodeTelling(regels, "november 2026 is niet te lezen: \"Telefoonverkoop\" leverde niets (een import die nog niet binnen is?)") === "- november 2026: kosten US$ 28.758,10. Conversies, conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (november 2026 is niet te lezen: \"Telefoonverkoop\" leverde niets, een import die nog niet binnen is?).");
 check("zonderRegelcodes: een code vóór een uitleg laat de uitleg staan", zonderRegelcodes("overstap weg (A-06: te weinig conversies)") === "overstap weg (te weinig conversies)");
 
 console.log(`\nsamenvatting: ${passed} geslaagd, ${failed} gefaald`);

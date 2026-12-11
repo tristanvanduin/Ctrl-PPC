@@ -59,7 +59,7 @@ import { meetaanvullingen, meetfixActies, meetfixVragen, meetgevolgen, slechtste
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
-import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
+import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
 import { diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
@@ -381,7 +381,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   // Jury maandrun 11 december 2026, verbeterpunt 1: een actie die de maanden ervoor het grootste deel van de waarde leverde
   // en in de focusmaand niets (een import die nog niet binnen is). Dan is de maand niet te lezen: de hoofdzin, rood, en
   // de vraag naar de upload vooraan.
-  const verdwenen = verdwenenWaardeacties(ctx.conversieactieMaanden ?? null, blad.focusMaand);
+  const verdwenen = verdwenenWaardeacties(ctx.conversieactieMaanden ?? null, blad.focusMaand, { acties: ctx.conversieacties });
   const verdwenenFeiten = verdwenen.map((a) => blad.feiten.find((f) => f.niveau === "conversieactie" && f.basis === BASIS_CA_WAARDE && f.naam === a.naam && f.periode.includes("..")) ?? null);
   const verdwenenZin = verdwenen.length > 0
     ? `${opsomming(verdwenen.map((a) => `"${a.naam}"`))} ${verdwenen.length === 1 ? "leverde" : "leverden"} in ${maandTekst(blad.focusMaand)} geen enkele conversie, terwijl ${verdwenen.length === 1 ? "die actie" : "die acties"} in de ${VERDWENEN_VENSTER_MAANDEN} maanden ervoor meer dan de helft van de conversiewaarde ${verdwenen.length === 1 ? "bracht" : "brachten"}${verdwenenFeiten.some(Boolean) ? ` (over twaalf maanden ${verdwenenFeiten.filter((f): f is BladFeit => !!f).map((f) => v(f.id)).join(", ")} van de waarde)` : ""}: ${maandTekst(blad.focusMaand)} is niet te lezen tot die conversies binnen zijn`
@@ -446,7 +446,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   if (ctx.conversieactiesBekend && !acties && vraagActies && uitkomst === "rood") gevolgen.vragen.push(vraagActies);
   const primairNamen = acties && acties.primair.length > 0 ? acties.primair : (kf?.primair ?? []).map((x) => x.actie);
   const namen = primairNamen.length > 0 ? ` (${opsomming(primairNamen.slice(0, 4).map((n) => `"${n}"`))})` : "";
-  const eerstImport = verdwenen.length > 0 ? `Eerst de conversies van ${opsomming(verdwenen.map((a) => `"${a.naam}"`))} over ${maandTekst(blad.focusMaand)} binnenhalen (de upload of import nalopen en inhalen, en automatiseren als hij met de hand gaat); daarna ` : "";
+  const eerstImport = verdwenen.length > 0 ? `Eerst de conversies van ${opsomming(verdwenen.map((a) => `"${a.naam}"`))} over ${maandTekst(blad.focusMaand)} binnenhalen (${verdwenen.every((a) => a.isImport === true) ? "de upload of import nalopen en inhalen, en automatiseren als hij met de hand gaat" : verdwenen.every((a) => a.isImport === false) ? "de tag en de koppeling nalopen en herstellen" : "nagaan hoe ze binnenkomen en dat herstellen"}); daarna ` : "";
   const herstel: KandidaatActie = {
     object: "Conversiemeting (account)",
     ingreep: eerstImport + (verkeerd.length > 0
@@ -501,7 +501,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   // correctheid, punt 1).
   const indicatie = lichten.telling !== "rood" && lichten.waarde !== "groen" && lichten.waardeTelt ? blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_AOV_OMZET) ?? null : null;
   const label = verdwenen.length > 0
-    ? `${maandTekst(blad.focusMaand)} is niet te lezen: ${opsomming(verdwenen.map((a) => `"${a.naam}"`))}, eerder het grootste deel van de conversiewaarde, ${verdwenen.length === 1 ? "leverde" : "leverden"} in ${maandTekst(blad.focusMaand)} niets (een import die nog niet binnen is?)`
+    ? `${maandTekst(blad.focusMaand)} is niet te lezen: ${opsomming(verdwenen.map((a) => `"${a.naam}"`))}, eerder het grootste deel van de conversiewaarde, ${verdwenen.length === 1 ? "leverde" : "leverden"} in ${maandTekst(blad.focusMaand)} niets (${verdwenenVermoeden(verdwenen)})`
     : uitkomst === "rood"
     ? lichten.telling === "rood"
       ? verkeerd.length > 0 ? "telling en waardemeting onbruikbaar om op te sturen: oorzaak bevestigd, conversieacties verkeerd ingesteld" : "telling en waardemeting onbruikbaar om op te sturen"

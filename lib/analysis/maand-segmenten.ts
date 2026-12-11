@@ -523,13 +523,27 @@ export const MAX_PRODUCT_RIJEN = 150;
 /** De kolommen die stap 6 leest uit google_ads_product_performance (geen select *: 35 kolommen per dagrij). */
 export const PRODUCT_KOLOMMEN = "id, date, campaign_name, product_item_id, product_title, product_brand, product_type_l1, product_type_l2, custom_label_0, custom_label_1, custom_label_2, custom_label_3, custom_label_4, mc_price, impressions, clicks, cost, conversions, conversion_value";
 
+/** De maand vóór "JJJJ-MM". */
+function vorigeMaand(maand: string): string {
+  const [j, m] = maand.split("-").map(Number);
+  return m === 1 ? `${j - 1}-12` : `${j}-${String(m - 1).padStart(2, "0")}`;
+}
+
 /**
- * De productrijen (per dag) opgeteld per product en campagne, de duurste eerst, hoogstens `max`. Stap 6 kreeg op 11
- * december de 300 duurste DAGrijen met alle 35 kolommen (91k tokens invoer) en zag zo maar een deel van de producten.
+ * De productrijen (per dag of per maand) opgeteld per product en campagne, de duurste eerst, hoogstens `max`. Stap 6 kreeg
+ * op 11 december de 300 duurste DAGrijen met alle 35 kolommen (91k tokens invoer) en zag zo maar een deel van de producten.
  * Lege kolommen (custom labels zonder waarde) vallen weg.
+ *
+ * Met `focusMaand` staan de focusmaand en de maand ervoor in eigen kolommen naast het totaal van de geladen maanden, en is
+ * de volgorde die van de kosten in de focusmaand: met alleen een driemaandsom zag stap 6 geen november tegen oktober meer,
+ * en kon een driemaandsom als novembercijfer in de tekst komen (review 11 december, I4).
  */
-export function productenGeaggregeerd(rijen: readonly Record<string, unknown>[], max = MAX_PRODUCT_RIJEN): { rijen: Record<string, unknown>[]; totaal: number } {
-  const per = new Map<string, Record<string, unknown> & { kosten: number; vertoningen: number; klikken: number; conversies: number; waarde: number }>();
+export function productenGeaggregeerd(rijen: readonly Record<string, unknown>[], max = MAX_PRODUCT_RIJEN, opts: { focusMaand?: string } = {}): { rijen: Record<string, unknown>[]; totaal: number } {
+  const focus = opts.focusMaand && /^\d{4}-\d{2}$/.test(opts.focusMaand) ? opts.focusMaand : null;
+  const vorige = focus ? vorigeMaand(focus) : null;
+  type Som = { kosten: number; klikken: number; conversies: number; waarde: number };
+  const nul = (): Som => ({ kosten: 0, klikken: 0, conversies: 0, waarde: 0 });
+  const per = new Map<string, Record<string, unknown> & Som & { vertoningen: number; f: Som; v: Som }>();
   for (const r of rijen) {
     const id = s(r.product_item_id).trim() || s(r.product_title).trim();
     if (!id) continue;
@@ -537,15 +551,25 @@ export function productenGeaggregeerd(rijen: readonly Record<string, unknown>[],
     const t = per.get(k) ?? {
       product: s(r.product_title).trim() || id, item_id: id, campagne: s(r.campaign_name), merk: s(r.product_brand), type: s(r.product_type_l1),
       labels: [0, 1, 2, 3, 4].map((i) => s(r[`custom_label_${i}`]).trim()).filter(Boolean).join(" / "), prijs: r.mc_price ?? null,
-      kosten: 0, vertoningen: 0, klikken: 0, conversies: 0, waarde: 0,
+      kosten: 0, vertoningen: 0, klikken: 0, conversies: 0, waarde: 0, f: nul(), v: nul(),
     };
     t.kosten += n(r.cost); t.vertoningen += n(r.impressions); t.klikken += n(r.clicks); t.conversies += n(r.conversions); t.waarde += n(r.conversion_value);
+    const maand = s(r.date ?? r.month).slice(0, 7);
+    const doel = focus && maand === focus ? t.f : vorige && maand === vorige ? t.v : null;
+    if (doel) { doel.kosten += n(r.cost); doel.klikken += n(r.clicks); doel.conversies += n(r.conversions); doel.waarde += n(r.conversion_value); }
     per.set(k, t);
   }
-  const alle = [...per.values()].sort((a, b) => b.kosten - a.kosten || String(a.item_id).localeCompare(String(b.item_id)));
+  const alle = [...per.values()].sort((a, b) => (focus ? b.f.kosten - a.f.kosten : 0) || b.kosten - a.kosten || String(a.item_id).localeCompare(String(b.item_id)));
   const leegWeg = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([, w]) => w !== "" && w !== null && w !== undefined));
+  const maandKolommen = (t: { f: Som; v: Som }): Record<string, unknown> => !focus || !vorige ? {} : {
+    [`kosten ${focus}`]: r2(t.f.kosten), [`conversies ${focus}`]: r2(t.f.conversies), [`waarde ${focus}`]: r2(t.f.waarde), [`klikken ${focus}`]: t.f.klikken,
+    [`kosten ${vorige}`]: r2(t.v.kosten), [`conversies ${vorige}`]: r2(t.v.conversies), [`waarde ${vorige}`]: r2(t.v.waarde),
+  };
   return {
     totaal: alle.length,
-    rijen: alle.slice(0, max).map((t) => leegWeg({ ...t, kosten: r2(t.kosten), conversies: r2(t.conversies), waarde: r2(t.waarde), roas: t.kosten > 0 ? r2(t.waarde / t.kosten) : null })),
+    rijen: alle.slice(0, max).map(({ f, v, ...t }) => leegWeg({
+      ...t, ...maandKolommen({ f, v }),
+      kosten: r2(t.kosten), conversies: r2(t.conversies), waarde: r2(t.waarde), roas: t.kosten > 0 ? r2(t.waarde / t.kosten) : null,
+    })),
   };
 }

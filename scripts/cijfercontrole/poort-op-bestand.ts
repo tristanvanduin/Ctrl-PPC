@@ -8,7 +8,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { leesMaandrun, maandPlus, feitLabel, type MaandrunDeel, type Niveau } from "../../lib/eval/cijfercontrole";
 import { bouwFeitenblad, type Afkapping, type FeitenInvoer } from "../../lib/analysis/maand-v3/feitenblad";
-import { toetsTekst, type ZinUitslag } from "../../lib/analysis/maand-v3/cijferpoort";
+import { contextVanActie, contextVanBevinding, toetsTekst, type TekstContext, type ZinUitslag } from "../../lib/analysis/maand-v3/cijferpoort";
+import type { FeitenBlad } from "../../lib/analysis/maand-v3/feitenblad";
 import { aggregateAdGroups } from "../../lib/analysis/aggregate-adgroups";
 import { analyseerMaandreeks, type MaandbronRij } from "../../lib/analysis/maandreeks";
 import { campagneStrategieen } from "../../lib/analysis/actiepoort";
@@ -47,17 +48,19 @@ if (!maand || !/^\d{4}-\d{2}$/.test(maand)) { console.error("Geef --maand JJJJ-M
 type R = Record<string, unknown>;
 
 /** De tekstvelden van een stap: een stapuitvoer is JSON; anders de hele tekst. */
-function tekstvelden(tekst: string): Array<{ veld: string; tekst: string; entiteiten?: string[] }> {
+function tekstvelden(tekst: string, blad: FeitenBlad): Array<{ veld: string; tekst: string; context?: TekstContext }> {
   try {
     const o = JSON.parse(tekst) as R;
-    const uit: Array<{ veld: string; tekst: string; entiteiten?: string[] }> = [];
-    const voeg = (veld: string, v: unknown, entiteiten?: string[]) => { if (typeof v === "string" && v.trim()) uit.push({ veld, tekst: v, entiteiten }); };
+    const uit: Array<{ veld: string; tekst: string; context?: TekstContext }> = [];
+    const voeg = (veld: string, v: unknown, context?: TekstContext) => { if (typeof v === "string" && v.trim()) uit.push({ veld, tekst: v, context }); };
     voeg("narrative", o.narrative);
     voeg("step_conclusion", o.step_conclusion);
     (Array.isArray(o.log_entries) ? o.log_entries : []).forEach((l, i) => voeg(`log ${i + 1}`, l));
-    // Zoals pasCijferpoortToe: de oorzaak van een bevinding hoort bij zijn entiteit, een actie bij zijn campagne.
-    (Array.isArray(o.top_3_findings) ? o.top_3_findings as R[] : []).forEach((f, i) => voeg(`bevinding ${i + 1}`, f.cause, [f.entity_type === "account" ? "account" : String(f.entity_name ?? "")]));
-    (Array.isArray(o.actions) ? o.actions as R[] : []).forEach((a, i) => { const c = [String(a.campagne ?? "")]; voeg(`actie ${i + 1}`, a.actie, c); voeg(`impact ${i + 1}`, a.verwachte_impact, c); });
+    // Met de context van pasCijferpoortToe zelf: de oorzaak van een bevinding hoort bij zijn entiteit (of bij een object
+    // dat het blad niet kent), een actie bij haar campagne. Een eigen benadering liet hier de regel "accountcijfer bij
+    // een object" ongemoeid (review 11 december).
+    (Array.isArray(o.top_3_findings) ? o.top_3_findings as R[] : []).forEach((f, i) => voeg(`bevinding ${i + 1}`, f.cause, contextVanBevinding({ entity_type: String(f.entity_type ?? ""), entity_name: String(f.entity_name ?? "") } as never, blad)));
+    (Array.isArray(o.actions) ? o.actions as R[] : []).forEach((a, i) => { const c = contextVanActie(a.campagne, blad); voeg(`actie ${i + 1}`, a.actie, c); voeg(`impact ${i + 1}`, a.verwachte_impact, c); });
     if (uit.length > 0) return uit;
   } catch { /* geen JSON: de hele tekst */ }
   return [{ veld: "tekst", tekst }];
@@ -111,8 +114,8 @@ async function main(): Promise<void> {
   const telling = { zinnen: 0, goed: 0, hersteld: 0, weg: 0 };
   const perRegel = new Map<string, number>();
   for (const deel of delen) {
-    for (const veld of tekstvelden(deel.tekst)) {
-      const u = toetsTekst(veld.tekst, blad, { entiteiten: veld.entiteiten });
+    for (const veld of tekstvelden(deel.tekst, blad)) {
+      const u = toetsTekst(veld.tekst, blad, veld.context ?? {});
       for (const z of u.zinnen) {
         telling.zinnen += 1;
         telling[z.uitkomst] += 1;

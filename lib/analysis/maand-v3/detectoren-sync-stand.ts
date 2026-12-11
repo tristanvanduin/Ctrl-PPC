@@ -108,13 +108,18 @@ const opDag = (t: string): number => Date.parse(`${t.slice(0, 10)}T00:00:00Z`);
  */
 const heeftEigenTag = (a: Conversieactie): boolean => a.soort !== "GA4-import" && !/^import\b/.test(a.soort) && !/analytics/i.test(a.soort);
 
-/** Conversies in een maand die in de laatste dertig dagen valt: dan is de actie niet stil, wat de tijdstempel ook zegt. */
-function recenteConversies(a: Conversieactie, nu: number): boolean {
+/**
+ * De tijdstempel spreekt de data tegen: de actie had conversies in een maand die NA het laatste signaal begint. Dan is de
+ * stempel oud (of fout) en is de actie niet stil. Valt het laatste signaal in (of na) de laatste maand met conversies,
+ * dan is hij met de data in overeenstemming en telt hij. Eerder rekende dit met de laatste dag van die maand: een
+ * conversie op 1 november hield de actie dan tot 30 december "niet stil" (review 11 december); de maandreeks zegt niet
+ * welke dag, de stempel wel.
+ */
+function stempelOuderDanConversies(a: Conversieactie): boolean {
   const m = a.laatsteMaandMetConversies;
-  if (!m || !/^\d{4}-\d{2}$/.test(m) || !Number.isFinite(nu)) return false;
+  if (!m || !/^\d{4}-\d{2}$/.test(m) || !a.laatsteVerzoekOp) return false;
   const [j, mm] = m.split("-").map(Number);
-  const laatsteDag = Date.UTC(j, mm, 0);
-  return (nu - laatsteDag) / DAG_MS <= DREMPELS.conversieactieStilDagen;
+  return opDag(a.laatsteVerzoekOp) < Date.UTC(j, mm - 1, 1);
 }
 
 /**
@@ -147,7 +152,7 @@ export function meetSignalen(inp: {
   }
   const nu = opDag(inp.vandaag);
   const stil = (inp.acties ?? []).filter((a) => a.actief && a.primair && a.inConversies !== false && heeftEigenTag(a)
-    && !recenteConversies(a, nu) && !!geldigMomentOfNull(a.laatsteVerzoekOp)
+    && !!geldigMomentOfNull(a.laatsteVerzoekOp) && !stempelOuderDanConversies(a)
     && Number.isFinite(nu) && Number.isFinite(opDag(a.laatsteVerzoekOp!)) && (nu - opDag(a.laatsteVerzoekOp!)) / DAG_MS > DREMPELS.conversieactieStilDagen);
   if (stil.length > 0) {
     rood.push(`de tag van ${opsomming(stil.slice(0, 4).map((a) => q(a.naam)))} stuurde al meer dan dertig dagen niets (gemeten, het laatste signaal van Google Ads)`);

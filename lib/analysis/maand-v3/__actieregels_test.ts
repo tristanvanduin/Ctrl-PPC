@@ -12,6 +12,8 @@
 
 import { kiesActies, actieTabel, type Actierij } from "./format";
 import { diagnoseVoorLaag, legLangsEigenRegels, naamKern } from "./actieregels";
+import { laagVoorHandeling } from "./actielagen";
+import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
 import type { Diagnose } from "./diagnose-types";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
 
@@ -83,6 +85,32 @@ check("5 de ingreep staat heel in de tabel, zonder '…'", tabel.includes("zodat
 const vrij = legLangsEigenRegels({ campagne: ZOEK, ingreep: "Pauzeer advertentie 1 met de laagste conversieratio", waarom: "", wanneer: "deze maand", laag: "bijsturing", waaromNuZo: "", conflicten: [], bijSucces: "", bijMislukking: "", verwachtEffect: "", risico: "" },
   { verboden: new Set(), naPiek: null, diagnoses: [] });
 check("tegenvoorbeeld: groene meting, geen piek: Wanneer blijft", vrij.rij.wanneer === "deze maand" && vrij.notities.length === 0);
+
+// ── Review 11 december: I1 (de letterlijke actie 2 in de laag meting) en I2 (te ruime "al gebouwd") ──
+{
+  const wijz = D.find((d) => d.detector === "wijzigingen")!;
+  const ctx = { verboden: new Set(["geen_conversieoordeel", "geen_producten_verwijderen"] as const), naPiek: "30 december 2026", diagnoses: D };
+  const r = (campagne: string, ingreep: string, laag: Actierij["laag"]) =>
+    legLangsEigenRegels({ campagne, ingreep, waarom: "", wanneer: "deze maand", laag, waaromNuZo: "", conflicten: [], bijSucces: "", bijMislukking: "", verwachtEffect: "", risico: "" }, ctx as never);
+  const LETTERLIJK = "Bouw nieuwe gesegmenteerde first-party en GA4-doelgroeplijsten op met bredere lidmaatschapsvensters ter voorbereiding op de nieuwe remarketingstructuur";
+  check("I1: 'GA4-doelgroeplijsten' is de laag doelgroepen, geen meting", laagVoorHandeling(LETTERLIJK, REM2) === "doelgroepen", laagVoorHandeling(LETTERLIJK, REM2));
+  check("I1: de letterlijke actie, ook in de laag meting, wordt 'evalueer vanaf'", r(REM2, LETTERLIJK, "meting").rij.laag === "evaluatie" && r(REM2, LETTERLIJK, "doelgroepen").rij.campagne === REM3);
+  check("I1: GA4 als meting blijft meting", laagVoorHandeling("Controleer of de GA4-import van de aankopen dubbel telt", REM2) === "meting");
+  check("I1: de meetactie zelf blijft ongemoeid", r(MEETOBJECT, "Bouw de conversieacties opnieuw op", "meting").rij.laag === "meting");
+  for (const [ingreep, laag] of [
+    ["Zet een frequentielimiet op van 3 per week", "doelgroepen"],
+    ["Zet het bod op mobiel op -20%", "bijsturing"],
+    ["Sluit de lijst met kopers uit in de campagne", "doelgroepen"],
+    ["Shopping-opzet nalopen", "structuur"],
+    ["Opzet nalopen", "structuur"],
+  ] as const) {
+    const u = r(REM2, ingreep, laag);
+    check(`I2: "${ingreep}" blijft een eigen actie, geen evaluatie van ${wijz.recent!.nieuweCampagnes[0]}`, u.rij.laag === laag && u.rij.campagne === REM2, `${u.rij.laag} ${u.rij.campagne}`);
+  }
+  // De kern van de nieuwe campagne moet in de ingreep staan.
+  check("I2: bouwen zonder de naam van de nieuwe campagne in de ingreep: geen omzetting", r(REM2, "Bouw een nieuwe lijst met productkijkers op", "doelgroepen").rij.laag === "doelgroepen");
+  check("I2: bouwen met de naam erin: wel", r(REM2, "Maak een nieuwe Remarketing Zeta-campagne aan voor productkijkers", "doelgroepen").rij.laag === "evaluatie");
+}
 
 console.log(`\nactieregels: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

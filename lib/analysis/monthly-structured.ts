@@ -4288,7 +4288,8 @@ export function evaluatieVenster(route: FinalSopRoute, tekst: string, ctx: Evalu
     : meetfix ? "30 dagen"
       : opConversies || route === "controlled scale" ? "14 dagen"
         : "7 dagen";
-  return ctx.naPiek ? `${basis}, te tellen vanaf ${ctx.naPiek}` : basis;
+  // Een datum: "vanaf 30 december 2026"; zonder datum ("de piek"): "na de piek" (review 11 december).
+  return ctx.naPiek ? `${basis}, te tellen ${/^\d/.test(ctx.naPiek) ? "vanaf" : "na"} ${ctx.naPiek}` : basis;
 }
 
 function buildHypothesisProofEntries(opts: {

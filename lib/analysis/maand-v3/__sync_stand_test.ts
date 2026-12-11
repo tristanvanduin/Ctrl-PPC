@@ -99,6 +99,11 @@ console.log("S1 meting");
   const metConversies = conversieactiesUitRijen([actie({ conversion_action_id: "21", name: "Formulier", last_request_at: "2026-09-01 10:00:00" })],
     [{ month: "2026-11-01", conversion_action_id: "21", conversion_action_name: "Formulier", conversions: 5, conversions_value: 0 }], { focusMaand: "2026-11" });
   check("S1 een actie met conversies in de laatste dertig dagen is nooit stil", meetSignalen({ instellingen: null, acties: metConversies, strategieen: [], vandaag: "2026-12-11" }).rood.length === 0);
+  // Review 11 december: een conversie op 1 november (stempel 1 november) houdt de actie niet tot 30 december "niet stil".
+  const begin = conversieactiesUitRijen([actie({ conversion_action_id: "22", name: "Formulier", last_request_at: "2026-11-01 09:00:00" })],
+    [{ month: "2026-11-01", conversion_action_id: "22", conversion_action_name: "Formulier", conversions: 1, conversions_value: 0 }], { focusMaand: "2026-11" });
+  check("S1 stempel in de laatste maand met conversies en meer dan dertig dagen oud: stil", meetSignalen({ instellingen: null, acties: begin, strategieen: [], vandaag: "2026-12-11" }).rood.some((r) => /stuurde al meer dan dertig dagen niets/.test(r)));
+  check("S1 dezelfde stempel binnen dertig dagen: niet stil", meetSignalen({ instellingen: null, acties: begin, strategieen: [], vandaag: "2026-11-25" }).rood.length === 0);
   // Een import of GA4-actie heeft geen eigen tag: geen tagcontrole, ook niet bij een echte oude datum.
   const imports = conversieactiesUitRijen([
     actie({ conversion_action_id: "31", name: "Offline verkoop", type: "UPLOAD_CLICKS", last_request_at: "2026-08-01 10:00:00" }),

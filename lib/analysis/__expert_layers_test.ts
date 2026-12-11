@@ -152,7 +152,7 @@ async function main() {
       },
     } as never;
     await calculateLeadingIndicators(sb, "x", "2026-11-30");
-    check("met periodEnd: alleen weken tot het einde van de analysemaand", grenzen.some((g) => g[0] === "week_start" && g[1] === "2026-11-30"), JSON.stringify(grenzen));
+    check("met periodEnd: alleen weken die helemaal in de analysemaand vallen (niet de week van ma 30 november)", grenzen.some((g) => g[0] === "week_start" && g[1] === "2026-11-24"), JSON.stringify(grenzen));
     grenzen.length = 0;
     await calculateLeadingIndicators(sb, "x");
     check("zonder periodEnd: geen grens (de weekanalyse)", grenzen.length === 0);

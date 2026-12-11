@@ -9,7 +9,7 @@
 
 import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
-import { conversieactiesUitRijen, verdwenenWaardeacties, VERDWENEN_MIN_AANDEEL } from "./detectoren-blok-c-data";
+import { actieSoort, conversieactiesUitRijen, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, VERDWENEN_MIN_AANDEEL } from "./detectoren-blok-c-data";
 import { kiesVragen, speeltRegels } from "./format";
 import { diagnoseContext as ctx, lfBlokCInvoer } from "./__lf_vorm";
 
@@ -70,6 +70,56 @@ const binnen = [...reeks, rij("2026-11", VERKOOP, 6, 40000)];
 const zonder = maak(lfBlokCInvoer({ conversieactieMaanden: binnen }), { conversieacties: acties, conversieactieMaanden: binnen });
 const m2 = zonder.D.find((d) => d.detector === "meting");
 check("tegenvoorbeeld: verkopen binnen, geen 'niet te lezen'", !!m2 && !/niet te lezen/.test(m2.label) && !m2.gevolgen.vragen.some((q) => /geüpload of geïmporteerd/.test(q)), m2?.label);
+
+// ── Review 11 december, B2: geen valse alarmen bij andere klanten ──
+//
+// Op 17 klanten gaf de eerste versie ~37 treffers, vooral vals: een verwijderde actie waarvan de waarde naar een nieuwe
+// ging, een verwijderde "Add To Cart" die vijf maanden achter elkaar alarmeerde, en "een import die nog niet binnen is?"
+// bij een tag op de website. Verzonnen namen, de vorm van die klanten.
+{
+  // Migratie: de oude aankoopactie (tag, nu verwijderd) stopt, "Aankoop (1)" neemt het over; de waarde van het account stijgt.
+  const OUD = "Aankoop", NIEUW = "Aankoop (1)";
+  const migratie = [
+    rij("2026-05", OUD, 10, 2000), rij("2026-06", OUD, 9, 1900), rij("2026-07", OUD, 11, 2100), rij("2026-08", OUD, 10, 2160), rij("2026-08", "Lead", 5, 50),
+    rij("2026-09", NIEUW, 20, 4333), rij("2026-09", "Lead", 5, 50),
+  ];
+  check("B2: zonder de acties uit de sync, maar de waarde verhuisde: niet verdwenen", verdwenenWaardeacties(migratie, "2026-09").length === 0, JSON.stringify(verdwenenWaardeacties(migratie, "2026-09")));
+  const syncActies = conversieactiesUitRijen([
+    { conversion_action_id: OUD, name: OUD, status: "REMOVED", type: "WEBPAGE", include_in_conversions_metric: true },
+    { conversion_action_id: NIEUW, name: NIEUW, status: "ENABLED", type: "WEBPAGE", include_in_conversions_metric: true },
+  ], migratie, { focusMaand: "2026-09" });
+  // Ook als de nieuwe actie (nog) minder brengt: een verwijderde actie is geen ontbrekende import.
+  const zwakker = migratie.map((r) => (r.conversion_action_name === NIEUW ? { ...r, conversions_value: 300 } : r));
+  check("B2: een verwijderde actie telt niet, ook als de waarde inzakt", verdwenenWaardeacties(zwakker, "2026-09", { acties: syncActies }).length === 0, JSON.stringify(verdwenenWaardeacties(zwakker, "2026-09", { acties: syncActies })));
+  check("B2: de verwijderde actie zonder sync-lijst en met een ingezakte waarde: wel (dan weten we het niet)", verdwenenWaardeacties(zwakker, "2026-09").length === 1);
+  // Een herhaalde maand: in de maand ná de eerste maand zonder, alarmeert hij niet nog eens.
+  const later = [...reeks, rij("2026-12", "Webaankoop", 1, 2500), rij("2026-12", "Chatgesprek", 40, 800)];
+  check("B2: de eerste maand zonder alarmeert", verdwenenWaardeacties(later, "2026-11", { acties }).length === 1);
+  check("B2: de maand daarna niet opnieuw", verdwenenWaardeacties(later, "2026-12", { acties }).length === 0, JSON.stringify(verdwenenWaardeacties(later, "2026-12", { acties })));
+  // Uitgezet of buiten de kolom Conversies: niet.
+  const uit = conversieactiesUitRijen([
+    { conversion_action_id: VERKOOP, name: VERKOOP, status: "HIDDEN", type: "UPLOAD_CLICKS", include_in_conversions_metric: true },
+  ], reeks, { focusMaand: "2026-11" });
+  check("B2: een actie die niet actief is, telt niet", verdwenenWaardeacties(reeks, "2026-11", { acties: uit }).length === 0);
+  const buiten = conversieactiesUitRijen([
+    { conversion_action_id: VERKOOP, name: VERKOOP, status: "ENABLED", type: "UPLOAD_CLICKS", include_in_conversions_metric: false },
+  ], reeks, { focusMaand: "2026-11" });
+  check("B2: een actie buiten de kolom Conversies telt niet", verdwenenWaardeacties(reeks, "2026-11", { acties: buiten }).length === 0);
+  // Een account zonder enige conversie in de focusmaand (stilgevallen, of geen data): dat is de telling, geen verdwenen actie.
+  check("B2: een maand zonder enige conversie is geen verdwenen actie", verdwenenWaardeacties(reeks.filter((r) => !r.month.startsWith("2026-11")), "2026-11", { acties }).length === 0);
+  // Het woord "import" alleen bij een import.
+  const import1 = verdwenenWaardeacties(reeks, "2026-11", { acties });
+  check("B2: een upload heet een import", import1[0]?.isImport === true && /geüpload of geïmporteerd/.test(vraagVerdwenen(import1[0], "2026-11")) && verdwenenVermoeden(import1) === "een import die nog niet binnen is?");
+  const tagActies = conversieactiesUitRijen([
+    { conversion_action_id: VERKOOP, name: VERKOOP, status: "ENABLED", type: "WEBPAGE", include_in_conversions_metric: true },
+  ], reeks, { focusMaand: "2026-11" });
+  const tag = verdwenenWaardeacties(reeks, "2026-11", { acties: tagActies });
+  check("B2: een tag op de website heet geen import", tag[0]?.isImport === false && !/import/i.test(vraagVerdwenen(tag[0], "2026-11")) && !/import/.test(verdwenenVermoeden(tag)), JSON.stringify(tag));
+  const metTag = maak(lfBlokCInvoer({ conversieactieMaanden: reeks }), { conversieacties: tagActies, conversieactieMaanden: reeks }).D.find((d) => d.detector === "meting");
+  check("B2: het label bij een tag zegt geen 'import'", !!metTag && /niet te lezen/.test(metTag.label) && !/import/.test(metTag.label), metTag?.label);
+  // Een upload van gesprekken (UPLOAD_CALLS) is een import, geen telefoonactie met een eigen tag.
+  check("KLEIN: UPLOAD_CALLS is een import", actieSoort("UPLOAD_CALLS") === "import (offline of extern)" && actieSoort("AD_CALL") === "telefoon");
+}
 
 console.log(`\nverdwenen verkoopactie: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);
