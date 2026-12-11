@@ -249,6 +249,14 @@ export interface TopActie {
 /** Zoveel acties staan er bovenaan. */
 export const TOP_ACTIES = 5;
 
+/**
+ * Wat het bedrag in de top 5 is (review 11 december 2026, I3: het mengde waarde van een actie, campagnekosten en de
+ * som van een staart). Elk bedrag is een van twee: kosten zonder bewezen opbrengst (termen, producten of plaatsingen
+ * zonder conversie met bewijs, kosten boven de CPA-lat, remarketing zonder conversie, het tekort als de waarde de kosten
+ * niet dekt), of de aankoopwaarde die een kapotte meting mist (#50, begrensd op de kosten).
+ */
+export const TOP_ACTIES_UITLEG = "Bedrag: kosten zonder bewezen opbrengst, of de aankoopwaarde die een kapotte meting mist.";
+
 /** De punten met Voldoende of Onvoldoende en een geldwaarde, grootste eerst. */
 export function topActies(rows: AuditRowResult[], max = TOP_ACTIES): TopActie[] {
   return resolveFinalRows(rows)

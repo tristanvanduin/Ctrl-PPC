@@ -210,8 +210,11 @@ async function main() {
   const r12 = rij(12).comments;
   check("#12 begint met de zwaarste (84%)", r12.indexOf(`${DELTA} (84% verlies door budget`) > 0 && r12.indexOf(DELTA) < r12.indexOf(ALFA), r12);
   check("#12 noemt '+1 meer' bij zes campagnes", r12.includes("(+1 meer)"), r12);
-  check("#12 noemt CPA en ROAS van de campagne", r12.includes("CPA US$660") && r12.includes("ROAS 0,14"), r12);
-  check("#12: alle met verlies, dus geen extra budget en geen Onvoldoende-op-budget", rij(12).score === "Voldoende" && r12.includes("Meer budget vergroot het verlies"), `${rij(12).score}: ${r12}`);
+  check("#12 noemt de CPA van de campagne", r12.includes("CPA US$660"), r12);
+  // Review 11 december (I1): in een gemengd account (de waarde is vooral chats) en met een lege import in de
+  // venstermaand zegt de ROAS van een campagne niets; en een CPA van 1,7x de account-CPA bij 5 conversies is geen bewijs.
+  check("#12 noemt geen ROAS per campagne in een gemengd account met een lege import", !/ROAS 0,14/.test(r12) && r12.includes("ROAS per campagne telt hier niet mee"), r12);
+  check("#12: CPA boven de lat zonder bewijs: geen meer-budget-advies, geen 'verlies', geen bedrag", rij(12).score === "Voldoende" && r12.includes("geen extra budget op de gok") && !r12.includes("bewezen verlies") && rij(12).geldwaarde == null, `${rij(12).score}: ${r12}`);
 
   console.log("5. Afkapping is geen telling; producten per product, alleen Shopping/PMax");
   // Jury: "De query heeft .limit(1000), terwijl november 1.092 zoekwoordrijen heeft"; "Demand Gen telt daardoor mee in #29, #33".
@@ -230,7 +233,10 @@ async function main() {
   check("#18 zet de fabrikanttermen apart, met kosten", r18.includes("fabrikant-, product- of themawoord") && r18.includes("US$7.300"), r18);
   check("#18 noemt de drempel als bedrag, los van de CPA", /drempel US\$[\d.]+: 3x de CPA van het type \(US\$[\d.]+\)/.test(r18), r18);
   check("#18 noemt de dekking van het zoektermrapport", r18.includes("Het zoektermrapport dekt") && r18.includes("van de Search-kosten"), r18);
-  check("#18 is niet 'Goed' bij US$7.300 aan fabrikanttermen zonder conversie", rij(18).score !== "Goed", `${rij(18).score}: ${r18}`);
+  // Review 11 december (I2): de groep als geheel (6 conversies op US$9.800, CPA 1,3x die van het type) is niet
+  // aantoonbaar slechter; dat twee termen er nul hebben is een staart. Geen bedrag, wel de groepscijfers.
+  check("#18 beoordeelt de fabrikanttermen als groep, niet per term", r18.includes("De groep als geheel converteert niet aantoonbaar slechter") && r18.includes("staart, geen bewijs") && r18.includes("CPA US$1.633 tegen US$1.294"), r18);
+  check("#18 geeft de staart geen bedrag voor de top 5", rij(18).geldwaarde == null, String(rij(18).geldwaarde));
 
   console.log("7. Prestatie in de bestaansvragen, en de accountgezondheid");
   // Jury: "#34 geeft 'Goed' en #37 'Voldoende' voor Remarketing #2: $608 kosten en 0 conversies";
@@ -261,7 +267,7 @@ async function main() {
   check("het vertrouwen noemt de checklist apart", exec.confidenceExplanation.includes("handmatige punten staan apart"), exec.confidenceExplanation);
   const top = exec.topActies;
   check("top 5: hoogstens vijf, grootste eerst", top.length > 0 && top.length <= 5 && top.every((t, i) => i === 0 || top[i - 1].geldwaarde >= t.geldwaarde), JSON.stringify(top));
-  check("top 5 begint met de meetbreuk (de grootste geldwaarde)", top[0]?.templateId === 50 && top[0].actie.startsWith("Meting herstellen") && top[0].actie.includes("US$240.000"), JSON.stringify(top[0]));
+  check("top 5 begint met de meetbreuk (de grootste geldwaarde)", top[0]?.templateId === 50 && top[0].actie.startsWith("Meting herstellen") && top[0].actie.includes("US$60.000 aankoopwaarde die de meting mist"), JSON.stringify(top[0]));
   check("elke actie in de top 5 noemt een bedrag", top.every((t) => /US\$[\d.]+/.test(t.actie)), top.map((t) => t.actie).join(" | "));
   const nep: AuditRowResult[] = [
     { ...rij(34), score: "Goed", geldwaarde: 99999, actie: "x" },

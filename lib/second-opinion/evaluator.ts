@@ -67,7 +67,7 @@ import {
   statusUitLijst,
 } from "./bronnen";
 import { type AuditVenster, dagenSindsEinde, kiesAuditVenster } from "./venster";
-import { type MaandRij, meetcontrole } from "./meetcontrole";
+import { type MaandRij, MEETCONTROLE_MIN_MAANDEN, meetcontrole } from "./meetcontrole";
 import {
   type ActieInfo,
   type ActieMaandRij,
@@ -77,8 +77,10 @@ import {
   isImport,
   mixTekst,
   mixVan,
-  soortVanCategorie,
+  nietAankoopTekst,
+  soortVanActie,
 } from "./conversiemix";
+import { bewijsZonderOpbrengst } from "@/lib/signals/toeval";
 import { beoordeelZoektermen, type Uitsluitingen } from "./zoektermen";
 import { DOELGROEP_TYPES, PLAATSING_TYPES, doelStand, isBeeindigd, typeNaam } from "./campagnetypes";
 import { leesTekstLijst } from "./rsa";
@@ -743,11 +745,27 @@ function soortAccount(ctx: AccountContext) {
  */
 function isEcommerce(ctx: AccountContext): boolean {
   const soort = soortAccount(ctx);
-  if (soort) return soort !== "lead";
+  if (soort === "lead") return leadMetWaarde(ctx);
+  if (soort) return true;
   if (actief(ctx).some((c) => c.campaign_type === "SHOPPING" || c.campaign_type === "PERFORMANCE_MAX")) return true;
   const metConv = ctx.accountMaand.filter((r) => (Number(r.conversions) || 0) > 0);
   const metWaarde = metConv.filter((r) => (Number(r.conversions_value) || 0) > 0);
   return metConv.length > 0 && metWaarde.length * 2 >= metConv.length;
+}
+
+/**
+ * Een leadaccount waar de waarde wel telt (review 11 december 2026): een strategie op waarde (tROAS, maximale
+ * conversiewaarde) op een actieve campagne, of leads uit het CRM met een waarde (CONVERTED_LEAD, QUALIFIED_LEAD,
+ * IMPORTED_LEAD met een geregistreerde waarde in twaalf maanden). Dan is ROAS het doel, ook zonder aankoopactie.
+ */
+function leadMetWaarde(ctx: AccountContext): boolean {
+  if (actief(ctx).some((c) => c.bidding_strategy === "TARGET_ROAS" || c.bidding_strategy === "MAXIMIZE_CONVERSION_VALUE")) return true;
+  const crm = new Set((ctx.conversieDetail ?? [])
+    .filter((a) => ["CONVERTED_LEAD", "QUALIFIED_LEAD", "IMPORTED_LEAD"].includes(String(a.category).toUpperCase()))
+    .map((a) => String(a.id)));
+  if (crm.size === 0) return false;
+  const t12 = actieTelling(ctx, in12(ctx));
+  return [...crm].some((id) => (t12.get(id)?.waarde ?? 0) > 0);
 }
 
 function meetcontroleVan(ctx: AccountContext) {
@@ -868,7 +886,7 @@ function zoektermOordeel(ctx: AccountContext, type: "SEARCH" | "SHOPPING"): Oord
   const dagen = dagenSindsEinde(ctx.venster, ctx.vandaag);
   return beoordeelZoektermen({
     type,
-    zoektermen: ctx.searchTerms.map((t) => ({ search_term: t.search_term, campaign_name: t.campaign_name, clicks: Number(t.clicks) || 0, cost: Number(t.cost) || 0, conversions: Number(t.conversions) || 0 })),
+    zoektermen: ctx.searchTerms.map((t) => ({ search_term: t.search_term, campaign_name: t.campaign_name, clicks: Number(t.clicks) || 0, cost: Number(t.cost) || 0, conversions: Number(t.conversions) || 0, conversions_value: Number((t as { conversions_value?: unknown }).conversions_value) || 0 })),
     typeVanCampagne: new Map(ctx.campaigns.map((c) => [c.campaign_name, c.campaign_type])),
     actieveCampagnes: actief(ctx).filter((c) => c.campaign_type === type).map((c) => c.campaign_name),
     uitsluitingen: ctx.uitsluitingen,
@@ -920,7 +938,8 @@ function pmaxVoorwaarden(ctx: AccountContext, shopping: AccountContext["campaign
     `budget: ruimte om minstens ${PMAX_EVALUATIE_WEKEN} weken naast Shopping te draaien voordat je haar beoordeelt`,
     "kannibalisatie: PMax gaat bij dezelfde producten voor Standard Shopping; test op een deel van het assortiment en meet de Shopping-omzet mee",
   ];
-  if (weinigAankoop) stand.unshift(`doel: de Shopping-conversies zijn vooral geen aankopen (${eenDecimaal(shopMix!.telling.aankoop)} aankoop van ${eenDecimaal(shopMix!.totaalTelling)}); PMax zou op chats en belletjes sturen, niet op verkopen. Eerst een aankoopactie als doel`);
+  const waarop = shopMix && /^leads\/calls/.test(nietAankoopTekst(shopMix)) ? "chats en belletjes" : shopMix ? nietAankoopTekst(shopMix) : "";
+  if (weinigAankoop) stand.unshift(`doel: de Shopping-conversies zijn vooral geen aankopen (${eenDecimaal(shopMix!.telling.aankoop)} aankoop van ${eenDecimaal(shopMix!.totaalTelling)}); PMax zou op ${waarop} sturen, niet op verkopen. Eerst een aankoopactie als doel`);
   if (meet.score === "Onvoldoende") stand.unshift("meting: de meetcontrole (#50) faalt; met een onbetrouwbare waarde stuurt PMax op de verkeerde conversies");
   const historie = oudePmax.length > 0
     ? ` Eerdere PMax in de twaalf maanden tot en met ${ctx.venster.kort}, niet meer in de instellingen: ${oudePmax.map((r) => `${r.campaign_name} (${[...new Set(r.maanden)].sort().join(", ")}: ${bedrag(ctx, r.cost)} kosten, ${bedrag(ctx, r.conversions_value)} waarde)`).join(", ")}.`
@@ -964,8 +983,9 @@ function conversieInrichting(ctx: AccountContext, detail: readonly ActieInfo[]):
   }
   const telling = actieTelling(ctx, inVenster(ctx));
   const perSoort = new Map<ConversieSoort, ActieInfo[]>();
+  const t12 = actieTelling(ctx, in12(ctx));
   for (const a of inKolom) {
-    const s = soortVanCategorie(a.category);
+    const s = soortVanActie(a, (t12.get(String(a.id))?.waarde ?? 0) > 0);
     perSoort.set(s, [...(perSoort.get(s) ?? []), a]);
   }
   const volgorde: ConversieSoort[] = ["aankoop", "lead", "micro", "overig"];
@@ -975,13 +995,22 @@ function conversieInrichting(ctx: AccountContext, detail: readonly ActieInfo[]):
   const vm = mixIn(ctx, { maanden: inVenster(ctx) });
   if (vm) delen.push(`In ${ctx.venster.kort}: ${eenDecimaal(vm.totaalTelling)} conversies, waarvan ${mixTekst(vm)}.`);
 
-  const microMetTelling = (perSoort.get("micro") ?? []).filter((a) => (telling.get(String(a.id))?.telling ?? 0) > 0);
+  const micro = perSoort.get("micro") ?? [];
+  const microMetTelling = micro.filter((a) => (telling.get(String(a.id))?.telling ?? 0) > 0);
   if (microMetTelling.length > 0) {
     delen.push(`Micro-acties sturen de biedingen mee: ${namenLijst(microMetTelling.map((a) => `${a.name} (${eenDecimaal(telling.get(String(a.id))!.telling)})`))}. Zet die op secundair.`);
     return { score: "Onvoldoende", comments: delen.join(" "), confidence: "high" };
   }
+  // Een primaire micro-actie die in het venster niets telde, stuurt mee zodra hij telt: geen "Goed" (review 11 december).
+  if (micro.length > 0) {
+    const zonderReeks = (ctx.actieMaand ?? []).length === 0;
+    delen.push(`Micro-acties staan in de conversiekolom: ${namenLijst(micro.map((a) => a.name))}. ${zonderReeks ? "Ze sturen de biedingen mee" : `Ze telden in ${ctx.venster.kort} niets, maar sturen de biedingen mee zodra ze tellen`}; zet ze op secundair.`);
+    return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
+  }
   if (soortAccount(ctx) === "gemengd" && vm && vm.totaalTelling > 0 && vm.telling.aankoop / vm.totaalTelling < 0.5) {
-    delen.push(`Het account verkoopt (er zijn aankoopacties met waarde), maar de kolom telt vooral leads en calls: de biedingen sturen op leads, niet op verkopen. Bij telefonische verkoop kan dat bewust zijn; geef de leads dan een waarde die bij hun verkoopkans past, of stuur op de aankoopactie.`);
+    const welke = nietAankoopTekst(vm);
+    const isLead = /^leads\/calls/.test(welke);
+    delen.push(`Het account verkoopt (er zijn aankoopacties met waarde), maar de kolom telt vooral ${isLead ? "leads en calls" : welke}: de biedingen sturen op ${isLead ? "leads" : "die acties"}, niet op verkopen. ${isLead ? "Bij telefonische verkoop kan dat bewust zijn; geef de leads dan een waarde die bij hun verkoopkans past, of stuur op de aankoopactie." : "Stuur op de aankoopactie, of geef die acties een waarde die bij hun verkoopkans past."}`);
     return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
   }
   return { score: "Goed", comments: delen.join(" "), confidence: vm ? "high" : "medium" };
@@ -1001,12 +1030,21 @@ function conversieWerking(ctx: AccountContext, detail: readonly ActieInfo[]): Oo
     return { score: "Niet beoordeeld", comments: delen.join(" "), confidence: "low" };
   }
   const meet = meetcontroleVan(ctx);
+  // Met te weinig maanden zegt een lege maand niets (review 11 december: #10 nam de breuken over terwijl #50
+  // "te weinig maanden" zei); de meetcontrole geeft dan ook geen breuken.
+  if (meet.cijfers.maanden12 < MEETCONTROLE_MIN_MAANDEN) {
+    delen.push(`Pas ${meet.cijfers.maanden12} volle maand(en) met accountcijfers: of een actie begint of stopt, is pas vanaf ${MEETCONTROLE_MIN_MAANDEN} maanden te toetsen.`);
+    return { score: "Niet beoordeeld", comments: delen.join(" "), confidence: "low" };
+  }
+  const stoppen = meet.meetbreuken.filter((b) => b.stopt);
+  const beginnen = meet.meetbreuken.filter((b) => !b.stopt);
   const t12 = actieTelling(ctx, in12(ctx));
   const dood = inKolom.filter((a) => (t12.get(String(a.id))?.telling ?? 0) <= 0 && (t12.get(String(a.id))?.waarde ?? 0) <= 0);
   const imports = inKolom.filter((a) => isImport(a.type));
   if (imports.length > 0) delen.push(`Offline import in de kolom: ${namenLijst(imports.map((a) => a.name))}.`);
-  if (meet.meetbreuken.length > 0) {
-    delen.push(`Werkt niet naar behoren: ${meet.meetbreuken.map((b) => b.tekst).join("; ")}.`);
+  if (beginnen.length > 0) delen.push(`Erbij gekomen en daarna geteld (geen fout, wel een voorbehoud bij vergelijkingen): ${beginnen.map((b) => b.tekst).join("; ")}.`);
+  if (stoppen.length > 0) {
+    delen.push(`Werkt niet naar behoren: ${stoppen.map((b) => b.tekst).join("; ")}.`);
     if (dood.length > 0) delen.push(`In de kolom zonder enige conversie in 12 maanden: ${namenLijst(dood.map((a) => a.name))}.`);
     return { score: "Onvoldoende", comments: delen.join(" "), confidence: "high" };
   }
@@ -1014,12 +1052,27 @@ function conversieWerking(ctx: AccountContext, detail: readonly ActieInfo[]): Oo
     delen.push(`In de kolom zonder enige conversie in 12 maanden: ${namenLijst(dood.map((a) => a.name))}. Controleer of de tag of de import nog loopt, of haal ze uit de kolom.`);
     return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
   }
-  delen.push("Geen meetbreuk: elke actie in de kolom telde over de laatste 12 maanden zonder te beginnen of te stoppen.");
+  delen.push(beginnen.length > 0 ? "Geen actie die stopt." : "Geen meetbreuk: elke actie in de kolom telde over de laatste 12 maanden zonder te beginnen of te stoppen.");
   return { score: "Goed", comments: delen.join(" "), confidence: "medium" };
 }
 
 // ── Budget (#12) ──
 
+/** Minimaal zoveel keer de account-CPA aan kosten voordat een ROAS van één campagne iets zegt (BEWIJS_FACTOR_NUL). */
+const ROAS_MIN_KOSTEN_FACTOR = BEWIJS_FACTOR_NUL;
+
+/**
+ * #12: campagnes die vertoningsaandeel verliezen door budget, zwaarste eerst, met het rendement per campagne. Meer
+ * budget alleen voor wat aantoonbaar rendeert; "verlies" alleen met bewijs (review 11 december 2026):
+ *   - CPA: boven DREMPELS.verliesCpaFactor x de account-CPA (of nul conversies) EN bewijsZonderOpbrengst tegen de
+ *     account-CPA (bij nul conversies vanaf ~3x de CPA aan kosten). Een campagne met AU$23 en 0 conversies is
+ *     daarmee "te weinig volume", geen verlies.
+ *   - ROAS: alleen in een webshop (niet gemengd of lead: de waarde is daar vooral chats van US$20), alleen als de
+ *     waardemeting in de venstermaand compleet is (geen actie die stopt, #50), relatief aan de account-ROAS
+ *     (DREMPELS.verliesRoasFactor) en vanaf ROAS_MIN_KOSTEN_FACTOR x de account-CPA aan kosten.
+ * Het bedrag voor de top 5 is de som van de kosten BOVEN de CPA-lat (kosten min conversies x de account-CPA), niet
+ * de totale kosten.
+ */
 function budgetOordeel(ctx: AccountContext): Oordeel {
   const isData = ctx.impressionShare;
   if (isData.length === 0) return { score: "Niet beoordeeld", comments: "Geen impression share data beschikbaar.", confidence: "low" };
@@ -1030,41 +1083,53 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
 
   const acc = vensterAccount(ctx);
   const accCpa = safeDiv(acc.kosten, acc.conversies);
-  const ecom = isEcommerce(ctx);
+  const accRoas = safeDiv(acc.waarde, acc.kosten);
+  const meet = meetcontroleVan(ctx);
+  const venster = ctx.venster.maand;
+  // Een aankoopactie die stopte, mist in de venstermaand: dan is de waarde van die maand niet compleet. (Een micro-actie
+  // die stopt, raakt de verkoopwaarde niet.)
+  const waardeCompleet = !meet.meetbreuken.some((b) => b.stopt && b.soort === "aankoop" && venster && b.stopt < venster);
+  const roasTelt = isEcommerce(ctx) && soortAccount(ctx) !== "gemengd" && soortAccount(ctx) !== "lead" && waardeCompleet && accRoas != null && accRoas > 0;
   const rijen = budgetLost.map((c) => {
     const cijfers = campagneCijfers(ctx, c.campaign_name);
     const cpa = cijfers && cijfers.conversies > 0 ? cijfers.kosten / cijfers.conversies : null;
     const roas = cijfers && cijfers.waarde != null && cijfers.kosten > 0 ? cijfers.waarde / cijfers.kosten : null;
-    const verlies = !!cijfers && (
-      (ecom && roas != null && roas < 1) ||
-      (cpa != null && accCpa != null && cpa > accCpa * DREMPELS.verliesCpaFactor) ||
-      (cijfers.conversies === 0 && accCpa != null && cijfers.kosten >= accCpa * BEWIJS_FACTOR_NUL)
-    );
+    const bewijs = !!cijfers && accCpa != null && bewijsZonderOpbrengst({ kosten: cijfers.kosten, conversies: cijfers.conversies, referentieCpa: accCpa }, DREMPELS.bewijsMaxKans).oordeel === "bewijs";
+    const boveLat = !!cijfers && accCpa != null && (cijfers.conversies === 0 || (cpa != null && cpa > accCpa * DREMPELS.verliesCpaFactor));
+    const verliesCpa = boveLat && bewijs;
+    const verliesRoas = !!cijfers && roasTelt && roas != null && accCpa != null && cijfers.kosten >= accCpa * ROAS_MIN_KOSTEN_FACTOR && roas < accRoas! * DREMPELS.verliesRoasFactor;
+    const verlies = verliesCpa || verliesRoas;
+    const rendabel = !!cijfers && !verlies && !boveLat && cijfers.conversies > 0 && (!roasTelt || roas == null || roas >= accRoas! * DREMPELS.verliesRoasFactor);
+    const boven = verlies && cijfers && accCpa != null ? Math.max(0, cijfers.kosten - cijfers.conversies * accCpa) : 0;
     const rendement = !cijfers
       ? "geen campagnecijfers"
-      : [cpa != null ? `CPA ${bedrag(ctx, cpa)}` : `${bedrag(ctx, cijfers.kosten)} kosten, 0 conversies`, ecom && roas != null ? `ROAS ${formatRoas(roas)}` : null].filter(Boolean).join(", ");
-    return { naam: c.campaign_name, pct: Math.round((c.search_budget_lost_is ?? 0) * 100), cijfers, verlies, tekst: `${c.campaign_name} (${Math.round((c.search_budget_lost_is ?? 0) * 100)}% verlies door budget; ${rendement})` };
+      : [cpa != null ? `CPA ${bedrag(ctx, cpa)}` : `${bedrag(ctx, cijfers.kosten)} kosten, 0 conversies`, roasTelt && roas != null ? `ROAS ${formatRoas(roas)}` : null].filter(Boolean).join(", ");
+    const pct = Math.round((c.search_budget_lost_is ?? 0) * 100);
+    return { naam: c.campaign_name, pct, cijfers, verlies, rendabel, boven, tekst: `${c.campaign_name} (${pct}% verlies door budget; ${rendement})` };
   });
   const MAX = 5;
   const lijst = `${rijen.slice(0, MAX).map((r) => r.tekst).join(", ")}${rijen.length > MAX ? ` (+${rijen.length - MAX} meer)` : ""}`;
   const kop = `${rijen.length} campagne(s) verliezen meer dan ${IS_LOSS_ALARM_PCT}% vertoningsaandeel door budget, zwaarste eerst: ${lijst}.`;
-  const referentie = accCpa != null ? ` (account-CPA in ${ctx.venster.kort}: ${bedrag(ctx, accCpa)})` : "";
+  const lat = accCpa != null
+    ? `CPA aantoonbaar boven ${eenDecimaal(DREMPELS.verliesCpaFactor)}x de account-CPA (${bedrag(ctx, accCpa)} in ${ctx.venster.kort})${roasTelt ? ` of ROAS onder ${eenDecimaal(DREMPELS.verliesRoasFactor)}x de account-ROAS (${formatRoas(accRoas!)})` : ""}`
+    : "geen account-CPA";
+  const zonderRoas = !roasTelt && isEcommerce(ctx)
+    ? ` ROAS per campagne telt hier niet mee: ${!waardeCompleet ? "de waardemeting in de venstermaand is niet compleet (#50)" : "de conversiekolom telt vooral geen aankopen"}.`
+    : "";
   const verlies = rijen.filter((r) => r.verlies);
-  const rendabel = rijen.filter((r) => !r.verlies && r.cijfers);
-  const verliesKosten = verlies.reduce((s, r) => s + (r.cijfers?.kosten ?? 0), 0);
-  if (verlies.length === rijen.length) {
-    return {
-      score: "Voldoende",
-      comments: `${kop} Alle ${rijen.length} draaien met verlies: CPA boven ${eenDecimaal(DREMPELS.verliesCpaFactor)}x de account-CPA${accCpa != null ? ` (${bedrag(ctx, accCpa)} in ${ctx.venster.kort})` : ""}${ecom ? " of ROAS onder 1" : ""}. Meer budget vergroot het verlies: eerst bod, zoekwoorden en landingspagina, budget pas als het rendement er is.`,
-      confidence: "medium",
-      geld: { bedrag: verliesKosten, actie: `Geen extra budget voor ${verlies.length} campagne(s) met verlies en budgetbeperking; eerst rendement (${bedrag(ctx, verliesKosten)} kosten in ${ctx.venster.kort})` },
-    };
-  }
+  const rendabel = rijen.filter((r) => r.rendabel);
+  const onzeker = rijen.filter((r) => !r.verlies && !r.rendabel);
+  const boven = verlies.reduce((s, r) => s + r.boven, 0);
+  const geld = boven > 0 ? { bedrag: boven, actie: `Geen extra budget voor ${verlies.length} campagne(s) met bewezen verlies; eerst rendement (${bedrag(ctx, boven)} kosten boven de CPA-lat in ${ctx.venster.kort})` } : undefined;
   const delen = [kop];
-  if (rendabel.length > 0) delen.push(`Rendabel genoeg voor meer budget: ${rendabel.map((r) => r.naam).slice(0, 3).join(", ")}.`);
-  if (verlies.length > 0) delen.push(`Niet meer budget (verlies${referentie}): ${verlies.map((r) => r.naam).slice(0, 3).join(", ")}.`);
-  if (rendabel.length === 0) delen.push("Geen campagnecijfers om het rendement te toetsen; controleer dat vóór je budget verhoogt.");
-  return { score: "Onvoldoende", comments: delen.join(" "), confidence: rendabel.length > 0 ? "high" : "medium" };
+  if (rendabel.length > 0) delen.push(`Rendabel genoeg voor meer budget: ${namenLijst(rendabel.map((r) => r.naam), 3)}.`);
+  if (verlies.length > 0) delen.push(`Niet meer budget, bewezen verlies (${lat}): ${namenLijst(verlies.map((r) => r.naam), 3)}. Meer budget vergroot het verlies: eerst bod, zoekwoorden en landingspagina.`);
+  if (onzeker.length > 0) delen.push(`Nog niet te beoordelen (te weinig volume, of CPA boven de lat zonder bewijs): ${namenLijst(onzeker.map((r) => r.naam), 3)}; geen extra budget op de gok.`);
+  if (zonderRoas) delen.push(zonderRoas.trim());
+  const metGeld = geld ? { geld } : {};
+  // Rendabele campagnes die door budget vertoningen missen: een gemiste kans.
+  if (rendabel.length > 0) return { score: "Onvoldoende", comments: delen.join(" "), confidence: "high", ...metGeld };
+  return { score: "Voldoende", comments: delen.join(" "), confidence: "medium", ...metGeld };
 }
 
 // ── Remarketing (#34, #37) ──
@@ -1407,7 +1472,9 @@ const evaluators: Record<number, Evaluator> = {
     // Bestaan is niet genoeg (11 december 2026: "Goed" voor een remarketingcampagne met $608 kosten en 0 conversies).
     const p = remarketingPrestatie(ctx, remarketing);
     const namen = remarketing.map((c) => c.campaign_name).slice(0, 3).join(", ");
-    if (p.metCijfers === 0) return { score: "Goed", comments: `${remarketing.length} remarketing campagne(s) actief: ${namen}. Geen cijfers in ${ctx.venster.kort} om de prestatie te toetsen.`, confidence: "medium" };
+    // Zonder cijfers is er geen oordeel over de prestatie, en zonder kosten draait hij niet (review 11 december, I4).
+    if (p.metCijfers === 0) return { score: "Niet beoordeeld", comments: `${remarketing.length} remarketing campagne(s) ingesteld: ${namen}. Geen campagnecijfers in ${ctx.venster.kort}: of ze iets opleveren, is niet te toetsen.`, confidence: "low" };
+    if (p.kosten <= 0) return { score: "Voldoende", comments: `${remarketing.length} remarketing campagne(s) ingesteld (${namen}), maar zonder kosten in ${ctx.venster.kort}: ze zijn niet actief. Zet ze aan of ruim ze op.`, confidence: "medium" };
     if (p.conversies === 0 && p.kosten > 0) {
       return { score: "Voldoende", comments: `${remarketing.length} remarketing campagne(s) actief (${namen}), maar samen ${bedrag(ctx, p.kosten)} kosten en 0 conversies in ${ctx.venster.kort}: ze bestaan, maar leveren niets op. Toets doelgroepen, frequentie en creatives, of zet het budget elders in.`, confidence: "high",
         geld: { bedrag: p.kosten, actie: `Remarketing zonder conversies herzien of stoppen (${bedrag(ctx, p.kosten)} in ${ctx.venster.kort})` } };
@@ -1422,7 +1489,7 @@ const evaluators: Record<number, Evaluator> = {
     const strategies = [...new Set(remarketing.map((c) => c.bidding_strategy))];
     const p = remarketingPrestatie(ctx, remarketing);
     const opConversie = remarketing.filter((c) => CONVERSIESTRATEGIEEN.has(c.bidding_strategy));
-    if (p.metCijfers === 0) return { score: "Niet beoordeeld", comments: `Remarketing biedstrategieën: ${strategies.join(", ")}. Geen cijfers in ${ctx.venster.kort} om te toetsen of die strategie werkt.`, confidence: "low" };
+    if (p.metCijfers === 0 || p.kosten <= 0) return { score: "Niet beoordeeld", comments: `Remarketing biedstrategieën: ${strategies.join(", ")}. ${p.metCijfers === 0 ? "Geen cijfers" : "Geen kosten"} in ${ctx.venster.kort} om te toetsen of die strategie werkt.`, confidence: "low" };
     if (opConversie.length > 0 && p.conversies === 0 && p.kosten > 0) {
       return { score: "Onvoldoende", comments: `Remarketing biedt op conversies (${strategies.join(", ")}), maar registreerde er 0 in ${ctx.venster.kort} bij ${bedrag(ctx, p.kosten)} kosten: de strategie heeft geen signaal om op te sturen. Kies een doel met volume (bijvoorbeeld een micro-actie als secundair doel) of een strategie op bereik.`, confidence: "high" };
     }
@@ -1649,12 +1716,18 @@ const evaluators: Record<number, Evaluator> = {
   // #50: Meetcontrole (meetcontrole.ts): waarde per conversie, ROAS, CPA-trend over 12 maanden.
   50: (ctx) => {
     const m = meetcontroleVan(ctx);
-    // Het bedrag: de waarde die een kapotte actie over twaalf maanden droeg, anders het tekort als de waarde de
-    // kosten niet dekt.
-    const breuk = [...m.meetbreuken].sort((a, b) => b.waarde12 - a.waarde12)[0];
+    // Het bedrag (review 11 december, I3): de AANKOOPwaarde die een actie die stopte bij zijn tempo in de lege maanden
+    // had moeten registreren, begrensd op de kosten over twaalf maanden. Een micro- of leadactie en een actie die
+    // alleen begint, krijgen geen bedrag (C$1,8 mln "waarde" van Begin Checkout bij C$8.018 kosten was geen bedrag).
+    // Anders het tekort als de waarde de kosten niet dekt.
+    const kandidaten = m.meetbreuken
+      .filter((b) => b.stopt && b.soort === "aankoop" && b.gemisteWaarde > 0)
+      .map((b) => ({ b, bedrag: Math.min(b.gemisteWaarde, m.cijfers.kosten12) }))
+      .sort((a, b) => b.bedrag - a.bedrag);
+    const breuk = m.score === "Onvoldoende" ? kandidaten[0] : undefined;
     const tekort = m.cijfers.roas12 != null && m.cijfers.roas12 < 1 && isEcommerce(ctx) ? m.cijfers.kosten12 - m.cijfers.waarde12 : 0;
-    const geld = breuk && breuk.waarde12 > 0
-      ? { bedrag: breuk.waarde12, actie: `Meting herstellen: ${breuk.tekst} (${bedrag(ctx, breuk.waarde12)} waarde over 12 maanden)` }
+    const geld = breuk
+      ? { bedrag: breuk.bedrag, actie: `Meting herstellen: ${breuk.b.tekst} (${bedrag(ctx, breuk.bedrag)} aankoopwaarde die de meting mist)` }
       : tekort > 0
         ? { bedrag: tekort, actie: `Rendement: de geregistreerde waarde dekt de kosten niet (tekort ${bedrag(ctx, tekort)} over 12 maanden)` }
         : undefined;
@@ -1696,10 +1769,16 @@ function evaluateProductPerformance(ctx: AccountContext, type: "SHOPPING" | "PER
   const concentration = totalCost > 0 ? Math.round((top10Cost / totalCost) * 100) : 0;
   const zeroConv = producten.filter((p) => p.conversions === 0 && p.cost > 0);
   const wasteCost = zeroConv.reduce((s, p) => s + p.cost, 0);
-  const comments = `${getal(producten.length)} producten (${typeNaam(type)}). Top 10 = ${concentration}% van de kosten. ${getal(zeroConv.length)} producten met kosten maar 0 conversies (${bedrag(ctx, wasteCost)}).`;
-  const geld = { bedrag: wasteCost, actie: `${getal(zeroConv.length)} ${typeNaam(type)}-producten zonder conversie lager bieden of uitsluiten (${bedrag(ctx, wasteCost)} in ${ctx.venster.kort})` };
-  if (concentration > 80 && zeroConv.length > 10) return { score: "Onvoldoende", comments, confidence: "high", geld };
-  if (zeroConv.length > 5) return { score: "Voldoende", comments, confidence: "medium", geld };
+  // Het bedrag voor de top 5 alleen over producten met bewijs (kosten van ~3x de CPA van het type bij nul conversies):
+  // een staart van honderden producten met elk een paar euro is geen bewijs (review 11 december, I2/I3).
+  const totalConv = producten.reduce((s, p) => s + p.conversions, 0);
+  const cpaType = safeDiv(totalCost, totalConv);
+  const metBewijs = zeroConv.filter((p) => bewijsZonderOpbrengst({ kosten: p.cost, conversies: 0, referentieCpa: cpaType }, DREMPELS.bewijsMaxKans).oordeel === "bewijs");
+  const bewijsKosten = metBewijs.reduce((s, p) => s + p.cost, 0);
+  const comments = `${getal(producten.length)} producten (${typeNaam(type)}). Top 10 = ${concentration}% van de kosten. ${getal(zeroConv.length)} producten met kosten maar 0 conversies (${bedrag(ctx, wasteCost)}), waarvan ${getal(metBewijs.length)} met bewijs (${bedrag(ctx, bewijsKosten)}; ${cpaType != null ? `kosten van minstens ${BEWIJS_FACTOR_NUL}x de CPA van het type, ${bedrag(ctx, cpaType)}` : "geen CPA van het type"}).`;
+  const geld = bewijsKosten > 0 ? { geld: { bedrag: bewijsKosten, actie: `${getal(metBewijs.length)} ${typeNaam(type)}-producten zonder conversie met bewijs lager bieden of uitsluiten (${bedrag(ctx, bewijsKosten)} in ${ctx.venster.kort})` } } : {};
+  if (concentration > 80 && zeroConv.length > 10) return { score: "Onvoldoende", comments, confidence: "high", ...geld };
+  if (zeroConv.length > 5) return { score: "Voldoende", comments, confidence: "medium", ...geld };
   return { score: "Goed", comments, confidence: "medium" };
 }
 

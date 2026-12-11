@@ -34,6 +34,8 @@ export interface ZoektermRij {
   clicks: number;
   cost: number;
   conversions: number;
+  /** Geregistreerde waarde; ontbreekt in oudere aanroepen. */
+  conversions_value?: number;
 }
 
 export interface Uitsluitingen {
@@ -210,26 +212,46 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
     }
 
     const eigenMerk = nul.filter((t) => soort(t) === "eigen_merk");
+    const eigenMerkKosten = eigenMerk.reduce((s, t) => s + t.cost, 0);
     const campagnewoord = vanType.filter((t) => soort(t) === "campagnewoord");
     const cwNul = campagnewoord.filter((t) => (Number(t.conversions) || 0) === 0 && (Number(t.cost) || 0) > 0);
     const cwNulKosten = cwNul.reduce((s, t) => s + t.cost, 0);
-    campagnewoordAandeel = cwNulKosten / typeKosten;
+    const cwKosten = campagnewoord.reduce((s, t) => s + t.cost, 0);
+    const cwConv = campagnewoord.reduce((s, t) => s + (Number(t.conversions) || 0), 0);
+    const cwWaarde = campagnewoord.reduce((s, t) => s + (Number(t.conversions_value) || 0), 0);
+    // De groep als geheel tegen de CPA van het type (review 11 december, I2): met 20 conversies op 512 termen heeft
+    // bijna elke term er nul, dat is een staart en geen bewijs. Pas als de hele groep aantoonbaar slechter converteert
+    // (bewijsZonderOpbrengst op de groepskosten en -conversies, en CPA boven DREMPELS.verliesCpaFactor x die van het
+    // type) telt hij als prestatieprobleem; het bedrag is dan de kosten boven de CPA van het type.
+    const cwCpa = safeDiv(cwKosten, cwConv);
+    const cwBewijs = cpa != null && cwKosten > 0
+      && (cwConv === 0 || (cwCpa != null && cwCpa > cpa * DREMPELS.verliesCpaFactor))
+      && bewijsZonderOpbrengst({ kosten: cwKosten, conversies: cwConv, referentieCpa: cpa }, DREMPELS.bewijsMaxKans).oordeel === "bewijs";
+    const cwBoven = cwBewijs && cpa != null ? Math.max(0, cwKosten - cwConv * cpa) : 0;
+    campagnewoordAandeel = cwBewijs ? cwBoven / typeKosten : 0;
     const nietGeteld: string[] = [];
-    if (eigenMerk.length > 0) nietGeteld.push(`${eigenMerk.length} eigen-merkterm(en) zonder conversie (${inv.geld(eigenMerk.reduce((s, t) => s + t.cost, 0))}; dat is een landingsvraag, geen uitsluiting)`);
+    if (eigenMerk.length > 0 && Math.round(eigenMerkKosten) >= 1) nietGeteld.push(`${eigenMerk.length} eigen-merkterm(en) zonder conversie (${inv.geld(eigenMerkKosten)}; dat is een landingsvraag, geen uitsluiting)`);
     const onder = nul.filter((t) => !metBewijs(t) && soort(t) === "overig").sort((a, b) => b.cost - a.cost);
     if (onder.length > 0) nietGeteld.push(`${getal(onder.length)} term(en) onder de drempel van het bewijs, te volgen (grootste: ${onder.slice(0, 3).map((t) => `"${t.search_term}" (${inv.geld(t.cost)})`).join(", ")})`);
     if (nietGeteld.length > 0) delen.push(`Niet meegeteld: ${nietGeteld.join(" en ")}.`);
-    if (cwNul.length > 0) {
-      const cwKosten = campagnewoord.reduce((s, t) => s + t.cost, 0);
-      const cwConv = campagnewoord.reduce((s, t) => s + (Number(t.conversions) || 0), 0);
-      delen.push(
-        `Termen met een fabrikant-, product- of themawoord uit de campagnenaam (geen eigen merk): ${getal(campagnewoord.length)} termen, ${inv.geld(cwKosten)} kosten, ${eenDecimaal(cwConv)} conversies; ` +
-        `${getal(cwNul.length)} daarvan zonder conversie, samen ${inv.geld(cwNulKosten)} (${Math.round(campagnewoordAandeel * 100)}% van de ${typeLabel}-kosten, grootste: ${[...cwNul].sort((a, b) => b.cost - a.cost).slice(0, 3).map((t) => `"${t.search_term}" (${inv.geld(t.cost)})`).join(", ")}). ` +
-        `In die veiling concurreert het account; uitsluiten zet de campagne stil, dus dit is een bod-, prijs- of landingsvraag.`,
-      );
+    if (campagnewoord.length > 0 && cwKosten > 0) {
+      const groep = `${getal(campagnewoord.length)} termen, ${inv.geld(cwKosten)} kosten, ${eenDecimaal(cwConv)} conversies${cwWaarde > 0 ? `, ${inv.geld(cwWaarde)} waarde` : ""}, CPA ${cwCpa != null ? inv.geld(cwCpa) : "geen (0 conversies)"} tegen ${cpa != null ? inv.geld(cpa) : "geen CPA"} voor het type`;
+      const oordeel = cwBewijs
+        ? `De groep als geheel converteert aantoonbaar slechter: ${inv.geld(cwBoven)} kosten boven de CPA van het type (${Math.round(campagnewoordAandeel * 100)}% van de ${typeLabel}-kosten). In die veiling concurreert het account; uitsluiten zet de campagne stil, dus dit is een bod-, prijs- of landingsvraag.`
+        : `De groep als geheel converteert niet aantoonbaar slechter dan het type${cwNul.length > 0 ? `; dat ${getal(cwNul.length)} termen afzonderlijk geen conversie hebben (${inv.geld(cwNulKosten)}), is bij dit volume een staart, geen bewijs` : ""}.`;
+      delen.push(`Termen met een fabrikant-, product- of themawoord uit de campagnenaam (geen eigen merk): ${groep}. ${oordeel}`);
     }
-    if (kandKosten > 0) geld = { bedrag: kandKosten, actie: `${kandidaten.length} ${typeLabel}-zoekterm(en) zonder conversie uitsluiten (${inv.geld(kandKosten)} in ${inv.vensterKort})` };
-    else if (cwNulKosten > 0 && campagnewoordAandeel * 100 > SEARCH_WASTE_PCT_MEDIOCRE) geld = { bedrag: cwNulKosten, actie: `Bod en landingspagina herzien voor ${typeLabel}-termen met een fabrikant- of themawoord zonder conversie (${inv.geld(cwNulKosten)} in ${inv.vensterKort})` };
+    // De generieke groep samengevat, naast de fabrikanttermen.
+    const generiek = vanType.filter((t) => soort(t) === "overig");
+    const gKosten = generiek.reduce((s, t) => s + t.cost, 0);
+    if (generiek.length > 0 && gKosten > 0) {
+      const gConv = generiek.reduce((s, t) => s + (Number(t.conversions) || 0), 0);
+      const gWaarde = generiek.reduce((s, t) => s + (Number(t.conversions_value) || 0), 0);
+      const gCpa = safeDiv(gKosten, gConv);
+      delen.push(`Generieke termen: ${getal(generiek.length)} termen, ${inv.geld(gKosten)} kosten, ${eenDecimaal(gConv)} conversies${gWaarde > 0 ? `, ${inv.geld(gWaarde)} waarde` : ""}${gCpa != null ? `, CPA ${inv.geld(gCpa)}` : ""}.`);
+    }
+    if (kandKosten > 0) geld = { bedrag: kandKosten, actie: `${kandidaten.length} ${typeLabel}-zoekterm(en) zonder conversie uitsluiten (${inv.geld(kandKosten)} kosten zonder conversie in ${inv.vensterKort})` };
+    else if (cwBoven > 0 && campagnewoordAandeel * 100 > SEARCH_WASTE_PCT_MEDIOCRE) geld = { bedrag: cwBoven, actie: `Bod en landingspagina herzien voor ${typeLabel}-termen met een fabrikant- of themawoord (${inv.geld(cwBoven)} kosten boven de CPA van het type in ${inv.vensterKort})` };
   }
   if (!inv.rijp) {
     delen.push(`Let op: het venster eindigde ${inv.dagenSindsEinde ?? "?"} dag(en) geleden, binnen de conversievertraging van ${inv.vertragingDagen} dagen; late conversies kunnen nog binnenkomen.`);

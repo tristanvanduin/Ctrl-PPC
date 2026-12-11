@@ -249,7 +249,7 @@ async function main() {
   // 11 december 2026: een woord uit de campagnenaam ("bravo" in de Bravo-campagne) is geen eigen merk maar een
   // fabrikant- of themawoord: apart, met kosten en conversies, en geen uitsluitingskandidaat.
   check("#18: eigen merk apart (1 term), fabrikant-/themawoorden apart (2 zonder conversie), geen van beide als kandidaat",
-    rij(18).comments.includes("1 eigen-merkterm(en)") && rij(18).comments.includes("fabrikant-, product- of themawoord") && rij(18).comments.includes("2 daarvan zonder conversie")
+    rij(18).comments.includes("1 eigen-merkterm(en)") && rij(18).comments.includes("fabrikant-, product- of themawoord") && rij(18).comments.includes("dat 2 termen afzonderlijk geen conversie hebben")
     && !/met bewijs[^.]*Grootste: "bravo furniture"/.test(rij(18).comments), rij(18).comments);
   check("#18 bevat geen Shopping-term", !rij(18).comments.includes("used sectional sofa"), rij(18).comments);
   check("#30 is geen kopie van #18", rij(30).comments !== rij(18).comments && rij(30).comments.includes("Shopping"), rij(30).comments);

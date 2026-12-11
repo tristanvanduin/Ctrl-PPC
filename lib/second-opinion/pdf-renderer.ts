@@ -23,6 +23,7 @@ import {
   resolveFinalRows,
   calculateFinalSummaries,
   computeExecutiveSummary,
+  TOP_ACTIES_UITLEG,
   isScored,
   type AuditRowResult,
   type AuditRunContext,
@@ -269,6 +270,7 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
       exec.topActies.length > 0
         ? React.createElement(View, { style: { ...s.priorityBlock, borderColor: orange, backgroundColor: "white", marginBottom: 10 } },
             React.createElement(Text, { style: { ...s.priorityTitle, color: orange } }, `Top ${exec.topActies.length} acties, op bedrag`),
+            React.createElement(Text, { style: { ...s.priorityText, flex: 0, marginBottom: 3 } }, TOP_ACTIES_UITLEG),
             ...exec.topActies.map((t, i) =>
               React.createElement(View, { key: `ta-${i}`, style: s.priorityItem },
                 React.createElement(Text, { style: { ...s.priorityText, flex: 0, width: 12, fontWeight: "bold" } }, `${i + 1}.`),

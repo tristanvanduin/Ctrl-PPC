@@ -3,7 +3,7 @@
  *
  * Derived from the Second Opinion Template spreadsheet.
  * Two modes:
- *   - "quick" = shortlist (10 Low Hanging Fruit items)
+ *   - "quick" = shortlist (12 Low Hanging Fruit items: de tien van de spreadsheet plus de meetcontrole #50 en de accountgezondheid #51)
  *   - "full"  = longlist  (all items across 9 categories, incl. de meetcontrole #50 en de accountgezondheid #51)
  */
 
