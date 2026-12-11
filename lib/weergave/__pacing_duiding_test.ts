@@ -26,6 +26,11 @@ check("C2: spend achter is niet groen", c2.kleur !== PACING_KLEUR.goed, c2.kleur
 check("C2: spend achter heet besteedt minder", /Besteedt minder/.test(c2.tekst), c2.tekst);
 check("C2: conversies achter is amber", pacingDuiding(0.7, "conversies", "maand").toon === "let_op");
 check("geen ratio is grijs", pacingDuiding(null, "kosten", "maand").toon === "geen");
+// Review visueel #12: conversies -14% tegen vorige maand zijn niet groen "In de pas".
+check("#12: conversies -14% (maand) is amber, iets achter", pacingDuiding(0.86, "conversies", "maand").toon === "let_op" && pacingDuiding(0.86, "conversies", "maand").tekst === "Loopt iets achter", JSON.stringify(pacingDuiding(0.86, "conversies", "maand")));
+check("#12: conversies -3% (maand) is in de pas", pacingDuiding(0.97, "conversies", "maand").tekst === "In de pas");
+check("#12: kosten +10% (maand) is iets meer, neutraal", pacingDuiding(1.1, "kosten", "maand").tekst === "Besteedt iets meer dan vorige maand" && pacingDuiding(1.1, "kosten", "maand").toon === "neutraal");
+check("#12: kosten -10% (maand) is niet in de pas", pacingDuiding(0.9, "kosten", "maand").tekst !== "In de pas");
 
 // Eén label, één toon: over alle verhoudingen, grootheden en vergelijkingen.
 const toonVan = new Map<string, string>();

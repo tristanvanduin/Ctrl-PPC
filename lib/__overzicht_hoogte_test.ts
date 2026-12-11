@@ -312,7 +312,7 @@ console.log("Pacing per kanaal samengevat");
   const html = cp(true);
   const deel = uitklap(html, "pacing-kanaal-tempo");
   const voor = tekst(html.slice(0, html.indexOf('aria-controls="uitklap-pacing-kanaal-tempo"')));
-  check("de ringen met hun oordeel en hun percentage staan open", /In de pas|Loopt (voor|achter)/.test(voor) && /\d+%/.test(voor), voor.slice(0, 300));
+  check("de ringen met hun oordeel en hun percentage staan open", /In de pas|Loopt (iets )?(voor|achter)|Besteedt/.test(voor) && /\d+%/.test(voor), voor.slice(0, 300));
   check("het tempo staat dicht achter aria-expanded=false, met een label", deel !== null && !deel.open && deel.verborgen && /tempo per dag/.test(deel.knop) && /eindstand van de maand/.test(deel.knop), JSON.stringify(deel?.knop));
   // De voetregel 'Rechte lijn' staat sinds 7 december 2026 achter een i bij "Op dit tempo" (besluit
   // eigenaar); in de pagina staat dan de knop, de tekst pas bij hover, focus of tik.

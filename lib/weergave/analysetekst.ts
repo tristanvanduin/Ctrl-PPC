@@ -268,7 +268,19 @@ const ISO_DAG = /\b(\d{4})-(\d{2})-(\d{2})(?:T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?\b
 export function toonDatum(iso: string | null | undefined): string {
   const t = String(iso ?? "").trim();
   if (!/^\d{4}-\d{2}-\d{2}/.test(t)) return t;
-  return dagLabel(t.slice(0, 10));
+  return dagLabel(dagInAmsterdam(t));
+}
+
+const AMSTERDAM_DAG = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit" });
+
+/**
+ * De kalenderdag in Nederland. Een tijdstip met zone ("2026-12-08T23:30:00Z") is daar al de 9e: de
+ * UTC-datum toonde bij "Laatst:" de vorige dag (review visueel #13). Een kale datum blijft wat hij is.
+ */
+function dagInAmsterdam(t: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::[\d.]+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(t)) return t.slice(0, 10);
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? t.slice(0, 10) : AMSTERDAM_DAG.format(d);
 }
 
 /** Elke ISO-datum in lopende tekst ("GRN 2026 (2026-11-04)") naar "4 nov 2026". */
@@ -291,14 +303,24 @@ function duizendtal(geheel: string, decimalen: string): boolean {
 }
 
 /**
+ * "ROAS 3.456" en "CTR 1.250%" zijn geen duizendtallen: een percentage of een verhouding (ROAS, CTR,
+ * conversieratio) van boven de duizend komt niet voor (review visueel #7). CPA en CPC horen hier
+ * bewust NIET bij: "CPA 1.250" kan in Nederlandse tekst gewoon € 1.250 zijn.
+ */
+function verhoudingsgetal(deel: string, plek: number, m: string): boolean {
+  if (deel.charAt(plek + m.length) === "%") return true;
+  return /\b(?:ROAS|CTR|CVR|conversieratio)\b[:\s]*(?:(?:van|was|is|naar|tot)\s+)?$/i.test(deel.slice(0, plek));
+}
+
+/**
  * Een Engelse decimaalpunt wordt een komma: 0.13 -> 0,13, 17.4555 -> 17,46, 2.09x -> 2,09×.
  * Blijft staan: een duizendtal (1.370, € 243.493), meerdere groepen (1.370.000, een versie of een
  * datum met punten), alles in een URL, en wat al Nederlands is (2,52×).
  */
 export function nlDecimalen(tekst: string): string {
   return buitenUrls(tekst, (deel) =>
-    deel.replace(/(?<![\w.,/])(\d+)\.(\d+)([x×](?![a-z]))?(?![.,]?\d)/gi, (m, geheel: string, dec: string, maal?: string) => {
-      if (!maal && duizendtal(geheel, dec)) return m;
+    deel.replace(/(?<![\w.,/])(\d+)\.(\d+)([x×](?![a-z]))?(?![.,]?\d)/gi, (m, geheel: string, dec: string, maal: string | undefined, plek: number) => {
+      if (!maal && duizendtal(geheel, dec) && !verhoudingsgetal(deel, plek, m)) return m;
       const waarde = Number(`${geheel}.${dec}`);
       if (!Number.isFinite(waarde)) return m;
       if (maal) return formatRoas(waarde);
@@ -340,9 +362,17 @@ export function plaatshouders(tekst: string): { tekst: string; bevatOnbekendGeta
 
 // ── Interne staarten en zinsbouw ─────────────────────────────────────────────
 
-const VOORZETSEL = "binnen|in|na|voor|vóór|op|over|tot|per|vanaf|uiterlijk|deze|komende|volgende";
-const GEWOON_WOORD = "Deze|Dit|De|Het|Een|Volgende|Komende|Eerste|Week|Weken|Maand|Maanden|Dag|Dagen|Kwartaal|Sprint";
-const MIDDEN_HOOFDLETTER = new RegExp(`\\b(${VOORZETSEL})\\s+(${GEWOON_WOORD})\\b`, "g");
+/**
+ * Alleen een TERMIJN midden in een zin krijgt een kleine letter ("binnen Deze week", "in Komende
+ * maand"): geen losse lidwoorden, want "in De Bijenkorf" en "voor Het Parool" zijn namen (review
+ * visueel #6).
+ */
+const VOORZETSEL = "binnen|in|na|voor|vóór|op|over|tot|per|vanaf|uiterlijk";
+const TERMIJN_EENHEID = "week|weken|maand|maanden|dag|dagen|kwartaal|sprint|jaar";
+const MIDDEN_HOOFDLETTER = new RegExp(
+  `\\b(${VOORZETSEL})\\s+((?:Deze|Dit|Volgende|Komende|Eerste|De|Het)\\s+(?:(?:komende|volgende|eerste)\\s+)?(?:\\d+\\s+)?(?:${TERMIJN_EENHEID})|(?:Week|Weken|Maand|Maanden|Dag|Dagen|Kwartaal|Sprint))\\b`,
+  "g",
+);
 
 /** Afkortingen waarna een kleine letter hoort ("t.o.v. de", "bijv. een"). */
 const AFKORTING = /^(?:(?:[a-z]\.){2,}|(?:bijv|ca|incl|excl|vs|resp|max|min|gem|nr|zgn|evt|enz|o\.a|i\.p\.v|m\.b\.t)\.)$/i;
@@ -374,7 +404,9 @@ function hoofdletterNaPunt(t: string): string {
   for (let i = 0; i < delen.length; i++) {
     const d = delen[i];
     if (/^\s+$/.test(d) || d === "") continue;
-    if (/[.!?]$/.test(vorige) && !AFKORTING.test(vorige) && !/^(?:https?:|www\.)/.test(vorige) && /^[a-zà-ÿ]/.test(d)) {
+    // Geen hoofdletter op een naam: "pmax_shopping_nl" of "iPad" blijft zoals hij is (review visueel #6).
+    const naam = /_/.test(d) || /^.[^\s]*[A-Z]/.test(d);
+    if (/[.!?]$/.test(vorige) && !AFKORTING.test(vorige) && !/^(?:https?:|www\.)/.test(vorige) && /^[a-zà-ÿ]/.test(d) && !naam) {
       delen[i] = d.charAt(0).toLocaleUpperCase("nl-NL") + d.slice(1);
     }
     vorige = d;
@@ -382,20 +414,32 @@ function hoofdletterNaPunt(t: string): string {
   return delen.join("");
 }
 
+/** "Cluster: tracking_cvr_drop" in een beschrijving van de maandroute. */
+const CLUSTER_STAART = /\s*Cluster:\s*([a-z_]+)\.?/g;
+
+export interface SchoneTekstOpties {
+  /**
+   * Wat er met "Cluster: x." gebeurt. Standaard "tekst": het wordt "Thema: <label>.", want het is
+   * de diagnose ("Meting en conversieratio" tegenover "Budgetlimiet in zoeken") en hoort niet weg
+   * (review visueel #1). "weg" alleen waar het onderdeel het thema al als chip toont.
+   */
+  thema?: "tekst" | "weg";
+}
+
 /**
  * Beschrijving, rationale, verwacht resultaat: de interne staarten eruit en de zinsbouw recht.
- * Weg: "Thread: ... ." en "Phase: ... ." (de maandroute), "Cluster: x.", "Oorzaak: Oorzaak niet
- * gespecificeerd", "(was null)". "n.v.t.." wordt "n.v.t.", "binnen Deze week" wordt "binnen deze
+ * Weg: "Thread: ... ." en "Phase: ... ." (de maandroute), "Oorzaak: Oorzaak niet
+ * gespecificeerd", "(was null)"; "Cluster: x." wordt "Thema: <label>." (zie SchoneTekstOpties). "n.v.t.." wordt "n.v.t.", "binnen Deze week" wordt "binnen deze
  * week", en een zin die na een punt met een kleine letter begint krijgt een hoofdletter.
  */
-export function schoneTekst(tekst: string | null | undefined): string {
+export function schoneTekst(tekst: string | null | undefined, opties: SchoneTekstOpties = {}): string {
   let t = String(tekst ?? "");
   if (/Ã|â€|Â/.test(t)) t = fixMojibake(t);
   t = t
     .replace(/\s*Thread:\s*\S+?\.\s*(?=Phase:)/g, " ")
     .replace(/\s*Thread:\s*\S+\s*$/g, "")
     .replace(/\s*Phase:\s*[a-z_]+\.?/g, "")
-    .replace(/\s*Cluster:\s*[a-z_]+\.?/g, "")
+    .replace(CLUSTER_STAART, (_m, k: string) => (opties.thema === "weg" || k === "uncategorized" ? "" : ` Thema: ${clusterLabel(k)}.`))
     .replace(/\s*Oorzaak:\s*(?:oorzaak\s+)?(?:niet\s+gespecificeerd|onbekend|null|undefined|n\.v\.t\.)\.?/gi, "")
     .replace(/\s*\(was (?:null|undefined|NaN)\)/g, "")
     .replace(/(?<!\.)\.\.(?!\.)/g, ".")
@@ -413,6 +457,31 @@ export interface SchoneTitel {
   nietHerleidbaar: boolean;
   /** De titel is (hier of al in de pijplijn) afgekapt; toon de volle tekst in `title`. */
   afgekapt: boolean;
+  /**
+   * De clustersleutel uit de voorloop ("[Stap 1][tracking_cvr_drop]"), of null. Dat is de diagnose:
+   * zonder lezen twee bevindingen allebei "Heel account: ROAS" (review visueel #1). Toon hem met
+   * `clusterLabel` (of `analyseThema`), nooit ruw.
+   */
+  cluster: string | null;
+}
+
+/** Een clustersleutel uit de labels vooraan: "[Stap 1][tracking_cvr_drop]" -> "tracking_cvr_drop". */
+function clusterUitKop(kop: string): string | null {
+  for (const m of kop.matchAll(/\[([^\]]*)\]/g)) {
+    const k = m[1].trim();
+    if (/^[a-z]+(?:_[a-z0-9]+)+$/.test(k) || k in CLUSTER) return k;
+  }
+  return null;
+}
+
+/**
+ * Het thema (cluster) van een bevinding, voorstel of taak als label: uit de titel, anders uit
+ * "Cluster: x" in de beschrijving. Null als er geen is of als hij "uncategorized" is.
+ */
+export function analyseThema(titel: string | null | undefined, beschrijving?: string | null): string | null {
+  const kop = String(titel ?? "").match(LABEL_VOORLOOP)?.[0] ?? "";
+  const k = clusterUitKop(kop) ?? String(beschrijving ?? "").match(/Cluster:\s*([a-z_]+)/)?.[1] ?? null;
+  return k && k !== "uncategorized" ? clusterLabel(k) : null;
 }
 
 /** Afkappen op een woordgrens, met "…". */
@@ -424,9 +493,11 @@ function kapAfOpWoord(t: string, max: number): string {
 }
 
 /**
- * Een titel zonder voorloop-labels. Een titel van precies 80 tekens zonder slotleesteken is door
- * de pijplijn afgekapt (`.slice(0, 80)` in de maandroute): het halve laatste woord gaat weg en er
- * komt "…", zodat "…2025: Searc" niet als heel woord leest.
+ * Een titel zonder voorloop-labels. Een titel MET "[Stap n]"-voorloop van precies 80 tekens zonder
+ * slotleesteken is door de pijplijn afgekapt (`.slice(0, 80)` in de maandroute en in
+ * bevindingTitel): het halve laatste woord gaat weg en er komt "…", zodat "…2025: Searc" niet als
+ * heel woord leest. Zonder die voorloop is een titel van 80 tekens gewoon heel (vrije tekst als een
+ * hypothese, review visueel #5).
  */
 export function schoneTitel(titel: string | null | undefined, opties: { max?: number } = {}): SchoneTitel {
   const ruw = String(titel ?? "");
@@ -436,17 +507,17 @@ export function schoneTitel(titel: string | null | undefined, opties: { max?: nu
   const nietHerleidbaar = kop.toLowerCase().includes(NIET_HERLEIDBAAR_LABEL);
   let tekst = zonderPlaatshouders.slice(kop.length).trim();
   let afgekapt = false;
-  if (ruw.length === PIJPLIJN_TITEL_MAX && !/[.!?)…"']$/.test(ruw)) {
+  if (ruw.length === PIJPLIJN_TITEL_MAX && /\[Stap\b/i.test(kop) && !/[.!?)…"']$/.test(ruw)) {
     tekst = `${tekst.replace(/\s+\S*$/, "").replace(/[\s,;:.-]+$/, "")}…`;
     afgekapt = true;
   }
-  tekst = nlDecimalen(snakeNaarTekst(schoneTekst(tekst)));
+  tekst = nlDecimalen(snakeNaarTekst(schoneTekst(tekst, { thema: "weg" })));
   tekst = datumsInTekst(tekst).replace(/:\s*geen waarde$/i, "");
   if (opties.max != null && tekst.length > opties.max) {
     tekst = kapAfOpWoord(tekst, opties.max);
     afgekapt = true;
   }
-  return { tekst, nietHerleidbaar, afgekapt };
+  return { tekst, nietHerleidbaar, afgekapt, cluster: clusterUitKop(kop) };
 }
 
 /** De titel van een bevinding, voorstel, taak of hypothese zoals hij op het scherm hoort. */
@@ -458,11 +529,11 @@ export function toonAnalyseTitel(titel: string | null | undefined, opties: { max
  * Lopende tekst van een analyse, in de vaste volgorde: mojibake, labels, plaatshouders, interne
  * staarten, snake_case, decimalen, hoofdletters, datums.
  */
-export function toonAnalyseTekst(tekst: string | null | undefined): string {
+export function toonAnalyseTekst(tekst: string | null | undefined, opties: SchoneTekstOpties = {}): string {
   // Plaatshouders eerst: "[aantal niet uit data]" vooraan is geen label.
   const { tekst: zonderPlaatshouders } = plaatshouders(String(tekst ?? ""));
   const zonderLabels = zonderPlaatshouders.replace(LABEL_VOORLOOP, "");
-  return datumsInTekst(nlDecimalen(snakeNaarTekst(schoneTekst(zonderLabels))));
+  return datumsInTekst(nlDecimalen(snakeNaarTekst(schoneTekst(zonderLabels, opties))));
 }
 
 /** Of een tekst een plaatshouder had: dan een voetregel achter een (i). */
@@ -495,16 +566,38 @@ export function ernstRang(ernst: string | null | undefined): number {
   return ERNST_RANG[String(ernst ?? "").toLowerCase()] ?? 9;
 }
 
+function normaal(t: string): string {
+  return t.toLocaleLowerCase("nl-NL").replace(/\s+/g, " ").trim();
+}
+
 /**
- * Items met dezelfde opgeschoonde titel worden één; de zwaarste blijft, op de plek van de eerste.
- * Lost "drie bijna identieke kritieke kaarten onder elkaar" op (#31).
+ * Items die ECHT hetzelfde zijn worden één; de zwaarste blijft, op de plek van de eerste. Lost
+ * "drie bijna identieke kritieke kaarten onder elkaar" op (#31).
+ *
+ * De sleutel is de opgeschoonde titel PLUS het thema (cluster uit de titel of de beschrijving); is er
+ * geen thema en wel een beschrijving, dan de opgeschoonde beschrijving. Alleen op de titel ging mis:
+ * "[Stap 1][tracking_cvr_drop] Heel account: ROAS" en "[Stap 6][search_budget_cap] Heel account:
+ * ROAS" zijn twee bevindingen, en de tweede verdween met zijn cijfers (review visueel #1).
  */
-export function ontdubbel<T>(items: readonly T[], titel: (x: T) => string | null | undefined, ernst?: (x: T) => string | null | undefined): T[] {
+export function ontdubbel<T>(
+  items: readonly T[],
+  titel: (x: T) => string | null | undefined,
+  ernst?: (x: T) => string | null | undefined,
+  extra: {
+    /** De beschrijving: daarin staat "Cluster: x", en zonder thema telt hij mee in de sleutel. */
+    beschrijving?: (x: T) => string | null | undefined;
+    /** De opgeslagen titel met labels, als `titel` een vertaalde titel geeft (Doelen). */
+    ruweTitel?: (x: T) => string | null | undefined;
+  } = {},
+): T[] {
   const plek = new Map<string, number>();
   const uit: T[] = [];
   for (const item of items) {
-    const sleutel = toonAnalyseTitel(titel(item)).toLocaleLowerCase("nl-NL").replace(/\s+/g, " ").trim();
-    if (!sleutel) { uit.push(item); continue; }
+    const t = normaal(toonAnalyseTitel(titel(item)));
+    if (!t) { uit.push(item); continue; }
+    const b = extra.beschrijving?.(item);
+    const thema = analyseThema((extra.ruweTitel ?? titel)(item), b);
+    const sleutel = `${t} | ${thema ? `thema:${normaal(thema)}` : b ? normaal(toonAnalyseTekst(b)) : ""}`;
     const i = plek.get(sleutel);
     if (i === undefined) { plek.set(sleutel, uit.length); uit.push(item); continue; }
     if (ernst && ernstRang(ernst(item)) < ernstRang(ernst(uit[i]))) uit[i] = item;

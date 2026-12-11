@@ -12,7 +12,7 @@ import { isDemoMode } from "@/lib/demo/demo-mode";
 import { DEMO_PORTFOLIO_SYNTHESIS } from "@/lib/demo/god-view-demo";
 import { GodViewPremiumTeaser } from "./god-view-premium-teaser";
 import { Uitleg } from "@/components/ui/uitleg";
-import { ernstLabel, ernstRang, toonAnalyseTekst, toonDatum } from "@/lib/weergave/analysetekst";
+import { ernstLabel, ernstRang, toonAnalyseTekst, toonAnalyseTitel, toonDatum } from "@/lib/weergave/analysetekst";
 
 // Portfolio-synthese (masterplan 17.15): dezelfde soort kaart als SynthesisCard in
 // cross-channel-analyses.tsx, maar tussen KLANTEN van het bureau i.p.v. tussen kanalen van 1
@@ -88,8 +88,8 @@ export function PortfolioSynthesisCard() {
         ) : (
           <>
             {analysisDate && <p className="text-micro text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3" /> {toonDatum(analysisDate)}</p>}
-            <p className="text-lead font-semibold text-brand-gray">{synthesis.headline}</p>
-            <p className="text-meta text-muted-foreground leading-relaxed">{synthesis.narrative}</p>
+            <p className="text-lead font-semibold text-brand-gray">{toonAnalyseTitel(synthesis.headline)}</p>
+            <p className="text-meta text-muted-foreground leading-relaxed">{toonAnalyseTekst(synthesis.narrative)}</p>
 
             {synthesis.recurring_patterns.length > 0 && (
               <div className="rounded-md border border-border bg-gray-50 px-3 py-2">

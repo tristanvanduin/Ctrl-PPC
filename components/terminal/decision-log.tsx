@@ -51,7 +51,7 @@ export function DecisionLog({ entries, loading }: { entries: TimelineEntry[] | n
               <span className="text-micro font-medium uppercase tracking-wide text-muted-foreground">{KIND_LABEL[e.kind]}</span>
               <span className="teller-waarde text-micro text-muted-foreground">{formatDag(e.date)}</span>
             </div>
-            <p className="truncate text-body text-brand-gray">{e.label}</p>
+            <p className="line-clamp-2 text-body text-brand-gray" title={e.label}>{e.label}</p>
           </div>
         </div>
       ))}

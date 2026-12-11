@@ -1734,8 +1734,12 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
               </div>
             </CollapsiblePanel>
           ) : (
-            <p className="text-meta text-muted-foreground" data-analyse-een-kanaal>
-              Kanaaloverstijgende analyses vergelijken kanalen met elkaar; die staan er vanaf twee kanalen met data.
+            // Review visueel #11: de uitleg achter een (i), zichtbaar alleen de stand.
+            <p className="flex items-center gap-1 text-meta text-muted-foreground" data-analyse-een-kanaal>
+              Kanaaloverstijgende analyses: vanaf twee kanalen met data.
+              <Uitleg label="Uitleg bij kanaaloverstijgende analyses">
+                Kanaaloverstijgende analyses vergelijken kanalen met elkaar. Bij één kanaal met data is er niets te vergelijken.
+              </Uitleg>
             </p>
           )}
           {/* Master Synthesis (Pijler 6) heeft pas iets kanaaloverstijgends te zeggen bij 2+

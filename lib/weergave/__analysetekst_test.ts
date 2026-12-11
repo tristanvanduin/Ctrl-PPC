@@ -22,6 +22,7 @@ import {
   iceGetal,
   draadLabel,
   ernstRang,
+  analyseThema,
 } from "./analysetekst";
 import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
 
@@ -66,11 +67,17 @@ console.log("\nA3/A4/A5: interne staarten en zinsbouw");
 gelijk(
   "Cluster en Oorzaak niet gespecificeerd",
   toonAnalyseTekst("Heel account — ROAS: 0.13 (was 3.11). Cluster: tracking_cvr_drop. Oorzaak: Oorzaak niet gespecificeerd"),
-  "Heel account — ROAS: 0,13 (was 3,11).",
+  "Heel account — ROAS: 0,13 (was 3,11). Thema: Meting en conversieratio.",
 );
 gelijk(
+  "Cluster weg waar het onderdeel het thema als chip toont",
+  toonAnalyseTekst("Heel account — ROAS: 0.13. Cluster: tracking_cvr_drop. Oorzaak: niet gespecificeerd", { thema: "weg" }),
+  "Heel account — ROAS: 0,13.",
+);
+gelijk("uncategorized geeft geen thema", toonAnalyseTekst("CPA 45. Cluster: uncategorized."), "CPA 45.");
+gelijk(
   "Thread en Phase",
-  schoneTekst("Pauzeer de zoekterm. Thread: step_action_thread_cluster_search_term_waste:::creative::creative::dw_natuzzi_...:::. Phase: immediate."),
+  schoneTekst("Pauzeer de zoekterm. Thread: step_action_thread_cluster_search_term_waste:::creative::creative::dw_merk_x_...:::. Phase: immediate."),
   "Pauzeer de zoekterm.",
 );
 gelijk("Thread zonder Phase", schoneTekst("Doe dit. Thread: geen"), "Doe dit.");
@@ -128,7 +135,7 @@ gelijk("immediate", faseLabel("immediate"), "Direct");
 gelijk("onbekende status nooit snake_case", statusLabel("on_hold"), "On hold");
 
 console.log("\nA4: thread-id als cluster");
-gelijk("thread-id", String(draadLabel("step_action_thread_cluster_search_term_waste:::creative::creative::dw_natuzzi_x:::")), "Verspilling in zoektermen");
+gelijk("thread-id", String(draadLabel("step_action_thread_cluster_search_term_waste:::creative::creative::dw_merk_x_x:::")), "Verspilling in zoektermen");
 check("onbekende thread verdwijnt", draadLabel("step_action_thread_x:::y") === null);
 check("geen", draadLabel("geen") === null);
 
@@ -147,6 +154,69 @@ for (const c of IssueClusterEnum.options) {
   if (l.includes("_") || l === c) check(`cluster ${c} heeft een label`, false, l);
 }
 check("alle clusters hebben een Nederlands label", IssueClusterEnum.options.every((c) => !clusterLabel(c).includes("_")));
+
+console.log("\nReview visueel #1: het thema blijft, en ontdubbelen voegt alleen echt gelijke items samen");
+{
+  const s1 = schoneTitel("[Stap 1][tracking_cvr_drop] Heel account: ROAS");
+  gelijk("schoneTitel geeft het cluster terug", String(s1.cluster), "tracking_cvr_drop");
+  check("zonder cluster: null", schoneTitel("[Stap 1] Account: CPA").cluster === null && schoneTitel("Budget verschuiven").cluster === null);
+  gelijk("analyseThema uit de titel", String(analyseThema("[Stap 6][search_budget_cap] Heel account: ROAS")), "Budgetlimiet in zoeken");
+  gelijk("analyseThema uit de beschrijving", String(analyseThema("Heel account: ROAS", "ROAS 0.13. Cluster: tracking_cvr_drop. Oorzaak: x")), "Meting en conversieratio");
+  check("analyseThema zonder cluster of met uncategorized: null", analyseThema("Heel account: ROAS", "ROAS 0.13") === null && analyseThema("[Stap 1][uncategorized] X") === null);
+
+  // Het tegenvoorbeeld uit de review: dezelfde kale titel, twee diagnoses.
+  const twee = [
+    { title: "[Stap 1][tracking_cvr_drop] Heel account: ROAS", description: "Heel account — ROAS: 0.13 (was 3.11). Cluster: tracking_cvr_drop.", severity: "critical" },
+    { title: "[Stap 6][search_budget_cap] Heel account: ROAS", description: "Heel account — ROAS: 2.4. Cluster: search_budget_cap. Oorzaak: budget", severity: "high" },
+  ];
+  check("twee clusters met dezelfde kale titel blijven twee", ontdubbel(twee, (x) => x.title, (x) => x.severity, { beschrijving: (x) => x.description }).length === 2);
+  check("ook zonder beschrijving: het cluster uit de titel telt", ontdubbel(twee, (x) => x.title, (x) => x.severity).length === 2);
+  const zelfde = [
+    { title: "[Stap 1][tracking_cvr_drop] Heel account: ROAS", description: "ROAS 0.13. Cluster: tracking_cvr_drop.", severity: "high" },
+    { title: "[Stap 2][tracking_cvr_drop] Heel account: ROAS", description: "ROAS 0.13 (stap 2). Cluster: tracking_cvr_drop.", severity: "critical" },
+  ];
+  const z = ontdubbel(zelfde, (x) => x.title, (x) => x.severity, { beschrijving: (x) => x.description });
+  check("zelfde titel en thema worden één (de zwaarste)", z.length === 1 && z[0].severity === "critical", JSON.stringify(z));
+  const zonderThema = [
+    { title: "Account: CPA", description: "CPA 45 tegen doel 30", severity: "high" },
+    { title: "Account: CPA", description: "CPA daalt op mobiel", severity: "high" },
+    { title: "Account: CPA", description: "CPA 45 tegen doel 30", severity: "medium" },
+  ];
+  check("zonder thema: andere beschrijving blijft, gelijke wordt één", ontdubbel(zonderThema, (x) => x.title, (x) => x.severity, { beschrijving: (x) => x.description }).length === 2);
+  const vertaald = [
+    { title: "[Stap 1][tracking_cvr_drop] Heel account: ROAS", description: "a", severity: "high" },
+    { title: "[Stap 6][search_budget_cap] Heel account: ROAS", description: "b", severity: "high" },
+  ];
+  check("ruweTitel: een vertaalde titel houdt het thema", ontdubbel(vertaald, () => "Rendement daalt", (x) => x.severity, { ruweTitel: (x) => x.title }).length === 2);
+}
+
+console.log("\nReview visueel #5: alleen een pijplijntitel wordt als afgekapt gelezen");
+{
+  const vrij = "Conversies op de merkcampagnes en de generieke zoekcampagnes daalden 40% sinds sept";
+  const tachtig = vrij.padEnd(80, "x").slice(0, 80);
+  check("testtitel is 80 tekens", tachtig.length === 80);
+  const v = schoneTitel(tachtig);
+  check("vrije tekst van 80 tekens blijft heel", !v.afgekapt && !v.tekst.endsWith("…"), JSON.stringify(v));
+}
+
+console.log("\nReview visueel #6: namen blijven zoals ze zijn");
+gelijk("snake_case-naam na een punt", schoneTekst("Kosten stegen. pmax_shopping_nl verloor 20%."), "Kosten stegen. pmax_shopping_nl verloor 20%.");
+gelijk("iPad na een punt", schoneTekst("Mobiel daalt. iPad ook."), "Mobiel daalt. iPad ook.");
+gelijk("in De Bijenkorf", schoneTekst("Zichtbaar in De Bijenkorf."), "Zichtbaar in De Bijenkorf.");
+gelijk("voor Het Parool", schoneTekst("Een advertentie voor Het Parool."), "Een advertentie voor Het Parool.");
+gelijk("in Komende maand", schoneTekst("Meten in Komende maand."), "Meten in komende maand.");
+gelijk("binnen De komende week", schoneTekst("Effect binnen De komende week."), "Effect binnen de komende week.");
+gelijk("binnen Dit kwartaal", schoneTekst("Effect binnen Dit kwartaal."), "Effect binnen dit kwartaal.");
+gelijk("gewoon woord na punt krijgt nog steeds een hoofdletter", schoneTekst("Eerst meten. daarna schalen."), "Eerst meten. Daarna schalen.");
+
+console.log("\nReview visueel #7: drie decimalen bij een verhouding of percentage");
+gelijk("ROAS 3.456", nlDecimalen("ROAS 3.456"), "ROAS 3,46");
+gelijk("ROAS: 3.456", nlDecimalen("ROAS: 3.456"), "ROAS: 3,46");
+gelijk("CTR 1.250%", nlDecimalen("CTR 1.250%"), "CTR 1,25%");
+gelijk("1.250% los", nlDecimalen("steeg 1.250%"), "steeg 1,25%");
+gelijk("CTR van 2.125", nlDecimalen("een CTR van 2.125"), "een CTR van 2,13");
+gelijk("duizendtal blijft", nlDecimalen("1.250 klikken"), "1.250 klikken");
+gelijk("CPA 1.250 blijft (kan € 1.250 zijn)", nlDecimalen("CPA 1.250"), "CPA 1.250");
 
 console.log("\nA12: ontdubbelen");
 check("ernstRang kent Nederlands", ernstRang("hoog") < ernstRang("midden") && ernstRang("midden") < ernstRang("laag") && ernstRang("critical") < ernstRang("hoog"));
@@ -171,6 +241,11 @@ console.log("\nA13: datums");
 gelijk("Deadline", toonDatum("2026-09-04"), "4 sep 2026");
 gelijk("met tijd", toonDatum("2026-12-08T10:00:00Z"), "8 dec 2026");
 gelijk("geen datum", toonDatum("Deze week"), "Deze week");
+// Review visueel #13: een run om 23:30 UTC is in Nederland al de volgende dag.
+gelijk("23:30Z is in Nederland de volgende dag (winter)", toonDatum("2026-12-08T23:30:00Z"), "9 dec 2026");
+gelijk("22:30Z in de zomer ook", toonDatum("2026-07-08T22:30:00.000Z"), "9 jul 2026");
+gelijk("met offset", toonDatum("2026-12-08T23:30:00+00:00"), "9 dec 2026");
+gelijk("kale datum blijft die dag", toonDatum("2026-12-08"), "8 dec 2026");
 gelijk("in lopende tekst", toonAnalyseTekst("GRN 2026 (2026-11-04)"), "GRN 2026 (4 nov 2026)");
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

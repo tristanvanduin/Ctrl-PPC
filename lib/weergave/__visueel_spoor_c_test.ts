@@ -48,7 +48,7 @@ for (const p of ["components/terminal/god-mode.tsx", "components/terminal/god-vi
 
 // C17: initialen.
 check("C17: GreenTech (demo) is GR, niet G(", initialen("GreenTech (demo)") === "GR", initialen("GreenTech (demo)"));
-check("C17: twee woorden", initialen("Leather Furniture") === "LF");
+check("C17: twee woorden", initialen("Klant Voorbeeld") === "KV");
 check("C17: alleen tekens", initialen("(demo)") === "D");
 check("C17: leeg", initialen("   ") === "•");
 
@@ -127,6 +127,27 @@ check("#92: ankers", anker("1.3 Uitnodigingen en verzoeken") === "1-3-uitnodigin
 check("#92: koppen uit de markdown", koppenUitMarkdown("# T\n\n## Een\ntekst\n## Twee [link](x)\n```\n## niet\n```\n").map((k) => k.tekst).join("|") === "Een|Twee link");
 // #93: Accepteren en Later bij elkaar in de voet.
 check("#93: Accepteren in de voet bij één uitnodiging", /enkel && enkelOpen &&/.test(lees("components/layout/uitnodiging-popup.tsx")));
+
+// Review visueel #8: een afgeleid CPA-doel draagt het merkteken van een ingesteld jaardoel niet.
+{
+  const dgm = lees("components/dashboard/dgm-view.tsx");
+  check("#8: de CPA-kaart merkt het doel alleen als het ingesteld is", /doelGemerkt=\{cpaDoel\?\.herkomst !== "afgeleid"\}/.test(dgm));
+  check("#8: zonder merkteken geen data-cijfer", /doelGemerkt\s*\?\s*<span data-cijfer="jaardoel"[^]*?:\s*<span data-doel-afgeleid/.test(dgm));
+}
+// Review visueel #9: de notities lezen ook zonder in beeld te komen, en tonen geen vorige klant.
+{
+  const cn = lees("components/dashboard/client-notes.tsx");
+  check("#9: uiterlijk-tijd naast de observer", /setTimeout\(\(\) => \{ setInBeeld\(true\)/.test(cn) && /NOTITIES_UITERLIJK_MS = \d+/.test(cn));
+  check("#9: notities horen bij de klant waarvoor ze gelezen zijn", /gelezenVoor === clientId/.test(cn) && /setGelezenVoor\(r\.voor\)/.test(cn));
+}
+// Review visueel #11: bij één kanaal staat de uitleg achter een (i).
+{
+  const cd = lees("components/dashboard/client-dashboard.tsx");
+  const blok = cd.slice(cd.indexOf("data-analyse-een-kanaal"), cd.indexOf("data-analyse-een-kanaal") + 500);
+  check("#11: de uitleg staat in een Uitleg", /<Uitleg label=/.test(blok) && !/^[^<]*vergelijken kanalen met elkaar; die staan/.test(blok), blok.slice(0, 200));
+}
+// Review visueel #14: geen merknaam van het platform in de Microsoft-uitleg (whitelabel).
+check("#14: Microsoft-uitleg zonder platformnaam", !/Microsoft-app voor Ctrl PPC/.test(lees("app/(app)/settings/page.tsx")));
 
 console.log(`visueel spoor C: ${passed} geslaagd, ${failed} gefaald`);
 if (failed) process.exit(1);

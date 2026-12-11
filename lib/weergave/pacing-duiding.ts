@@ -8,7 +8,8 @@
  *
  * De regels hier:
  * - Eén label heeft één toon, wat de grootheid ook is (de test legt dat over alle verhoudingen).
- * - "Vrijwel gelijk" alleen binnen ±5%; daarbuiten "iets" (5-15%) of zonder bijwoord (>15%).
+ * - "Vrijwel gelijk" (jaar) en "In de pas" (maand) alleen binnen ±5%; daarbuiten "iets" (5-15%) of
+ *   zonder bijwoord (>15%).
  * - Meer of minder uitgeven is geen oordeel: kosten zijn neutraal, behalve ruim meer dan toen
  *   (amber: daar hoort een blik op het budget bij). Groen is voorbehouden aan conversies die
  *   gelijk blijven of stijgen. Rood bestaat hier niet (dat is voor kosten zonder conversie).
@@ -50,14 +51,20 @@ export function pacingDuiding(
   const d = ratio - 1;
 
   if (vergelijking === "maand") {
-    // Op dezelfde dag van de vorige maand: het tempo. Binnen ±15% heet dat "in de pas".
+    // Op dezelfde dag van de vorige maand: het tempo. "In de pas" alleen binnen ±5%, zoals
+    // "vrijwel gelijk" op jaarniveau (review visueel #12): conversies -14% heetten hier groen "In de
+    // pas". Tussen 5 en 15% "iets"; conversies die iets achterlopen zijn amber, niet groen.
     if (grootheid === "conversies") {
       if (d >= DUIDELIJK) return maak("Loopt voor", "goed");
-      if (d > -DUIDELIJK) return maak("In de pas", "goed");
+      if (d >= VRIJWEL_GELIJK) return maak("Loopt iets voor", "goed");
+      if (d > -VRIJWEL_GELIJK) return maak("In de pas", "goed");
+      if (d > -DUIDELIJK) return maak("Loopt iets achter", "let_op");
       return maak("Loopt achter", "let_op");
     }
     if (d >= DUIDELIJK) return maak("Besteedt meer dan vorige maand", "let_op");
-    if (d > -DUIDELIJK) return maak("In de pas", "goed");
+    if (d >= VRIJWEL_GELIJK) return maak("Besteedt iets meer dan vorige maand", "neutraal");
+    if (d > -VRIJWEL_GELIJK) return maak("In de pas", "goed");
+    if (d > -DUIDELIJK) return maak("Besteedt iets minder dan vorige maand", "neutraal");
     return maak("Besteedt minder dan vorige maand", "neutraal");
   }
 

@@ -936,7 +936,7 @@ export default function SettingsPage() {
           onGewijzigd={naKoppelingWijziging}
           koppelenUit={!status?.koppelbaar?.microsoft_ads}
           envFallbackLabel="Wat is hiervoor nodig?"
-          envFallback={<p>Een eigen goedgekeurde Microsoft-app voor Ctrl PPC; tot die er is, koppelt het platform Microsoft Advertising per bureau.</p>}
+          envFallback={<p>Een eigen goedgekeurde Microsoft-app voor het platform; tot die er is, koppelt het platform Microsoft Advertising per bureau.</p>}
         />
 
         {/* ── GA4 ──────────────────────────────────────────────

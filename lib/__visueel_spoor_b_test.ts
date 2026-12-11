@@ -56,7 +56,7 @@ console.log("B4: notities");
   const fout = renderToStaticMarkup(createElement(NotitiesNietGelezen, { stand: "fout", onOpnieuw: () => {} }));
   check("mislukt: melding met Opnieuw", /role="alert"/.test(fout) && tekst(fout).includes("Opnieuw"));
   const b = bron("components/dashboard/client-notes.tsx");
-  check("de lezing zet een fout om in de stand 'fout' (niet stil leeg)", /if \(error\) return \{ stand: "fout" \}/.test(b) && /\.then\(\(r\) => \{ if \(!weg\) verwerk\(r\); \}\)/.test(b));
+  check("de lezing zet een fout om in de stand 'fout' (niet stil leeg)", /if \(error\) return \{ stand: "fout", voor \}/.test(b) && /\.then\(\(r\) => \{ if \(!weg\) verwerk\(r\); \}\)/.test(b));
   check("ruimere voorsprong dan 200 px", /rootMargin: "100% 0px"/.test(b));
 }
 
@@ -179,7 +179,8 @@ console.log("B15-B18: Bevindingen");
   const pq = bron("components/insights/proposal-queue.tsx");
   check("B15: knoppen onder de tekst op een telefoon", /flex flex-col gap-2 sm:flex-row sm:items-start" data-voorstel-rij/.test(pq));
   const kk = bron("components/dashboard/kanaalkaarten.tsx");
-  check("B16: het kruisje zonder woorden tot 2xl", /<X className="h-2\.5 w-2\.5" \/><span className="hidden 2xl:inline">alle kanalen<\/span>/.test(kk));
+  check("B16: het kruisje zonder zichtbare woorden tot 2xl, wel voor een schermlezer (review #10)", /<X className="h-2\.5 w-2\.5" aria-hidden="true" \/><span className="sr-only 2xl:not-sr-only">alle kanalen<\/span>/.test(kk));
+  check("B16: de woorden niet meer hidden (geen naam voor een schermlezer)", !/hidden 2xl:inline">alle kanalen/.test(kk));
   const tb = bron("components/insights/tasks-block.tsx");
   check("B17: de badge in de knop, niet absoluut op de hoek", !/absolute -top-1 -right-1/.test(tb) && (tb.match(/data-taakbadge/g) ?? []).length === 2);
   check("B17: zonder taken geen voortgangsbalk", /\{tasks\.length > 0 && (?:!toontAiLijst && )?\(\s*<div className="mb-4" role="progressbar"/.test(tb) && /\{completed\} van \{tasks\.length\} afgerond/.test(tb));

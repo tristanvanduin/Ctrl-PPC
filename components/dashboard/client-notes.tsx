@@ -141,8 +141,21 @@ export function NotitiesNietGelezen({ stand, onOpnieuw }: { stand: NotitieStand;
   );
 }
 
+/**
+ * Uiterlijk na zoveel ms lezen, ook als de kaarten niet in beeld komen (review visueel #9): een
+ * volledige-paginaopname of een kaart ver onder de vouw bleef anders eeuwig op het skelet staan.
+ */
+export const NOTITIES_UITERLIJK_MS = 4000;
+
+const GEEN_NOTITIES: ClientNote[] = [];
+
 export function ClientNotes({ clientId }: { clientId: string }) {
-  const [notes, setNotes] = useState<ClientNote[]>([]);
+  const [notesRuw, setNotes] = useState<ClientNote[]>([]);
+  // Voor welke klant de lezing hierboven is (review visueel #9): bij een klantwissel stonden de
+  // notities van de vorige klant er even. Tot de lezing van DEZE klant binnen is: het skelet.
+  const [gelezenVoor, setGelezenVoor] = useState<string | null>(null);
+  const actueel = !supabase || gelezenVoor === clientId;
+  const notes = actueel ? notesRuw : GEEN_NOTITIES;
   // B4 (visuele ronde, 11 december 2026): hier stond één `loading` die op true begon, en de
   // lezing vertrok pas als een IntersectionObserver de kaarten in beeld zag. Een pagina die niet
   // scrolt (een volledige-paginaopname, een groot scherm met de kaarten net onder de rand) bleef
@@ -150,7 +163,8 @@ export function ClientNotes({ clientId }: { clientId: string }) {
   // nog niet gelezen (een rustig skelet, geen teller), aan het lezen (idem), gelezen (lijst en
   // teller) en mislukt (melding met Opnieuw).
   // Zonder Supabase valt er niets te lezen: dan meteen "klaar" (een lege lijst), zoals voorheen.
-  const [stand, setStand] = useState<NotitieStand>(() => (supabase ? "wacht" : "klaar"));
+  const [standRuw, setStand] = useState<NotitieStand>(() => (supabase ? "wacht" : "klaar"));
+  const stand: NotitieStand = actueel ? standRuw : standRuw === "leest" ? "leest" : "wacht";
   const loading = stand !== "klaar";
   const [editingId, setEditingId] = useState<string | null>(null);
   // Welke kaart een open toevoeg-formulier toont -- null als geen van beide.
@@ -162,8 +176,9 @@ export function ClientNotes({ clientId }: { clientId: string }) {
 
   // De lezing zelf geeft de nieuwe stand terug in plaats van hem te zetten: zo zet het effect
   // hieronder de stand pas in de `.then` (na de lezing), nooit synchroon in het effect.
-  const leesNotities = useCallback(async (): Promise<{ stand: NotitieStand; notes?: ClientNote[] }> => {
-    if (!supabase) return { stand: "klaar", notes: [] };
+  const leesNotities = useCallback(async (): Promise<{ stand: NotitieStand; notes?: ClientNote[]; voor: string }> => {
+    const voor = clientId;
+    if (!supabase) return { stand: "klaar", notes: [], voor };
     // try/catch om de laadtoestand: zonder dit blijft de spinner bij een afwijzing voor altijd
     // staan, en dan is niet te zien of het traag is, leeg, of stuk. Ditzelfde patroon liet de
     // sprintpagina oneindig laden.
@@ -171,14 +186,15 @@ export function ClientNotes({ clientId }: { clientId: string }) {
       const { data, error } = await dbSelect<ClientNote>("client_notes", {
         select: "*", clientId, order: { column: "created_at", ascending: false },
       });
-      if (error) return { stand: "fout" };
-      return { stand: "klaar", notes: data };
+      if (error) return { stand: "fout", voor };
+      return { stand: "klaar", notes: data, voor };
     } catch {
-      return { stand: "fout" };
+      return { stand: "fout", voor };
     }
   }, [clientId]);
-  const verwerk = useCallback((r: { stand: NotitieStand; notes?: ClientNote[] }) => {
-    if (r.notes) setNotes(r.notes);
+  const verwerk = useCallback((r: { stand: NotitieStand; notes?: ClientNote[]; voor: string }) => {
+    setNotes(r.notes ?? []);
+    setGelezenVoor(r.voor);
     setStand(r.stand);
   }, []);
   // Na opslaan of verwijderen opnieuw lezen.
@@ -187,8 +203,9 @@ export function ClientNotes({ clientId }: { clientId: string }) {
   // Pas lezen als de kaarten in de buurt komen. Ze staan onderaan een pagina van ruim 5.000 px, en
   // bij het laden van het Overzicht las dit al een verzoek dat de meeste bezoeken nooit te zien
   // kregen. De voorsprong is een hele schermhoogte (was 200 px), zodat wie scrolt geen skelet ziet.
-  // Zonder observer (oude browser, test zonder DOM) meteen lezen. Tot de lezing staat er een
-  // rustig skelet zonder teller (zie `stand` hierboven), nooit "(0)".
+  // Zonder observer (oude browser, test zonder DOM) meteen lezen, en met observer uiterlijk na
+  // NOTITIES_UITERLIJK_MS (review visueel #9). Tot de lezing staat er een rustig skelet zonder
+  // teller (zie `stand` hierboven), nooit "(0)".
   const wortel = useRef<HTMLDivElement>(null);
   const [inBeeld, setInBeeld] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
@@ -199,7 +216,8 @@ export function ClientNotes({ clientId }: { clientId: string }) {
       { rootMargin: "100% 0px" }
     );
     observer.observe(el);
-    return () => observer.disconnect();
+    const uiterlijk = window.setTimeout(() => { setInBeeld(true); observer.disconnect(); }, NOTITIES_UITERLIJK_MS);
+    return () => { observer.disconnect(); window.clearTimeout(uiterlijk); };
   }, []);
   // Opnieuw na een fout: eerst terug naar het skelet (in de klik, niet in een effect), dan lezen.
   const opnieuw = useCallback(() => { setStand("leest"); void fetchNotes(); }, [fetchNotes]);

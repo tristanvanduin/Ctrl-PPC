@@ -28,7 +28,7 @@ import { budgetAdvies, doelOordeel, gebruikteDoelReeks, jaardoelBereik, oordeelO
 import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { geenBeursfilterTekst } from "@/lib/overzicht/beursfilter";
-import { ernstLabel, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
+import { analyseThema, ernstLabel, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
 
 // ─── Account type vocabulary ─────────────────────────────────────────
 
@@ -265,6 +265,9 @@ function computeBusinessCauses(
         .sort((a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99)),
       (i) => translateInsightTitle(i),
       (i) => i.severity,
+      // Op titel plus thema: twee bevindingen met dezelfde vertaalde titel en een ander thema
+      // blijven allebei (review visueel #1).
+      { beschrijving: (i) => i.description, ruweTitel: (i) => i.title },
     );
 
     for (const ins of sorted.slice(0, 3)) {
@@ -401,9 +404,19 @@ function translateInsightTitle(ins: DbInsight): string {
   return toonAnalyseTitel(ins.title);
 }
 
+/**
+ * Het thema (cluster) uit de opgeslagen titel vooraan de uitleg, als de beschrijving het zelf niet
+ * noemt: de titel toont het niet meer, en het is de diagnose (review visueel #1).
+ */
+function metThema(ruweTitel: string, tekst: string, ruweBeschrijving: string | null | undefined): string {
+  const thema = analyseThema(ruweTitel, null);
+  if (!thema || analyseThema(null, ruweBeschrijving)) return tekst;
+  return tekst ? `Thema: ${thema}. ${tekst}` : `Thema: ${thema}.`;
+}
+
 function translateInsightDescription(ins: DbInsight): string {
   // Use the existing description but clean up jargon if needed
-  let desc = toonAnalyseTekst(ins.description);
+  let desc = metThema(ins.title, toonAnalyseTekst(ins.description), ins.description);
   desc = desc.replace(/Search Lost IS \(Budget\)/gi, "verloren zichtbaarheid door budget");
   desc = desc.replace(/Search Lost IS \(Rank\)/gi, "verloren zichtbaarheid door concurrentie");
   desc = desc.replace(/\bCVR\b/g, "conversieratio");
@@ -651,10 +664,10 @@ function computeActions(
       .filter((t) => t.status !== "completed" && t.status !== "afgerond")
       .sort((a, b) => (priorityOrder[a.priority] ?? 99) - (priorityOrder[b.priority] ?? 99));
 
-    for (const task of ontdubbel(sorted, (t) => t.title, (t) => t.priority).slice(0, 3)) {
+    for (const task of ontdubbel(sorted, (t) => t.title, (t) => t.priority, { beschrijving: (t) => t.description }).slice(0, 3)) {
       actions.push({
         title: toonAnalyseTitel(task.title),
-        why: toonAnalyseTekst(task.description),
+        why: metThema(task.title, toonAnalyseTekst(task.description), task.description),
         impact: task.priority === "critical" || task.priority === "high" ? "hoog" : task.priority === "medium" ? "middel" : "laag",
         status: statusLabel(task.status),
         deadline: task.due_date ? toonDatum(task.due_date) : undefined,
@@ -794,6 +807,7 @@ function KpiCard({
   lagerIsBeter = false,
   richting,
   doelNaam = "Doel",
+  doelGemerkt = true,
 }: {
   label: string;
   /** Welk doel dit is, in de namen van de Prognose (ForecastMetric, plus adSpend): de cijfercontrole
@@ -824,6 +838,12 @@ function KpiCard({
   richting?: DoelRichting;
   /** Het woord voor het doel; "Geschat" bij een budget dat niemand heeft ingevoerd (vorig jaar +5%). */
   doelNaam?: string;
+  /**
+   * Of het doel het merkteken `data-cijfer="jaardoel"` draagt. Niet bij een AFGELEID CPA-doel
+   * (review visueel #8): de cijfercontrole legt het jaardoel naast dat van de Prognose
+   * (`result.kpi.annualTarget`), en een afgeleid doel uit het budgetadvies is een andere bron.
+   */
+  doelGemerkt?: boolean;
 }) {
   const fmtVal = format === "currency" ? fmt : format === "ratio" ? formatRoas : num;
   // Draai het teken om als lager beter is; daarna gelden dezelfde drempels voor alle metrics.
@@ -873,7 +893,9 @@ function KpiCard({
         {geenDoel ? (
           <span className="whitespace-nowrap text-micro text-muted-foreground">Geen doel ingesteld</span>
         ) : (
-          <span className="whitespace-nowrap text-micro text-muted-foreground">{doelNaam}: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
+          <span className="whitespace-nowrap text-micro text-muted-foreground">{doelNaam}: {doelGemerkt
+            ? <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span>
+            : <span data-doel-afgeleid="">{fmtVal(target)}</span>}</span>
         )}
         <span className={`whitespace-nowrap text-micro font-semibold ${statusColor}`}>
           Prognose: {forecastVal === null ? "—" : geenDoel ? fmtVal(forecastVal) : `${fmtVal(forecastVal)} (${pct(diffPct)})`}
@@ -1198,6 +1220,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                 format="currency"
                 lagerIsBeter
                 doelNaam={cpaDoel?.herkomst === "afgeleid" ? "Afgeleid doel" : "Doel"}
+                doelGemerkt={cpaDoel?.herkomst !== "afgeleid"}
               />
             );
           })()}

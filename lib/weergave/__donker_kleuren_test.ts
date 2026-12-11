@@ -50,6 +50,17 @@ for (const f of [...bestanden("components"), ...bestanden("app")]) {
 check("C8-detector vindt de oude fout", C8.test(`className="text-amber-700 dark:text-amber-200"`));
 check("C9-detector vindt de oude fout", C9.test(`className="rounded-lg bg-brand-blue-ink px-3 text-white"`));
 check("C9-detector laat een tint staan", !C9.test(`className="bg-brand-blue-ink/10 text-brand-blue-ink"`));
+// Review visueel #14: primair is in donker #4f46e5, als vulling. Als tekst of ring op een kaart
+// (#171a21) haalt die ~2,8:1; de focusring leest daarom zijn eigen --ring (#5b7cff, ~4,8:1), en
+// primair staat nergens als tekst-, rand- of ringkleur.
+{
+  const donker = css.match(/\.dark\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+  check("donker: de focusring is niet primair", /--ring:\s*#5b7cff/.test(donker) && !/--ring:\s*var\(--primary/.test(donker), donker.match(/--ring:[^;]*/)?.[0] ?? "geen --ring");
+  for (const f of [...bestanden("components"), ...bestanden("app")]) {
+    const m = readFileSync(f, "utf8").match(/\b(?:text|ring|outline|border)-primary(?![-\w])/);
+    if (m) check(`#14 ${f}`, false, `${m[0]}: primair is in donker alleen een vulling`);
+  }
+}
 check("donker: primair is geen tweede kleur", !/\.dark\s*\{[^}]*--primary:\s*var\(--brand-primary,\s*#5b7cff\)/.test(css));
 
 console.log(`donker-kleuren: ${passed} geslaagd, ${failed} gefaald`);

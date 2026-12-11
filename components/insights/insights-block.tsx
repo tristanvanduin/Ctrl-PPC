@@ -12,7 +12,7 @@ import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { budgetCpaNaam, formatRoas } from "@/lib/forecast-format";
 import { eersteGeenDoel, geenDoelZin, jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
 import { Uitleg } from "@/components/ui/uitleg";
-import { ernstLabel, ontdubbel, schoneTitel, toonAnalyseTekst } from "@/lib/weergave/analysetekst";
+import { analyseThema, ernstLabel, ontdubbel, schoneTitel, toonAnalyseTekst } from "@/lib/weergave/analysetekst";
 import { NietHerleidbaarBadge, OnbekendGetalUitleg } from "./analyse-tekst";
 
 type InsightType = "critical" | "warning" | "positive" | "info";
@@ -867,12 +867,14 @@ export function InsightsBlock({
 
   // Sort dbInsights by severity priority
   const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, positive: 4 };
-  // Ontdubbeld op de opgeschoonde titel: dezelfde bevinding uit stap 1 en stap 2 stond er anders
-  // drie keer bijna gelijk onder elkaar (visuele ronde #31).
+  // Ontdubbeld op de opgeschoonde titel plus het thema: dezelfde bevinding uit stap 1 en stap 2
+  // stond er anders drie keer bijna gelijk onder elkaar (visuele ronde #31), maar twee bevindingen
+  // met dezelfde kale titel en een ander thema blijven allebei staan (review visueel #1).
   const sortedDbInsights = ontdubbel(
     [...channelFiltered].sort((a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99)),
     (i) => i.title,
     (i) => i.severity,
+    { beschrijving: (i) => i.description },
   );
 
   return (
@@ -906,6 +908,11 @@ export function InsightsBlock({
             const insType = severityToType[ins.severity] ?? "info";
             const isSelected = selectedInsightId === ins.id;
             const titel = schoneTitel(ins.title);
+            // Het thema (de diagnose) als chip; staat hetzelfde thema ook in de beschrijving, dan
+            // daar niet nog eens.
+            const thema = analyseThema(ins.title, ins.description);
+            const themaInTekst = analyseThema(null, ins.description);
+            const beschrijving = toonAnalyseTekst(ins.description, { thema: thema && (!themaInTekst || themaInTekst === thema) ? "weg" : "tekst" });
             return (
               <button
                 key={ins.id}
@@ -929,6 +936,11 @@ export function InsightsBlock({
                     }`}>
                       {ernstLabel(ins.severity)}
                     </span>
+                    {thema && (
+                      <span className="inline-block text-micro font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground" data-thema>
+                        {thema}
+                      </span>
+                    )}
                     {titel.nietHerleidbaar && <NietHerleidbaarBadge />}
                     <span className="text-micro text-muted-foreground">{ins.affected_entity}</span>
                     {ins.action_required && (
@@ -936,7 +948,7 @@ export function InsightsBlock({
                     )}
                   </div>
                   <p className="text-sm font-medium text-brand-gray">{titel.tekst}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{toonAnalyseTekst(ins.description)}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{beschrijving}</p>
                 </div>
               </button>
             );

@@ -8,7 +8,8 @@ import { budgetCpaNaam } from "@/lib/forecast-format";
 import { getClientSettings } from "@/lib/client-settings";
 import { supabase, type KpiSnapshot } from "@/lib/supabase";
 import { dbSelect } from "@/lib/data-access/client-read";
-import { channelOfSopType, type InsightChannel } from "@/lib/insights/channel-of";
+import { type InsightChannel } from "@/lib/insights/channel-of";
+import { takenTelling } from "@/lib/weergave/taken-telling";
 import { dbDelete, dbInsert, dbUpdate } from "@/lib/data-access/client-write";
 import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { BRAND_NAME } from "@/lib/branding/brand";
@@ -323,14 +324,12 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
   // Een taak zonder sop_type is niet toe te wijzen (zie migratie 104: alleen demo-dagen waarop
   // alle kanalen tegelijk draaiden) en valt uit elk kanaalfilter, in plaats van bij Google te
   // worden gerekend.
-  const filteredAiTasks = useMemo(() => {
-    const channelTasks = channel
-      ? aiTasks.filter((t) => t.sop_type != null && channelOfSopType(t.sop_type) === channel)
-      : aiTasks;
-    return selectedInsightId
-      ? channelTasks.filter((t) => t.recommendation_id && recInsightMap.get(t.recommendation_id) === selectedInsightId)
-      : channelTasks;
-  }, [aiTasks, channel, selectedInsightId, recInsightMap]);
+  const openInChecklist = tasks.filter((t) => !t.done).length;
+  const telling = useMemo(
+    () => takenTelling({ aiTaken: aiTasks, kanaal: channel, gekozenInzicht: selectedInsightId, inzichtVanAanbeveling: recInsightMap, opActies: cadence === "actions", openInChecklist }),
+    [aiTasks, channel, selectedInsightId, recInsightMap, cadence, openInChecklist],
+  );
+  const filteredAiTasks = telling.zichtbaar;
   const aiTakenLijst = useTruncatedList(filteredAiTasks, AI_TAKEN_ZICHTBAAR);
 
   useEffect(() => {
@@ -418,8 +417,9 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
   // C27 (#6/#43): één telling per begrip. Op Acties staat de lijst van de analyses (als die er is),
   // anders de checklist; de badge en de "n van m" tellen wat er werkelijk onder staat. De badge
   // telde dynamische taken plus AI-taken op (493) naast een lijst van 3 en een kop "0 van 9".
-  const toontAiLijst = cadence === "actions" && aiTasks.length > 0;
-  const actieBadge = aiTasks.length > 0 ? aiTasks.length : tasks.filter((t) => !t.done).length;
+  // Sinds review visueel #3 ook gefilterd op kanaal en inzicht (lib/weergave/taken-telling.ts).
+  const { toontAiLijst, aantal: actieBadge } = telling;
+  const geenKanaalTaken = telling.kanaalTaken.length === 0;
 
   return (
     <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
@@ -439,7 +439,7 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
         )}
         {toontAiLijst && (
           <span className="text-xs text-muted-foreground">
-            {aiTasks.length} open {aiTasks.length === 1 ? "actie" : "acties"}
+            {telling.aantal} open {telling.aantal === 1 ? "actie" : "acties"}{selectedInsightId ? " bij dit inzicht" : ""}
           </span>
         )}
       </div>
@@ -465,9 +465,9 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
                 {actieBadge}
               </span>
             )}
-            {c !== "actions" && c === cadence && aiTasks.length > 0 && (
+            {c !== "actions" && c === cadence && filteredAiTasks.length > 0 && (
               <span data-taakbadge="" className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-brand-blue px-1 text-micro font-bold tabular-nums text-white">
-                {aiTasks.length}
+                {filteredAiTasks.length}
               </span>
             )}
           </button>
@@ -547,15 +547,22 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
         </div>
       )}
 
-      {/* Fallback message when no AI tasks on Acties tab */}
-      {cadence === "actions" && !aiTasksLoading && aiTasks.length === 0 && (
+      {/* Gekozen inzicht zonder taken in dit kanaal: zeg dat, in plaats van een lege kaart. */}
+      {!aiTasksLoading && telling.leegBijInzicht && (
+        <p data-taken-leeg-bij-inzicht="" className="text-micro text-muted-foreground mb-3 px-2 py-1.5 bg-gray-50 rounded-lg">
+          Geen open acties bij dit inzicht. Wis het filter bij Inzichten om alle acties te zien.
+        </p>
+      )}
+
+      {/* Fallback message when no AI tasks on Acties tab (voor dit kanaal) */}
+      {cadence === "actions" && !aiTasksLoading && geenKanaalTaken && (
         <p className="text-micro text-muted-foreground mb-3 px-2 py-1.5 bg-gray-50 rounded-lg">
           Nog geen acties uit een analyse. Draai een maandanalyse onder Analyseren; tot die tijd staat hieronder de checklist.
         </p>
       )}
 
       {/* Legacy tasks: show for non-actions tabs, or as fallback when no AI tasks */}
-      {(cadence !== "actions" || aiTasks.length === 0) && (
+      {(cadence !== "actions" || geenKanaalTaken) && (
       <div className="space-y-1 max-h-[400px] overflow-y-auto">
         {tasks.map((task) => (
           <button
