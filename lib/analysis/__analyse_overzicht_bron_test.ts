@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { demoRows } from "../demo/demo-rows";
 import { demoAnalyseRuns } from "../demo/analyses-demo";
-import { ANALYSE_CATALOGUS, groepeerOpStatus, laatsteRunPerSectie } from "./analysis-catalog";
+import { ANALYSE_CATALOGUS, analysesVoorKanalen, groepeerOpStatus, laatsteRunPerSectie } from "./analysis-catalog";
 
 let failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -37,6 +37,19 @@ assert(/laatsteRunPerSectie\(\[\.\.\.\(error \? \[\] : data\), \.\.\.demoAnalyse
 assert(/useTruncatedList\(uitgevoerd, UITGEVOERD_ZICHTBAAR\)/.test(bron) && /uitgevoerdLijst\.zichtbaar\.map/.test(bron) && !/\{uitgevoerd\.map/.test(bron), "de gedraaide analyses tonen de ingekorte lijst");
 assert(/useTruncatedList\(open, openZichtbaar\(uitgevoerd\.length\)\)/.test(bron), "de open helft krijgt wat er over is van de zeven regels");
 assert((bron.match(/<MeerKnop/g) ?? []).length === 2, "beide helften hebben een knop met het aantal");
+
+// Ronde op een echte klant (11 december 2026): "0 van 22 gedraaid" bij een klant met alleen Google telde de
+// analyses van Meta, LinkedIn, Microsoft en Alle kanalen mee.
+{
+  const alleenGoogle = analysesVoorKanalen(["google"]);
+  assert(alleenGoogle.length > 0 && alleenGoogle.every((a) => a.kanaal === "google"), "alleen Google: alleen de Google-analyses");
+  assert(alleenGoogle.length < ANALYSE_CATALOGUS.length, `minder dan de hele catalogus (${alleenGoogle.length} van ${ANALYSE_CATALOGUS.length})`);
+  assert(analysesVoorKanalen(["google", "meta"]).some((a) => a.kanaal === "blended"), "met twee kanalen ook Alle kanalen");
+  assert(analysesVoorKanalen(null).length === ANALYSE_CATALOGUS.length, "kanalen onbekend: de hele catalogus");
+  const g = groepeerOpStatus(new Map([["cross_channel_v1", "2026-09-01"]]), undefined, ["google"]);
+  assert(g.uitgevoerd.length === 0 && g.open.every((a) => a.kanaal === "google"), "groepeerOpStatus volgt de kanalen");
+  assert(/\{uitgevoerd\.length\} van \{totaal\} gedraaid/.test(bron) && /kanalen=\{kanalen\}/.test(readFileSync("components/dashboard/client-dashboard.tsx", "utf8")), "de teller telt alleen de analyses van de kanalen van de klant");
+}
 
 if (failed > 0) { console.error(`\n${failed} assertie(s) gefaald`); process.exit(1); }
 console.log("\nalle tests voor de bron van 'Alle analyses' geslaagd");

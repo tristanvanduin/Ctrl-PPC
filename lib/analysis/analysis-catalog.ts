@@ -98,11 +98,24 @@ export interface GegroepeerdeAnalyses {
  * @param laatsteRuns sectie → datum van de laatste run
  * @param kanaal beperk tot één kanaal; weglaten geeft alles
  */
+/**
+ * De analyses die bij de kanalen van deze klant horen: die van zijn kanalen, en die van Alle kanalen alleen bij
+ * meer dan één kanaal. Ronde op een echte klant (11 december 2026): "0 van 22 gedraaid" bij een klant met alleen
+ * Google telde ook de Meta-, LinkedIn- en Microsoft-analyses en de kanaaloverstijgende mee. Null: niet bekend,
+ * dan de hele catalogus zoals voorheen.
+ */
+export function analysesVoorKanalen(kanalen: readonly string[] | null | undefined): AnalyseDefinitie[] {
+  if (!kanalen) return ANALYSE_CATALOGUS;
+  return ANALYSE_CATALOGUS.filter((a) => (a.kanaal === "blended" ? kanalen.length > 1 : kanalen.includes(a.kanaal)));
+}
+
 export function groepeerOpStatus(
   laatsteRuns: Map<string, string>,
-  kanaal?: AnalyseKanaal
+  kanaal?: AnalyseKanaal,
+  kanalen?: readonly string[] | null,
 ): GegroepeerdeAnalyses {
-  const relevant = kanaal ? ANALYSE_CATALOGUS.filter((a) => a.kanaal === kanaal) : ANALYSE_CATALOGUS;
+  const basis = analysesVoorKanalen(kanalen);
+  const relevant = kanaal ? basis.filter((a) => a.kanaal === kanaal) : basis;
   const metStatus: AnalyseStatus[] = relevant.map((a) => ({ ...a, laatst: laatsteRuns.get(a.section) ?? null }));
 
   const uitgevoerd = metStatus

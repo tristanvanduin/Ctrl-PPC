@@ -1779,7 +1779,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       >
         Wat er klaarstaat
       </Section>
-      <AnalysisOverview clientId={clientId} onKiesKanaal={setAnalysisChannel} />
+      <AnalysisOverview clientId={clientId} onKiesKanaal={setAnalysisChannel} kanalen={kanalen} />
     </div>
   );
 }
