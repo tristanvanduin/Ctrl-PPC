@@ -11,6 +11,7 @@ import { useClientHistoricalData, useClientDataState } from "@/lib/client-data-p
 import { isTeamOwner, OWNER_TEAM, ownerLabel } from "@/lib/branding/brand";
 import { computeForecast, geenDoelVoor, jaarprognoseVerhouding, ytdGerealiseerd, type ClientForecast, type ForecastKPI } from "@/lib/forecast";
 import { geenDoelZin, jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
+import { bronInGewoneTaal } from "@/lib/voorstel-herkomst";
 import { budgetGeschat } from "@/lib/pacing/budget-status";
 import { googleHealthScore, type HealthScore, type Anomaly } from "@/lib/health-score";
 import { getClientSettings, kpiDoelenIngevoerd } from "@/lib/client-settings";
@@ -66,6 +67,9 @@ interface DbInsight {
   affected_entity_type: string;
   metric: string;
   action_required: boolean;
+  /** Welke analyse en wanneer: de oorzaak staat op het venster van DIE analyse, niet op de periode van de pagina. */
+  sop_type?: string | null;
+  analysis_date?: string | null;
 }
 
 interface DbRecommendation {
@@ -254,6 +258,21 @@ interface BusinessCause {
   title: string;
   explanation: string;
   impact: "hoog" | "middel" | "laag";
+  /** Bij een oorzaak uit een analyse: "Uit Google Ads, maandanalyse van 11 dec 2026" (bronVanInzicht). */
+  bron?: string;
+}
+
+/**
+ * Waar een oorzaak uit een analyse vandaan komt, als één regel (ronde op een echte klant, 11 december 2026).
+ * Doelen zei "rendement op advertentiebudget: 0,13 (was 3,11)" zonder venster, naast een ROAS-tegel op het
+ * Overzicht van 0,83× (+193%) over twaalf maanden: twee tegengestelde verhalen over dezelfde KPI, en de lezer
+ * kon ze niet verzoenen. De analyse bewaart haar venster niet; wel welke analyse het was en wanneer.
+ */
+export function bronVanInzicht(i: { sop_type?: string | null; analysis_date?: string | null }): string | undefined {
+  if (!i.sop_type && !i.analysis_date) return undefined;
+  const wat = i.sop_type ? bronInGewoneTaal(i.sop_type) : "een analyse";
+  const wanneer = i.analysis_date ? ` van ${toonDatum(i.analysis_date)}` : "";
+  return `Uit ${wat}${wanneer}, over het venster van die analyse; niet de periode van de cijfers hierboven.`;
 }
 
 function computeBusinessCauses(
@@ -287,6 +306,7 @@ function computeBusinessCauses(
         title: translateInsightTitle(ins),
         explanation: translateInsightDescription(ins),
         impact,
+        bron: bronVanInzicht(ins),
       });
     }
     return causes;
@@ -1086,7 +1106,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
 
   useEffect(() => {
     dbSelect<DbInsight>("sop_insights", {
-      select: "id, title, description, severity, insight_type, affected_entity, affected_entity_type, metric, action_required",
+      select: "id, title, description, severity, insight_type, affected_entity, affected_entity_type, metric, action_required, sop_type, analysis_date",
       clientId, order: { column: "created_at", ascending: false }, limit: 20,
     }).then(({ data: rows }) => setDbInsights(rows));
 
@@ -1359,6 +1379,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                 </div>
                 <p className="text-sm font-medium text-brand-gray mb-1">{cause.title}</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">{cause.explanation}</p>
+                {cause.bron && <p className="mt-2 text-micro text-muted-foreground" data-oorzaak-bron>{cause.bron}</p>}
               </div>
             ))}
           </div>

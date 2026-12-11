@@ -298,6 +298,13 @@ async function main() {
       const a = computeActions(g.f, true, [], [taak("1", "Oude taak die vervangen is", "vervangen"), taak("2", "Open taak", "open"), taak("3", "Afgewezen taak", "rejected")] as never);
       check("Lopende acties: geen vervangen of afgewezen taak", a.some((x) => x.title === "Open taak") && !a.some((x) => /vervangen|Afgewezen taak/.test(x.title) || x.status === "Vervangen"), JSON.stringify(a.map((x) => [x.title, x.status])));
     }
+    // Belangrijkste oorzaken: een oorzaak uit een analyse noemt welke analyse en wanneer (ronde 11 december 2026).
+    {
+      const { bronVanInzicht } = await import("../components/dashboard/dgm-view");
+      const b = bronVanInzicht({ sop_type: "monthly", analysis_date: "2026-12-11" }) ?? "";
+      check("oorzaak uit een analyse: bron en datum, en dat het venster van de analyse is", b.includes("maandanalyse") && b.includes("11 dec 2026") && b.includes("venster van die analyse"), b);
+      check("zonder bron: geen regel", bronVanInzicht({}) === undefined);
+    }
     check("vast doel: 'Doel', niet 'Geschat doel'", /Doel: /.test(gVast.dgm) && !/Geschat doel/.test(gVast.dgm), naNa(gVast.dgm, "oel:", 200));
     check("met de julimaand, vast doel: 'om het jaardoel te halen', zonder haakjes",
       /om het jaardoel te halen, is pas te berekenen/.test(gVast.banner) && !/geschat|vorig jaar/.test(gVast.banner), gVast.banner);
