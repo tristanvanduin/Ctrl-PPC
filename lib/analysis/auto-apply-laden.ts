@@ -61,8 +61,13 @@ export function dekkingUitRuns(runs: readonly RunRij[], vanaf: Date, nu: Date): 
   let afgekapt = false;
   for (const { t, ch } of metDataset) {
     if (ch.success !== true) continue;
-    const terug = (typeof ch.afgekapt === "boolean" ? AUTO_APPLY_GESCHIEDENIS_DAGEN : 14) * 86_400_000;
+    // Een afgekapte ophaal bladert van nieuw naar oud en mist dus juist de OUDSTE dagen: hij dekt niets terug
+    // (controle 11 december 2026; "geen wijzigingen" is dan nooit waar) en breekt zo de keten.
+    const terug = ch.afgekapt === true ? 0 : (typeof ch.afgekapt === "boolean" ? AUTO_APPLY_GESCHIEDENIS_DAGEN : 14) * 86_400_000;
     if (begin === null || vorige === null || t - terug > vorige) begin = t - terug;
+    // Een latere ophaal die verder terugkijkt dan het begin van de keten, verlengt hem (een oude run van 14 dagen
+    // gevolgd door een van 30 gaf anders tot een maand lang "niet beoordeeld").
+    else begin = Math.min(begin, t - terug);
     vorige = t;
     if (ch.afgekapt === true && t >= vanaf.getTime()) afgekapt = true;
   }

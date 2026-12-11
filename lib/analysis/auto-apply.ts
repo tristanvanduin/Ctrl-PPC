@@ -311,7 +311,7 @@ export function beoordeelAutoApply(bewijs: AutoApplyBewijs | null | undefined): 
   const ongewensteWijzigingen = gs?.ongewenst ?? [];
   // Een geschiedenis die het venster niet helemaal dekt (een mislukte of ontbrekende sync, review 11 december 2026)
   // kan een bevinding dragen, maar geen "goed".
-  const status = ongewenst.length > 0 || ongewensteWijzigingen.length > 0 ? "bevinding" : ab && gs && gs.volledig ? "goed" : "niet_beoordeeld";
+  const status = ongewenst.length > 0 || ongewensteWijzigingen.length > 0 ? "bevinding" : ab && gs && gs.volledig && !gs.afgekapt ? "goed" : "niet_beoordeeld";
   return { status, toegestaan, ongewenst, ongewensteWijzigingen };
 }
 

@@ -724,7 +724,7 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
   // venster geeft alleen een feit als er iets gevonden is (een ondergrens), nooit een nul die niets meet (review
   // 11 december 2026).
   const gs = inv.autoApply?.geschiedenis;
-  if (gs && (gs.volledig || aantalOngewensteWijzigingen(gs) > 0)) uit.push({ ...basis, waarde: aantalOngewensteWijzigingen(gs), basis: BASIS_AA_WIJZIGINGEN });
+  if (gs && ((gs.volledig && !gs.afgekapt) || aantalOngewensteWijzigingen(gs) > 0)) uit.push({ ...basis, waarde: aantalOngewensteWijzigingen(gs), basis: BASIS_AA_WIJZIGINGEN });
   if (inv.doelgroeplijsten && inv.doelgroeplijsten.length > 0) {
     uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, lijstTeKlein), basis: BASIS_LIJST_TE_KLEIN });
     // Alleen als de doelgroeprijen de lijst-id hebben (markeerGetargeteLijsten): de te kleine lijsten met verkeer.

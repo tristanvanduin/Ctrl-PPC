@@ -240,6 +240,15 @@ async function lader(): Promise<void> {
   check("D8 een gat in de keten: gedekt vanaf 30 dagen voor de laatste, niet vanaf oktober", keten.gedektVanaf?.toISOString().slice(0, 10) === "2026-11-10", JSON.stringify(keten));
   const oudVeld = dekkingUitRuns([run("2026-12-10", { success: true })], new Date("2026-11-20T00:00:00Z"), NU);
   check("D9 een run van vóór 9 december (zonder het veld afgekapt) dekt 14 dagen", oudVeld.gedektVanaf?.toISOString().slice(0, 10) === "2026-11-26", JSON.stringify(oudVeld));
+  // Controle 11 december 2026: een afgekapte ophaal mist de oudste dagen, dus geen "goed" en geen feit "0 wijzigingen".
+  const afgekaptVers = await laadAutoApplyBewijs(metRuns([...dagelijks("2026-12-10", 30, { success: true, afgekapt: false }), run("2026-12-11", { success: true, afgekapt: true })]) as never, "gads-1", NU);
+  check("D10 de laatste sync is afgekapt, abonnementen vers en schoon, 0 rijen: NIET goed",
+    afgekaptVers.bewijs.geschiedenis?.afgekapt === true && beoordeelAutoApply(afgekaptVers.bewijs).status !== "goed", JSON.stringify(afgekaptVers.bewijs.geschiedenis));
+  check("D11 een gedekt venster met een afgekapte run, los getoetst: nog steeds niet goed",
+    beoordeelAutoApply({ ...gezond.bewijs, geschiedenis: { ...gezond.bewijs.geschiedenis!, afgekapt: true } }).status !== "goed");
+  // Een oude run van 14 dagen gevolgd door een van 30: de keten begint 30 dagen voor de nieuwe, niet 14 voor de oude.
+  const verlengd = dekkingUitRuns([run("2026-12-08", { success: true }), run("2026-12-09", { success: true }), run("2026-12-10", { success: true, afgekapt: false }), run("2026-12-11", { success: true, afgekapt: false })], new Date("2026-11-11T00:00:00Z"), NU);
+  check("D12 een latere run die verder terugkijkt, verlengt de keten (de echte stand van 8-11 december)", verlengd.gedektVanaf !== null && verlengd.gedektVanaf.getTime() <= Date.parse("2026-11-11T12:00:00Z"), JSON.stringify(verlengd));
 
   // ── V ── het venster van de maandanalyse: de Auto-Apply-wijziging van 20 november, een novemberanalyse op 28 december.
   const novRij = { id: "n1", client_id: "gads-1", ...posVerwijderd, change_datetime: "2026-11-20T10:00:00Z" };
