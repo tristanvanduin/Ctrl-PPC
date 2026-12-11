@@ -8,7 +8,7 @@ import { useBlendedClientData } from "@/lib/use-blended-client-data";
 import { actieveMetrics, computeForecast, geenDoelVoor, jaarprognoseVerhouding, MONTH_LABELS, type ForecastMetric, type ClientForecast } from "@/lib/forecast";
 import { geenDoelZin } from "@/lib/analysis/standaard-jaardoel";
 import { dbSelectOne } from "@/lib/data-access/client-read";
-import { METRIC_LABELS, formatDeltaPercent, formatPercent, formatterFor, geenWaardeLabel, zonderData } from "@/lib/forecast-format";
+import { METRIC_LABELS, formatDeltaPercent, formatPercent, formatterFor, geenWaardeLabel, jaarRatio, maandRatioZichtbaar } from "@/lib/forecast-format";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, TotaalVoet, VoetRij, TotaalCel } from "./data-table";
 import { ratioKlasse } from "@/lib/weergave/pacing-duiding";
 
@@ -204,6 +204,7 @@ export function ForecastTable({ clientId, channel = "google" }: { clientId: stri
   const totalDiffPct = result.kpi.diffPct;
   // Zonder doel geen verwachting en dus geen ratio: die volgen het doel.
   const metDoel = kpiTarget > 0;
+  const totaalRatio = jaarRatio(result.kpi, kpiAdjusted);
 
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
@@ -249,7 +250,7 @@ export function ForecastTable({ clientId, channel = "google" }: { clientId: stri
             const isRealized = pt.realized !== null;
             // Zonder realisatie en zonder prognose is de ratio de projectiefactor: niets gemeten.
             // In groen of rood las "— — 130%" als een prestatie, dus hier een streep.
-            const geenData = zonderData(pt) || !metDoel;
+            const geenData = !maandRatioZichtbaar(pt, metDoel);
 
             return (
               // Maanden die nog moeten komen krijgen een lichter vlak: dat onderscheid tussen
@@ -278,8 +279,9 @@ export function ForecastTable({ clientId, channel = "google" }: { clientId: stri
             <TotaalCel getal className="text-muted-foreground">{!metDoel ? "—" : isRatio ? fmt(kpiTarget) : fmt(totalExpected)}</TotaalCel>
             <TotaalCel getal>{isRatio ? "—" : fmt(totalRealized)}</TotaalCel>
             <TotaalCel getal className="text-brand-blue-ink">{isRatio ? (kpiAdjusted === null ? "—" : fmt(kpiAdjusted)) : fmt(totalForecast)}</TotaalCel>
-            <TotaalCel getal className={kpiAdjusted === null || !metDoel ? "text-muted-foreground" : (isInverted ? totalDiffPct <= 0 : totalDiffPct >= 0) ? "text-green-600" : "text-red-500"}>
-              {kpiAdjusted === null || !metDoel ? "—" : formatDeltaPercent(totalDiffPct, 0)}
+            {/* In de vorm van de maanden erboven (jaarRatio), zoals het Maandoverzicht op Doelen. */}
+            <TotaalCel getal className={totaalRatio === null ? "text-muted-foreground" : (isInverted ? totalDiffPct <= 0 : totalDiffPct >= 0) ? "text-green-600" : "text-red-500"}>
+              {totaalRatio === null ? "—" : formatPercent(totaalRatio, 0)}
             </TotaalCel>
           </VoetRij>
         </TotaalVoet>

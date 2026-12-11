@@ -93,6 +93,7 @@ async function main() {
   const { ForecastTable, ForecastSummaryTiles } = await import("../components/dashboard/forecast-table");
   const { ChannelForecastOverview } = await import("../components/dashboard/channel-forecast-overview");
   const { DgmView } = await import("../components/dashboard/dgm-view");
+  const { formatPercent } = await import("./forecast-format");
   const { InsightsBlock } = await import("../components/insights/insights-block");
   const { RecommendationsBlock } = await import("../components/insights/recommendations-block");
 
@@ -284,6 +285,12 @@ async function main() {
     // "… t.o.v. doel", terwijl het Overzicht het "het geschatte jaardoel" noemt.
     check("geschat doel (geen herkomst): Doelen zegt 'Geschat doel', ook in Prognose vs jaardoel",
       /Geschat doel: /.test(g.dgm) && /t\.o\.v\. geschat doel/.test(g.dgm) && !/Doel: /.test(g.dgm) && /Geschat budget: /.test(g.dgm), naNa(g.dgm, "oel:", 200));
+    // Het Maandoverzicht op Doelen volgt de regel van Prognose: het hele jaar is de jaarprognose tegen het doel.
+    {
+      const verwacht = formatPercent(1 + g.f.conversions.kpi.diffPct / 100, 0);
+      const heelJaar = /Heel jaar [\d.]+ [\d.]+ [\d.]+ (\S+%)/.exec(g.dgm)?.[1];
+      check("Maandoverzicht op Doelen: het hele jaar als jaarprognose tegen het doel, zoals op Prognose", heelJaar === verwacht, `${heelJaar} tegen ${verwacht}: ${naNa(g.dgm, "Heel jaar", 80)}`);
+    }
     check("vast doel: 'Doel', niet 'Geschat doel'", /Doel: /.test(gVast.dgm) && !/Geschat doel/.test(gVast.dgm), naNa(gVast.dgm, "oel:", 200));
     check("met de julimaand, vast doel: 'om het jaardoel te halen', zonder haakjes",
       /om het jaardoel te halen, is pas te berekenen/.test(gVast.banner) && !/geschat|vorig jaar/.test(gVast.banner), gVast.banner);

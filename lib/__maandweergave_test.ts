@@ -221,7 +221,9 @@ console.log("ForecastTable, rapportexport en MonthlyTrendLine");
   }
 
   const t = bron("components/dashboard/forecast-table.tsx");
-  check("maandtabel: de ratiocel vraagt zonderData", /zonderData\(pt\)/.test(t));
+  // Sinds 11 december 2026 via maandRatioZichtbaar (dezelfde regel op Prognose en Doelen), die zonderData vraagt.
+  const ff = bron("lib/forecast-format.ts");
+  check("maandtabel: de ratiocel vraagt zonderData", /zonderData\(pt\)/.test(t) || (/maandRatioZichtbaar\(pt, metDoel\)/.test(t) && /return metDoel && !zonderData\(p\);/.test(ff)));
   check("maandtabel: zonder data een streep in plaats van een percentage", /geenData\s*\?\s*"—"\s*:\s*formatPercent\(ratio,\s*0\)/.test(t));
   check("maandtabel: zonder data geen groen of rood", /geenData\s*\?\s*"text-muted-foreground"/.test(t));
 

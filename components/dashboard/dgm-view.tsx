@@ -17,7 +17,7 @@ import { getClientSettings, kpiDoelenIngevoerd } from "@/lib/client-settings";
 import { dbSelect } from "@/lib/data-access/client-read";
 import type { ImpressionShareData, WastefulSearchTermData, AdGroupBleederData } from "@/lib/use-client-data";
 import { cpaPuntenMetSommen, cpaTrendFrom, cpaTrendVanForecast } from "@/lib/analysis/trend";
-import { budgetCpaNaam, formatRoas, formatPercent } from "@/lib/forecast-format";
+import { budgetCpaNaam, formatRoas, formatPercent, jaarRatio, maandRatioZichtbaar } from "@/lib/forecast-format";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, AandeelCel, TotaalRij, TotaalCel } from "./data-table";
 import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { Uitleg } from "@/components/ui/uitleg";
@@ -1737,7 +1737,9 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                   <KolomKop getal>Ratio</KolomKop>
                 </Kop>
                 <Body>
-                  {/* Zonder conversiedoel geen verwachting en geen ratio: die zijn dan 0 en 100%. */}
+                  {/* Zonder conversiedoel geen verwachting en geen ratio: die zijn dan 0 en 100%. Dezelfde
+                      regel als de Maandelijkse uitsplitsing op Prognose (maandRatioZichtbaar, jaarRatio):
+                      daar stond december op 94% en hier op "—", en het jaar op -22% tegen 75%. */}
                   {forecast.conversions.points.map((p) => (
                     <Rij key={p.month}>
                       <NaamCel>{p.monthLabel}</NaamCel>
@@ -1746,36 +1748,35 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                       <GetalCel zacht>{p.forecast !== null ? num(p.forecast) : "—"}</GetalCel>
                       <GetalCel
                         className={
-                          p.realized === null || !(forecast.conversions.kpi.annualTarget > 0) ? "text-muted-foreground" :
+                          !maandRatioZichtbaar(p, forecast.conversions.kpi.annualTarget > 0) ? "text-muted-foreground" :
                           p.monthRatio >= 1 ? "text-green-600 font-medium" :
                           p.monthRatio >= 0.85 ? "text-amber-600 font-medium" : "text-red-600 font-medium"
                         }
                       >
-                        {p.realized !== null && forecast.conversions.kpi.annualTarget > 0 ? formatPercent(p.monthRatio, 0) : "—"}
+                        {maandRatioZichtbaar(p, forecast.conversions.kpi.annualTarget > 0) ? formatPercent(p.monthRatio, 0) : "—"}
                       </GetalCel>
                     </Rij>
                   ))}
                 </Body>
-                {/* De ratio in de totaalrij komt uit de opgetelde maanden en niet uit een gemiddelde
-                    van de maandratio's: een maand met tien conversies mag niet even zwaar wegen als
-                    een met tweehonderd. */}
+                {/* De ratio in de totaalrij is de jaarprognose tegen het doel (jaarRatio), uit de
+                    opgetelde maanden en niet uit een gemiddelde van de maandratio's. */}
                 {(() => {
                   const t = forecast.conversions.points.reduce(
                     (a, p) => ({
                       verwacht: a.verwacht + p.expected,
                       gerealiseerd: a.gerealiseerd + (p.realized ?? 0),
                       prognose: a.prognose + (p.forecast ?? 0),
-                      verwachtTotNu: a.verwachtTotNu + (p.realized !== null ? p.expected : 0),
                     }),
-                    { verwacht: 0, gerealiseerd: 0, prognose: 0, verwachtTotNu: 0 },
+                    { verwacht: 0, gerealiseerd: 0, prognose: 0 },
                   );
+                  const jr = jaarRatio(forecast.conversions.kpi, forecast.conversions.kpi.adjustedAnnual);
                   return (
                     <TotaalRij>
                       <TotaalCel>Heel jaar</TotaalCel>
                       <TotaalCel getal>{t.verwacht > 0 ? num(t.verwacht) : "—"}</TotaalCel>
                       <TotaalCel getal>{num(t.gerealiseerd)}</TotaalCel>
                       <TotaalCel getal>{num(t.prognose)}</TotaalCel>
-                      <TotaalCel getal>{t.verwachtTotNu > 0 ? formatPercent(t.gerealiseerd / t.verwachtTotNu, 0) : "—"}</TotaalCel>
+                      <TotaalCel getal>{jr === null ? "—" : formatPercent(jr, 0)}</TotaalCel>
                     </TotaalRij>
                   );
                 })()}
