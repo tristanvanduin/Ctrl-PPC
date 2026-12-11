@@ -146,9 +146,15 @@ const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 // maandverloop in een omhulsel met sectieruimte (`<div className={SECTIE_RUIMTE} data-los-blok="verloop">`,
 // 40 px zoals de secties eromheen; scripts/check-uitlijning.mjs). Alleen opmaak, geen blok erbij of weg.
 // De vorige hash: MicrosoftViewRuw 338a4a35…; de rest ongewijzigd.
-const BASIS_COMMIT = "a820be9 plus de herstelronde en de uitlijningsronde";
+//
+// Ronde op een echte klant (11 december 2026), reden: in de nieuwe weergave draagt de rij "Gezondheid en
+// pacing" (Account Health | Pacing, vanaf 1800 px naast elkaar) `data-rij-ongelijk`: Account Health groeit
+// met het aantal anomalieën (502 tegen 364 px), check-kaarthoogte.mjs keurde de rij als rafelig af. Alleen
+// een attribuut en commentaar, geen blok erbij of weg. De vorige hashes: GoogleViewRuw 96196be5…,
+// KanaalOverzichtNieuw 6a4d2604…; de rest ongewijzigd.
+const BASIS_COMMIT = "a820be9 plus de herstelronde, de uitlijningsronde en de rij-ongelijkronde";
 const BASIS: [string, string, string][] = [
-  ["google-view.tsx", "function GoogleViewRuw(", "96196be524c1090e96debaed68eaaafa470179b8f70e35f6444b98d1f3c27f8a"],
+  ["google-view.tsx", "function GoogleViewRuw(", "143a8d04ebeccbf9632e9ec93add762ca511c6171ca2bef1281c6a360528c5e5"],
   ["google-view.tsx", "export function GoogleCampagnes(", "63fd2b12e721fb715eba82009ba1ebcea272bf6e99639db6fb2fcb2627db8917"],
   ["meta-view.tsx", "function MetaViewRuw(", "48683409a12a71ae1571cdbc63f9eee017a597989d54c73c160dd74de90c00ad"],
   ["meta-view.tsx", "export function MetaCampagnes(", "d0ce0463c981ba508bd3105c6b229befa467d0b7030840d4153ff51e0b74d1c5"],
@@ -156,7 +162,7 @@ const BASIS: [string, string, string][] = [
   ["linkedin-view.tsx", "export function LinkedInCampagnes(", "12b49aa5948cc89083bae533df68e40f7ebae465dc253b68b23a7d0936f29eee"],
   ["microsoft-view.tsx", "function MicrosoftViewRuw(", "09b618ceaa546974194b3865deeb59a3fa660f97d58e53fe901497946ee49651"],
   ["microsoft-view.tsx", "export function MicrosoftCampagnes(", "1eeba6a22fbf03eb3767441bd8d36bd1f646255db449c9707ea72b315ae40416"],
-  ["kanaal-overzicht-nieuw.tsx", "export function KanaalOverzichtNieuw(", "6a4d26048f482aec3444ac34097980b742de21490bd0dd8d0325d6d993cdddd5"],
+  ["kanaal-overzicht-nieuw.tsx", "export function KanaalOverzichtNieuw(", "38ad1fd5a49401a2991299ff0a7ad651b4add3808760476c41fec6f68f63a0b1"],
   ["kanaal-overzicht-nieuw.tsx", "export function LadeInhoud(", "703d761443b587c0161be4fd62be6f24af23a3fdbe8d7849ab2131cfff883384"],
 ];
 for (const [bestand, kop, verwacht] of BASIS) {
