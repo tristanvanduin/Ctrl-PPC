@@ -358,6 +358,10 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
     nodig: ["campaign_id", "campaign_name", "updated_at"], verwijdertRijen: true,
   },
   ads_negative_keywords: { soort: "momentopname", kolom: "synced_at", uitleg: "synced_at < P 00:00 (stand van na P valt weg)" },
+  // Migratie 143: de opslag en de koppelingen achter de view ads_negative_keywords. De lezer voor de conflictdetector van de
+  // maandroute (lib/sync/uitsluitingen-opslag.ts, leesUitsluitingenInCampagnes) leest ze rechtstreeks; dezelfde regel.
+  ads_negative_keywords_opslag: { soort: "momentopname", kolom: "synced_at", uitleg: "synced_at < P 00:00 (stand van na P valt weg)" },
+  ads_negative_list_links: { soort: "momentopname", kolom: "synced_at", uitleg: "synced_at < P 00:00 (stand van na P valt weg)" },
   // Blok C6 (migratie 127): een actie die de sync pas na P zag, bestond voor de analyse van P niet. De
   // instellingen (primair, waarde) zijn de stand van het syncmoment: Google bewaart geen geschiedenis.
   ads_conversion_actions: { soort: "moment", kolom: "first_seen_at", uitleg: "first_seen_at < P 00:00; de instellingen zijn de stand van het syncmoment" },

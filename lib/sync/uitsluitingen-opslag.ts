@@ -136,3 +136,93 @@ export async function schrijfUitsluitingen(
   const k = await schrijf.vervangOokLeeg(supabase, LIJSTKOPPELINGEN, koppelingen as unknown as Record<string, unknown>[], clientId);
   return { rijen: rows.length, vorm, opgeslagen, koppelingen: k };
 }
+
+// ── LEZEN VOOR DE CONFLICTDETECTOR (maandroute, categorie G) ────────────────
+//
+// De maandroute las ads_negative_keywords zonder range of paginering: PostgREST gaf hoogstens 1.000 rijen, en bij een
+// groot account waren dat allemaal losse rijen (de view en de oude tabel geven die eerst), dus nooit een gedeelde lijst
+// (review 11 december 2026). Nu alleen in de campagnes met een eigen zoekwoord (een uitsluiting blokkeert alleen in zijn
+// eigen campagne; een lijst staat per gekoppelde campagne), gepagineerd met een UNIEKE volgorde (de sleutel van 022).
+// Met 143 leest hij de opslag en de koppelingen apart en vouwt hij in TypeScript uit (uitgevouwenUitsluitingen): een
+// gesorteerde pagina over de view zou per pagina de hele uitvouwing sorteren. Zonder 143 de tabel zelf (de sleutel geeft
+// de volgorde). Hoogstens MAX_UITSLUITINGEN_CONFLICTEN uitgevouwen rijen; afgekapt staat in de uitkomst.
+
+/** Hoogstens zoveel (uitgevouwen) uitsluitingen leest de maandroute voor de conflictdetector. */
+export const MAX_UITSLUITINGEN_CONFLICTEN = 100_000;
+const PAGINA = 1000;
+/** Zoveel namen per .in()-filter: de lijst gaat in de URL. */
+const NAMEN_PER_FILTER = 50;
+/** De sleutel van migratie 022 zonder client_id: uniek per rij binnen een klant (ook in de opslag van 143). */
+const UNIEKE_VOLGORDE = ["level", "campaign_name", "ad_group_name", "list_name", "keyword_text", "match_type"] as const;
+const KOLOMMEN = "level, campaign_name, ad_group_name, list_name, keyword_text, match_type";
+
+export interface UitsluitingRij { level: string; campaign_name: string; ad_group_name: string; list_name: string; keyword_text: string; match_type: string }
+
+type Filter = (q: ReturnType<ReturnType<SupabaseClient["from"]>["select"]>) => ReturnType<ReturnType<SupabaseClient["from"]>["select"]>;
+
+/** Alle rijen van één gefilterde vraag, gepagineerd, tot `ruimte`. Gooit bij een leesfout. */
+async function allePaginas(supabase: SupabaseClient, tabel: string, kolommen: string, volgorde: readonly string[], filter: Filter, ruimte: number): Promise<{ rijen: Record<string, unknown>[]; vol: boolean }> {
+  const rijen: Record<string, unknown>[] = [];
+  for (let van = 0; ; van += PAGINA) {
+    if (rijen.length >= ruimte) return { rijen, vol: true };
+    let q = filter(supabase.from(tabel).select(kolommen));
+    for (const k of volgorde) q = q.order(k);
+    const res = (await q.range(van, van + PAGINA - 1)) as unknown as { data: Record<string, unknown>[] | null; error: { message: string } | null };
+    if (res.error) throw new Error(`${tabel}: niet te lezen — ${res.error.message}`);
+    const data = res.data ?? [];
+    rijen.push(...data);
+    if (data.length < PAGINA) return { rijen, vol: false };
+  }
+}
+
+function blokken<T>(lijst: readonly T[], n: number): T[][] {
+  const uit: T[][] = [];
+  for (let i = 0; i < lijst.length; i += n) uit.push(lijst.slice(i, i + n));
+  return uit;
+}
+
+/**
+ * De uitsluitingen (uitgevouwen, zoals de view ze geeft) in deze campagnes; zie hierboven. Geen campagnes: geen rijen en
+ * geen vraag. Gooit bij een leesfout (de aanroeper beslist), geeft afgekapt bij het plafond.
+ */
+export async function leesUitsluitingenInCampagnes(
+  supabase: SupabaseClient, clientId: string, campagnes: readonly string[], max = MAX_UITSLUITINGEN_CONFLICTEN,
+): Promise<{ rijen: UitsluitingRij[]; afgekapt: boolean }> {
+  const uniek = [...new Set(campagnes.filter((c) => c.length > 0))];
+  if (uniek.length === 0) return { rijen: [], afgekapt: false };
+  const klaar = (rijen: Record<string, unknown>[], vol: boolean) => ({
+    rijen: rijen.slice(0, max) as unknown as UitsluitingRij[], afgekapt: vol || rijen.length > max,
+  });
+  const vorm = await opslagVorm(supabase);
+  if (vorm === "uitgevouwen") {
+    const alle: Record<string, unknown>[] = [];
+    for (const blok of blokken(uniek, NAMEN_PER_FILTER)) {
+      const r = await allePaginas(supabase, UITSLUITINGEN_LEESNAAM, KOLOMMEN, UNIEKE_VOLGORDE, (q) => q.eq("client_id", clientId).in("campaign_name", blok), max + 1 - alle.length);
+      alle.push(...r.rijen);
+      if (r.vol || alle.length > max) return klaar(alle, true);
+    }
+    return klaar(alle, false);
+  }
+  // Compact: de koppelingen in deze campagnes, de losse rijen in deze campagnes, en de termen van de gekoppelde lijsten.
+  const koppelingen: Record<string, unknown>[] = [];
+  for (const blok of blokken(uniek, NAMEN_PER_FILTER)) {
+    koppelingen.push(...(await allePaginas(supabase, LIJSTKOPPELINGEN, "client_id, list_name, campaign_name", ["list_name", "campaign_name"],
+      (q) => q.eq("client_id", clientId).in("campaign_name", blok), Number.POSITIVE_INFINITY)).rijen);
+  }
+  const los: Record<string, unknown>[] = [];
+  for (const blok of blokken(uniek, NAMEN_PER_FILTER)) {
+    const r = await allePaginas(supabase, UITSLUITINGEN_OPSLAG, KOLOMMEN, UNIEKE_VOLGORDE, (q) => q.eq("client_id", clientId).neq("level", "shared_set").in("campaign_name", blok), max + 1 - los.length);
+    los.push(...r.rijen);
+    if (r.vol || los.length > max) return klaar(los, true);
+  }
+  const lijsten = [...new Set(koppelingen.map((k) => String(k.list_name ?? "")))];
+  const termen: Record<string, unknown>[] = [];
+  for (const blok of blokken(lijsten, NAMEN_PER_FILTER)) {
+    termen.push(...(await allePaginas(supabase, UITSLUITINGEN_OPSLAG, KOLOMMEN, UNIEKE_VOLGORDE,
+      (q) => q.eq("client_id", clientId).eq("level", "shared_set").eq("campaign_name", "").in("list_name", blok), max + 1)).rijen);
+  }
+  const uitgevouwen = uitgevouwenUitsluitingen(termen.map((t) => ({ ...t, client_id: clientId })), koppelingen.map((k) => ({ ...k, client_id: clientId })))
+    .map(({ client_id: _weg, ...r }) => r);
+  const alle = [...los, ...uitgevouwen];
+  return klaar(alle, alle.length > max);
+}

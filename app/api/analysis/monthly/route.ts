@@ -153,6 +153,7 @@ import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbreken
 import { poortVoorAnalyse, bewaakUitvoer, metExtraOordeel } from "@/lib/sync/volledigheid-lezen";
 import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
 import { zoektermenJaarOpJaar } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
+import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
@@ -2151,10 +2152,12 @@ export async function POST(request: NextRequest) {
     // REGEL: nul rijen in de analysemaand telt als bron-onbekend (null), niet als "geen
     // wijzigingen". Een actief account zonder enige wijziging is onwaarschijnlijker dan een
     // niet-gevulde bron, en over-claimen is de duurdere fout.
-    const negativesRes = await supabase
-      .from("ads_negative_keywords")
-      .select("level, campaign_name, ad_group_name, list_name, keyword_text, match_type")
-      .eq("client_id", clientId);
+    // De uitsluitingen voor de conflictdetector: gepagineerd, alleen in de campagnes met een eigen zoekwoord in de focusmaand
+    // (review 11 december 2026: zonder paginering gaf PostgREST hoogstens 1.000 rijen, en nooit een gedeelde lijst).
+    const negativesRes = await leesUitsluitingenInCampagnes(supabase, clientId, [...new Set(((keywordRes.data ?? []) as Record<string, unknown>[])
+      .filter((k) => String(k.month ?? "").slice(0, 7) === analysisMonth).map((k) => String(k.campaign_name ?? "")))])
+      .catch((e: unknown) => { logger.warn("[monthly] uitsluitingen niet geladen; de conflictdetector ziet er geen", e); return { rijen: [], afgekapt: false }; });
+    if (negativesRes.afgekapt) logger.warn("[monthly] uitsluitingen afgekapt op het plafond; de conflictdetector ziet niet alles", { clientId });
 
     const changeHistoryRes = await supabase
       .from("ads_change_history")
@@ -2239,7 +2242,7 @@ export async function POST(request: NextRequest) {
       // tussen de categorieën (die verdunden de tokenoverlap). Null: niet gemeten, dan de tokenoverlap op categorieën.
       pmaxKostenOverlap: pmaxKostenOverlap(syncStand.pmaxZoektermen, (termsRes.data ?? []) as Record<string, unknown>[], analysisMonth,
         (c) => (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_name?: string }).campaign_name ?? "") === c && String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase() === "SEARCH"))?.aandeel ?? null,
-      negatives: (negativesRes.data ?? []) as unknown as NegativeKeywordRow[],
+      negatives: negativesRes.rijen as unknown as NegativeKeywordRow[],
       changeHistory: changeHistoryRows.length > 0 ? changeHistoryRows : null,
       hasPmaxCampaign: (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX")),
     }).section;

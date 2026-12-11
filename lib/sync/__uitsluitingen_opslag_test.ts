@@ -10,7 +10,7 @@ import { negativesToDbRows, type NegativeKeywordDbRow } from "../api/google-ads-
 import type { NegativeKeywordRow } from "../api/google-ads";
 import { replaceBatch, vervangOokLeeg } from "./orchestrator";
 import {
-  compacteUitsluitingen, uitgevouwenUitsluitingen, schrijfUitsluitingen, opslagVorm,
+  compacteUitsluitingen, uitgevouwenUitsluitingen, schrijfUitsluitingen, opslagVorm, leesUitsluitingenInCampagnes,
   LIJSTKOPPELINGEN, UITSLUITINGEN_LEESNAAM, UITSLUITINGEN_OPSLAG,
 } from "./uitsluitingen-opslag";
 
@@ -168,7 +168,7 @@ async function main() {
     check("O6 functie 133 leest de naam die de view krijgt", /from ads_negative_keywords k\b/.test(m133));
   }
 
-  // ── O7: geen lezer leest de opslag of de koppelingen rechtstreeks: alles gaat via ads_negative_keywords ──
+  // ── O7: geen lezer buiten uitsluitingen-opslag.ts leest de opslag of de koppelingen rechtstreeks ──
   {
     const wortel = new URL("../..", import.meta.url).pathname;
     const bestanden: string[] = [];
@@ -181,13 +181,49 @@ async function main() {
       }
     };
     for (const d of ["app", "lib", "components"]) loop(join(wortel, d));
-    const buiten = bestanden.filter((p) => !p.endsWith("lib/sync/uitsluitingen-opslag.ts"))
+    // De tijdregels van de terugtest (lib/terugtest/tijdgrens.ts) noemen ze ook: de lezer voor de conflictdetector leest de
+    // opslag rechtstreeks (O8), en in een terugtest gaat die lezing langs de tijdregel van elke tabel.
+    const buiten = bestanden.filter((p) => !p.endsWith("lib/sync/uitsluitingen-opslag.ts") && !p.endsWith("lib/terugtest/tijdgrens.ts"))
       .filter((p) => /ads_negative_keywords_opslag|ads_negative_list_links/.test(readFileSync(p, "utf8")))
       .map((p) => relative(wortel, p));
-    check("O7 de opslagnamen staan alleen in uitsluitingen-opslag.ts", buiten.length === 0, buiten.join(", "));
+    check("O7 de opslagnamen staan alleen in uitsluitingen-opslag.ts (en de tijdregels)", buiten.length === 0, buiten.join(", "));
     const orch = readFileSync(join(wortel, "lib/sync/orchestrator.ts"), "utf8");
     check("O7 de sync schrijft via schrijfUitsluitingen, niet meer met replaceBatch op de tabel", /schrijfUitsluitingen\(supabase,/.test(orch)
       && !/replaceBatch\(supabase, "ads_negative_keywords"/.test(orch));
+  }
+
+  // ── O8: de maandroute leest gepagineerd, in de campagnes met zoekwoorden, ook de lijsten (review 11 december 2026) ──
+  {
+    const zonderKlant = (rijen: readonly Record<string, unknown>[]) => zin(rijen.map((r) => ({ ...r, client_id: K })));
+    // Veel losse rijen in Search A (boven een pagina van 1.000), plus de lijsten van de vaste set.
+    const veel = negativesToDbRows([
+      ...ruw,
+      ...Array.from({ length: 2300 }, (_, i) => ({ level: "campaign" as const, campaignName: "Search A", adGroupName: "", listName: "", keywordText: `los ${String(i).padStart(4, "0")}`, matchType: "BROAD" })),
+    ], K, NU);
+    const verwacht = (campagnes: string[]) => zin(veel.filter((r) => campagnes.includes(r.campaign_name)) as unknown as Record<string, unknown>[]);
+
+    const compact = new FakeSupabase();
+    await schrijfUitsluitingen(compact as never, veel, K, schrijf);
+    const c = await leesUitsluitingenInCampagnes(compact as never, K, ["Search A", "PMax"]);
+    check("O8 met 143: alle rijen van de campagnes, voorbij de eerste pagina, met de lijsten uitgevouwen",
+      !c.afgekapt && zonderKlant(c.rijen as unknown as Record<string, unknown>[]) === verwacht(["Search A", "PMax"]), `${c.rijen.length} rijen`);
+    check("O8 met 143: de gedeelde lijsten zitten erin (vroeger nooit, bij 1.000 losse rijen eerst)", c.rijen.filter((r) => r.level === "shared_set").length === 4 * 2 + 2);
+    check("O8 met 143: een campagne zonder zoekwoorden (Search B) niet", !c.rijen.some((r) => r.campaign_name === "Search B"));
+
+    const oudeVorm = new FakeSupabase();
+    oudeVorm.faalOp(LIJSTKOPPELINGEN, "Could not find the table 'public.ads_negative_list_links' in the schema cache");
+    await schrijfUitsluitingen(oudeVorm as never, veel, K, schrijf);
+    const u = await leesUitsluitingenInCampagnes(oudeVorm as never, K, ["Search A", "PMax"]);
+    check("O8 zonder 143: dezelfde rijen uit de tabel", !u.afgekapt && zonderKlant(u.rijen as unknown as Record<string, unknown>[]) === verwacht(["Search A", "PMax"]), `${u.rijen.length} rijen`);
+
+    const p = await leesUitsluitingenInCampagnes(compact as never, K, ["Search A"], 1500);
+    check("O8 het plafond: afgekapt gemeld, niet meer dan het plafond", p.afgekapt && p.rijen.length === 1500, `${p.rijen.length} ${p.afgekapt}`);
+    const leeg = await leesUitsluitingenInCampagnes(compact as never, K, []);
+    check("O8 geen campagnes: geen rijen", leeg.rijen.length === 0 && !leeg.afgekapt);
+
+    const route = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url), "utf8");
+    check("O8 de maandroute gebruikt de gepagineerde lezer, niet meer één ongepagineerde select",
+      /leesUitsluitingenInCampagnes\(supabase, clientId,/.test(route) && !/from\("ads_negative_keywords"\)\s*\.select\("level, campaign_name/.test(route) && /negatives: negativesRes\.rijen/.test(route));
   }
 
   const { passed, failed } = uitslag();

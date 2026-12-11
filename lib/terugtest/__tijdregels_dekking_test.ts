@@ -89,6 +89,7 @@ for (const [rel, reden] of Object.entries({
   "app/api/analysis/weekly/route.ts": "fetchLinkedinNameMap en de Meta-namen, alleen in de andere kanalen",
   "app/api/analysis/biweekly/route.ts": "fetchLinkedinNameMap en de Meta-namen, alleen in de andere kanalen",
   "lib/sync/volledigheid-lezen.ts": "bereikVan leest de tabellen uit VERWACHT (lib/sync/volledigheid.ts); in een terugtest leest hij niets (actieveTerugtest)",
+  "lib/sync/uitsluitingen-opslag.ts": "de uitsluitingen: de view ads_negative_keywords, of met migratie 143 de opslag en de koppelingen (UITSLUITINGEN_LEESNAAM, UITSLUITINGEN_OPSLAG, LIJSTKOPPELINGEN)",
 })) DYNAMISCH[rel] = { reden, waarden: () => tabelAchtig(rel) };
 // De lezer van de volledigheid leest de tabellen uit VERWACHT, die in volledigheid.ts staan.
 // (Alleen de tabellen met een datumkolom: de dagtabellen leest hij via google_dag_stand.)
