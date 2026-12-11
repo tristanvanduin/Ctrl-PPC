@@ -322,7 +322,7 @@ export function OverzichtHoofdgrafiek({ maanden, kanalen, gekozen, laden = false
           </div>
           {/* Wat de staven samen zijn, per kanaal, met de prijs per conversie. Alleen op een breed
               scherm: op een telefoon staan dezelfde totalen op de kanaalkaarten erboven. */}
-          <div className={`hidden shrink-0 self-center text-meta lg:block ${kosten ? "w-72" : "w-64"}`}>
+          <div className={`hidden shrink-0 self-start pt-2 text-meta lg:block ${kosten ? "w-72" : "w-64"}`}>
           {/* De kolomkoppen boven de cijfers, niet een zin eronder: zo staat bij elk getal wat het is. */}
           <div className={`mb-1 grid ${kolommen} gap-x-2 text-micro uppercase tracking-wider text-muted-foreground`} aria-hidden>
             <span>{korrel && periode.dag ? formatDagPeriode(periode.dag.periode) : formatRangeKort(periode.range)}</span>

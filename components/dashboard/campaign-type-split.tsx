@@ -20,6 +20,7 @@ import { useBlendedClientData } from "@/lib/use-blended-client-data";
 import { usePeriod } from "@/lib/period/period-context";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { formatConversies } from "@/lib/format/conversies";
+import { campagnetypeLabel } from "@/lib/weergave/woordenlijst";
 
 // De opener-donut (masterplan 17.32): spend per campagnetype (Search/Performance Max/Shopping/
 // Display). Bewust NIET Performance Max' eigen netwerkringen (pmax-network-split.tsx) -- die
@@ -38,14 +39,9 @@ const eur = (v: number) => new Intl.NumberFormat("nl-NL", { style: "currency", c
 const num = (v: number, d = 0) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: d }).format(v);
 const pct = (v: number | null) => (v == null ? "—" : new Intl.NumberFormat("nl-NL", { style: "percent", maximumFractionDigits: 1 }).format(v));
 
-const TYPE_LABEL: Record<string, string> = {
-  SEARCH: "Search",
-  PERFORMANCE_MAX: "Performance Max",
-  SHOPPING: "Shopping",
-  DISPLAY: "Display",
-};
+// C21 (#17): "demand_gen" stond als ruwe enum in de legenda. Eén lijst (lib/weergave/woordenlijst.ts).
 function typeLabel(t: string): string {
-  return TYPE_LABEL[(t || "").toUpperCase()] ?? t;
+  return campagnetypeLabel(t);
 }
 
 // De kleur van een segment. Voor campagnetype en campagnenaam is er geen vaste identiteit, dus

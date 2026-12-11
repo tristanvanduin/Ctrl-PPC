@@ -772,8 +772,8 @@ export default function AdminPage() {
   return (
     <div className="max-w-6xl" data-beheer-pagina="">
       <h1 className="mb-6 text-page font-bold text-brand-blue-ink">
-        Gebruikersbeheer
-        <Uitleg label="Uitleg bij Gebruikersbeheer" className="ml-2 align-middle">
+        Beheer
+        <Uitleg label="Uitleg bij Beheer" className="ml-2 align-middle">
           De rol bepaalt wat iemand mag, de beurzen bepalen waarover. Alleen voor admins.
         </Uitleg>
       </h1>

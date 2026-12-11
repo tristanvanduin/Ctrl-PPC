@@ -47,11 +47,11 @@ interface HypothesisRef {
 }
 
 const STATUS_OPTIONS = [
-  { value: "todo", label: "To Do", color: "bg-blue-100 text-blue-700" },
-  { value: "in_planning", label: "in Planning", color: "bg-yellow-100 text-yellow-700" },
-  { value: "ongoing", label: "On going", color: "bg-purple-100 text-purple-700" },
+  { value: "todo", label: "Te doen", color: "bg-blue-100 text-blue-700" },
+  { value: "in_planning", label: "Gepland", color: "bg-yellow-100 text-yellow-700" },
+  { value: "ongoing", label: "Bezig", color: "bg-purple-100 text-purple-700" },
   { value: "done", label: "Klaar", color: "bg-emerald-100 text-emerald-700" },
-  { value: "backlog", label: "Backlog", color: "bg-gray-100 text-gray-600" },
+  { value: "backlog", label: "Later", color: "bg-gray-100 text-gray-600" },
   { value: "expired", label: "Verlopen", color: "bg-red-100 text-red-600" },
 ];
 
@@ -420,7 +420,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
           </div>
           <label className="flex items-center gap-1.5 px-3 py-1.5 text-micro font-medium rounded-md border border-emerald-300 text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer">
             {importing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-            {importing ? "Importeren..." : "CSV Import"}
+            {importing ? "Importeren..." : "CSV importeren"}
             <input
               type="file"
               accept=".csv"

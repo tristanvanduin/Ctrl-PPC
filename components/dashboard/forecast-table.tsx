@@ -10,6 +10,7 @@ import { geenDoelZin } from "@/lib/analysis/standaard-jaardoel";
 import { dbSelectOne } from "@/lib/data-access/client-read";
 import { METRIC_LABELS, formatDeltaPercent, formatPercent, formatterFor, geenWaardeLabel, zonderData } from "@/lib/forecast-format";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, TotaalVoet, VoetRij, TotaalCel } from "./data-table";
+import { ratioKlasse } from "@/lib/weergave/pacing-duiding";
 
 const METRICS: { id: ForecastMetric; label: string; format: (v: number) => string }[] =
   (["conversions", "revenue", "roas", "cpa"] as ForecastMetric[])
@@ -261,7 +262,7 @@ export function ForecastTable({ clientId, channel = "google" }: { clientId: stri
                   {pt.realized !== null ? fmt(pt.realized) : pt.geenNoemer ? geenWaardeLabel(pt, selectedMetric).toLowerCase() : "—"}
                 </GetalCel>
                 <GetalCel className="text-brand-blue-ink font-medium">{pt.forecast !== null ? fmt(pt.forecast) : "—"}</GetalCel>
-                <GetalCel className={geenData ? "text-muted-foreground" : `font-bold ${isPositive ? "text-green-600" : "text-red-500"}`}>
+                <GetalCel className={geenData ? "text-muted-foreground" : `font-bold ${ratioKlasse(ratio, isInverted)}`}>
                   {geenData ? "—" : formatPercent(ratio, 0)}
                 </GetalCel>
               </Rij>

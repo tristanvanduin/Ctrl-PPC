@@ -611,7 +611,7 @@ export function voorKanaal(items: readonly LogboekItem[], keuze: Kanaalkeuze): L
 }
 
 const BRON_ZIN: Record<LogboekBronNaam, { leeg: string; naam: string }> = {
-  "code-rood": { leeg: "geen Code Rood of Amber", naam: "de meldingen" },
+  "code-rood": { leeg: "geen melding over churnrisico", naam: "de meldingen" },
   sync: { leeg: "geen sync gedraaid", naam: "de syncs" },
   analyses: { leeg: "geen analyse of rapport afgerond", naam: "de analyses" },
   voorstellen: { leeg: "geen nieuw voorstel", naam: "de voorstellen" },

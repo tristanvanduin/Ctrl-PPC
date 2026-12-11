@@ -81,7 +81,7 @@ export default function ClientsPage() {
 
       {klanten === null ? (
         // Skeletten en geen spinner: de vorm van wat er komt, zodat het scherm niet verspringt.
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
           {[0, 1, 2].map((i) => (
             <div key={i} className="h-[4.5rem] animate-pulse rounded-xl border border-border bg-card" />
           ))}
@@ -112,7 +112,7 @@ export default function ClientsPage() {
       ) : gefilterd && gefilterd.length === 0 ? (
         <p className="text-body text-muted-foreground">Geen klant gevonden voor &quot;{zoekterm}&quot;.</p>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
           {(gefilterd ?? klanten).map((c) => (
             <Link
               key={c.id}

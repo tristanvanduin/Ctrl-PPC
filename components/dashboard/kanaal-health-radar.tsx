@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import { radarPunten, radarRanden, radarVlak, WEBRINGEN, type RadarFactor } from "@/lib/health-radar";
+import { factorLabel } from "@/lib/weergave/woordenlijst";
 
 // Een radar die MEER DAN EEN reeks aankan: dezelfde vijf assen, een polygoon per reeks.
 //
@@ -18,7 +19,9 @@ import { radarPunten, radarRanden, radarVlak, WEBRINGEN, type RadarFactor } from
 const ZIJDE = 220;
 const MIDDEN = ZIJDE / 2;
 const STRAAL = 72;
-const LABEL_MARGE = 55;
+// C31 (visuele ronde 11 december 2026, #25/#62): de aslabels stonden op fontSize 9 en waren in een
+// kolom van 300 px ongeveer 8 px hoog. Nu 12, met een ruimere marge zodat ze in de viewBox passen.
+const LABEL_MARGE = 80;
 const BREEDTE = ZIJDE + LABEL_MARGE * 2;
 
 export interface RadarReeks {
@@ -40,12 +43,12 @@ export function KanaalHealthRadar({ reeksen }: { reeksen: readonly RadarReeks[] 
     <figure className="m-0">
       <svg
         viewBox={`-${LABEL_MARGE} 0 ${BREEDTE} ${ZIJDE}`}
-        className="w-full mx-auto overflow-visible max-w-[330px]"
+        className="w-full mx-auto overflow-visible max-w-[400px]"
         role="img"
         aria-labelledby={`${id}-titel`}
       >
         <title id={`${id}-titel`}>
-          {reeksen.map((r) => `${r.label}: ${r.factoren.filter((f) => f.assessed).map((f) => `${f.name} ${Math.round(f.score * 10) / 10} van ${f.maxScore}`).join(", ")}`).join(". ")}
+          {reeksen.map((r) => `${r.label}: ${r.factoren.filter((f) => f.assessed).map((f) => `${factorLabel(f.name)} ${Math.round(f.score * 10) / 10} van ${f.maxScore}`).join(", ")}`).join(". ")}
         </title>
 
         {WEBRINGEN.map((ring) => (
@@ -100,10 +103,10 @@ export function KanaalHealthRadar({ reeksen }: { reeksen: readonly RadarReeks[] 
               x={lx} y={ly}
               textAnchor={anchor}
               dominantBaseline="middle"
-              fontSize={9}
+              fontSize={12}
               className="fill-muted-foreground"
             >
-              {p.as}
+              {factorLabel(p.as)}
             </text>
           );
         })}

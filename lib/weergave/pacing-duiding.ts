@@ -76,3 +76,15 @@ export function pacingDuiding(
   if (d > -DUIDELIJK) return maak("Iets minder besteed dan vorig jaar", "neutraal");
   return maak("Minder besteed dan vorig jaar", "neutraal");
 }
+
+/**
+ * De kleur van een gerealiseerd-tegen-verwacht-verhouding in een maandtabel (C25, #60): 81-88%
+ * stond in alarmrood. Dezelfde drempels als de pacing: vanaf 85% in de pas (groen), 70-85% amber,
+ * daaronder rood. Bij een omgekeerde metriek (CPA: lager is beter) telt de omgekeerde verhouding.
+ */
+export function ratioKlasse(ratio: number, omgekeerd = false): "text-green-600" | "text-amber-600" | "text-red-500" {
+  const r = omgekeerd ? (ratio > 0 ? 1 / ratio : Infinity) : ratio;
+  if (r >= 1 - DUIDELIJK) return "text-green-600";
+  if (r >= 0.7) return "text-amber-600";
+  return "text-red-500";
+}

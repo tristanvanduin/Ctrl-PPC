@@ -71,8 +71,10 @@ const BESTANDEN: { pad: string; uitleg: string[]; zichtbaar?: string[] }[] = [
     zichtbaar: ["Deze cijfers zijn alleen zichtbaar als beheerder", "haalt de drempel"] },
   { pad: "app/(app)/settings/page.tsx",
     uitleg: ["Selecteer welke klanten zichtbaar zijn in het menu.", "Bundel accounts en leg vast wat de bundel betekent.",
-      "is een antwoord: kies dan Specialist of Vrije map", "het naamalgoritme hem bij elke ronde", "API-koppelingen en dashboardconfiguratie",
-      "Credentials verlaten nooit de server", "Unified Adapter", "deterministische demo data",
+      "is een antwoord: kies dan Specialist of Vrije map", "het naamalgoritme hem bij elke ronde",
+      // Visuele ronde 11 december 2026 (C33): de lege kaart Architectuur (API Calls, Data Flow, Fallback)
+      // is weg, en de kop noemt .env.local niet meer.
+      "Koppelingen en configuratie van het bureau",
       "telt de accounts die de koppeling van je bureau bereikt",
       // GA4 en Search Console staan uit tot hun eigen Google-verificatie (8 december 2026).
       "vragen een eigen Google-verificatie van hun toegangsrechten"],

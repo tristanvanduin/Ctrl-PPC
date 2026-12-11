@@ -182,7 +182,7 @@ console.log("B15-B18: Bevindingen");
   check("B16: het kruisje zonder woorden tot 2xl", /<X className="h-2\.5 w-2\.5" \/><span className="hidden 2xl:inline">alle kanalen<\/span>/.test(kk));
   const tb = bron("components/insights/tasks-block.tsx");
   check("B17: de badge in de knop, niet absoluut op de hoek", !/absolute -top-1 -right-1/.test(tb) && (tb.match(/data-taakbadge/g) ?? []).length === 2);
-  check("B17: zonder taken geen voortgangsbalk", /\{tasks\.length > 0 && \(\s*<div className="mb-4" role="progressbar"/.test(tb) && /\{completed\} van \{tasks\.length\} afgerond/.test(tb));
+  check("B17: zonder taken geen voortgangsbalk", /\{tasks\.length > 0 && (?:!toontAiLijst && )?\(\s*<div className="mb-4" role="progressbar"/.test(tb) && /\{completed\} van \{tasks\.length\} afgerond/.test(tb));
   const cd = bron("components/dashboard/client-dashboard.tsx");
   check("B18: ruimte tussen wachtrij en Inzichten", /<div className="mt-10" data-inzichten-ruimte="">\s*<InsightsBlock/.test(cd));
 }

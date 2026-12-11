@@ -1114,7 +1114,7 @@ function KpiCard({
                     : "text-muted-foreground hover:text-brand-gray"
                 }`}
               >
-                % Groei tov vorig jaar
+                % Groei t.o.v. vorig jaar
               </button>
             </div>
           )}

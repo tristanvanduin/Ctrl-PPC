@@ -79,9 +79,9 @@ function statusFor(projectedVsTargetPct: number | null, target: number | null): 
 }
 
 const STATUS_LABEL: Record<Status, string> = {
-  ahead: "Ahead of Goal",
-  "on-track": "On Track",
-  behind: "Pacing Behind",
+  ahead: "Voor op doel",
+  "on-track": "Op koers",
+  behind: "Loopt achter",
   "no-target": "Geen doel ingesteld",
 };
 
@@ -92,7 +92,8 @@ const STATUS_LABEL: Record<Status, string> = {
 const STATUS_COLOR: Record<Status, string> = {
   ahead: "var(--terminal-accent, var(--color-brand-blue-ink))",
   "on-track": "#22c55e",
-  behind: "#ef4444",
+  // Amber en geen rood (C25): rood is voor kosten zonder conversie en kapotte meting.
+  behind: "#f59e0b",
   "no-target": "var(--muted-foreground, #64748b)",
 };
 
@@ -103,10 +104,19 @@ function cpaToTminusPoints(curve: CpaCurvePoint[] | undefined): TminusPoint[] {
   return (curve ?? []).filter((p) => p.cpa != null).map((p) => ({ daysToFair: p.daysToFair, value: p.cpa as number }));
 }
 
-export function EventForecaster({ clientId }: { clientId: string }) {
+export function EventForecaster({ clientId, kanaal }: {
+  clientId: string;
+  /**
+   * C22 (#45): het kanaal van de tabbalk erboven. Met een kanaal staat er geen eigen chipfilter:
+   * twee kanaalfilters boven elkaar op Prognose spraken elkaar tegen. Zonder: de eigen chips.
+   */
+  kanaal?: "blended" | "google" | "meta" | "linkedin" | "microsoft";
+}) {
   const [events, setEvents] = useState<FairEventCfg[] | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
-  const [selectedChannel, setSelectedChannel] = useState<ChannelKey>("blended");
+  const [gekozenKanaal, setSelectedChannel] = useState<ChannelKey>("blended");
+  const vanTab: ChannelKey | null = kanaal === undefined ? null : kanaal === "blended" ? "blended" : (`${kanaal}_ads` as ChannelKey);
+  const selectedChannel: ChannelKey = vanTab ?? gekozenKanaal;
   const [data, setData] = useState<PacingResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -190,7 +200,7 @@ export function EventForecaster({ clientId }: { clientId: string }) {
         <>
           {/* Task 2: kanaal-blending. Beschikbaar is alleen wat de route echt teruggeeft; een klant
               met alleen Google krijgt dus geen toggle die niets doet. */}
-          {beschikbareKanalen.length > 1 && (
+          {vanTab === null && beschikbareKanalen.length > 1 && (
             <div className="flex flex-wrap gap-1.5">
               {beschikbareKanalen.map((k) => (
                 <button

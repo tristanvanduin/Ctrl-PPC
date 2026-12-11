@@ -243,7 +243,7 @@ function CampaignsVastVenster({ clientId, geoClone }: { clientId: string; geoClo
                           zijn en niet met één. */}
                       <AandeelCel waarde={eur(c.spend)} aandeel={grootsteSpend > 0 ? c.spend / grootsteSpend : 0} />
                       <AandeelCel
-                        waarde={formatConversies(c.conversions)}
+                        waarde={fmt(c.conversions, 1)}
                         aandeel={grootsteConv > 0 ? c.conversions / grootsteConv : 0}
                         kleur={CHART_CATEGORICAL[2]}
                       />

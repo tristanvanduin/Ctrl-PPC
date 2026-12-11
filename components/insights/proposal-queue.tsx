@@ -204,11 +204,13 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
       {/* Het plan in één regel: wat past er in de sprint, en domineert één bron de wachtrij? */}
       <div className="flex items-center gap-2 flex-wrap mb-3 text-micro">
         <span className="px-2 py-0.5 rounded-md bg-brand-blue/10 text-brand-blue-ink font-semibold">
-          {samenvatting.sprintCount} in de eerstvolgende sprint
+          {/* C27 (#49): dit zijn voorstellen, nog geen taken; de sprint telt pas na Accepteren. "5 in de
+              eerstvolgende sprint" stond naast een sprintplanning met "0 taken". */}
+          {samenvatting.sprintCount} voorgesteld voor de sprint
         </span>
         {samenvatting.backlogCount > 0 && (
           <span className="px-2 py-0.5 rounded-md bg-gray-100 text-muted-foreground font-medium">
-            {samenvatting.backlogCount} naar de backlog
+            {samenvatting.backlogCount} voorgesteld voor later
           </span>
         )}
         {bronnen.length > 1 && (

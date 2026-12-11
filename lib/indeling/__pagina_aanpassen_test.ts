@@ -466,7 +466,7 @@ console.log("[A] toegankelijkheid");
     && /className=\{`sm:relative \$\{klasse\}`\}/.test(knopBron) && tel(dash, /<div data-kopregel className="relative /g) === 2, hintKlasse);
   check("T-A5 raakdoelen op een telefoon: 44 px (sluiten, menu, omhoog, schakelaar, toevoegen, voet)",
     /h-11 w-11/.test(paneelBron) && /inline-flex min-h-11 shrink-0 items-center gap-1\.5/.test(paneelBron)
-    && /min-h-11 items-center justify-center rounded-lg bg-brand-blue-ink/.test(paneelBron) && /inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border/.test(editorBron));
+    && /min-h-11 items-center justify-center rounded-lg bg-primary/.test(paneelBron) && /inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border/.test(editorBron));
   check("T-A6 geen nieuwe live region in de editor (T-S8 telt er drie)", tel(editorBron, /aria-live=|role="status"/g) === 3 && !/aria-live=|role="status"/.test(paneelBron));
 }
 

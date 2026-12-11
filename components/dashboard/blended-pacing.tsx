@@ -332,7 +332,7 @@ export function BlendedPacing({ perKanaal, dataStand }: {
         <div className="flex flex-col justify-center border-l border-border pl-4">
           <div className="flex items-center gap-1.5 mb-1">
             <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
-            <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo spend</p>
+            <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo kosten</p>
           </div>
           <span className="text-figure font-bold leading-none text-brand-gray">{eur(spendPerMaand)}</span>
           <p className="text-micro mt-1 text-muted-foreground">gemiddeld per maand</p>

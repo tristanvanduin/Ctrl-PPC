@@ -152,7 +152,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               subtab === "adgroups" ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground"
             }`}
           >
-            Ad group bleeders
+            Advertentiegroepen zonder resultaat
             {bleeders.length > 0 && (
               <span className="ml-1.5 px-1.5 py-0.5 text-micro font-bold rounded-full bg-red-100 text-red-600">
                 {bleeders.length}

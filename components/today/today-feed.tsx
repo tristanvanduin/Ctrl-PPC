@@ -83,7 +83,7 @@ function EersteStap({ groet, magKoppelen }: { groet: string; magKoppelen: boolea
   if (!magKoppelen) {
     return (
       <div className="space-y-6" data-eerste-stap="geen-klanten">
-        <h1 className="text-page font-bold text-brand-gray">{groet}</h1>
+        <h1 className="text-page font-bold text-brand-blue-ink">{groet}</h1>
         <div className="rounded-xl border border-border bg-card shadow-sm p-10 text-center max-w-xl mx-auto">
           <p className="text-title font-semibold text-brand-gray">Je hebt nog geen klanten.</p>
           <p className="text-lead text-muted-foreground mt-1.5">Vraag de beheerder van je bureau om je klanten toe te wijzen.</p>
@@ -93,7 +93,7 @@ function EersteStap({ groet, magKoppelen }: { groet: string; magKoppelen: boolea
   }
   return (
     <div className="space-y-6" data-eerste-stap="google-ads">
-      <h1 className="text-page font-bold text-brand-gray">{groet}</h1>
+      <h1 className="text-page font-bold text-brand-blue-ink">{groet}</h1>
       <div className="rounded-xl border border-border bg-card shadow-sm p-10 text-center max-w-xl mx-auto">
         <div className="w-12 h-12 rounded-full bg-brand-blue/10 flex items-center justify-center mx-auto mb-4"><PlugZap className="w-6 h-6 text-brand-blue-ink" /></div>
         <p className="text-title font-semibold text-brand-gray">Je bureau heeft nog geen klanten.</p>
@@ -155,7 +155,7 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
     return (
       <div className="space-y-6">
         <div>
-          <h1 className="text-page font-bold text-brand-gray">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
+          <h1 className="text-page font-bold text-brand-blue-ink">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
           <p className="text-lead text-muted-foreground">{dateStr}</p>
         </div>
         {feed.error && <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2.5 text-body text-amber-800">{feed.error}</div>}
@@ -177,7 +177,7 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
       {/* Kop + pols */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-page font-bold text-brand-gray">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
+          <h1 className="text-page font-bold text-brand-blue-ink">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
           <p className="text-lead text-muted-foreground">{dateStr}</p>
         </div>
         {/* B24 (visuele ronde, #80): op 390 stonden de telkaarten 2-2-1, elk zo breed als zijn

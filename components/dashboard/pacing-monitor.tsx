@@ -358,7 +358,7 @@ export function PacingMonitorView({ data, edition, stapelSmal = false, samenvatt
         <div className="flex flex-col justify-start border-l border-border pl-4">
           <div className="flex items-center gap-1.5 mb-1">
             <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
-            <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo spend</p>
+            <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo kosten</p>
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-figure font-bold leading-none text-brand-gray">{fmt(dailySpendRate)}</span>

@@ -1243,10 +1243,11 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
               ) : (
                 <>
                   <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} />
-                  {/* Fase 6: de T-minus Forecaster, los van de kalenderjaar-prognose hieronder en
-                      los van de kanaal-subtab hierboven (hij heeft zijn eigen kanaal-toggle). Toont
+                  {/* Fase 6: de T-minus Forecaster, los van de kalenderjaar-prognose hieronder. Sinds
+                      de visuele ronde (C22) volgt hij de kanaaltab hierboven in plaats van een eigen
+                      kanaal-toggle: twee filters boven elkaar spraken elkaar tegen. Toont
                       zichzelf niet als de klant geen events met een editiedatum heeft ingesteld. */}
-                  <EventForecaster clientId={client.id} />
+                  <EventForecaster clientId={client.id} kanaal={channel} />
                   {channel === "google" && <GoogleForecast clientId={client.id} />}
                   {channel === "blended" && (
                     <>
@@ -1472,13 +1473,16 @@ function SettingsSections({ client, nieuweWeergave, kanalen = null }: { client: 
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit flex-wrap">
+      {/* C30 (#27): dezelfde subtabstijl als Prestaties, Analyse en Planning (de tabbalk bovenaan):
+          een gevulde pil voor de actieve, grijs voor de rest. Hier stond een witte pil in een grijze bak. */}
+      <div className="flex flex-wrap gap-1.5">
         {SETTINGS_GROEPEN.map((g) => (
           <button
             key={g.id}
             onClick={() => setGroep(g.id)}
-            className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-              g.id === groep ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"
+            aria-current={g.id === groep ? "page" : undefined}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-lead font-medium transition-colors ${
+              g.id === groep ? "bg-brand-blue text-white" : "bg-gray-100 text-muted-foreground hover:text-brand-gray"
             }`}
           >
             {g.label}
@@ -1720,12 +1724,20 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       )}
       {analysisChannel === "blended" && (
         <>
-          <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" uitleg="Cross-channel, uit één run.">
-            <div className="p-4">
-              {/* Cross-channel als losse sub-analyse-kaarten (net als de kanalen), uit één run. */}
-              <CrossChannelAnalyses clientId={clientId} />
-            </div>
-          </CollapsiblePanel>
+          {/* C29 (#28): ook de kanaaloverstijgende sub-analyses pas bij 2+ kanalen, net als de synthese
+              hieronder. Bij een klant met alleen Google stonden ze er, zonder iets om te vergelijken. */}
+          {kanalen.length > 1 ? (
+            <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" uitleg="Kanaaloverstijgend, uit één run.">
+              <div className="p-4">
+                {/* Kanaaloverstijgend als losse sub-analyse-kaarten (net als de kanalen), uit één run. */}
+                <CrossChannelAnalyses clientId={clientId} />
+              </div>
+            </CollapsiblePanel>
+          ) : (
+            <p className="text-meta text-muted-foreground" data-analyse-een-kanaal>
+              Kanaaloverstijgende analyses vergelijken kanalen met elkaar; die staan er vanaf twee kanalen met data.
+            </p>
+          )}
           {/* Master Synthesis (Pijler 6) heeft pas iets kanaaloverstijgends te zeggen bij 2+
               kanalen -- zelfde grootheid (kanalen.length > 1) als meerdereKanalen elders op deze
               pagina. Bij één kanaal is elke aanbeveling per definitie van dat ene kanaal. */}
@@ -1779,7 +1791,7 @@ function GodViewTab({ clientId }: { clientId: string }) {
     <Sectie
       eerste
       icoon={<Crown className="w-4.5 h-4.5 text-brand-blue-ink" />}
-      titel="Cross-account & God View (demo)"
+      titel="God View (demo)"
       uitleg="Platform-/bureaubreed voorbeeld: hoort op de God View-pagina, hier alleen zichtbaar in demo-modus."
     >
       <GodViewDemo />

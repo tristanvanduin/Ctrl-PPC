@@ -134,7 +134,7 @@ export function BudgetScenario({ clientId }: { clientId: string }) {
       <div className="flex items-center gap-2 mb-5">
         <Calculator className="w-5 h-5 shrink-0 text-brand-blue-ink" />
         <h3 className="min-w-0 text-title font-semibold text-brand-blue-ink">
-          Budget Scenario Builder
+          Budgetscenario
           <Uitleg label="Uitleg bij het budgetscenario" className="ml-1.5 align-middle">
             <span className="block">
               Wat levert een budgetwijziging op? Berekend met constante CPA ({fmt(currentCpa)}) — de prijs per conversie verandert niet.
@@ -152,7 +152,7 @@ export function BudgetScenario({ clientId }: { clientId: string }) {
       {/* Slider */}
       <div className="mb-6">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs text-muted-foreground">Budget wijziging</span>
+          <span className="text-xs text-muted-foreground">Budgetwijziging</span>
           <span className={`text-sm font-bold ${budgetChange > 0 ? "text-green-600" : budgetChange < 0 ? "text-red-500" : "text-brand-gray"}`}>
             {budgetChange > 0 ? "+" : ""}{budgetChange}%
           </span>

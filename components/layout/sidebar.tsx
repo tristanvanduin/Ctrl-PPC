@@ -18,6 +18,7 @@ import { BRAND_NAME } from "@/lib/branding/brand";
 import { SidebarLogo } from "@/components/layout/sidebar-logo";
 import { useSidebarMobile } from "@/components/layout/sidebar-mobile-context";
 import { beursAdres, GEO_PARAM } from "@/lib/adresbalk";
+import { menuActief } from "@/lib/weergave/paginatitel";
 
 interface VisibleClient {
   id: string;
@@ -557,7 +558,7 @@ function SidebarInner() {
         <Link
           href="/settings"
           className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
-            pathname === "/settings"
+            menuActief(pathname, "/settings")
               ? "bg-brand-orange text-white font-medium"
               : "text-white/70 hover:bg-white/10 hover:text-white"
           }`}

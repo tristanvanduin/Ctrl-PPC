@@ -219,8 +219,8 @@ export function CrossChannelAnalyses({ clientId }: { clientId: string }) {
           <Radar className="w-4.5 h-4.5 text-brand-blue-ink" />
           <div className="flex-1">
             <h3 className="text-title font-semibold text-brand-gray">
-              Cross-channel-analyse
-              <Uitleg label="Uitleg bij de cross-channel-analyse" className="ml-1.5 align-middle">
+              Kanaaloverstijgende analyse
+              <Uitleg label="Uitleg bij de kanaaloverstijgende analyse" className="ml-1.5 align-middle">
                 Eén deterministische run; de sub-analyses hieronder komen uit dezelfde detectie. Getriggerde signalen landen in de goedkeuringswachtrij.
               </Uitleg>
             </h3>

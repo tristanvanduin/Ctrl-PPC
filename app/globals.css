@@ -458,8 +458,10 @@
   --sidebar-accent: color-mix(in srgb, var(--brand-primary, #4f46e5) 52%, #0f1115);
   --sidebar-border: rgba(255, 255, 255, 0.08);
 
-  --chart-grid: #262b35;
-  --chart-axis: #8b93a1;
+  /* C25 (visuele ronde 11 december 2026, #60): #262b35 viel op de kaart (#171a21) weg, net als
+     de gestippelde vergelijkingslijn in de askleur. Beide een trap lichter. */
+  --chart-grid: #323844;
+  --chart-axis: #a0a8b6;
   --was-dekking: 0.055;
   --spoor: rgba(255, 255, 255, 0.10);
   --spoor-zacht: rgba(255, 255, 255, 0.07);

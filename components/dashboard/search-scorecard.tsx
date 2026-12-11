@@ -40,5 +40,5 @@ export function SearchScorecard({ clientId }: { clientId: string }) {
   if (!health) return <p className="text-meta text-muted-foreground">Scorecard laden…</p>;
   if (campaignCount === 0) return <p className="text-meta text-muted-foreground">Geen Search-campagnes gevonden voor deze klant.</p>;
 
-  return <HealthBadgeView health={health} titel="Search Scorecard" Icoon={Search} />;
+  return <HealthBadgeView health={health} titel="Zoekscore" Icoon={Search} />;
 }

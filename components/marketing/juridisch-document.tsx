@@ -2,6 +2,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markd
 import remarkGfm from "remark-gfm";
 import { notFound } from "next/navigation";
 import { INTERNE_LINKS, type Taal } from "@/lib/juridisch/plaatshouders";
+import { anker, koppenUitMarkdown, platteTekst } from "@/lib/weergave/inhoudsopgave";
 
 // De juridische tekst (docs/juridisch/*.md, ingevuld door lib/juridisch/documenten.ts) in de
 // marketingopmaak. Server component: geen client-JS. Geen `prose`: de marketingtokens rechtstreeks,
@@ -18,7 +19,9 @@ const urlTransform = (url: string): string => INTERNE_LINKS[url] ?? defaultUrlTr
 function componenten(tabelLabel: string): Components {
   return {
     h1: ({ node: _node, ...p }) => <h1 {...p} className="font-marketing-heading text-3xl font-extrabold leading-tight text-off-white sm:text-4xl" />,
-    h2: ({ node: _node, ...p }) => <h2 {...p} className="mt-12 font-marketing-heading text-xl font-bold text-off-white" />,
+    // Een anker per kop, voor de inhoudsopgave bovenaan (#92); scroll-mt zodat de kop niet onder de
+    // vaste kopbalk van de marketinglaag valt.
+    h2: ({ node: _node, ...p }) => <h2 {...p} id={anker(platteTekst(p.children))} className="mt-12 scroll-mt-24 font-marketing-heading text-xl font-bold text-off-white" />,
     h3: ({ node: _node, ...p }) => <h3 {...p} className="mt-8 text-lg font-semibold text-off-white" />,
     p: ({ node: _node, ...p }) => <p {...p} className="mt-4 whitespace-pre-line text-base leading-relaxed text-off-white/70" />,
     ul: ({ node: _node, ...p }) => <ul {...p} className="mt-4 list-disc space-y-2 pl-5 text-off-white/70" />,
@@ -74,9 +77,29 @@ export function JuridischePagina({ doc }: { doc: { publiceerbaar: boolean; markd
 }
 
 export function JuridischDocument({ markdown, taal = "nl" }: { markdown: string; taal?: Taal }) {
-  return (
+  // De inhoudsopgave uit de koppen van de bron (#92): de .md's blijven zoals ze zijn, en de opbouw
+  // NL/EN (lib/juridisch/__juridisch_test.ts) dus ook. Hij staat na de inleiding, vóór de eerste
+  // genummerde kop; zonder minstens drie koppen geen opgave.
+  const koppen = koppenUitMarkdown(markdown);
+  const eersteKop = markdown.search(/^##\s/m);
+  const md = (tekst: string) => (
     <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={urlTransform} components={COMPONENTEN[taal]}>
-      {markdown}
+      {tekst}
     </ReactMarkdown>
+  );
+  if (koppen.length < 3 || eersteKop < 0) return md(markdown);
+  return (
+    <>
+      {md(markdown.slice(0, eersteKop))}
+      <nav aria-label={taal === "en" ? "Contents" : "Inhoud"} className="mt-8 rounded-[6px] border border-off-white/10 px-4 py-3" data-inhoudsopgave>
+        <p className="text-sm font-semibold text-off-white">{taal === "en" ? "Contents" : "Inhoud"}</p>
+        <ol className="mt-2 space-y-1 text-sm">
+          {koppen.map((k) => (
+            <li key={k.anker}><a href={`#${k.anker}`} className="text-off-white/70 underline-offset-2 hover:text-off-white hover:underline">{k.tekst}</a></li>
+          ))}
+        </ol>
+      </nav>
+      {md(markdown.slice(eersteKop))}
+    </>
   );
 }

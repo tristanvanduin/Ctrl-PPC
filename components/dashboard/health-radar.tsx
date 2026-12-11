@@ -22,6 +22,7 @@ import {
   radarPunten, radarRanden, radarVlak, radarSamenvatting, WEBRINGEN,
   type RadarFactor,
 } from "@/lib/health-radar";
+import { factorLabel } from "@/lib/weergave/woordenlijst";
 
 /** Tekengebied. De straal laat ruimte over voor de aslabels eromheen. */
 const ZIJDE = 220;
@@ -36,7 +37,9 @@ const STRAAL = 72;
 // dezelfde hoogte viel -- geen visuele samenloop maar een structureel gat in de layout. De viewBox
 // hieronder is nu zelf breed genoeg om het langste label (~11 tekens, fontSize 9) aan weerszijden
 // te bevatten, zodat de browser er layoutruimte voor reserveert net als voor de rest van de SVG.
-const LABEL_MARGE = 55;
+// C31 (visuele ronde 11 december 2026, #25/#62): de aslabels stonden op fontSize 9 en waren in een
+// kolom van 300 px ongeveer 8 px hoog. Nu 12, met een ruimere marge zodat ze in de viewBox passen.
+const LABEL_MARGE = 80;
 const BREEDTE = ZIJDE + LABEL_MARGE * 2;
 // De radar blijft op 360px (240 tekengebied-eenheden x BREEDTE/ZIJDE = 1,5). Hij is even 450px
 // geweest om de kaart hoger te maken; dat is teruggedraaid toen Account Health naast de radar ook
@@ -64,7 +67,7 @@ export function HealthRadar({
     <figure className="m-0">
       <svg
         viewBox={`-${LABEL_MARGE} 0 ${BREEDTE} ${ZIJDE}`}
-        className="w-full mx-auto overflow-visible max-w-[360px]"
+        className="w-full mx-auto overflow-visible max-w-[400px]"
         role="img"
         aria-labelledby={`${id}-titel`}
       >
@@ -147,10 +150,10 @@ export function HealthRadar({
               textAnchor={anchor}
               dominantBaseline="middle"
               className={p.assessed ? "fill-muted-foreground" : "fill-muted-foreground/50"}
-              fontSize={9}
+              fontSize={12}
               fontWeight={500}
             >
-              {p.as}
+              {factorLabel(p.as)}
               {!p.assessed && (
                 <tspan className="fill-muted-foreground/50" fontSize={8}> ?</tspan>
               )}

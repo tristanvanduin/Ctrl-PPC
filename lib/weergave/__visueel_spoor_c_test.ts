@@ -4,6 +4,10 @@ import { readFileSync } from "node:fs";
 import { initialen } from "./initialen";
 import { formatConversies } from "@/lib/format/conversies";
 import { toonNogLabel } from "@/components/ui/disclosure";
+import { menuActief, paginaTitel } from "./paginatitel";
+import { campagnetypeLabel, factorLabel } from "./woordenlijst";
+import { anker, koppenUitMarkdown } from "./inhoudsopgave";
+import { ratioKlasse } from "./pacing-duiding";
 
 let passed = 0;
 let failed = 0;
@@ -15,7 +19,13 @@ const lees = (p: string) => readFileSync(p, "utf8");
 const code = (p: string) => lees(p).split("\n").filter((r) => !/^\s*(\/\/|\*|\{\/\*)/.test(r)).join("\n");
 
 // C12: geen ∞ bij nul conversies.
-check("C12: campagnetabel zonder ∞", !code("components/dashboard/campaign-table.tsx").includes("∞"));
+// (De vertrouwde weergave, CampaignTableVast, is byte voor byte de basis en houdt zijn ∞: zie
+// lib/campagnes/__campagne_periode_test.ts.)
+{
+  const ct = code("components/dashboard/campaign-table.tsx");
+  const nieuw = ct.slice(ct.indexOf("export function CampagneTabelGoogle("));
+  check("C12: nieuwe campagnetabel zonder ∞", nieuw.length > 0 && !nieuw.includes("∞"));
+}
 
 // C13/C15: conversies onder 10 met een decimaal, daarboven heel; "Toon nog 1 land".
 check("C15: 501,3 wordt 501", formatConversies(501.3) === "501", formatConversies(501.3));
@@ -59,6 +69,64 @@ for (const p of ["components/dashboard/monthly-overview.tsx", "components/dashbo
 for (const p of ["components/dashboard/period-summary.tsx", "components/dashboard/dag-kerncijfers.tsx"]) {
   check(`C11: ${p} zonder streep op de tegel`, !/h-0\.5 rounded-b-full bg-brand-gray/.test(lees(p)));
 }
+
+// C32: de bovenbalk kent elke pagina, en de namen zijn die van het menu.
+check("C32: Klanten", paginaTitel("/clients", []) === "Klanten");
+check("C32: Beheer", paginaTitel("/admin", []) === "Beheer");
+check("C32: Koppelingen", paginaTitel("/settings/koppelingen", []) === "Koppelingen");
+check("C32: Portfolio heet Portfolio", paginaTitel("/portfolio", []) === "Portfolio");
+check("C32: nooit 'Dashboard'", paginaTitel("/iets-onbekends", []) !== "Dashboard");
+check("C32: klantnaam", paginaTitel("/client/k1", [{ id: "k1", name: "Klant Een" }]) === "Klant Een");
+check("C32: Instellingen actief op Koppelingen", menuActief("/settings/koppelingen", "/settings"));
+check("C32: de bovenbalk gebruikt paginaTitel", /paginaTitel\(pathname/.test(lees("components/layout/top-bar.tsx")));
+
+// C21: woordenlijst.
+check("C21: factor in het Nederlands", factorLabel("Auction Pressure") === "Veilingdruk" && factorLabel("Efficiency") === "Efficiëntie");
+check("C21: onbekende factor blijft", factorLabel("Hygiëne") === "Hygiëne");
+check("C21: demand_gen", campagnetypeLabel("demand_gen") === "Demand Gen");
+check("C21: geen snake_case naar buiten", !/_/.test(campagnetypeLabel("iets_nieuws_hier")));
+for (const [p, verboden] of [
+  ["components/dashboard/budget-scenario.tsx", /Budget Scenario Builder|Budget wijziging/],
+  ["components/insights/sprint-planning.tsx", /"CSV Import"|label: "On going"|label: "To Do"/],
+  ["components/dashboard/search-scorecard.tsx", /titel="Search Scorecard"/],
+  ["components/dashboard/blended-pacing.tsx", />Tempo spend</],
+] as const) check(`C21: ${p}`, !verboden.test(lees(p)));
+
+// C25: 81-88% is geen alarmrood.
+check("C25: 85% groen", ratioKlasse(0.85) === "text-green-600");
+check("C25: 81% amber", ratioKlasse(0.81) === "text-amber-600");
+check("C25: 60% rood", ratioKlasse(0.6) === "text-red-500");
+check("C25: CPA 110% van verwacht is in de pas", ratioKlasse(1.1, true) === "text-green-600");
+check("C25: legenda bij de T-minus", /data-tminus-legenda/.test(lees("components/dashboard/event-tminus-chart.tsx")));
+check("C25: geen Engelse status", !/Pacing Behind|Ahead of Goal"/.test(code("components/dashboard/event-forecaster.tsx")));
+
+// C22: één kanaalfilter op Prognose.
+check("C22: de forecaster volgt de tab", /<EventForecaster clientId=\{client\.id\} kanaal=\{channel\} \/>/.test(lees("components/dashboard/client-dashboard.tsx")));
+// C24: de x-as slaat maanden gelijkmatig over.
+check("C24: equidistante as", /interval="equidistantPreserveStart"/.test(lees("components/dashboard/chart-chrome.tsx")));
+// C26: Wat er gebeurde laat weg wat Wat nu toont.
+check("C26: logboek naast Wat nu", /naastWatNu\s/.test(lees("components/dashboard/overzicht-logboek.tsx")) && /watNuItems\(alle, channel\)/.test(lees("components/dashboard/overzicht-logboek.tsx")));
+// C27: badge telt wat er staat.
+check("C27: geen opgetelde badge", !/dynamicCount \+ aiTasks\.length/.test(lees("components/insights/tasks-block.tsx")));
+check("C27: sprintlabel zegt voorgesteld", /voorgesteld voor de sprint/.test(lees("components/insights/proposal-queue.tsx")));
+// C28: geen jargon in de lege toestand.
+check("C28: geen Code Rood of Amber", !/geen Code Rood of Amber/.test(lees("lib/overzicht/logboek.ts")));
+// C29: kanaaloverstijgende sub-analyses alleen bij 2+ kanalen.
+check("C29: sub-analyses achter kanalen.length > 1", /kanalen\.length > 1 \? \(\s*<CollapsiblePanel id="analyse-kern-blended"/.test(lees("components/dashboard/client-dashboard.tsx")));
+// C33: geen ontwikkelaarstekst en geen lege Architectuur-kaart; Microsoft heeft een kaart.
+{
+  const inst = code("app/(app)/settings/page.tsx");
+  check("C33: geen Architectuur", !/>Architectuur</.test(inst));
+  check("C33: Microsoft-kaart", /provider="microsoft_ads"/.test(inst));
+  check("C33: .env.local alleen voor het platform", (inst.match(/envFallback=\{!isPlatform \? null/g) ?? []).length === 2);
+}
+// C34: verlopen sessie op Koppelingen.
+check("C34: lege toestand bij 401", /res\.status === 401/.test(lees("components/settings/koppelingen-matrix.tsx")) && /Je sessie is verlopen/.test(lees("components/settings/koppelingen-matrix.tsx")));
+// #92: inhoudsopgave uit de koppen.
+check("#92: ankers", anker("1.3 Uitnodigingen en verzoeken") === "1-3-uitnodigingen-en-verzoeken");
+check("#92: koppen uit de markdown", koppenUitMarkdown("# T\n\n## Een\ntekst\n## Twee [link](x)\n```\n## niet\n```\n").map((k) => k.tekst).join("|") === "Een|Twee link");
+// #93: Accepteren en Later bij elkaar in de voet.
+check("#93: Accepteren in de voet bij één uitnodiging", /enkel && enkelOpen &&/.test(lees("components/layout/uitnodiging-popup.tsx")));
 
 console.log(`visueel spoor C: ${passed} geslaagd, ${failed} gefaald`);
 if (failed) process.exit(1);

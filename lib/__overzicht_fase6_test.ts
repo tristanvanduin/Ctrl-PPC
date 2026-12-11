@@ -229,9 +229,9 @@ async function main() {
     check("Naar Bevindingen: idem", knop(/^Naar Bevindingen/).length === 1 && /\bmin-h-11\b/.test(knop(/^Naar Bevindingen/)[0]));
     // Op een telefoon staan er drie regels (LOGBOEK_ZICHTBAAR_SMAL), daarboven vier: één knop met
     // het aantal voor beide breedtes, elk zichtbaar op zijn eigen breedte.
-    check("Toon meer: idem", knop(/^Toon 3 regels meer/).length === 1 && /\bmin-h-11\b/.test(knop(/^Toon 3 regels meer/)[0]) && /Toon 2 regels meer/.test(JSON.stringify(html)), JSON.stringify(knop(/Toon/)));
+    check("Toon meer: idem", knop(/^Toon nog 3 regels/).length === 1 && /\bmin-h-11\b/.test(knop(/^Toon nog 3 regels/)[0]) && /Toon nog 2 regels/.test(JSON.stringify(html)), JSON.stringify(knop(/Toon/)));
     const gewoon = renderToStaticMarkup(createElement(MeerKnop, { verborgen: 3, uitgeklapt: false, onToggle: () => {} }));
-    check("de gewone 'toon meer' elders op de pagina is wat hij was", !/min-h-11/.test(gewoon) && /Toon 3 regels meer/.test(gewoon));
+    check("de gewone 'toon meer' elders op de pagina is wat hij was", !/min-h-11/.test(gewoon) && /Toon nog 3 regels/.test(gewoon));
   }
 
   // ── Uitklappen ────────────────────────────────────────────────────────────────────────────────
@@ -363,11 +363,11 @@ async function main() {
     const oud = renderToStaticMarkup(createElement(GeoRanglijstInKaart, { state: staat }));
     const nieuw = renderToStaticMarkup(createElement(GeoRanglijstInKaart, { state: staat, naast: true }));
     check("de ranglijst onder de kaart toont alle landen, zonder knop", rijen(oud) === 10 && !/meer/.test(tekst(oud)), String(rijen(oud)));
-    check("naast de kaart begint hij kort, met de rest achter een knop die het aantal noemt", rijen(nieuw) === GEO_NAAST_ZICHTBAAR && tekst(nieuw).includes(`Toon ${10 - GEO_NAAST_ZICHTBAAR} landen meer`), tekst(nieuw).slice(-80));
+    check("naast de kaart begint hij kort, met de rest achter een knop die het aantal noemt", rijen(nieuw) === GEO_NAAST_ZICHTBAAR && tekst(nieuw).includes(`Toon nog ${10 - GEO_NAAST_ZICHTBAAR} landen`), tekst(nieuw).slice(-80));
     // Op een telefoon begint hij met GEO_NAAST_ZICHTBAAR_SMAL: de vierde tot en met de zesde staan
     // in de boom, verborgen onder lg, achter een knop die alleen daar staat.
     check("... op een telefoon korter: de regels na de derde zijn verborgen onder lg", [...nieuw.matchAll(/<li class="[^"]*max-lg:hidden/g)].length === GEO_NAAST_ZICHTBAAR - GEO_NAAST_ZICHTBAAR_SMAL
-      && tekst(nieuw).includes(`Toon ${10 - GEO_NAAST_ZICHTBAAR_SMAL} landen meer`));
+      && tekst(nieuw).includes(`Toon nog ${10 - GEO_NAAST_ZICHTBAAR_SMAL} landen`));
     const kort = { ...staat, ranked: (staat.ranked as unknown[]).slice(0, 4) } as unknown as GeoBreakdownState;
     const kortHtml = renderToStaticMarkup(createElement(GeoRanglijstInKaart, { state: kort, naast: true }));
     check("... met vier landen alleen op een telefoon een knop (vanaf lg staan ze er alle vier)", /<button[^>]*class="lg:hidden /.test(kortHtml) && !/lg:inline/.test(kortHtml));
@@ -458,7 +458,9 @@ async function main() {
     const compact = renderToStaticMarkup(createElement(WeergaveSchakelaar, { weergave: "nieuw", onKies: () => {}, compactOpTelefoon: true }));
     const gewoon = renderToStaticMarkup(createElement(WeergaveSchakelaar, { weergave: "oud", onKies: () => {} }));
     check("de schakelaar zonder label (telefoon, nieuwe weergave): een tikvlak van 44 bij 44 px", /\bmin-h-11\b/.test(compact) && /\bmin-w-11\b/.test(compact) && /sm:min-h-7/.test(compact));
-    check("... met een spoor in de donkere merkkleur", /bg-brand-blue-ink/.test(compact));
+    // Visuele ronde 11 december 2026 (C9): een gevulde vlak staat op bg-primary, niet op de ink (die in
+    // donker opgelicht is en dan met een witte knop wegvalt).
+    check("... met een spoor in de merkkleur", /bg-primary/.test(compact));
     check("in de vertrouwde weergave is de schakelaar wat hij was", /class="inline-flex shrink-0[^"]*min-h-7"/.test(gewoon) && !/min-h-11/.test(gewoon) && /bg-muted-foreground\/40/.test(gewoon), gewoon.slice(0, 300));
     check("in beide een schakelaar met dezelfde naam", [compact, gewoon].every((h) => /role="switch"/.test(h) && /Nieuwe weergave/.test(h)));
 

@@ -68,7 +68,7 @@ export function ChannelBudgetScenario({ clientId, channel }: { clientId: string;
 
       <div className="mb-6">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-xs text-muted-foreground">Budget wijziging</span>
+          <span className="text-xs text-muted-foreground">Budgetwijziging</span>
           <span className={`text-sm font-bold ${budgetChange > 0 ? "text-green-600" : budgetChange < 0 ? "text-red-500" : "text-brand-gray"}`}>
             {budgetChange > 0 ? "+" : ""}{budgetChange}%
           </span>

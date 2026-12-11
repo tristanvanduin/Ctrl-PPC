@@ -9,6 +9,7 @@ import { googleHealthScore, type HealthScore } from "@/lib/health-score";
 import { magRadarTonen } from "@/lib/health-radar";
 import { HealthRadar } from "./health-radar";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { factorLabel } from "@/lib/weergave/woordenlijst";
 
 export function HealthBadge({ clientId, samenvatten = false }: {
   clientId: string;
@@ -161,7 +162,7 @@ export function HealthBadgeView({
                     )}
                   </div>
                   <div className={`text-micro mt-1 ${f.assessed ? "text-muted-foreground" : "text-muted-foreground/50"}`}>
-                    {f.name}
+                    {factorLabel(f.name)}
                   </div>
                 </div>
               ))}
@@ -241,7 +242,7 @@ export function HealthBadgeView({
                 <div key={f.name} className="min-w-0">
                   <div className="flex items-baseline justify-between gap-2">
                     <dt className={`text-meta font-medium ${f.assessed ? "text-brand-gray" : "text-muted-foreground/60"}`}>
-                      {f.name}
+                      {factorLabel(f.name)}
                     </dt>
                     <span className={`shrink-0 text-meta tabular-nums ${f.assessed ? "text-muted-foreground" : "text-muted-foreground/60"}`}>
                       {f.assessed ? `${f.score}/${f.maxScore}` : "—"}
@@ -312,7 +313,7 @@ export function HealthSamenvatting({ id, health, venster, titel = "Account Healt
           <p className="mt-1 text-body text-muted-foreground">
             <span className="font-semibold" style={{ color: oordeel.kleur }} data-health-oordeel>{oordeel.tekst}</span>
             {health.grade !== "?" && <span className="sr-only">, score {health.total} van 100</span>}
-            {zwakste && <> · zwakste: <span className="font-medium text-brand-gray">{zwakste.name}</span> {zwakste.score}/{zwakste.maxScore}</>}
+            {zwakste && <> · zwakste: <span className="font-medium text-brand-gray">{factorLabel(zwakste.name)}</span> {zwakste.score}/{zwakste.maxScore}</>}
             {health.anomalies.length > 0 && <> · {health.anomalies.length} {health.anomalies.length === 1 ? "signaal" : "signalen"}</>}
           </p>
         </div>

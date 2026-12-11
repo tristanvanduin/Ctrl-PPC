@@ -291,7 +291,7 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
                 <button
                   onClick={() => setCountryFilter(null)}
                   className={`px-2 py-1 text-micro font-medium rounded-md transition-colors ${
-                    countryFilter === null ? "bg-brand-orange text-white" : "bg-muted text-muted-foreground hover:text-brand-gray"
+                    countryFilter === null ? "bg-brand-orange text-white" : "bg-orange-50 text-muted-foreground hover:text-brand-gray"
                   }`}
                 >
                   Alle landen
@@ -301,7 +301,7 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
                     key={code}
                     onClick={() => setCountryFilter(countryFilter === code ? null : code)}
                     className={`px-2 py-1 text-micro font-medium rounded-md transition-colors ${
-                      countryFilter === code ? "bg-brand-orange text-white" : "bg-muted text-muted-foreground hover:text-brand-gray"
+                      countryFilter === code ? "bg-brand-orange text-white" : "bg-orange-50 text-muted-foreground hover:text-brand-gray"
                     }`}
                   >
                     {countryLabel(code)}
@@ -408,7 +408,7 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
                     highCpa ? "text-red-500" : ""
                   }
                 >
-                  {campaign.cpa === 0 ? "—" : campaign.cpa === Infinity ? <span title="Kosten zonder conversie">—</span> : fmt(campaign.cpa)}
+                  {campaign.cpa === 0 ? "—" : campaign.cpa === Infinity ? "∞" : fmt(campaign.cpa)}
                 </GetalCel>
                 <GetalCel zacht className="text-micro">
                   {campaign.adGroupCount > 0 && `${campaign.adGroupCount} AG`}

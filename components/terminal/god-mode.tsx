@@ -169,7 +169,7 @@ export function GodMode() {
       )}
       <div className="flex items-center gap-2">
         <Crown className="h-5 w-5" style={{ color: "var(--terminal-accent, var(--color-brand-blue-ink))" }} />
-        <h1 className="text-page font-bold text-brand-blue-ink">God Mode</h1>
+        <h1 className="text-page font-bold text-brand-blue-ink">God View</h1>
         <span className="text-meta text-muted-foreground">platform-breed · {data.month.slice(0, 7)}</span>
       </div>
 
