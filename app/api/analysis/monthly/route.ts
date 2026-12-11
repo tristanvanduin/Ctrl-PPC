@@ -133,7 +133,7 @@ import { logger } from "@/lib/logger";
 import { ruimVastgelopenRunsOp } from "@/lib/scheduler/vastgelopen-runs";
 import { buildGeheugenMetTaken } from "@/lib/analysis/geheugen-grounding";
 import { buildGoogleSignalsSection, type CampaignIsRow, type CampaignMonthlyRow, type KeywordMonthlyRow, type ChangeHistoryRow, type ScheduleRow, type NetworkMonthlyRow, type DeviceMonthlyRow, type SearchTermMonthlyLite, type NegativeKeywordRow } from "@/lib/analysis/signal-section";
-import { today, analyseNu } from "@/lib/reporting-date";
+import { today, analyseNu, dagBeginInAmsterdam } from "@/lib/reporting-date";
 import { zonderHistorischBudget } from "@/lib/sync/budget-stand";
 import { campagneStrategieen, markeerVerouderdeMeta, biedstrategieTabel, keurActie, gewijzigdNaPeriode, VERBODEN_ACTIEREGELS, W_FEIT_RESOURCES } from "@/lib/analysis/actiepoort";
 import { nummerStapacties, nummerBevindingen, stapactieLijstVoorSynthese } from "@/lib/analysis/stapacties";
@@ -2182,7 +2182,11 @@ export async function POST(request: NextRequest) {
     // advertenties, PMax-assets en zoekwoorden, de doelgroeplijsten, de meetinstellingen en de PMax-zoektermen. Een bron
     // die niet gemeten is (geen tabel of kolom), is null en geeft geen feit: de detectoren zeggen dan wat ze vóór pakket 1
     // zeiden. Gooit nooit; een leesfout is een logregel.
-    const syncStand = await laadSyncStand(supabase, clientId, `${prevMonth}-01`, periodEnd);
+    // Auto-Apply (AA-01): van het begin van de focusmaand tot vandaag (in een terugtest de peildatum), zodat een maand die
+    // later wordt geanalyseerd zijn eigen Auto-Apply-wijzigingen niet kwijtraakt (review 11 december 2026).
+    const syncStand = await laadSyncStand(supabase, clientId, `${prevMonth}-01`, periodEnd, undefined, {
+      vanaf: new Date(dagBeginInAmsterdam(`${periodEnd.slice(0, 7)}-01`)), nu: analyseNu(),
+    });
     if (syncStand.fouten.length > 0) logger.warn("[monthly] standen van pakket 1 deels niet gelezen; die bronnen zijn niet gemeten", { clientId, fouten: syncStand.fouten });
 
     // Nieuw: de PMax-zoekcategorieën. Faalt deze query, dan blijft de lijst leeg en zegt de

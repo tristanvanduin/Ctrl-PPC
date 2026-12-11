@@ -89,9 +89,10 @@ export async function POST(request: NextRequest) {
         bureau: stand,
       }, { status: 409 });
     }
-    // Het account moet in de lijst van het bureau staan (vóór koppelKanaal). Alleen bij Microsoft zonder customer-id is
-    // er geen lijst ("handmatig"); dan leest de sync met het token van het bureau, en dat ziet alleen zijn eigen accounts.
-    const besluit = accountInLijstBesluit(await kanaalAccounts(supabase, verzoek.clientId, verzoek.kanaal), verzoek.accountId, verzoek.kanaal);
+    // Het account moet in de lijst van het bureau staan (vóór koppelKanaal). Bij Microsoft onder het customer-id uit het
+    // verzoek (dat leest de sync straks), anders dat uit de kluis; zonder beide geen lijst en dus 422 ("handmatig").
+    const lijst = await kanaalAccounts(supabase, verzoek.clientId, verzoek.kanaal, { microsoftCustomerId: verzoek.customerId });
+    const besluit = accountInLijstBesluit(lijst, verzoek.accountId, verzoek.kanaal);
     if (!besluit.ok) return Response.json({ error: besluit.fout }, { status: besluit.status });
     // Met migratie 137: een koppeling uit het scherm Koppelingen (het grootboek) wijzigt alleen daar, anders raken
     // grootboek en koppeltabel uit de pas (review 10 december 2026).

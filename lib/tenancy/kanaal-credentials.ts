@@ -29,10 +29,9 @@ import type { CredentialBron } from "./credentials";
 //
 // ── DE BRON IS ZICHTBAAR, NET ALS BIJ GOOGLE ───────────────────────────────
 //
-// `bron` zegt waar het token vandaan kwam (bureau of omgeving) en `eigenApp` of ook het
-// app-deel van het bureau kwam. Een sync die stil op de omgevings-token van het product
-// terugvalt terwijl het bureau eigen sleutels heeft aangeleverd, is precies de verwisseling
-// waar dit model tegen bouwt -- loggen op basis van deze velden is de bedoeling.
+// `bron` zegt waar het token vandaan kwam (sinds 11 december 2026 altijd "bureau": geen terugval
+// op een token uit de omgeving) en `eigenApp` of ook het app-deel van het bureau kwam (anders de
+// app-sleutels van het product uit de omgeving). Loggen op basis van deze velden is de bedoeling.
 
 interface KanaalGeheim {
   refreshToken: string | null;
@@ -179,7 +178,7 @@ export interface MetaSyncCredentials {
   accessToken: string;
   bron: CredentialBron;
   eigenApp: boolean;
-  agencyId: string | null;
+  agencyId: string;
 }
 
 export async function metaCredentialsVoorKlant(
@@ -212,7 +211,7 @@ export interface LinkedInSyncCredentials {
   refreshToken: string;
   bron: CredentialBron;
   eigenApp: boolean;
-  agencyId: string | null;
+  agencyId: string;
 }
 
 export async function linkedinCredentialsVoorKlant(
@@ -289,7 +288,7 @@ export interface MicrosoftSyncCredentials {
   customerId: string | null;
   bron: CredentialBron;
   eigenApp: boolean;
-  agencyId: string | null;
+  agencyId: string;
 }
 
 export async function microsoftCredentialsVoorKlant(

@@ -11,11 +11,14 @@
 //   SO De Second Opinion #41 (Settings): Onvoldoende met de lijst, Goed alleen gemeten, anders Niet beoordeeld.
 //   M  De maandanalyse: de feiten op het blad en de diagnose AA-01 met de vraag aan de klant.
 //   W  De wekelijkse laag: één verzoek, geen change_status-soort.
+//   L  De lader; D de dekking door geslaagde syncs (review 11 december 2026: een lege lezing na een mislukte sync is geen
+//      "0 wijzigingen"); V het venster van de maandanalyse (vanaf het begin van de focusmaand, niet "30 dagen voor nu");
+//   T  de tekst naar de bron (alleen geschiedenis: verleden tijd, en wat de instellingen zeggen).
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  AUTO_APPLY_STAND_MAX_DAGEN, AUTO_APPLY_VRAAG, autoApplyNaarDb, autoApplyStandUitRij, beoordeelAutoApply, isToegestaanAutoApply,
+  AUTO_APPLY_STAND_MAX_DAGEN, AUTO_APPLY_VRAAG, AUTO_APPLY_VRAAG_GESCHIEDENIS, autoApplyVensterTekst, autoApplyNaarDb, autoApplyStandUitRij, beoordeelAutoApply, isToegestaanAutoApply,
   autoApplyLijst, autoApplyGeschiedenisUitRijen, isToegestaneAutoApplyWijziging, AUTO_APPLY_CLIENT_TYPE,
   type AutoApplyStand, type AutoApplyBewijs, type AutoApplyGeschiedenis,
 } from "./auto-apply";
@@ -26,7 +29,7 @@ import { diagnoseFeitenUit, BASIS_AA_ACTIEF, BASIS_AA_ONGEWENST, BASIS_AA_WIJZIG
 import { diagnoseAutoApply } from "./maand-v3/detectoren-sync-stand";
 import type { FeitenBlad } from "./maand-v3/feitenblad";
 import { WEKELIJKSE_EENHEDEN, PAKKET1_EENHEDEN } from "../sync/wekelijkse-laag";
-import { laadAutoApplyBewijs } from "./auto-apply-laden";
+import { laadAutoApplyBewijs, dekkingUitRuns } from "./auto-apply-laden";
 import { FakeSupabase } from "../decision/__fake_supabase";
 
 let passed = 0, failed = 0;
@@ -64,6 +67,7 @@ check("S4 geen tijd: niet gemeten", autoApplyStandUitRij({ abonnementen: [] }, N
 const oud = new Date(NU.getTime() - (AUTO_APPLY_STAND_MAX_DAGEN + 1) * 86_400_000).toISOString();
 check("S5 ouder dan twee weken: niet gemeten", autoApplyStandUitRij({ abonnementen: [], opgehaald_op: oud }, NU) === null);
 check("S6 abonnementen geen lijst: niet gemeten", autoApplyStandUitRij({ abonnementen: "kapot", opgehaald_op: GISTEREN }, NU) === null);
+check("S6b een stand van ná het eind van het venster (terugtest): niet gemeten", autoApplyStandUitRij({ abonnementen: [], opgehaald_op: "2026-12-11T08:00:00Z" }, new Date("2026-11-01T06:00:00Z")) === null);
 const leeg = autoApplyStandUitRij(autoApplyNaarDb([], "gads-1", GISTEREN), NU);
 check("S7 een lege lijst is gemeten en niets aan", !!leeg && leeg.actief.length === 0);
 
@@ -130,6 +134,14 @@ check("SO6 niets aan, schone geschiedenis: Goed", autoApplyOordeel(bewijs({ acti
 check("SO7 niets aan maar geen geschiedenis: Niet beoordeeld, niet Goed", autoApplyOordeel(bewijs({ actief: [], opgehaaldOp: GISTEREN }, null)).score === "Niet beoordeeld");
 const soGesch = autoApplyOordeel(bewijs({ actief: ["OPTIMIZE_AD_ROTATION"], opgehaaldOp: GISTEREN }, gesch));
 check("SO8 tegenspraak: Onvoldoende met de wijzigingen uit de geschiedenis", soGesch.score === "Onvoldoende" && soGesch.comments.includes("86x zoekwoord (BROAD) verwijderd") && soGesch.comments.includes("houten tafel"), soGesch.comments);
+// ── T ── de tekst naar de bron (review 11 december 2026)
+check("T1 SO, instellingen gemeten zonder dit type: dezelfde zin als de maandanalyse", /instellingen tonen dit type niet; de wijzigingsgeschiedenis wel/.test(soGesch.comments), soGesch.comments);
+check("T2 SO, alleen geschiedenis: de vraag in de verleden tijd, niet 'bewust aan'", soGesch.comments.includes(AUTO_APPLY_VRAAG_GESCHIEDENIS) && !soGesch.comments.includes(AUTO_APPLY_VRAAG), soGesch.comments);
+const soZonderInstellingen = autoApplyOordeel(bewijs(null, gesch, false));
+check("T3 SO, instellingen niet gemeten (141 niet gedraaid): zegt dat, vraagt in de verleden tijd, niet 'high'",
+  soZonderInstellingen.score === "Onvoldoende" && /instellingen zijn niet opgehaald/.test(soZonderInstellingen.comments) && soZonderInstellingen.comments.includes(AUTO_APPLY_VRAAG_GESCHIEDENIS)
+  && !soZonderInstellingen.comments.includes(AUTO_APPLY_VRAAG) && soZonderInstellingen.confidence === "medium", JSON.stringify(soZonderInstellingen));
+check("T4 SO, een ongewenst type in de instellingen: de vraag 'bewust aan' blijft", soSlecht.comments.includes(AUTO_APPLY_VRAAG) && soSlecht.confidence === "high");
 
 // ── M ──
 const feiten = (b: AutoApplyBewijs | null) => diagnoseFeitenUit({ focusMaand: "2026-11", rijen: [], autoApply: b });
@@ -159,7 +171,12 @@ check("M11 alleen rotatie maar de geschiedenis niet gelezen: niet beoordeeld", d
 const zonder141 = bewijs(null, geenGesch, false);
 check("M12 zonder tabel 141 en een schone geschiedenis: geen diagnose (review K6, geen ruis)", diagnoseAutoApply(blad(feiten(zonder141)), zonder141) === null);
 const zonder141Bevinding = bewijs(null, gesch, false);
-check("M13 zonder tabel 141 maar met een bevinding uit de geschiedenis: oranje", diagnoseAutoApply(blad(feiten(zonder141Bevinding)), zonder141Bevinding)?.uitkomst === "oranje");
+const d13 = diagnoseAutoApply(blad(feiten(zonder141Bevinding)), zonder141Bevinding);
+check("M13 zonder tabel 141 maar met een bevinding uit de geschiedenis: oranje", d13?.uitkomst === "oranje");
+check("T5 AA-01 alleen uit de geschiedenis: label in de verleden tijd, vraag in de verleden tijd, zegt dat de instellingen niet gemeten zijn",
+  !!d13 && !/ aan die uit horen/.test(d13.label) && /paste/.test(d13.label) && d13.gevolgen.vragen.includes(AUTO_APPLY_VRAAG_GESCHIEDENIS) && !d13.gevolgen.vragen.includes(AUTO_APPLY_VRAAG)
+  && /instellingen zijn niet opgehaald/.test(d13.toelichting), JSON.stringify(d13));
+check("T6 AA-01 uit de instellingen: het oude label en de vraag 'bewust aan'", dBevinding.label === "automatisch toegepaste aanbevelingen aan die uit horen" && dBevinding.gevolgen.vragen.includes(AUTO_APPLY_VRAAG));
 const met141ZonderStand = bewijs(null, geenGesch, true);
 check("M14 tabel 141 er, stand nog niet opgehaald: niet beoordeeld (wel zichtbaar)", diagnoseAutoApply(blad(feiten(met141ZonderStand)), met141ZonderStand)?.uitkomst === "niet_beoordeeld");
 
@@ -186,6 +203,69 @@ async function lader(): Promise<void> {
   anderKlant.seed("ads_change_history", rijenG.map((r, i) => ({ id: `h${i}`, client_id: "gads-2", ...r })));
   const c = await laadAutoApplyBewijs(anderKlant as never, "gads-1", NU);
   check("L3 alleen de eigen klant", aantalVan(c.bewijs.geschiedenis) === 0);
+
+  // ── D ── de dekking: een lege lezing telt alleen als gemeten na geslaagde syncs over het hele venster.
+  const alleenRotatie = [{ client_id: "gads-1", abonnementen: [{ type: "OPTIMIZE_AD_ROTATION", status: "ENABLED" }], actieve_types: ["OPTIMIZE_AD_ROTATION"], opgehaald_op: GISTEREN }];
+  const run = (dag: string, ch: Record<string, unknown> | null, id = dag) => ({
+    id, client_id: "gads-1", started_at: `${dag}T08:20:00Z`, dataset_results: ch ? [{ name: "ads_change_history", rows: 0, ...ch }] : [{ name: "ads_campaign_monthly", rows: 3, success: true }],
+  });
+  const dagelijks = (tot: string, n: number, ch: Record<string, unknown>) => Array.from({ length: n }, (_, i) => {
+    const d = new Date(Date.parse(`${tot}T00:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10);
+    return run(d, ch, `r${d}`);
+  });
+  const metRuns = (runs: Record<string, unknown>[], rijen: Record<string, unknown>[] = []) => {
+    const sb = new FakeSupabase();
+    sb.seed("ads_auto_apply_abonnementen", alleenRotatie);
+    sb.seed("ads_change_history", rijen);
+    sb.seed("sync_runs", runs);
+    return sb;
+  };
+  const gezond = await laadAutoApplyBewijs(metRuns(dagelijks("2026-12-11", 12, { success: true, afgekapt: false })) as never, "gads-1", NU);
+  check("D1 geslaagde dagelijkse syncs en 0 rijen: gemeten, goed", gezond.bewijs.geschiedenis?.volledig === true && beoordeelAutoApply(gezond.bewijs).status === "goed", JSON.stringify(gezond));
+  const mislukt = await laadAutoApplyBewijs(metRuns([run("2026-12-11", { success: false, error: "429" }), ...dagelijks("2026-12-10", 12, { success: true, afgekapt: false })]) as never, "gads-1", NU);
+  check("D2 change_event faalde vannacht (429), 0 rijen: niet gemeten, NIET goed (het tegenvoorbeeld van de review)",
+    mislukt.bewijs.geschiedenis === null && beoordeelAutoApply(mislukt.bewijs).status !== "goed" && mislukt.fouten.some((f) => /mislukt/.test(f)), JSON.stringify(mislukt));
+  const nooit = await laadAutoApplyBewijs(metRuns([]) as never, "gads-1", NU);
+  check("D3 nooit gesynchroniseerd, 0 rijen: niet gemeten, niet goed", nooit.bewijs.geschiedenis === null && beoordeelAutoApply(nooit.bewijs).status === "niet_beoordeeld");
+  const zonderDataset = await laadAutoApplyBewijs(metRuns([run("2026-12-11", null)]) as never, "gads-1", NU);
+  check("D4 een run zonder de dataset telt niet", zonderDataset.bewijs.geschiedenis === null);
+  const oudeRun = await laadAutoApplyBewijs(metRuns(dagelijks("2026-12-08", 12, { success: true, afgekapt: false })) as never, "gads-1", NU);
+  check("D5 de laatste geslaagde sync is drie dagen oud: niet gemeten", oudeRun.bewijs.geschiedenis === null && beoordeelAutoApply(oudeRun.bewijs).status === "niet_beoordeeld");
+  const afgekaptRun = await laadAutoApplyBewijs(metRuns(dagelijks("2026-12-11", 3, { success: true, afgekapt: true })) as never, "gads-1", NU);
+  check("D6 de sync meldde een afgekapte ophaal: afgekapt", afgekaptRun.bewijs.geschiedenis?.afgekapt === true, JSON.stringify(afgekaptRun.bewijs.geschiedenis));
+  const metFoutMaarRijen = await laadAutoApplyBewijs(metRuns([run("2026-12-11", { success: false })], rijenG.map((r, i) => ({ id: `h${i}`, client_id: "gads-1", ...r }))) as never, "gads-1", NU);
+  check("D7 een bevinding in de tabel blijft staan, ook als de laatste sync mislukte", beoordeelAutoApply(metFoutMaarRijen.bewijs).status === "bevinding" && metFoutMaarRijen.bewijs.geschiedenis?.volledig === false);
+  // De keten: een gat van meer dan 30 dagen tussen twee geslaagde ophalen breekt de dekking.
+  const keten = dekkingUitRuns([run("2026-12-10", { success: true, afgekapt: false }), run("2026-10-01", { success: true, afgekapt: false })], new Date("2026-11-01T00:00:00Z"), NU);
+  check("D8 een gat in de keten: gedekt vanaf 30 dagen voor de laatste, niet vanaf oktober", keten.gedektVanaf?.toISOString().slice(0, 10) === "2026-11-10", JSON.stringify(keten));
+  const oudVeld = dekkingUitRuns([run("2026-12-10", { success: true })], new Date("2026-11-20T00:00:00Z"), NU);
+  check("D9 een run van vóór 9 december (zonder het veld afgekapt) dekt 14 dagen", oudVeld.gedektVanaf?.toISOString().slice(0, 10) === "2026-11-26", JSON.stringify(oudVeld));
+
+  // ── V ── het venster van de maandanalyse: de Auto-Apply-wijziging van 20 november, een novemberanalyse op 28 december.
+  const novRij = { id: "n1", client_id: "gads-1", ...posVerwijderd, change_datetime: "2026-11-20T10:00:00Z" };
+  const LATER = new Date("2026-12-28T10:00:00Z");
+  const NOV = new Date("2026-10-31T23:00:00Z");
+  check("V1 puur: met vanaf = begin focusmaand telt de novemberwijziging op 28 december nog", aantalVan(autoApplyGeschiedenisUitRijen([novRij], LATER, { vanaf: NOV })) === 1);
+  check("V2 puur: met de oude 30 dagen voor nu niet (de review)", aantalVan(autoApplyGeschiedenisUitRijen([novRij], LATER)) === 0);
+  const laat = await laadAutoApplyBewijs(metRuns(dagelijks("2026-12-28", 60, { success: true, afgekapt: false }), [novRij]) as never, "gads-1", LATER, { vanaf: NOV });
+  check("V3 de lader met vanaf: de wijziging telt, het venster gedekt", aantalVan(laat.bewijs.geschiedenis) === 1 && laat.bewijs.geschiedenis?.volledig === true && beoordeelAutoApply(laat.bewijs).status === "bevinding", JSON.stringify(laat.bewijs.geschiedenis));
+  check("V4 het venster in woorden", autoApplyVensterTekst(laat.bewijs.geschiedenis!) === "tussen 1 november en 28 december 2026", autoApplyVensterTekst(laat.bewijs.geschiedenis!));
+  const terug = await laadAutoApplyBewijs(metRuns([...dagelijks("2026-12-11", 3, { success: true, afgekapt: false })], [novRij]) as never, "gads-1", new Date("2026-11-25T06:00:00Z"), { vanaf: NOV });
+  check("V5 terugtest met peildatum 25 november: de rij telt (venster tot de peildatum), maar zonder sync rond de peildatum niet gedekt", aantalVan(terug.bewijs.geschiedenis) === 1 && terug.bewijs.geschiedenis?.volledig === false && terug.bewijs.abonnementen === null, JSON.stringify(terug.bewijs));
+  const nietGedekt = await laadAutoApplyBewijs(metRuns(dagelijks("2026-12-28", 10, { success: true, afgekapt: false })) as never, "gads-1", LATER, { vanaf: NOV });
+  check("V6 het venster begint vóór de dekking (alleen december gesynct): 0 rijen is NIET goed", nietGedekt.bewijs.geschiedenis?.volledig === false && beoordeelAutoApply(nietGedekt.bewijs).status === "niet_beoordeeld", JSON.stringify(nietGedekt.bewijs.geschiedenis));
+  const nietGedektVers: AutoApplyBewijs = { ...nietGedekt.bewijs, abonnementen: { actief: ["OPTIMIZE_AD_ROTATION"], opgehaaldOp: "2026-12-27T08:20:00Z" } };
+  check("V6b ook met verse instellingen: niet goed", beoordeelAutoApply(nietGedektVers).status === "niet_beoordeeld");
+  const dV = diagnoseAutoApply(blad(feiten(nietGedektVers)), nietGedektVers)!;
+  check("V6c een ongedekt venster zonder vondst geeft geen feit '0 wijzigingen' op het blad", !feiten(nietGedektVers).some((f) => f.basis === BASIS_AA_WIJZIGINGEN));
+  check("V7 AA-01 bij een ongedekt venster: niet beoordeeld met de reden, niet groen", dV.uitkomst === "niet_beoordeeld" && /niet voor het hele venster/.test(dV.redenNietBeoordeeld ?? ""), JSON.stringify(dV));
+  const fL = feiten(laat.bewijs);
+  const dL = diagnoseAutoApply(blad(fL), laat.bewijs)!;
+  check("V8 de toelichting noemt het venster letterlijk, niet 'de laatste 30 dagen'", dL.toelichting.includes("tussen 1 november en 28 december 2026") && !/laatste 30 dagen/.test(dL.toelichting), dL.toelichting);
+  const route = readFileSync(join(process.cwd(), "app/api/analysis/monthly/route.ts"), "utf8");
+  check("V9 de maandroute geeft het begin van de focusmaand en analyseNu (peildatum) door",
+    /laadSyncStand\(supabase, clientId, `\$\{prevMonth\}-01`, periodEnd, undefined, \{\s*vanaf: new Date\(dagBeginInAmsterdam\(`\$\{periodEnd\.slice\(0, 7\)\}-01`\)\), nu: analyseNu\(\),\s*\}\)/.test(route));
+  check("V10 geen 'laatste 30 dagen' meer in de Auto-Apply-teksten", !/laatste 30 dagen/.test(readFileSync(join(process.cwd(), "lib/analysis/auto-apply.ts"), "utf8").replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
 }
 const aantalVan = (g: AutoApplyGeschiedenis | null) => (g?.ongewenst ?? []).reduce((x, w) => x + w.aantal, 0);
 

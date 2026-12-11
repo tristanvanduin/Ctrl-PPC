@@ -197,6 +197,20 @@ async function main() {
     };
     const handmatig = await kanaalAccounts(msBureau as never, "k1", "microsoft");
     check("microsoft zonder customer-id: 'handmatig' met uitleg", !handmatig.ok && handmatig.reden === "handmatig" && handmatig.fout.includes("customer-id"), JSON.stringify(handmatig));
+    // Met het customer-id uit het koppelverzoek: de lijst onder DIE customer, met het token van het bureau.
+    process.env.MICROSOFT_ADS_CLIENT_ID = "a"; process.env.MICROSOFT_ADS_CLIENT_SECRET = "b"; process.env.MICROSOFT_ADS_DEVELOPER_TOKEN = "c";
+    const gevraagd: { url: string; customer: string | null }[] = [];
+    globalThis.fetch = (async (invoer: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(invoer);
+      const kop = new Headers(init?.headers);
+      gevraagd.push({ url, customer: kop.get("CustomerId") ?? kop.get("customerid") });
+      const body = /token/i.test(url) && !/AccountsInfo/i.test(url)
+        ? { access_token: "ms-access", refresh_token: null, expires_in: 3600 }
+        : { AccountsInfo: [{ Id: 777, Name: "MS Shop", Number: "X0001", AccountLifeCycleStatus: "Active" }] };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const metCustomer = await kanaalAccounts(msBureau as never, "k1", "microsoft", { microsoftCustomerId: "4242" });
+    check("microsoft met customer-id uit het verzoek: lijst onder die customer", metCustomer.ok && metCustomer.accounts[0]?.id === "777" && gevraagd.some((g) => g.customer === "4242"), JSON.stringify({ metCustomer, gevraagd }));
     zonderOmgevingsCredentials();
   }
   globalThis.fetch = echteFetch;

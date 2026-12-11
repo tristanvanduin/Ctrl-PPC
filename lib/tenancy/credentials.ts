@@ -50,9 +50,10 @@ import { klantVanId } from "./klanten";
 // Wat er nu is: `googleToegangVoorBureau`/`googleToegangVoorKlant` met een toestand
 // (geen_product, geen_bureau, niet_gekoppeld, niet_leesbaar, ingetrokken, kapot) en een vaste melding voor de
 // route, plus `credentialsVoorBureau`/`credentialsVoorKlant` als dunne laag (null bij elk van
-// die toestanden) voor de cron. `bron` is voor Google dus altijd "bureau"; het type houdt
-// "omgeving" omdat de kanalen (Meta, LinkedIn, Microsoft) hun terugval nog hebben (O8,
-// docs/kettingtest.md). `credentialsUitOmgeving` blijft alleen voor scripts zonder bureaucontext
+// die toestanden) voor de cron. `bron` is altijd "bureau": sinds 11 december 2026 hebben ook de
+// kanalen (Meta, LinkedIn, Microsoft) geen terugval op het token van de omgeving meer
+// (lib/tenancy/kanaal-credentials.ts, docs/gedeelde-accounts.md), dus kent het type alleen
+// "bureau". `credentialsUitOmgeving` blijft alleen voor scripts zonder bureaucontext
 // (scripts/backfill-google-ads.ts); lib/tenancy/__credentials_test.ts eist dat geen bestand in app/
 // of lib/ hem nog aanroept.
 //
@@ -66,7 +67,7 @@ import { klantVanId } from "./klanten";
 // syncMerchantProductSnapshots (lib/api/merchant-products.ts) vraagt Merchant niet live als die
 // scope ontbreekt.
 
-export type CredentialBron = "bureau" | "omgeving";
+export type CredentialBron = "bureau";
 
 export interface BureauCredentials {
   credentials: GoogleAdsCredentials;

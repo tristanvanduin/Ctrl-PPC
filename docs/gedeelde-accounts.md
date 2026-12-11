@@ -76,8 +76,10 @@ reparatie:
   precies dit lek terugzet). Het APP-deel (client id en secret, developer token) mag nog uit de omgeving: zonder token
   van het bureau geeft dat geen toegang.
 - **Koppelen eist dat het account in de lijst van het bureau staat** (`accountInLijstBesluit` in
-  `lib/sync/kanaal-koppeling.ts`, vóór `koppelKanaal`). Alleen Microsoft zonder customer-id heeft geen lijst
-  (handmatig); dan leest de sync met het token van het bureau, en dat ziet alleen zijn eigen accounts.
+  `lib/sync/kanaal-koppeling.ts`, vóór `koppelKanaal`). Bij Microsoft haalt de route de lijst op onder het
+  customer-id uit het verzoek (dat leest de sync straks), anders dat uit de kluis; zonder beide is er geen lijst en
+  weigert hij met 422. Tot 11 december 2026 liet "handmatig" elk id door; met de unieke index van migratie 137 kon een
+  bureau zo testen of een Microsoft-account bij een ander bureau hangt (409), of het vooraf bezetten.
 - **`/api/meta-ads`**: alles behalve de status (die uit de database komt) alleen voor een platformbeheerder, vóór het
   token wordt gelezen.
 

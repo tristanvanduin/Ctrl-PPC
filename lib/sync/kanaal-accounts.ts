@@ -44,7 +44,15 @@ export function classificeerApiFout(melding: string): "token_probleem" | "api_fo
   return /\b401\b|access token|token.*(expired|invalid|vervallen)|oauth/.test(m) ? "token_probleem" : "api_fout";
 }
 
-export async function kanaalAccounts(supabase: SupabaseClient, clientId: string, kanaal: KoppelKanaal): Promise<AccountLijst> {
+/**
+ * `opties.microsoftCustomerId`: het customer-id waaronder de lijst bij Microsoft wordt opgehaald, vóór dat uit de kluis.
+ * De koppelroute geeft het customer-id uit het verzoek mee, want de sync leest met precies dat (de rij-kolom wint van de
+ * kluis, draaiMicrosoftSync). Zo toetst de route het account onder de customer die straks gelezen wordt, met het token
+ * van het bureau: een customer waar dat token niet bij kan, geeft een API-fout en dus geen lijst (review 11 december 2026).
+ */
+export async function kanaalAccounts(
+  supabase: SupabaseClient, clientId: string, kanaal: KoppelKanaal, opties: { microsoftCustomerId?: string | null } = {},
+): Promise<AccountLijst> {
   try {
     if (kanaal === "meta") {
       const creds = await metaCredentialsVoorKlant(supabase, clientId);
@@ -65,12 +73,13 @@ export async function kanaalAccounts(supabase: SupabaseClient, clientId: string,
     }
     const creds = await microsoftCredentialsVoorKlant(supabase, clientId);
     if (!creds) return geenCredentials(kanaal);
-    if (!creds.customerId) {
+    const customerId = opties.microsoftCustomerId || creds.customerId;
+    if (!customerId) {
       return { ok: false, reden: "handmatig", fout: "De Microsoft-koppeling van het bureau draagt geen customer-id; vul account-id en customer-id handmatig in (Microsoft Advertising → Accounts)." };
     }
     const token = await microsoftAccessToken(supabase, creds);
     if (!token) return { ok: false, reden: "token_probleem", fout: "Microsoft token-refresh faalde; verbind Microsoft Advertising opnieuw bij Instellingen → Koppelingen." };
-    const accounts = await fetchMicrosoftAccounts({ accessToken: token, developerToken: creds.developerToken, customerId: creds.customerId });
+    const accounts = await fetchMicrosoftAccounts({ accessToken: token, developerToken: creds.developerToken, customerId });
     return {
       ok: true, bron: creds.bron,
       accounts: accounts

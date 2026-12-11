@@ -283,13 +283,11 @@ export async function linkedinAccessToken(supabase: SupabaseClient, creds: Linke
   const refreshed = await refreshAccessToken(creds.refreshToken, { clientId: creds.clientId, clientSecret: creds.clientSecret });
   if (!refreshed) return null;
   cachedTokens.set(creds.refreshToken, { token: refreshed.accessToken, expiresAt: Date.now() + refreshed.expiresIn * 1000 });
+  // Alleen een bureaukoppeling (geen terugval op de omgeving sinds 11 december 2026): het geroteerde token gaat terug
+  // in de kluis van dat bureau.
   if (refreshed.refreshToken && refreshed.refreshToken !== creds.refreshToken) {
-    if (creds.bron === "bureau" && creds.agencyId) {
-      const bewaard = await bewaarGeroteerdRefreshToken(supabase, creds.agencyId, "linkedin", refreshed.refreshToken);
-      if (!bewaard.ok) log.error(`geroteerd refresh token NIET bewaard voor bureau ${creds.agencyId}: ${bewaard.fout}`);
-    } else {
-      log.warn("LinkedIn roteerde het refresh token maar de bron is de omgeving; werk LINKEDIN_REFRESH_TOKEN handmatig bij.");
-    }
+    const bewaard = await bewaarGeroteerdRefreshToken(supabase, creds.agencyId, "linkedin", refreshed.refreshToken);
+    if (!bewaard.ok) log.error(`geroteerd refresh token NIET bewaard voor bureau ${creds.agencyId}: ${bewaard.fout}`);
   }
   return refreshed.accessToken;
 }
@@ -415,11 +413,9 @@ export async function draaiLinkedinSync(supabase: SupabaseClient, clientId: stri
 export async function microsoftAccessToken(supabase: SupabaseClient, creds: MicrosoftSyncCredentials): Promise<string | null> {
   const token = await refreshMicrosoftToken(creds);
   if (!token) return null;
-  if (token.refreshToken && creds.bron === "bureau" && creds.agencyId) {
+  if (token.refreshToken) {
     const bewaard = await bewaarGeroteerdRefreshToken(supabase, creds.agencyId, "microsoft_ads", token.refreshToken);
     if (!bewaard.ok) log.error(`geroteerd refresh token NIET bewaard voor bureau ${creds.agencyId}: ${bewaard.fout}`);
-  } else if (token.refreshToken && creds.bron === "omgeving") {
-    log.warn("Microsoft roteerde het refresh token maar de bron is de omgeving; werk MICROSOFT_ADS_REFRESH_TOKEN handmatig bij.");
   }
   return token.accessToken;
 }

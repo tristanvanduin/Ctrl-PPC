@@ -51,8 +51,16 @@ export interface AutoApplyWijziging {
 
 /** Wat de wijzigingsgeschiedenis over Auto-Apply zegt; null = niet gemeten (niet te lezen). */
 export interface AutoApplyGeschiedenis {
-  /** Het venster in dagen. */
+  /** Het venster in dagen (afgerond). */
   dagen: number;
+  /** Begin en eind van het venster (ISO). De tekst noemt ze letterlijk (autoApplyVensterTekst), nooit "de laatste 30 dagen". */
+  vanaf: string;
+  tot: string;
+  /**
+   * Of geslaagde syncs van de wijzigingsgeschiedenis het HELE venster dekken (auto-apply-laden.ts). false: een deel van
+   * het venster is niet gemeten, dus "0 ongewenste wijzigingen" zegt niets; een bevinding blijft wel staan (ondergrens).
+   */
+  volledig: boolean;
   /** Aantal wijzigingen die onder de twee toegestane vallen. */
   toegestaan: number;
   /** De andere wijzigingen, per soort: de bevinding. */
@@ -87,6 +95,13 @@ export interface AutoApplyOordeel {
 
 /** Een stand ouder dan dit is niet de stand van vandaag (twee keer de wekelijkse ophaal; zelfde regel als sync-stand.ts). */
 export const AUTO_APPLY_STAND_MAX_DAGEN = 14;
+
+/**
+ * Hoe ver een sync van het eind van het venster mag liggen. Ouder: de laatste dag(en) van het venster zijn niet gemeten.
+ * Jonger (na het eind, bij een terugtest met peildatum): een stand van de abonnementen van daarna is niet de stand op de
+ * peildatum. De dagsync draait elke ochtend; 36 uur laat één gemiste ochtend toe, geen twee.
+ */
+export const AUTO_APPLY_SYNC_MARGE_UUR = 36;
 
 /** De typen die aan mogen staan (besluit eigenaar 11 december 2026). */
 export const AUTO_APPLY_TOEGESTAAN_EXACT: readonly string[] = ["OPTIMIZE_AD_ROTATION"];
@@ -161,6 +176,8 @@ export function autoApplyStandUitRij(rij: Record<string, unknown> | null | undef
   const t = op ? Date.parse(op) : NaN;
   if (!Number.isFinite(t)) return null;
   if (nu.getTime() - t > AUTO_APPLY_STAND_MAX_DAGEN * 86_400_000) return null;
+  // Van ná `nu` (een terugtest met peildatum): dat is niet de stand op dat moment.
+  if (t - nu.getTime() > AUTO_APPLY_SYNC_MARGE_UUR * 3_600_000) return null;
   const abonnementen = rij.abonnementen;
   if (!Array.isArray(abonnementen)) return null;
   const actief = [...new Set(abonnementen
@@ -242,15 +259,18 @@ export function autoApplyWijzigingSoort(r: Rij): { soort: string; voorbeeld: str
 
 /**
  * Wat de wijzigingsgeschiedenis over Auto-Apply zegt, uit de rijen van ads_change_history. null (niet te lezen) blijft
- * null: niet gemeten. Alleen rijen met client_type GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION binnen `dagen` voor `nu`.
- * Puur.
+ * null: niet gemeten. Alleen rijen met client_type GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION in het venster: van
+ * `opties.vanaf` (anders `dagen` voor `nu`) tot `nu`. `opties.gedektVanaf`: vanaf wanneer geslaagde syncs de
+ * geschiedenis dekken (null = niet); weggelaten telt het venster als gedekt. Puur.
  */
 export function autoApplyGeschiedenisUitRijen(
-  rijen: readonly Rij[] | null, nu: Date, opties: { dagen?: number; afgekapt?: boolean } = {},
+  rijen: readonly Rij[] | null, nu: Date,
+  opties: { dagen?: number; vanaf?: Date; afgekapt?: boolean; gedektVanaf?: Date | null } = {},
 ): AutoApplyGeschiedenis | null {
   if (!rijen) return null;
-  const dagen = opties.dagen ?? AUTO_APPLY_GESCHIEDENIS_DAGEN;
-  const vanaf = nu.getTime() - dagen * 86_400_000;
+  const vanaf = opties.vanaf ? opties.vanaf.getTime() : nu.getTime() - (opties.dagen ?? AUTO_APPLY_GESCHIEDENIS_DAGEN) * 86_400_000;
+  const dagen = Math.round((nu.getTime() - vanaf) / 86_400_000);
+  const volledig = opties.gedektVanaf === undefined ? true : opties.gedektVanaf !== null && opties.gedektVanaf.getTime() <= vanaf;
   let toegestaan = 0;
   const groepen = new Map<string, AutoApplyWijziging>();
   for (const r of rijen) {
@@ -264,7 +284,9 @@ export function autoApplyGeschiedenisUitRijen(
     groepen.set(soort, g);
   }
   const ongewenst = [...groepen.values()].sort((a, b) => b.aantal - a.aantal || a.soort.localeCompare(b.soort));
-  return { dagen, toegestaan, ongewenst, afgekapt: opties.afgekapt === true };
+  return {
+    dagen, vanaf: new Date(vanaf).toISOString(), tot: nu.toISOString(), volledig, toegestaan, ongewenst, afgekapt: opties.afgekapt === true,
+  };
 }
 
 /** Het aantal ongewenste Auto-Apply-wijzigingen in de geschiedenis. Puur. */
@@ -287,7 +309,9 @@ export function beoordeelAutoApply(bewijs: AutoApplyBewijs | null | undefined): 
   const toegestaan = ab ? ab.actief.filter(isToegestaanAutoApply) : [];
   const ongewenst = ab ? ab.actief.filter((t) => !isToegestaanAutoApply(t)) : [];
   const ongewensteWijzigingen = gs?.ongewenst ?? [];
-  const status = ongewenst.length > 0 || ongewensteWijzigingen.length > 0 ? "bevinding" : ab && gs ? "goed" : "niet_beoordeeld";
+  // Een geschiedenis die het venster niet helemaal dekt (een mislukte of ontbrekende sync, review 11 december 2026)
+  // kan een bevinding dragen, maar geen "goed".
+  const status = ongewenst.length > 0 || ongewensteWijzigingen.length > 0 ? "bevinding" : ab && gs && gs.volledig ? "goed" : "niet_beoordeeld";
   return { status, toegestaan, ongewenst, ongewensteWijzigingen };
 }
 
@@ -304,11 +328,51 @@ export function autoApplyLijst(typen: readonly string[]): string {
   }).join("; ");
 }
 
-/** De vraag aan de klant bij een bevinding (maandanalyse en Second Opinion). */
+/** De vraag aan de klant bij een bevinding uit de INSTELLINGEN (maandanalyse en Second Opinion): die staan nu aan. */
 export const AUTO_APPLY_VRAAG = "Staan deze automatisch toegepaste aanbevelingen bewust aan? Alleen geoptimaliseerde advertentierotatie en het verwijderen van conflicterende uitsluitingszoekwoorden horen aan te staan.";
 
-/** Waar het oordeel op rust (kop): de zin bij elk oordeel. */
-export const AUTO_APPLY_GRENS = "Gemeten via de Google Ads API: de Auto-Apply-instellingen en de wijzigingen die Auto-Apply de laatste 30 dagen deed.";
+/**
+ * De vraag bij een bevinding uit alleen de GESCHIEDENIS: in de verleden tijd. Dat Auto-Apply het deed, is gemeten; dat
+ * het nu nog aan staat niet (review 11 december 2026: wie het op 1 december uitzette, kreeg tot 23 december de vraag
+ * of het "bewust aan" staat).
+ */
+export const AUTO_APPLY_VRAAG_GESCHIEDENIS = "Auto-Apply heeft deze wijzigingen doorgevoerd. Staat dit type nog aan, en is dat bewust? Alleen geoptimaliseerde advertentierotatie en het verwijderen van conflicterende uitsluitingszoekwoorden horen aan te staan.";
+
+/** Waar het oordeel op rust (kop): de zin bij elk oordeel. Het venster staat in de zin ervoor (autoApplyVensterTekst). */
+export const AUTO_APPLY_GRENS = "Gemeten via de Google Ads API: de Auto-Apply-instellingen en de wijzigingen die Auto-Apply deed (wijzigingsgeschiedenis).";
+
+const MAANDEN = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
+function datumTekst(iso: string, metJaar: boolean): string {
+  const d = new Date(iso);
+  const dag = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  const [j, m, dd] = dag.split("-").map(Number);
+  return `${dd} ${MAANDEN[m - 1]}${metJaar ? ` ${j}` : ""}`;
+}
+
+/** Het venster in woorden ("tussen 1 november en 11 december 2026"), Amsterdamse dagen. Puur. */
+export function autoApplyVensterTekst(g: Pick<AutoApplyGeschiedenis, "vanaf" | "tot">): string {
+  const jaar = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Amsterdam", year: "numeric" }).format(new Date(iso));
+  const zelfdeJaar = jaar(g.vanaf) === jaar(g.tot);
+  return `tussen ${datumTekst(g.vanaf, !zelfdeJaar)} en ${datumTekst(g.tot, true)}`;
+}
+
+/**
+ * Bij een bevinding uit alleen de geschiedenis: wat de instellingen zeggen. Gemeten zonder dit type: dat ze het niet
+ * tonen. Niet gemeten: dat de huidige stand onbekend is. Anders (een bevinding uit de instellingen) null. Puur.
+ */
+export function autoApplyBronZin(bewijs: AutoApplyBewijs | null | undefined, o: AutoApplyOordeel): string | null {
+  if (o.ongewenst.length > 0 || o.ongewensteWijzigingen.length === 0) return null;
+  return bewijs?.abonnementen
+    ? "De Auto-Apply-instellingen tonen dit type niet; de wijzigingsgeschiedenis wel."
+    : "De Auto-Apply-instellingen zijn niet opgehaald: of dit type nu nog aan staat, is niet gemeten.";
+}
+
+/** Bij een geschiedenis die het venster niet helemaal dekt: de ondergrens in woorden, anders "". Puur. */
+export function autoApplyDekkingZin(g: AutoApplyGeschiedenis | null | undefined): string {
+  if (!g) return "";
+  if (g.afgekapt) return " (afgekapt, het echte aantal is hoger)";
+  return g.volledig ? "" : " (niet elke dag van dit venster is gesynchroniseerd; het echte aantal kan hoger zijn)";
+}
 
 /** De zin bij niet beoordeeld. */
 export const AUTO_APPLY_NIET_GEMETEN = "De Auto-Apply-instellingen of de wijzigingsgeschiedenis zijn (nog) niet opgehaald. Controleer in Google Ads onder Aanbevelingen > Automatisch toepassen; alleen geoptimaliseerde advertentierotatie en het verwijderen van conflicterende uitsluitingszoekwoorden horen aan te staan.";

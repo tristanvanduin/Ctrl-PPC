@@ -194,9 +194,8 @@ export async function leesKanaalKoppelingen(supabase: SupabaseClient, clientId: 
 
 // ── De bureaukant: is er een token om mee te syncen? ────────────────────────
 
-// "omgeving" komt sinds 11 december 2026 niet meer voor (geen terugval op het token van het platform); het type houdt
-// hem zolang het scherm (kanaal-koppelingen-sectie.tsx) dezelfde vorm leest.
-export type CredentialBronStand = "bureau" | "omgeving" | null;
+// Sinds 11 december 2026 alleen "bureau" of null: geen terugval op het token van het platform (CredentialBron).
+export type CredentialBronStand = "bureau" | null;
 
 export interface BureauKanaalStand {
   status: KoppelingStatus | null;
@@ -216,15 +215,19 @@ export interface BureauKanaalStand {
  * met de eigen bureaukoppeling). Tot 11 december 2026 toetste de oude route (POST /api/kanaal-koppeling) alleen de vorm
  * van het id: een bureau kon zo elk account-id aan een eigen klant hangen (review C1, docs/gedeelde-accounts.md). Puur.
  *
- * "handmatig" (Microsoft zonder customer-id: geen lijst op te halen) laat het door: de sync leest dan met het token van
- * het bureau, en zonder terugval op de omgeving ziet dat alleen de accounts waar het bureau zelf bij kan. Elke andere
- * reden zonder lijst weigert: zonder lijst is "staat erin" niet te zeggen.
+ * Zonder lijst weigert het altijd: dan is "staat erin" niet te zeggen. Ook "handmatig" (Microsoft zonder customer-id,
+ * in de kluis noch in het verzoek): tot 11 december 2026 liet dat elk account-id door, en met de unieke index van
+ * migratie 137 kon een bureau zo testen of een Microsoft-account bij een klant van een ander bureau hangt (409), of
+ * het vooraf bezetten (review 11 december 2026). Met een customer-id in het verzoek haalt de route de lijst onder
+ * die customer op met het token van het bureau (kanaalAccounts, microsoftCustomerId).
  */
 export function accountInLijstBesluit(
   lijst: AccountLijst, accountId: string, kanaal: KoppelKanaal,
 ): { ok: true } | { ok: false; status: number; fout: string } {
   if (!lijst.ok) {
-    if (lijst.reden === "handmatig") return { ok: true };
+    if (lijst.reden === "handmatig") {
+      return { ok: false, status: 422, fout: "Geef het customer-id van het Microsoft-account mee (Microsoft Advertising → Accounts): zonder customer-id is niet na te gaan of het account onder de koppeling van het bureau valt, dus koppelen kan niet." };
+    }
     return { ok: false, status: lijst.reden === "geen_credentials" ? 409 : 502, fout: `De accountlijst van het bureau kon niet worden opgehaald, dus koppelen kan nu niet: ${lijst.fout}` };
   }
   const gevonden = lijst.accounts.some((a) => normaliseerAccountId(kanaal, a.id) === accountId);

@@ -49,7 +49,10 @@ async function main(): Promise<void> {
   check("A4 zonder lijst (geen credentials): weigeren, 409", !geen.ok && geen.status === 409);
   const apiFout = accountInLijstBesluit({ ok: false, reden: "api_fout", fout: "boem" }, "act_111", "meta");
   check("A5 zonder lijst (API-fout): weigeren, 502 (niet stil doorlaten)", !apiFout.ok && apiFout.status === 502);
-  check("A6 Microsoft zonder customer-id (handmatig) mag: de sync leest met het bureautoken", accountInLijstBesluit({ ok: false, reden: "handmatig", fout: "x" }, "777", "microsoft").ok);
+  // Review 11 december 2026: "handmatig" liet elk Microsoft-account-id door; met de unieke index van 137 kon een bureau zo
+  // testen of een account bij een ander bureau hangt (409), of het vooraf bezetten.
+  const handmatig = accountInLijstBesluit({ ok: false, reden: "handmatig", fout: "x" }, "777", "microsoft");
+  check("A6 Microsoft zonder customer-id (handmatig): weigeren, 422 met de weg erbij", !handmatig.ok && handmatig.status === 422 && handmatig.fout.includes("customer-id"), JSON.stringify(handmatig));
   check("A7 een lege lijst laat niets door", !accountInLijstBesluit({ ok: true, bron: "bureau", accounts: [] }, "act_111", "meta").ok);
 
   // ── C ──
@@ -91,10 +94,23 @@ async function main(): Promise<void> {
   // ── R ──
   const route = lees("app/api/kanaal-koppeling/route.ts");
   const post = route.slice(route.indexOf("export async function POST"), route.indexOf("export async function DELETE"));
-  const lijstToets = post.indexOf("accountInLijstBesluit(await kanaalAccounts(");
-  check("R1 koppelen toetst het account tegen de lijst van het bureau", lijstToets > 0);
+  const lijstToets = post.indexOf("accountInLijstBesluit(lijst,");
+  check("R1 koppelen toetst het account tegen de lijst van het bureau", lijstToets > 0 && post.indexOf("const lijst = await kanaalAccounts(") > 0 && post.indexOf("const lijst = await kanaalAccounts(") < lijstToets);
+  check("R1b bij Microsoft onder het customer-id uit het verzoek (dat leest de sync)", /kanaalAccounts\(supabase, verzoek\.clientId, verzoek\.kanaal, \{ microsoftCustomerId: verzoek\.customerId \}\)/.test(post));
   check("R2 en dat vóór koppelKanaal", lijstToets > 0 && lijstToets < post.indexOf("koppelKanaal("));
   check("R3 de route kent geen omgevingsterugval of platformuitzondering meer", !/omgeving"|isPlatform|OMGEVING_/.test(route));
+
+  // ── T ── tekst en takken die nog een terugval beweerden (review 11 december 2026)
+  const credTekst = lees("lib/tenancy/credentials.ts");
+  check("T1 CredentialBron kent alleen \"bureau\"", /export type CredentialBron = "bureau";/.test(credTekst));
+  check("T2 de kop van credentials.ts zegt niet meer dat de kanalen hun terugval nog hebben", !/hun terugval nog hebben/.test(credTekst));
+  const runs = lees("lib/sync/kanaal-runs.ts");
+  check("T3 kanaal-runs.ts heeft geen tak voor bron \"omgeving\" meer", !/bron === "omgeving"|bron is de omgeving/.test(runs));
+  const instellingen = lees("app/(app)/settings/page.tsx");
+  check("T4 Instellingen vraagt geen LINKEDIN_REFRESH_TOKEN meer (niets leest hem)", !instellingen.includes("LINKEDIN_REFRESH_TOKEN"));
+  const liBlok = instellingen.slice(instellingen.indexOf('provider="linkedin"'), instellingen.indexOf('provider="microsoft_ads"'));
+  check("T5 Instellingen belooft geen LinkedIn-verbindingstest (die bestaat niet)", liBlok.length > 0 && !liBlok.includes("verbindingstest"));
+  check("T6 het koppelscherm kent geen bureautoken 'uit de omgevingsvariabelen' meer", !lees("components/settings/kanaal-koppelingen-sectie.tsx").includes("uit de omgevingsvariabelen"));
 
   // ── M ──
   const meta = lees("app/api/meta-ads/route.ts");

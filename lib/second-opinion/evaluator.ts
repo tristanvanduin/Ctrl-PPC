@@ -9,7 +9,10 @@
  *   2. If Supabase is empty → fetch live from Google Ads API (for new leads)
  */
 
-import { AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, autoApplyLijst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs } from "@/lib/analysis/auto-apply";
+import {
+  AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, AUTO_APPLY_VRAAG_GESCHIEDENIS, autoApplyBronZin, autoApplyDekkingZin,
+  autoApplyLijst, autoApplyVensterTekst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs,
+} from "@/lib/analysis/auto-apply";
 import { laadAutoApplyBewijs } from "@/lib/analysis/auto-apply-laden";
 import { logger } from "@/lib/logger";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -695,13 +698,20 @@ export function autoApplyOordeel(bewijs: AutoApplyBewijs | null): Oordeel {
   const toegestaan = o.toegestaan.length > 0 ? `Toegestaan en aan: ${autoApplyLijst(o.toegestaan)}.` : "";
   if (o.status === "goed") {
     const kern = o.toegestaan.length > 0 ? toegestaan : "Geen automatisch toegepaste aanbevelingen aan.";
-    return { score: "Goed", comments: `${kern} Geen andere Auto-Apply-wijzigingen in de laatste 30 dagen. ${AUTO_APPLY_GRENS}`, confidence: "medium" };
+    const venster = bewijs?.geschiedenis ? ` ${autoApplyVensterTekst(bewijs.geschiedenis)}` : "";
+    return { score: "Goed", comments: `${kern} Geen andere Auto-Apply-wijzigingen${venster}. ${AUTO_APPLY_GRENS}`, confidence: "medium" };
   }
+  const gs = bewijs?.geschiedenis ?? null;
   const delen: string[] = [];
   if (o.ongewenst.length > 0) delen.push(`Automatisch toegepaste aanbevelingen aan die uit horen: ${autoApplyLijst(o.ongewenst)}.`);
-  if (o.ongewensteWijzigingen.length > 0) delen.push(`Auto-Apply deed de laatste 30 dagen wijzigingen die niet onder de toegestane vallen: ${autoApplyWijzigingenLijst(o.ongewensteWijzigingen)}${bewijs?.geschiedenis?.afgekapt ? " (afgekapt)" : ""}.`);
+  if (o.ongewensteWijzigingen.length > 0 && gs) delen.push(`Auto-Apply deed ${autoApplyVensterTekst(gs)} wijzigingen die niet onder de toegestane vallen: ${autoApplyWijzigingenLijst(o.ongewensteWijzigingen)}${autoApplyDekkingZin(gs)}.`);
+  // Alleen uit de geschiedenis (review 11 december 2026): dezelfde zin als de maandanalyse, en de vraag in de verleden
+  // tijd; zonder gemeten instellingen is niet bekend of het nu nog aan staat, dus niet "high".
+  const bronZin = autoApplyBronZin(bewijs, o);
+  if (bronZin) delen.push(bronZin);
   if (toegestaan) delen.push(toegestaan);
-  return { score: "Onvoldoende", comments: `${delen.join(" ")} ${AUTO_APPLY_VRAAG} ${AUTO_APPLY_GRENS}`, confidence: "high" };
+  const vraag = o.ongewenst.length > 0 ? AUTO_APPLY_VRAAG : AUTO_APPLY_VRAAG_GESCHIEDENIS;
+  return { score: "Onvoldoende", comments: `${delen.join(" ")} ${vraag} ${AUTO_APPLY_GRENS}`, confidence: o.ongewenst.length > 0 || bewijs?.abonnementen ? "high" : "medium" };
 }
 
 /** Een oordeel van een controlepunt, met optioneel het bedrag en de actie voor de top 5 (types.ts, topActies). */

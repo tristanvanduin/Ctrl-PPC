@@ -124,8 +124,11 @@ export const BASIS_ZW_IN_VOLLE_GROEPEN = "actieve zoekwoorden in advertentiegroe
 export const BASIS_AA_ACTIEF = "automatisch toegepaste aanbevelingen aan (Auto-Apply, stand)";
 /** Daarvan niet toegestaan (alles behalve advertentierotatie en conflicterende uitsluitingen verwijderen). */
 export const BASIS_AA_ONGEWENST = "automatisch toegepaste aanbevelingen aan die uit horen (Auto-Apply, stand)";
-/** Wijzigingen die Auto-Apply de laatste 30 dagen deed en die niet onder de twee toegestane vallen (ads_change_history). */
-export const BASIS_AA_WIJZIGINGEN = "wijzigingen door Auto-Apply die niet onder de toegestane vallen (laatste 30 dagen, wijzigingsgeschiedenis)";
+/**
+ * Wijzigingen die Auto-Apply in het venster deed (vanaf het begin van de focusmaand tot vandaag, de toelichting van AA-01
+ * noemt de data) en die niet onder de twee toegestane vallen (ads_change_history).
+ */
+export const BASIS_AA_WIJZIGINGEN = "wijzigingen door Auto-Apply die niet onder de toegestane vallen (sinds het begin van de focusmaand, wijzigingsgeschiedenis)";
 
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
@@ -717,8 +720,11 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
     uit.push({ ...basis, waarde: inv.autoApply.abonnementen.actief.length, basis: BASIS_AA_ACTIEF });
     uit.push({ ...basis, waarde: o.ongewenst.length, basis: BASIS_AA_ONGEWENST });
   }
-  // De geschiedenis: gemeten (ook nul) alleen als hij te lezen was.
-  if (inv.autoApply?.geschiedenis) uit.push({ ...basis, waarde: aantalOngewensteWijzigingen(inv.autoApply.geschiedenis), basis: BASIS_AA_WIJZIGINGEN });
+  // De geschiedenis: gemeten (ook nul) alleen als hij te lezen was EN geslaagde syncs het venster dekken; een niet gedekt
+  // venster geeft alleen een feit als er iets gevonden is (een ondergrens), nooit een nul die niets meet (review
+  // 11 december 2026).
+  const gs = inv.autoApply?.geschiedenis;
+  if (gs && (gs.volledig || aantalOngewensteWijzigingen(gs) > 0)) uit.push({ ...basis, waarde: aantalOngewensteWijzigingen(gs), basis: BASIS_AA_WIJZIGINGEN });
   if (inv.doelgroeplijsten && inv.doelgroeplijsten.length > 0) {
     uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, lijstTeKlein), basis: BASIS_LIJST_TE_KLEIN });
     // Alleen als de doelgroeprijen de lijst-id hebben (markeerGetargeteLijsten): de te kleine lijsten met verkeer.

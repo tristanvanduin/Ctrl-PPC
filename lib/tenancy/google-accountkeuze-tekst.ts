@@ -71,10 +71,11 @@ export function googleStatusLabel(status: string): string {
 //
 // Gemeten (lib/tenancy/__google_automatisch_test.ts, T-AQ1: syncClient tegen de nep-API van de kettingtest,
 // het aantal searchStream-verzoeken geteld):
-//   eerste sync (13 maanden, dagpad aan):            219 + 2 per actieve PMax-campagne
+//   eerste sync (13 maanden, dagpad aan):            220 + 2 per actieve PMax-campagne (219 tot 11 december 2026;
+//                                                    +1 voor de Auto-Apply-abonnementen, migratie 141)
 //   gewone nachtsync (dagpad tot gisteren bijgewerkt):  44 + 2 per actieve PMax-campagne
 // Sinds de quotumreparatie van main (9 december 2026) meet de eerste sync 188 (de regio-inhaalslag is begrensd,
-// lib/sync/google-dagen.ts); 219 blijft de bovengrens. Blok C6 (9 december 2026, migratie 127): de conversieacties
+// lib/sync/google-dagen.ts); 220 blijft de bovengrens (219 tot de Auto-Apply-abonnementen, migratie 141). Blok C6 (9 december 2026, migratie 127): de conversieacties
 // kosten twee verzoeken per sync (de lijst en de maandreeks, lib/sync/conversieacties.ts), alleen als de tabellen er
 // zijn; de nep-database van T-AQ1 heeft ze, dus de meting rekent ze mee: nachtsync 44 werd 46. De marge hieronder
 // (afronden op een tiental plus 20%) blijft daarmee 60, de quotasom verandert niet. De peilvraag van de productsync
@@ -144,7 +145,7 @@ export const MAX_ONTDEK_OPERATIES_PER_NACHT = 300;
  * kostenchecks) over is, gedeeld door een gewone nachtsync: zoveel bestaande Google-klanten passen er
  * platformbreed in de Explorer-quota. Met de conservatieve schatting (OPERATIES_PER_SYNC, 20 PMax-campagnes
  * aangenomen) is dat 1: het dagplafond van 6 (lib/sync/eerste-sync.ts) en 2 eerste syncs per dagsync nemen samen
- * al bijna de hele dag. Met de gemeten aantallen zonder PMax (219 en 44) blijft er ruimte voor ongeveer 13. Dat
+ * al bijna de hele dag. Met de gemeten aantallen zonder PMax (meting van 9 december 2026: 219 en 44) blijft er ruimte voor ongeveer 13. Dat
  * is een besluit voor de eigenaar (docs/google-accountkeuze.md, open vraag A6): Basic-toegang, of minder eerste
  * syncs per dag of per nacht. NIET in deze som: de lijsten, kostenchecks en hiërarchievragen overdag (per run
  * hoogstens LIJST_MAX_OPERATIES x 2 + MAX_KOSTENCHECKS + 20, door de knoprem hoogstens eens per 10 minuten per
