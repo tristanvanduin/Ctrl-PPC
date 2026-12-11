@@ -87,7 +87,8 @@ console.log("De ingang alleen voor wie toegang heeft");
   const pal = code("components/layout/command-palette.tsx");
   check("de command palette neemt God View alleen op bij toegang", /\.\.\.\(godView \? \[\{ id: "god-view"/.test(pal) && /const godView = godViewToegangInBrowser\(access\) !== null;/.test(pal));
   check("de command palette noemt het pad nergens anders", !/"\/god-view"/.test(pal));
-  check("de bovenbalk heeft een titel voor de route", /if \(pathname === "\/god-view"\) return "God View";/.test(code("components/layout/top-bar.tsx")));
+  // Sinds de visuele ronde (C32) staan de titels in lib/weergave/paginatitel.ts.
+  check("de bovenbalk heeft een titel voor de route", /"\/god-view": "God View"/.test(code("lib/weergave/paginatitel.ts")) && /paginaTitel\(pathname/.test(code("components/layout/top-bar.tsx")));
   check("het pad is /god-view", GOD_VIEW_PAD === "/god-view");
 }
 

@@ -76,7 +76,7 @@ console.log("[K] rechten op de knop: dezelfde booleans als de oude balk");
     && tel(dash, /<WeergaveRegel /g) === 2);
   check("T-K6 de link alleen achter aanpasDoel", tel(dash, /<VoegBlokToeLink /g) === 1 && /\{aanpasDoel !== null && <VoegBlokToeLink /.test(dash));
   check("T-K6 zonder regel tekent de tabrij precies als vroeger (geen lege rij voor een viewer of Basis)",
-    /\) : <div className="max-w-full overflow-x-auto">\{tabnav\}<\/div>\}/.test(dash)
+    /\) : <ScrollVak buitenClassName="max-w-full" kleur="from-background">\{tabnav\}<\/ScrollVak>\}/.test(dash)
     && /if \(rechts && \(zichtbareTabs\(beschikbaar\)\.length > 0 \|\| ladenMetBalk\)\) \{\s*return \(/.test(dash) && /rechts = null \}/.test(dash));
   // Ronde 2: bij een klant met één kanaal kwam er voor wie mag aanpassen een nieuwe rij boven de band
   // zodra de rechten binnen waren (de band sprong omlaag). Nu alleen naast tabs of hun gereserveerde plek.
@@ -466,7 +466,7 @@ console.log("[A] toegankelijkheid");
     && /className=\{`sm:relative \$\{klasse\}`\}/.test(knopBron) && tel(dash, /<div data-kopregel className="relative /g) === 2, hintKlasse);
   check("T-A5 raakdoelen op een telefoon: 44 px (sluiten, menu, omhoog, schakelaar, toevoegen, voet)",
     /h-11 w-11/.test(paneelBron) && /inline-flex min-h-11 shrink-0 items-center gap-1\.5/.test(paneelBron)
-    && /min-h-11 items-center justify-center rounded-lg bg-brand-blue-ink/.test(paneelBron) && /inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border/.test(editorBron));
+    && /min-h-11 items-center justify-center rounded-lg bg-primary/.test(paneelBron) && /inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border/.test(editorBron));
   check("T-A6 geen nieuwe live region in de editor (T-S8 telt er drie)", tel(editorBron, /aria-live=|role="status"/g) === 3 && !/aria-live=|role="status"/.test(paneelBron));
 }
 

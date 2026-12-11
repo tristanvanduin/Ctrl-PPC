@@ -7,6 +7,7 @@ import { GeoRanglijst } from "./geo-ranglijst";
 import { int, eur, pct, nf, type GeoBreakdownState } from "@/lib/geo/use-geo-breakdown";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { formatVerandering } from "@/lib/geo/geo-dag";
+import { formatConversies } from "@/lib/format/conversies";
 
 /** De verandering van een code als tekst, met de reden als er geen percentage is. Undefined zonder
  *  vergelijking: dan staat er geen kolom. */
@@ -108,7 +109,7 @@ function GeoTabel({ state }: { state: GeoBreakdownState }) {
             <GetalCel>{int(c.impressions)}</GetalCel>
             <GetalCel>{int(c.clicks)}</GetalCel>
             <GetalCel zacht>{pct(c.impressions > 0 ? c.clicks / c.impressions : null)}</GetalCel>
-            <GetalCel>{c.conversions == null ? "—" : nf(1).format(c.conversions)}</GetalCel>
+            <GetalCel>{c.conversions == null ? "—" : formatConversies(c.conversions)}</GetalCel>
             <GetalCel zacht>{pct(c.clicks > 0 ? c.conversions / c.clicks : null)}</GetalCel>
             <GetalCel zacht>{eur(c.conversions > 0 ? c.cost / c.conversions : null)}</GetalCel>
             {state.verandering && (() => {
@@ -129,7 +130,7 @@ function GeoTabel({ state }: { state: GeoBreakdownState }) {
         <TotaalCel getal>{int(totaal.impressions)}</TotaalCel>
         <TotaalCel getal>{int(totaal.clicks)}</TotaalCel>
         <TotaalCel getal>{pct(totaal.impressions > 0 ? totaal.clicks / totaal.impressions : null)}</TotaalCel>
-        <TotaalCel getal>{nf(1).format(totaal.conversions)}</TotaalCel>
+        <TotaalCel getal>{formatConversies(totaal.conversions)}</TotaalCel>
         <TotaalCel getal>{pct(totaal.clicks > 0 ? totaal.conversions / totaal.clicks : null)}</TotaalCel>
         <TotaalCel getal>{eur(totaal.conversions > 0 ? totaal.cost / totaal.conversions : null)}</TotaalCel>
         {state.verandering && <TotaalCel getal>{""}</TotaalCel>}
@@ -197,7 +198,7 @@ export function GeoRanglijstCard({ state, zonderBalken = false }: { state: GeoBr
             { label: `Aantal ${geoWord}en`, waarde: String(ranked.length) },
             { label: "Vertoningen", waarde: int(totaal.impressions) },
             { label: "Klikken", waarde: int(totaal.clicks) },
-            { label: "Conversies", waarde: nf(1).format(totaal.conversions) },
+            { label: "Conversies", waarde: formatConversies(totaal.conversions) },
             { label: "CTR", waarde: pct(totaal.impressions > 0 ? totaal.clicks / totaal.impressions : null) },
             { label: "CPA", waarde: eur(totaal.conversions > 0 ? totaal.cost / totaal.conversions : null) },
           ]}

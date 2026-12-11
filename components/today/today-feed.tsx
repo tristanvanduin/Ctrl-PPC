@@ -13,6 +13,7 @@ import { WachtendeVoorstellenPerKlant } from "./wachtende-voorstellen";
 import { Uitleg } from "@/components/ui/uitleg";
 import { useKlanten } from "@/lib/clients";
 import { useAccess } from "@/lib/auth/use-access";
+import { toonDatum } from "@/lib/weergave/analysetekst";
 
 // De "Vandaag"-cockpit: cross-client triage. Beantwoordt in één blik — is er iets kapot,
 // welke beslissingen wachten, wat moet vandaag, wat is nieuw, en wie is veilig buiten beeld.
@@ -47,9 +48,11 @@ function Pulse({ label, value, tone }: { label: string; value: string; tone?: "w
 
 function Seg<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { v: T; l: string }[] }) {
   return (
-    <div className="inline-flex bg-gray-100 border border-border rounded-lg p-0.5 gap-0.5">
+    // B24: "Alle kanalen" brak op 390 over twee regels; de knoppen blijven heel en de groep schuift
+    // als hij niet past.
+    <div className="inline-flex max-w-full overflow-x-auto bg-gray-100 border border-border rounded-lg p-0.5 gap-0.5">
       {options.map((o) => (
-        <button key={o.v} onClick={() => onChange(o.v)} className={`text-[12.5px] font-medium px-3 py-1.5 rounded-md transition-colors ${value === o.v ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"}`}>{o.l}</button>
+        <button key={o.v} onClick={() => onChange(o.v)} className={`shrink-0 whitespace-nowrap text-[12.5px] font-medium px-3 py-1.5 rounded-md transition-colors ${value === o.v ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"}`}>{o.l}</button>
       ))}
     </div>
   );
@@ -80,7 +83,7 @@ function EersteStap({ groet, magKoppelen }: { groet: string; magKoppelen: boolea
   if (!magKoppelen) {
     return (
       <div className="space-y-6" data-eerste-stap="geen-klanten">
-        <h1 className="text-page font-bold text-brand-gray">{groet}</h1>
+        <h1 className="text-page font-bold text-brand-blue-ink">{groet}</h1>
         <div className="rounded-xl border border-border bg-card shadow-sm p-10 text-center max-w-xl mx-auto">
           <p className="text-title font-semibold text-brand-gray">Je hebt nog geen klanten.</p>
           <p className="text-lead text-muted-foreground mt-1.5">Vraag de beheerder van je bureau om je klanten toe te wijzen.</p>
@@ -90,7 +93,7 @@ function EersteStap({ groet, magKoppelen }: { groet: string; magKoppelen: boolea
   }
   return (
     <div className="space-y-6" data-eerste-stap="google-ads">
-      <h1 className="text-page font-bold text-brand-gray">{groet}</h1>
+      <h1 className="text-page font-bold text-brand-blue-ink">{groet}</h1>
       <div className="rounded-xl border border-border bg-card shadow-sm p-10 text-center max-w-xl mx-auto">
         <div className="w-12 h-12 rounded-full bg-brand-blue/10 flex items-center justify-center mx-auto mb-4"><PlugZap className="w-6 h-6 text-brand-blue-ink" /></div>
         <p className="text-title font-semibold text-brand-gray">Je bureau heeft nog geen klanten.</p>
@@ -133,7 +136,9 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
 
   const now = new Date();
   const greeting = now.getHours() < 12 ? "Goedemorgen" : now.getHours() < 18 ? "Goedemiddag" : "Goedenavond";
-  const dateStr = now.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  // C18 (#79): alleen de eerste letter als hoofdletter; `capitalize` op de hele string gaf "December".
+  const datumKaal = now.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const dateStr = datumKaal.charAt(0).toUpperCase() + datumKaal.slice(1);
 
   const zonderKlanten = !feed.demoMode && klantenStand.status === "klaar" && klantenStand.sessie && !klantenStand.isPlatform && !klantenStand.zonderBureau && klanten.length === 0;
   if (feed.loading || (zonderKlanten && access.loading)) {
@@ -150,8 +155,8 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
     return (
       <div className="space-y-6">
         <div>
-          <h1 className="text-page font-bold text-brand-gray">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
-          <p className="text-lead text-muted-foreground capitalize">{dateStr}</p>
+          <h1 className="text-page font-bold text-brand-blue-ink">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
+          <p className="text-lead text-muted-foreground">{dateStr}</p>
         </div>
         {feed.error && <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2.5 text-body text-amber-800">{feed.error}</div>}
         <div className="rounded-xl border border-border bg-card shadow-sm p-10 text-center max-w-xl mx-auto">
@@ -172,14 +177,17 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
       {/* Kop + pols */}
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-page font-bold text-brand-gray">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
-          <p className="text-lead text-muted-foreground capitalize">{dateStr}</p>
+          <h1 className="text-page font-bold text-brand-blue-ink">{greeting}{feed.currentUser ? `, ${feed.currentUser.split("@")[0]}` : ""}</h1>
+          <p className="text-lead text-muted-foreground">{dateStr}</p>
         </div>
-        <div className="flex gap-2 flex-wrap">
-          <Pulse label="Aandacht nodig" value={String(feed.pulse.attention)} tone={feed.pulse.attention > 0 ? "warn" : "ok"} />
-          <Pulse label="Op koers" value={String(feed.pulse.onTrack)} tone="ok" />
+        {/* B24 (visuele ronde, #80): op 390 stonden de telkaarten 2-2-1, elk zo breed als zijn
+            label. Nu een raster van twee gelijke kolommen, een oneven laatste over de volle breedte;
+            vanaf sm weer naast elkaar. */}
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap [&>*:last-child:nth-child(odd)]:col-span-2" data-telkaarten="">
+          <Pulse label="Klanten met aandacht" value={String(feed.pulse.attention)} tone={feed.pulse.attention > 0 ? "warn" : "ok"} />
+          <Pulse label="Klanten op koers" value={String(feed.pulse.onTrack)} tone="ok" />
           <Pulse label="Risico open (gemeten)" value={feed.pulse.measuredRisk > 0 ? eur(feed.pulse.measuredRisk) : "€0"} tone={feed.pulse.measuredRisk > 0 ? "warn" : undefined} />
-          <Pulse label="Niet toegewezen" value={String(feed.pulse.unassigned)} tone={feed.pulse.unassigned > 0 ? "warn" : undefined} />
+          <Pulse label="Acties niet toegewezen" value={String(feed.pulse.unassigned)} tone={feed.pulse.unassigned > 0 ? "warn" : undefined} />
           {feed.pulse.openTodos > 0 && <Pulse label="Taken open" value={String(feed.pulse.openTodos)} />}
         </div>
       </div>
@@ -199,7 +207,7 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
       <div className="flex items-center gap-2 flex-wrap">
         <Seg value={owner} onChange={setOwner} options={[{ v: "team", l: "Team" }, { v: "mine", l: "Mijn" }, { v: "unassigned", l: "Niet toegewezen" }]} />
         <Seg value={channel} onChange={setChannel} options={[{ v: "all", l: "Alle kanalen" }, { v: "google", l: "Google" }, { v: "meta", l: "Meta" }, { v: "linkedin", l: "LinkedIn" }, { v: "microsoft", l: "Microsoft" }]} />
-        <span className="ml-auto text-meta font-mono text-muted-foreground bg-card border border-border rounded-full px-3 py-1">Nieuw sinds gisteren · {feed.pulse.newSince}</span>
+        <span className="ml-auto text-meta text-muted-foreground bg-card border border-border rounded-full px-3 py-1">Nieuw sinds gisteren · {feed.pulse.newSince}</span>
       </div>
 
       {/* minmax(0,1fr): met een kale 1fr kreeg de hoofdkolom de breedte van zijn breedste inhoud en
@@ -268,8 +276,8 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
                   <div key={item.id} className="bg-card rounded-xl border border-border border-l-[3px] border-l-gray-300 shadow-sm p-3 flex items-center gap-3 opacity-80">
                     <span className="text-lead font-semibold text-brand-gray truncate max-w-[32%]">{item.clientName}</span>
                     <span className="text-body text-muted-foreground truncate flex-1 min-w-0">{item.title}</span>
-                    {item.snoozeReason && <span className="text-meta text-gray-400 italic truncate hidden sm:inline">&ldquo;{item.snoozeReason}&rdquo;</span>}
-                    {item.snoozedUntil && <span className="text-meta font-mono text-gray-400 shrink-0">tot {item.snoozedUntil.slice(0, 10)}</span>}
+                    {item.snoozeReason && <span className="text-meta text-muted-foreground italic truncate hidden sm:inline">&ldquo;{item.snoozeReason}&rdquo;</span>}
+                    {item.snoozedUntil && <span className="text-meta text-muted-foreground shrink-0">tot {toonDatum(item.snoozedUntil)}</span>}
                     {item.isMock && <span className="text-micro font-bold uppercase px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 shrink-0">Demo</span>}
                   </div>
                 ))}
@@ -288,7 +296,7 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
         <aside className="space-y-4 lg:sticky lg:top-4">
           <div className="bg-card rounded-xl border border-border shadow-sm p-4">
             <div className="flex items-center justify-between mb-2.5">
-              <h3 className="flex items-center gap-1.5 text-meta font-mono uppercase tracking-wider text-muted-foreground">
+              <h3 className="flex items-center gap-1.5 text-meta uppercase tracking-wider text-muted-foreground">
                 Mijn acties vandaag
                 <Uitleg label="Uitleg bij Mijn acties vandaag">Dezelfde feed, gefilterd op deadline vandaag of verlopen{feed.currentUser ? " of jouw naam" : ""}.</Uitleg>
               </h3>
@@ -301,7 +309,7 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
                 {myActions.slice(0, 8).map((i) => (
                   <li key={i.id} className="text-[12.5px] border-t border-border pt-2 first:border-0 first:pt-0">
                     <span className="text-brand-gray">{i.title}</span>
-                    <span className="block text-meta text-muted-foreground font-mono mt-0.5">{i.clientName}{i.dueAt ? ` · ${new Date(i.dueAt) <= now ? "verlopen" : i.dueAt.slice(0, 10)}` : ""}</span>
+                    <span className="block text-meta text-muted-foreground mt-0.5">{i.clientName}{i.dueAt ? ` · ${new Date(i.dueAt) <= now ? "verlopen" : toonDatum(i.dueAt)}` : ""}</span>
                   </li>
                 ))}
               </ul>
@@ -309,16 +317,16 @@ export function TodayFeed({ toonGodViewTeaser = false }: { toonGodViewTeaser?: b
           </div>
 
           <div className="bg-card rounded-xl border border-border shadow-sm p-4">
-            <h3 className="text-meta font-mono uppercase tracking-wider text-muted-foreground mb-3">Nieuw sinds gisteren</h3>
+            <h3 className="text-meta uppercase tracking-wider text-muted-foreground mb-3">Nieuw sinds gisteren</h3>
             {(["critical", "decision", "watch"] as FeedSeverity[]).map((k, idx) => (
               <div key={k} className={`flex justify-between text-[12.5px] py-1.5 ${idx > 0 ? "border-t border-border" : ""}`}>
                 <span className="text-muted-foreground">{k === "critical" ? "Kapot / tijdkritisch" : k === "decision" ? "Beslissing gevraagd" : "Volgt deze week"}</span>
-                <span className="font-mono font-bold tabular-nums text-brand-gray">+{feed.newByBand[k]}</span>
+                <span className="font-bold tabular-nums text-brand-gray">+{feed.newByBand[k]}</span>
               </div>
             ))}
             <div className="flex justify-between text-[12.5px] py-1.5 border-t border-border">
               <span className="text-muted-foreground">Automatisch opgelost</span>
-              <span className="font-mono font-bold tabular-nums text-emerald-600">{feed.pulse.autoResolved}</span>
+              <span className="font-bold tabular-nums text-emerald-600">{feed.pulse.autoResolved}</span>
             </div>
           </div>
         </aside>

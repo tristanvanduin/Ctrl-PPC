@@ -198,6 +198,9 @@ export function kostenWijkenAf(t: Trechter): boolean {
     || (s.kosten.waarde === null && s.kosten.vorig != null));
 }
 
+/** De kolommen van een trechterstap vanaf sm: label, balk, waarde. Vast, zodat alle balken op dezelfde x eindigen. */
+export const TRECHTER_WAARDEKOLOM = "sm:grid-cols-[7rem_minmax(0,1fr)_11rem]";
+
 function StapRegel({ stap, breedte, kleur }: { stap: TrechterStap; breedte: number; kleur: string }) {
   const waarde = useTellendeTekst(stap.waarde === null ? "niet bekend" : AANTAL.format(stap.waarde), DUUR.middel);
   const kostenTekst = useTellendeTekst(kosten(stap.kosten.waarde), DUUR.middel);
@@ -206,7 +209,11 @@ function StapRegel({ stap, breedte, kleur }: { stap: TrechterStap; breedte: numb
     // Op een telefoon label, getal en verandering op één regel en een dunne balk eronder over de
     // volle breedte; de kosten per stap staan daar onder de trechter achter een knop (KostenPerStap).
     // Vanaf een tablet label, balk en getal naast elkaar met de kosten erbij, zoals voorheen.
-    <div data-trechterstap={stap.sleutel} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(9rem,auto)] sm:gap-y-1">
+    // B23 (visuele ronde, #61): de waardekolom was minmax(9rem,auto), per stap zo breed als zijn
+    // eigen tekst. Eén lange kostenregel maakte die stap breder, en dan eindigde zijn balk eerder
+    // dan die van de andere stappen: een vergelijking van balklengtes die niet klopt. Nu een vaste
+    // breedte voor elke stap (TRECHTER_WAARDEKOLOM); de tekst breekt erbinnen.
+    <div data-trechterstap={stap.sleutel} className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 ${TRECHTER_WAARDEKOLOM} sm:gap-y-1`}>
       <span className="text-meta font-medium text-brand-gray">{stap.label}</span>
       <span className="col-span-2 row-start-2 h-2 overflow-hidden rounded-md bg-muted/50 sm:col-span-1 sm:row-start-auto sm:h-6" aria-hidden>
         <span className="block h-full rounded-md"
@@ -277,6 +284,12 @@ export function KanaalTrechter({ kanaal, trechter, uitleg, venster, children }: 
         <h2 id="trechter-kop" className="flex items-center gap-1.5 text-title font-bold text-brand-blue-ink">
           <Filter className="h-4 w-4" aria-hidden /> Trechter {naam}
         </h2>
+        {/* C14 (#9): de balken zijn niet evenredig, en dat las als een betere doorstroom dan er is. */}
+        <Uitleg label="Uitleg bij de balklengte van de trechter">
+          De balklengte staat op een logaritmische schaal: lineair zou de conversiebalk naast miljoenen
+          vertoningen onzichtbaar zijn. De doorstroom per stap staat tussen de balken (de CTR van vertoning
+          naar klik en de conversieratio van klik naar conversie); die percentages zijn het echte verloop.
+        </Uitleg>
         <VensterRegel venster={venster} />
       </div>
       {trechter === null ? (

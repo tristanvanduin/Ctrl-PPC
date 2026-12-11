@@ -1,5 +1,6 @@
 "use client";
 
+import { pacingDuiding } from "@/lib/weergave/pacing-duiding";
 import { useMemo } from "react";
 import { Zap, TrendingUp, Calendar, Flag, Target } from "lucide-react";
 import { today as vandaag } from "@/lib/reporting-date";
@@ -76,19 +77,13 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
 
   const { dagVanMaand, mtdSpend, mtdConv, vorigeSpend, vorigeConv, spendRatio, convRatio } = pacing;
 
-  // De kleur zegt niet "goed of slecht" maar "in de pas of niet". Boven 115% loopt het kanaal
-  // harder dan vorige maand, en dat is een signaal en geen fout: bij spend hoort daar een blik op
-  // het budget bij, bij conversies is het juist het gewenste beeld. Vandaar amber en niet rood.
-  const kleurVan = (ratio: number | null, hogerIsBeter: boolean) => {
-    if (ratio == null) return "#9ca3af";
-    if (ratio >= 1.15) return hogerIsBeter ? "#22c55e" : "#f59e0b";
-    if (ratio >= 0.85) return "#22c55e";
-    return hogerIsBeter ? "#f59e0b" : "#22c55e";
-  };
-  const spendKleur = kleurVan(spendRatio, false);
-  const convKleur = kleurVan(convRatio, true);
-  const tekstVan = (ratio: number | null) =>
-    ratio == null ? "Geen vorige maand" : ratio >= 1.15 ? "Loopt voor" : ratio >= 0.85 ? "In de pas" : "Loopt achter";
+  // Woord en kleur uit één regel (lib/weergave/pacing-duiding.ts): een label heeft één toon.
+  // Hier stond "Loopt achter" groen bij spend en oranje bij conversies; spend die achterloopt
+  // heet nu "Besteedt minder dan vorige maand" en is neutraal, want minder uitgeven is geen oordeel.
+  const spendDuiding = pacingDuiding(spendRatio, "kosten", "maand");
+  const convDuiding = pacingDuiding(convRatio, "conversies", "maand");
+  const spendKleur = spendDuiding.kleur;
+  const convKleur = convDuiding.kleur;
 
   const dagenGeteld = Math.max(dagVanMaand, 1);
   const spendPerDag = mtdSpend / dagenGeteld;
@@ -137,7 +132,7 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
           <div className="min-w-0">
             <p className="text-title font-semibold text-brand-gray">Spend</p>
             <p className="text-body text-muted-foreground">{eur(mtdSpend)} / {eur(vorigeSpend)}</p>
-            <p className="text-body font-semibold" style={{ color: spendKleur }}>{tekstVan(spendRatio)}</p>
+            <p className="text-body font-semibold" style={{ color: spendKleur }}>{spendDuiding.tekst}</p>
           </div>
         </div>
 
@@ -153,7 +148,7 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
           <div className="min-w-0">
             <p className="text-title font-semibold text-brand-gray">{convLabel || "Conversies"}</p>
             <p className="text-body text-muted-foreground">{fmt(mtdConv, 1)} / {fmt(vorigeConv, 1)}</p>
-            <p className="text-body font-semibold" style={{ color: convKleur }}>{tekstVan(convRatio)}</p>
+            <p className="text-body font-semibold" style={{ color: convKleur }}>{convDuiding.tekst}</p>
           </div>
         </div>
         </>
@@ -163,7 +158,7 @@ export function ChannelPacing({ edition, stapelSmal = false, samenvatten = false
         <div className="flex flex-col justify-center border-l border-border pl-4">
           <div className="flex items-center gap-1.5 mb-1">
             <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
-            <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo spend</p>
+            <p className="text-micro font-semibold text-muted-foreground uppercase tracking-wider">Tempo kosten</p>
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-figure font-bold leading-none text-brand-gray">{eur(spendPerDag)}</span>

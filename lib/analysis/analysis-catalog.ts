@@ -72,7 +72,7 @@ export const ANALYSE_CATALOGUS: AnalyseDefinitie[] = [
   { section: "kpi_relations_microsoft_v1", titel: "KPI-verhoudingen", kanaal: "microsoft", waarover: "of een duurdere CPA aan de klik of aan de conversie ligt" },
 
   // ── Over de kanalen heen ──────────────────────────────────────────────────
-  { section: "cross_channel_v1", titel: "Cross-channel-analyse", kanaal: "blended", waarover: "zaai/oogst, arbitrage, mix, doelgroep-samenhang en GA4-CRO" },
+  { section: "cross_channel_v1", titel: "Kanaaloverstijgende analyse", kanaal: "blended", waarover: "zaai/oogst, arbitrage, mix, doelgroep-samenhang en GA4-CRO" },
   { section: "period_evaluation_v1", titel: "Periode-evaluatie", kanaal: "blended", waarover: "wat de vorige periode opleverde tegen wat ervan verwacht werd" },
   // Pijler 6: synthetiseert de al-berekende kanaal-aanbevelingen (Pijler 1-5) samen met de
   // cross-channel-feiten hierboven tot kanaaloverstijgende hypotheses en sprinttaken.

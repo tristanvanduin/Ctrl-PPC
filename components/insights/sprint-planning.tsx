@@ -11,6 +11,8 @@ import { dbInsert, dbUpdate, dbUpdateIn } from "@/lib/data-access/client-write";
 import { ChannelFilter, ChannelBadge } from "./channel-filter";
 import { today } from "@/lib/reporting-date";
 import { metriekLabel } from "@/lib/util/tekst";
+import { iceGetal, toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
+import { ScrollVak } from "@/components/ui/scrollhint";
 import { parseHypothesis } from "@/lib/learning/hypothesis-parser";
 import { importSprintCsv, type SprintCsvImportSummary } from "@/lib/learning/sprint-csv-import";
 
@@ -45,11 +47,11 @@ interface HypothesisRef {
 }
 
 const STATUS_OPTIONS = [
-  { value: "todo", label: "To Do", color: "bg-blue-100 text-blue-700" },
-  { value: "in_planning", label: "in Planning", color: "bg-yellow-100 text-yellow-700" },
-  { value: "ongoing", label: "On going", color: "bg-purple-100 text-purple-700" },
+  { value: "todo", label: "Te doen", color: "bg-blue-100 text-blue-700" },
+  { value: "in_planning", label: "Gepland", color: "bg-yellow-100 text-yellow-700" },
+  { value: "ongoing", label: "Bezig", color: "bg-purple-100 text-purple-700" },
   { value: "done", label: "Klaar", color: "bg-emerald-100 text-emerald-700" },
-  { value: "backlog", label: "Backlog", color: "bg-gray-100 text-gray-600" },
+  { value: "backlog", label: "Later", color: "bg-gray-100 text-gray-600" },
   { value: "expired", label: "Verlopen", color: "bg-red-100 text-red-600" },
 ];
 
@@ -418,7 +420,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
           </div>
           <label className="flex items-center gap-1.5 px-3 py-1.5 text-micro font-medium rounded-md border border-emerald-300 text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer">
             {importing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-            {importing ? "Importeren..." : "CSV Import"}
+            {importing ? "Importeren..." : "CSV importeren"}
             <input
               type="file"
               accept=".csv"
@@ -565,7 +567,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
 
       {/* Table */}
       {view === "tabel" && (
-      <div className="overflow-x-auto">
+      <ScrollVak>
         <table className="w-full">
           <thead className="bg-gray-50/50 border-b border-border">
             <tr>
@@ -610,7 +612,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
                           : <ChevronUp className="w-3.5 h-3.5 text-purple-400 shrink-0" />
                         }
                         <span className="text-meta font-medium text-purple-700">
-                          {hyp?.hypothesis || "Hypothese"}
+                          {hyp?.hypothesis ? toonAnalyseTekst(hyp.hypothesis) : "Hypothese"}
                         </span>
                       </div>
                     </td>
@@ -619,7 +621,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
                     </td>
                     <td colSpan={4} className="px-3 py-2">
                       <span className="flex items-center justify-end gap-2 text-micro text-purple-400">
-                        {groupItems.length} taken · ICE {hyp?.ice_total?.toFixed(1) || "?"}
+                        {groupItems.length} taken · ICE {iceGetal(hyp?.ice_total)}
                         <button
                           onClick={(e) => { e.stopPropagation(); setShowAddTask(hypId); setNewTask(""); setNewOwner(OWNER_TEAM); }}
                           className="p-0.5 rounded hover:bg-purple-200 transition-colors"
@@ -662,7 +664,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollVak>
       )}
     </div>
   );
@@ -690,9 +692,24 @@ function SprintBoard({
     return next;
   });
 
+  // B7 (visuele ronde, #18/#49): een leeg bord waren zes kaders "Geen taken" naast elkaar, en
+  // vanaf 1280 liep de zesde kolom rechts uit de kaart ("V…") zonder dat iets zei dat er meer
+  // stond. Nu: een leeg bord is één lege toestand met de vervolgstap; een gevuld bord staat op een
+  // telefoon in een veegstrook met scrollhint, tussen lg en 2xl in drie kolommen op twee rijen, en
+  // vanaf 2xl in zes naast elkaar.
+  if (items.length === 0) {
+    return (
+      <div className="px-5 py-8 text-center" data-sprintbord-leeg="">
+        <Calendar className="mx-auto mb-2 h-5 w-5 text-muted-foreground opacity-50" aria-hidden />
+        <p className="text-body text-brand-gray">Nog geen taken in deze sprint.</p>
+        <p className="mt-1 text-meta text-muted-foreground">Accepteer een voorstel in Bevindingen of voeg een taak toe; hij komt dan hier op het bord.</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="px-5 py-4 overflow-x-auto">
-      <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(6, minmax(180px, 1fr))" }}>
+    <ScrollVak className="px-5 py-4">
+      <div className="grid gap-3 grid-cols-[repeat(6,minmax(180px,1fr))] lg:grid-cols-3 2xl:grid-cols-6" data-sprintbord="">
         {BOARD_COLUMNS.map((status) => {
           const optie = STATUS_OPTIONS.find((s) => s.value === status)!;
           const kolomItems = items.filter((i) => i.status === status);
@@ -720,7 +737,7 @@ function SprintBoard({
                     >
                       <div className="flex items-start justify-between gap-1.5">
                         <p className={`text-body font-semibold text-brand-blue-ink ${item.status === "done" ? "line-through decoration-muted-foreground/60" : ""}`}>
-                          {item.task}
+                          {toonAnalyseTitel(item.task)}
                         </p>
                         {/* Feedback: het bord toont het uitvoerbare -- de taak -- als hoofdregel,
                             geen hypothese tien keer herhaald over tien kaarten in verschillende
@@ -743,7 +760,7 @@ function SprintBoard({
                       )}
                       {hyp && expanded.has(item.id) && (
                         <p className="text-micro text-muted-foreground/80 mt-1 italic">
-                          hoort bij: {hyp.hypothesis}
+                          hoort bij: {toonAnalyseTekst(hyp.hypothesis)}
                         </p>
                       )}
                       <div className="flex items-center justify-between gap-2 mt-2">
@@ -753,7 +770,7 @@ function SprintBoard({
                           {ownerLabel(item.owner)}
                         </span>
                         <span className="text-micro font-mono text-muted-foreground">
-                          {hyp ? `ICE ${hyp.ice_total}` : item.week_number ? `week ${item.week_number}` : ""}
+                          {hyp ? `ICE ${iceGetal(hyp.ice_total)}` : item.week_number ? `week ${item.week_number}` : ""}
                         </span>
                       </div>
                       <select
@@ -773,7 +790,7 @@ function SprintBoard({
           );
         })}
       </div>
-    </div>
+    </ScrollVak>
   );
 }
 
@@ -815,7 +832,7 @@ function SprintRow({ item, onUpdate, onUpdateFields, team, teamOk, currentWeek, 
           {isOverdue && <span className="text-micro text-red-500 font-bold">!</span>}
         </div>
       </td>
-      <td className="px-3 py-2 text-sm text-brand-gray">{item.task}</td>
+      <td className="px-3 py-2 text-sm text-brand-gray">{toonAnalyseTitel(item.task)}</td>
       <td className="px-3 py-2"><ChannelBadge channel={channel} className={OP_KOP_BADGE} /></td>
       <td className="px-3 py-2">
         <select

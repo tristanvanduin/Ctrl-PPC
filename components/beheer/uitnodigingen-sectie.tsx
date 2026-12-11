@@ -117,7 +117,7 @@ export function UitnodigingenSectie({ nieuweLink, ververs }: { nieuweLink: { ema
                     >
                       {ROLLEN_VIA_VERZOEK.map((r) => <option key={r} value={r}>{ROL_LABEL[r]}</option>)}
                     </select>
-                    <button type="button" onClick={() => besluit(v.id, "goedkeuren")} className="rounded-md bg-brand-blue-ink px-3 py-1 text-meta font-medium text-white">Toelaten</button>
+                    <button type="button" onClick={() => besluit(v.id, "goedkeuren")} className="rounded-md bg-primary px-3 py-1 text-meta font-medium text-white">Toelaten</button>
                     <button type="button" onClick={() => besluit(v.id, "afwijzen")} className="rounded-md border border-border px-3 py-1 text-meta text-brand-gray hover:bg-gray-50">Afwijzen</button>
                   </div>
                   {perKlant && (

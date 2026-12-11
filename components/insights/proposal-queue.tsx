@@ -15,6 +15,8 @@ import { OWNER_TEAM } from "@/lib/branding/brand";
 import { leesAdviesLagen, poortUitMetadata } from "@/lib/analysis/advies-cijferpoort";
 import { AdviesLagen, EerstControlerenLabel } from "./advies-lagen";
 import { Uitleg } from "@/components/ui/uitleg";
+import { analyseLabel, iceGetal, toonAnalyseTekst } from "@/lib/weergave/analysetekst";
+import { OnbekendGetalUitleg } from "./analyse-tekst";
 
 // De goedkeuringswachtrij: ALLE pending voorstellen uit sprint_hypotheses, ongeacht bron
 // (zoektermen, losse analyses, second opinion, Meta/LinkedIn/cross-signalen). De maand-
@@ -202,16 +204,18 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
       {/* Het plan in één regel: wat past er in de sprint, en domineert één bron de wachtrij? */}
       <div className="flex items-center gap-2 flex-wrap mb-3 text-micro">
         <span className="px-2 py-0.5 rounded-md bg-brand-blue/10 text-brand-blue-ink font-semibold">
-          {samenvatting.sprintCount} in de eerstvolgende sprint
+          {/* C27 (#49): dit zijn voorstellen, nog geen taken; de sprint telt pas na Accepteren. "5 in de
+              eerstvolgende sprint" stond naast een sprintplanning met "0 taken". */}
+          {samenvatting.sprintCount} voorgesteld voor de sprint
         </span>
         {samenvatting.backlogCount > 0 && (
           <span className="px-2 py-0.5 rounded-md bg-gray-100 text-muted-foreground font-medium">
-            {samenvatting.backlogCount} naar de backlog
+            {samenvatting.backlogCount} voorgesteld voor later
           </span>
         )}
         {bronnen.length > 1 && (
           <span className="text-muted-foreground">
-            bronnen: {bronnen.map(([bron, n]) => `${bron} ${n}`).join(" · ")}
+            Uit: {bronnen.map(([bron, n]) => `${analyseLabel(bron)} (${n})`).join(" · ")}
           </span>
         )}
       </div>
@@ -230,29 +234,32 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                 : "border-border"
             }`}
           >
-            <div className="flex items-start gap-2">
+            {/* B15 (visuele ronde, #37): op 390 stonden de knoppen naast de tekst en bleef er voor de
+                tekst ~110 px over; één voorstel werd ruim 1000 px hoog. Onder sm staan de knoppen
+                onder de tekst, vanaf sm ernaast. */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start" data-voorstel-rij="">
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
+                <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
                   <span className="text-micro font-semibold text-muted-foreground tabular-nums">
                     #{plaatsing.get(p.id)?.rank}
                   </span>
                   <ChannelBadge channel={channelOfSource(p.source)} />
                   {/* De bron in gewone taal, en wanneer en hoe oud: een voorstel van tien weken
                       geleden zag er hier uit als van vandaag (lib/voorstel-herkomst.ts). */}
-                  <span className="text-micro text-muted-foreground" title={p.source ?? undefined}>{bronInGewoneTaal(p.source)}</span>
+                  <span className="whitespace-nowrap text-micro text-muted-foreground" title={p.source ?? undefined}>{bronInGewoneTaal(p.source)}</span>
                   {(() => {
                     const o = ouderdom(p.created_at, new Date());
                     if (!o) return null;
                     return (
-                      <span className={`text-micro ${o.verouderd ? "font-semibold text-amber-700" : "text-muted-foreground"}`}>
+                      <span className={`whitespace-nowrap text-micro ${o.verouderd ? "font-semibold text-amber-700" : "text-muted-foreground"}`}>
                         {o.datum} · {o.dagen === 0 ? "vandaag" : `${o.dagen} ${o.dagen === 1 ? "dag" : "dagen"} oud`}{o.verouderd ? " · verouderd, cijfers nagaan" : ""}
                       </span>
                     );
                   })()}
                   {getoondeIce(p) != null && (
-                    <span className="text-micro font-semibold text-brand-blue-ink">
+                    <span className="whitespace-nowrap text-micro font-semibold text-brand-blue-ink">
                       {/* Uit de delen ernaast, niet het opgeslagen totaal: "ICE 10.0 · I:8 C:6 E:6". */}
-                      ICE {getoondeIce(p)!.toFixed(1)}
+                      ICE {iceGetal(getoondeIce(p))}
                       {p.ice_impact != null && p.ice_confidence != null && p.ice_ease != null && (
                         <span className="font-normal text-muted-foreground"> · I:{p.ice_impact} C:{p.ice_confidence} E:{p.ice_ease}</span>
                       )}
@@ -274,18 +281,19 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
                 {poort ? (
                   <AdviesLagen observatie={poort.observatie} verklaringen={poort.verklaringen} advies={p.hypothesis} />
                 ) : (
-                  <p className="text-body text-brand-gray font-medium mt-1">{p.hypothesis}</p>
+                  <p className="text-body text-brand-gray font-medium mt-1">{toonAnalyseTekst(p.hypothesis)}</p>
                 )}
                 {/* De cijfers waar het besluit op rust, op de kaart en niet achter "Detail". */}
                 {(p.expected_result || p.measurement_metric) && (
                   <p className="text-meta text-muted-foreground mt-0.5">
-                    {p.expected_result && <>Verwacht: {p.expected_result}</>}
+                    {p.expected_result && <>Verwacht: {toonAnalyseTekst(p.expected_result)}</>}
                     {p.expected_result && p.measurement_metric && " · "}
                     {p.measurement_metric && <>gemeten op {metriekLabel(p.measurement_metric)}</>}
+                    {" "}<OnbekendGetalUitleg teksten={[p.hypothesis, p.expected_result, poort?.observatie]} />
                   </p>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0" data-voorstel-knoppen="">
                 {/* Geen uitvoerknop bij "eerst controleren": afwijzen (met reden) kan wel. */}
                 {!eerstControleren && (
                 <button
@@ -315,10 +323,10 @@ export function ProposalQueue({ clientId, refreshKey, channel, onWorkflowChange 
             {expanded === p.id && (
               <div className="mt-2 space-y-1 text-meta text-muted-foreground">
                 {/* Met de poort staan status en lagen al op de kaart; hier alleen de onderbouwing zelf. */}
-                {p.rationale && <p><span className="font-medium text-brand-gray">Onderbouwing:</span> {leesAdviesLagen(p.rationale)?.onderbouwing ?? p.rationale}</p>}
-                {p.expected_result && <p><span className="font-medium text-brand-gray">Verwacht:</span> {p.expected_result}</p>}
+                {p.rationale && <p><span className="font-medium text-brand-gray">Onderbouwing:</span> {toonAnalyseTekst(leesAdviesLagen(p.rationale)?.onderbouwing ?? p.rationale)}</p>}
+                {p.expected_result && <p><span className="font-medium text-brand-gray">Verwacht:</span> {toonAnalyseTekst(p.expected_result)}</p>}
                 {p.measurement_metric && <p><span className="font-medium text-brand-gray">Meting:</span> {metriekLabel(p.measurement_metric)}</p>}
-                {p.timeframe && <p><span className="font-medium text-brand-gray">Termijn:</span> {p.timeframe}</p>}
+                {p.timeframe && <p><span className="font-medium text-brand-gray">Termijn:</span> {toonAnalyseTekst(p.timeframe)}</p>}
               </div>
             )}
           </div>

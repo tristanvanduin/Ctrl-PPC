@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Uitleg } from "@/components/ui/uitleg";
+import { toonAnalyseTekst } from "@/lib/weergave/analysetekst";
 
 // Fase 4 (docs/MASTERPLAN.md sectie 9), punt 5: het trackrecordscherm uit sectie 3.3 --
 // "Ctrl PPC publiceert zijn eigen trackrecord." Leest app/api/insights/trackrecord/route.ts
@@ -148,7 +149,7 @@ export function TrackrecordView({ clientId }: { clientId: string }) {
           <div className="space-y-2">
             {recentRejections.map((r, i) => (
               <div key={i} className="rounded-lg border border-border bg-muted p-2.5">
-                <p className="text-body text-brand-gray leading-snug">{r.hypothesis}</p>
+                <p className="text-body text-brand-gray leading-snug">{toonAnalyseTekst(r.hypothesis)}</p>
                 <p className="mt-1 text-micro text-muted-foreground">
                   {formatWanneer(r.createdAt)} — {r.reason}
                 </p>

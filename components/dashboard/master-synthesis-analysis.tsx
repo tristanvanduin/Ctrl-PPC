@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Loader2, Sparkles, Calendar, AlertCircle, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { isDemoClient } from "@/lib/demo/demo-mode";
 import { Uitleg } from "@/components/ui/uitleg";
+import { toonAnalyseTekst, toonDatum } from "@/lib/weergave/analysetekst";
 import { dekkingUitPeriode, type DekkingRegel } from "@/lib/analysis/dekking-tekst";
 
 // Master Synthesis (Pijler 6): kanaaloverstijgende hypotheses uit de al-berekende
@@ -139,7 +140,7 @@ export function MasterSynthesisAnalysis({ clientId }: { clientId: string }) {
         </div>
         <div className="px-5 py-3 flex items-center gap-3 text-meta">
           {demoModus && <span className="text-muted-foreground">In demo-modus kun je geen live analyses starten.</span>}
-          {lastDate && <span className="flex items-center gap-1 text-muted-foreground"><Calendar className="w-3 h-3" /> Laatst: {lastDate}</span>}
+          {lastDate && <span className="flex items-center gap-1 text-muted-foreground"><Calendar className="w-3 h-3" /> Laatst: {toonDatum(lastDate)}</span>}
           {statusMessage && <span className="flex items-center gap-1 text-emerald-600"><CheckCircle2 className="w-3.5 h-3.5" /> {statusMessage}</span>}
           {error && <span className="flex items-center gap-1 text-red-500"><AlertCircle className="w-3.5 h-3.5" /> {error}</span>}
           {loaded && !demoModus && !lastDate && !statusMessage && !error && <span className="text-muted-foreground">Nog niet gedraaid.</span>}
@@ -165,7 +166,7 @@ export function MasterSynthesisAnalysis({ clientId }: { clientId: string }) {
 
       {lastNarrative && (
         <div className="rounded-md border border-border bg-gray-50 px-4 py-3 text-meta text-brand-gray whitespace-pre-wrap max-h-96 overflow-y-auto">
-          {lastNarrative}
+          {toonAnalyseTekst(lastNarrative)}
         </div>
       )}
 

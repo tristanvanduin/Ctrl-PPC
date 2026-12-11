@@ -11,6 +11,7 @@ import { useSidebarMobile } from "./sidebar-mobile-context";
 import { useNieuweChrome } from "@/lib/use-weergave";
 import { useAccess } from "@/lib/auth/use-access";
 import { syncMeldingen, type KlantSyncRegel } from "@/lib/sync/platform-datastand";
+import { paginaTitel } from "@/lib/weergave/paginatitel";
 
 interface Notification {
   clientName: string;
@@ -153,17 +154,9 @@ export function TopBar() {
     return () => document.removeEventListener("mousedown", handleClick);
   }, []);
 
-  const getTitle = () => {
-    if (pathname === "/") return "Ctrl PPC";
-    if (pathname === "/vandaag") return "Vandaag";
-    if (pathname === "/god-view") return "God View";
-    if (pathname === "/portfolio") return "Klantoverzicht";
-    if (pathname === "/settings") return "Instellingen";
-    if (!mounted) return "Dashboard";
-    const clientId = pathname.replace("/client/", "");
-    const client = klanten.find((c) => c.id === clientId);
-    return client?.name || "Dashboard";
-  };
+  // Eén naam per pagina, gelijk aan het menu (lib/weergave/paginatitel.ts, C32). Vóór de mount
+  // is de klantenlijst er nog niet: dan "Klant" in plaats van een naam die nog wisselt.
+  const getTitle = () => paginaTitel(pathname, mounted ? klanten : null);
 
   // Zonder platformrol telt de synclijst niet mee, ook niet als hij nog uit een eerdere sessie in de staat stond.
   const alleMeldingen = [...(magGebruikers ? verzoekNotifications : []), ...(isPlatform ? syncNotifications : []), ...notifications];

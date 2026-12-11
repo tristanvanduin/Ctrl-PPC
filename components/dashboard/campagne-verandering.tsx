@@ -45,3 +45,20 @@ export function CampagneStatusCel({ r }: { r: CampagneRegel }) {
     </GetalCel>
   );
 }
+
+/**
+ * Staat er in deze kolom ergens iets? Een kolom Verandering met "conv. — kosten —" in elke rij is
+ * geen informatie maar ruis (visuele ronde 11 december 2026, B3, #44): dan valt de kolom weg en
+ * zegt één regel boven de tabel waarom (`redenGeenVerandering`).
+ */
+export function heeftVerandering(regels: readonly CampagneRegel[]): boolean {
+  return regels.some((r) => r.status === "nieuw" || r.status === "gestopt" || r.kosten?.pct != null || r.conversies?.pct != null);
+}
+
+/** De reden als geen enkele rij een verandering heeft: de reden van de periodes, anders die van de eerste rij. */
+export function redenGeenVerandering(regels: readonly CampagneRegel[], periodeReden: string | null): string {
+  if (periodeReden) return periodeReden;
+  const r = regels.find((x) => x.kosten?.reden || x.conversies?.reden);
+  const reden = r?.kosten?.reden ?? r?.conversies?.reden;
+  return reden ? `Geen verandering per campagne: ${reden}.` : "Geen verandering per campagne te berekenen.";
+}

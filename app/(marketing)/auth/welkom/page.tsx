@@ -120,7 +120,8 @@ export default function WelkomPage() {
         {stand.soort === "inloggen" && (
           <>
             <h1 className="mb-2 text-lg font-semibold text-off-white">Log eerst in</h1>
-            <a href="/login?next=/auth/welkom" className="text-sm font-medium text-off-white underline hover:text-off-white/80">Naar inloggen</a>
+            {/* #91: een volle knop, zoals op de uitnodigingspagina; hier stond een kleine tekstlink. */}
+            <a href="/login?next=/auth/welkom" className={`${KNOP} block text-center`} style={{ backgroundColor: "#818cf8" }}>Inloggen</a>
           </>
         )}
         {stand.soort === "domein" && (

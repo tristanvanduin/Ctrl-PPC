@@ -1,11 +1,13 @@
 "use client";
 
+import { ScrollLijst } from "@/components/ui/scrollhint";
 import { useState, useEffect, useRef } from "react";
 import { Save, RotateCcw, Check, CircleDot, CircleOff, Target, TrendingUp, DollarSign, BarChart3, CheckSquare, Square, Filter, Building2, AlertTriangle, Clock, ImageIcon, Upload, Trash2, Globe, X } from "lucide-react";
 import { COUNTRY_MAP, countryLabel, detectCountriesFromCampaigns } from "@/lib/countries";
 import { CollapsiblePanel } from "@/components/ui/disclosure";
 import { Uitleg } from "@/components/ui/uitleg";
 import { KlantKanalenRegel } from "@/components/settings/klant-kanalen-regel";
+import type { Kanaal } from "@/lib/kanalen/beschikbaar";
 import { supabase } from "@/lib/supabase";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +58,8 @@ interface Props {
   clientName: string;
   /** Welke kaarten te tonen. Weglaten toont ze allemaal — het gedrag van vóór deze splitsing. */
   kaarten?: SettingsKaart[];
+  /** De kanalen waarvan de klant cijfers heeft; de kanalenregel noemt ze ook zonder koppeling (C6). */
+  kanalenMetData?: readonly Kanaal[] | null;
 }
 
 /**
@@ -76,7 +80,7 @@ function stabieleTekst(waarde: unknown): string {
   });
 }
 
-export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
+export function ClientSettingsPanel({ clientId, clientName, kaarten, kanalenMetData = null }: Props) {
   const zichtbaar = kaarten ?? ALLE_SETTINGS_KAARTEN;
   const toon = (k: SettingsKaart) => zichtbaar.includes(k);
 
@@ -410,7 +414,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
   return (
     <div className="space-y-6">
       {/* ── Welke kanalen hangen er (koppelen gebeurt op Instellingen > Koppelingen) ── */}
-      <KlantKanalenRegel clientId={clientId} />
+      <KlantKanalenRegel clientId={clientId} kanalenMetData={kanalenMetData} />
 
       {/* ── KPI Doelstellingen (bovenaan: waar stuurt de klant op) ── */}
       {toon("kpi") && (
@@ -424,9 +428,12 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
           </Uitleg>
         </div>
 
-        {/* items-start: een KPI die uit staat is één regel; naast een ingevulde KPI werd hij tot diens
-            hoogte opgerekt (137 px wit, check-kaarthoogte.mjs). */}
-        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2" data-rij-ongelijk="een KPI die uit staat is een schakelaar van een regel; oprekken gaf 137 px wit">
+        {/* Twee kolommen die elk op hun eigen hoogte lopen, geen raster met rijen. Een KPI die uit
+            staat is één regel; als rastercel naast een ingevulde KPI werd hij eerst opgerekt (137 px
+            wit, check-kaarthoogte.mjs) en daarna, op items-start, liet hij een gat van ~140 px onder
+            zich (B21, visuele ronde 11 december 2026, #59: Omzet ~80 px naast Conversies ~220 px).
+            In kolommen schuift de volgende KPI direct onder de vorige. */}
+        <div className="gap-4 md:columns-2 [&>*]:mb-4 [&>*]:break-inside-avoid" data-kpi-kolommen="">
           <KpiCard
             label="Conversies"
             icon={<Target className="w-4 h-4" />}
@@ -533,7 +540,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
         </div>
 
         {/* Conversion list */}
-        <div className="space-y-1.5 max-h-[350px] overflow-y-auto">
+        <ScrollLijst className="space-y-1.5 max-h-[350px]">
           {filteredActions.map((action) => (
             <div
               key={action.id}
@@ -574,7 +581,7 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
               </button>
             </div>
           ))}
-        </div>
+        </ScrollLijst>
       </div>
       )}
 
@@ -1011,13 +1018,13 @@ export function ClientSettingsPanel({ clientId, clientName, kaarten }: Props) {
 
       {/* Save / Reset. flex-wrap: op een telefoon passen de twee knoppen niet naast elkaar. */}
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={handleSave} className="bg-brand-blue hover:bg-brand-blue-light text-white gap-2">
+        <Button onClick={handleSave} size="lg" className="min-h-11 px-4 sm:min-h-9">
           {saved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
           {saved ? "Opgeslagen!" : "Instellingen opslaan"}
         </Button>
-        <Button variant="outline" onClick={handleReset} className="gap-2">
+        <Button variant="outline" onClick={handleReset} size="lg" className="min-h-11 px-4 sm:min-h-9">
           <RotateCcw className="w-4 h-4" />
-          Reset naar standaard
+          Terug naar standaard
         </Button>
         {opslaanFout && (
           <span className="text-meta text-amber-700">Niet opgeslagen in de database: {opslaanFout}</span>
@@ -1107,7 +1114,7 @@ function KpiCard({
                     : "text-muted-foreground hover:text-brand-gray"
                 }`}
               >
-                % Groei tov vorig jaar
+                % Groei t.o.v. vorig jaar
               </button>
             </div>
           )}

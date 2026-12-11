@@ -36,11 +36,16 @@ export function KoppelingenMatrix() {
   const [laden, setLaden] = useState(true);
   const [bezig, setBezig] = useState<string | null>(null);
   const [melding, setMelding] = useState<{ soort: "ok" | "fout"; tekst: string } | null>(null);
+  // C34 (#86): zonder sessie stond er alleen een rode balk "Niet ingelogd" onder twee knoppen die
+  // niets konden. Nu een lege toestand met de weg naar Inloggen, zonder actieknoppen.
+  const [sessieVerlopen, setSessieVerlopen] = useState(false);
 
   const laad = useCallback(async () => {
     setLaden(true);
     try {
       const res = await fetch("/api/connections/kanalen");
+      if (res.status === 401) { setSessieVerlopen(true); setData(null); return; }
+      setSessieVerlopen(false);
       const body = (await res.json()) as Antwoord;
       if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
       setData(body);
@@ -77,6 +82,18 @@ export function KoppelingenMatrix() {
   const echt = data?.beschikbaar && data.matrix && data.voorbeeld === null ? data.matrix : null;
   const getoond = echt ?? data?.voorbeeld ?? null;
   const isVoorbeeld = !echt && !!data?.voorbeeld;
+
+  if (sessieVerlopen) {
+    return (
+      <div className="bg-card rounded-xl border border-border p-6 shadow-sm text-center" data-koppelingen-sessie-verlopen>
+        <h2 className="font-semibold text-brand-blue-ink text-title">Je sessie is verlopen</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Log opnieuw in om de koppelingen per klant te zien.</p>
+        <a href="/login?next=/settings/koppelingen" className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground sm:min-h-9">
+          Inloggen
+        </a>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

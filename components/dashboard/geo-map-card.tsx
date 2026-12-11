@@ -9,6 +9,7 @@ import { GeoEnkelLandKaart } from "./geo-empty-state";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import type { ReactNode } from "react";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { Uitleg } from "@/components/ui/uitleg";
 
 const WorldMap = dynamic(() => import("./world-map"), {
   ssr: false,
@@ -99,6 +100,13 @@ export function GeoMapCard({ state, channel = "google", verdieping, naast, voet,
         {dagVenster
           ? <Vensterlabel soort="periode" perDag toevoeging={toevoeging} toevoegingUitleg={toevoegingUitleg} />
           : <Vensterlabel soort="vast" venster="laatste 180 dagen" toevoeging={vensterToevoeging} toevoegingUitleg={vensterUitleg} />}
+        {/* C13 (#8): de totalen hier liggen lager dan die van de kerncijfers en de trechter, en dat
+            las als een rekenfout. De reden achter de (i). */}
+        <Uitleg label="Waarom deze totalen lager zijn dan de kerncijfers">
+          Hier telt alleen verkeer waarvan het land bekend is. De platforms leveren die indeling niet voor
+          alle vertoningen, klikken en conversies, dus de totalen per land liggen lager dan de kerncijfers en
+          de trechter erboven.
+        </Uitleg>
         {/* Het aantal landen als bijschrift, nu de tegel "aantal landen" er in deze vorm niet meer is. */}
         {naast !== undefined && ranked.length > 0 && (
           <span className="text-meta text-muted-foreground">{ranked.length} {focus === "US" ? "staten" : ranked.length === 1 ? "land" : "landen"}</span>

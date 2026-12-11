@@ -48,7 +48,8 @@ interface KoppelingKaartProps {
   koppeling: KoppelingWeergave | null;
   /** Na (ont)koppelen; `waarschuwing` is de tekst van de route die de pagina moet tonen. */
   onGewijzigd: (waarschuwing?: string) => void;
-  envFallback: React.ReactNode;
+  /** Wat er voor koppelen nodig is. Null of weggelaten: geen uitklapper. */
+  envFallback?: React.ReactNode;
   /**
    * Koppelen staat uit voor deze provider (GA4/SC zonder GOOGLE_GA4_SC_KOPPELEN): geen knop
    * Verbinden, want de start-route weigert die toch. Een bestaande koppeling blijft te ontkoppelen.
@@ -156,7 +157,7 @@ export function KoppelingKaart({ provider, label, beschrijving, koppeling, onGew
             </Button>
           )}
           {fout && <p className="text-xs text-red-700">{fout}</p>}
-          {!koppelenUit && (
+          {!koppelenUit && envFallback != null && (
             <details className="text-xs text-muted-foreground">
               <summary className="cursor-pointer font-semibold text-brand-gray">{envFallbackLabel ?? "Alternatief: handmatig via .env.local"}</summary>
               <div className="mt-3">{envFallback}</div>

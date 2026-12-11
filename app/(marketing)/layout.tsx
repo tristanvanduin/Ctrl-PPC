@@ -104,7 +104,9 @@ export default function MarketingLayout({
 
       <footer className="border-t border-off-white/10">
         <div className="mx-auto flex max-w-6xl flex-col items-center gap-4 px-6 py-10 text-center sm:flex-row sm:justify-between sm:text-left">
-          <Logo compact />
+          {/* #90: het footerlogo brak over twee regels en stond niet onder het koplogo: dezelfde
+              schaal als de kop, op één regel. */}
+          <Logo compact className="shrink-0 whitespace-nowrap scale-90 origin-left" />
           {/* flex-wrap: zeven items in deze rij (zes links + copyright) pasten niet meer op één
               regel van 390px na het toevoegen van "How It Works" -- 21px horizontale overflow,
               gemeten (audit-vervolg, 11 augustus 2026). Op sm+ is er ruim plek voor één regel; op
@@ -125,7 +127,8 @@ export default function MarketingLayout({
                 lib/juridisch/documenten.ts. Leest de .md ook per verzoek (/vs wordt opnieuw
                 gerenderd); daarom outputFileTracingIncludes in next.config.ts. */}
             <JuridischeLinks publicatie={juridischePublicatie()} />
-            <span>&copy; {new Date().getFullYear()} Ctrl PPC</span>
+            {/* #90: op 390 op een eigen regel, niet naast de laatste link. */}
+            <span className="basis-full sm:basis-auto">&copy; {new Date().getFullYear()} Ctrl PPC</span>
           </div>
         </div>
       </footer>

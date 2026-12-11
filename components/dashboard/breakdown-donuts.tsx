@@ -15,6 +15,7 @@ import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, TotaalRij, TotaalCe
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { useVorige } from "@/lib/use-vorige";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
+import { formatConversies } from "@/lib/format/conversies";
 
 // Waar het budget van Meta en LinkedIn landt, per uitsplitsing.
 //
@@ -418,7 +419,7 @@ export function BreakdownDonuts({ clientId, channel, groep = "levering", oversla
                 </NaamCel>
                 <GetalCel>{eur(s.cost)}</GetalCel>
                 <GetalCel zacht>{pct(s.costShare)}</GetalCel>
-                <GetalCel>{s.conversions > 0 ? num(s.conversions, 1) : "—"}</GetalCel>
+                <GetalCel>{s.conversions > 0 ? formatConversies(s.conversions) : "—"}</GetalCel>
                 <GetalCel zacht>{pct(s.conversionShare)}</GetalCel>
                 <GetalCel zacht>{s.cpa == null ? "—" : eur(s.cpa)}</GetalCel>
               </Rij>
@@ -428,7 +429,7 @@ export function BreakdownDonuts({ clientId, channel, groep = "levering", oversla
             <TotaalCel>Alle segmenten</TotaalCel>
             <TotaalCel getal>{eur(totalen.cost)}</TotaalCel>
             <TotaalCel getal>100%</TotaalCel>
-            <TotaalCel getal>{totalen.hasConversions ? num(totalen.conversions, 1) : "—"}</TotaalCel>
+            <TotaalCel getal>{totalen.hasConversions ? formatConversies(totalen.conversions) : "—"}</TotaalCel>
             <TotaalCel getal>{totalen.hasConversions ? "100%" : "—"}</TotaalCel>
             <TotaalCel getal>{totalen.conversions > 0 ? eur(totalen.cost / totalen.conversions) : "—"}</TotaalCel>
           </TotaalRij>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Crown, Lock, TrendingUp } from "lucide-react";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel, GetalCel } from "@/components/dashboard/data-table";
+import { formatRoas } from "@/lib/forecast-format";
 
 // Upsell-teaser voor God View Premium (masterplan 17.65, tweede helft van "allebei" — de
 // rol-teaser in god-view-teaser.tsx is het eerste deel). Anders dan die rol-teaser: dit bureau
@@ -72,7 +73,7 @@ export function GodViewPremiumTeaser() {
                   <Rij key={r.segment}>
                     <NaamCel>{r.segment}</NaamCel>
                     <GetalCel>{r.mediaanCpa.toLocaleString("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 })}</GetalCel>
-                    <GetalCel>{r.mediaanRoas.toFixed(2)}x</GetalCel>
+                    <GetalCel>{formatRoas(r.mediaanRoas)}</GetalCel>
                     <GetalCel>{r.bureaus}</GetalCel>
                   </Rij>
                 ))}

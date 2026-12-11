@@ -14,6 +14,9 @@ import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { leesAdviesLagen } from "@/lib/analysis/advies-cijferpoort";
 import { AdviesLagen, EerstControlerenLabel } from "./advies-lagen";
 import { Uitleg } from "@/components/ui/uitleg";
+import { iceGetal, toonAnalyseTekst } from "@/lib/weergave/analysetekst";
+import { metriekLabel } from "@/lib/util/tekst";
+import { OnbekendGetalUitleg } from "./analyse-tekst";
 
 type Priority = "high" | "medium" | "low";
 
@@ -400,7 +403,7 @@ export function RecommendationsBlock({
               <div className="flex items-center gap-2 mb-2">
                 <Lightbulb className="w-4 h-4 text-brand-orange-ink shrink-0" />
                 <span className="text-micro font-bold uppercase px-1.5 py-0.5 rounded bg-brand-blue/10 text-brand-blue-ink">
-                  ICE {getoondeIce(rec) ?? "—"}
+                  ICE {iceGetal(getoondeIce(rec))}
                 </span>
                 <span className="text-micro text-muted-foreground">
                   I:{rec.ice_impact} C:{rec.ice_confidence} E:{rec.ice_ease}
@@ -412,12 +415,13 @@ export function RecommendationsBlock({
                   <AdviesLagen observatie={lagen.observatie} verklaringen={lagen.verklaringen} advies={rec.hypothesis} />
                 </div>
               ) : (
-                <p className="text-sm text-brand-gray leading-relaxed mb-1.5">{rec.hypothesis}</p>
+                <p className="text-sm text-brand-gray leading-relaxed mb-1.5">{toonAnalyseTekst(rec.hypothesis)}</p>
               )}
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-micro text-muted-foreground">
-                <span>Verwacht: {rec.expected_result}</span>
-                <span>Metric: {rec.measurement_metric}</span>
-                <span>Binnen: {rec.timeframe}</span>
+                <span>Verwacht: {toonAnalyseTekst(rec.expected_result)}</span>
+                {rec.measurement_metric && <span>Meetpunt: {metriekLabel(rec.measurement_metric)}</span>}
+                {rec.timeframe && <span>Binnen: {toonAnalyseTekst(rec.timeframe)}</span>}
+                <OnbekendGetalUitleg teksten={[rec.hypothesis, rec.expected_result, lagen?.observatie]} />
                 {lagen && lagen.feitIds.length > 0 && <span>Feiten: {lagen.feitIds.join(", ")}</span>}
               </div>
             </div>

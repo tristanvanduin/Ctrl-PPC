@@ -108,6 +108,10 @@ export function UitnodigingPopup() {
   if (lijst.length === 0) return null;
   const alles = lijst.every((u) => uitkomst[u.id]?.soort === "lid");
 
+  const enkel = lijst.length === 1;
+  const enkelUit = enkel ? uitkomst[lijst[0].id] : undefined;
+  const enkelOpen = enkel && !(enkelUit && enkelUit.soort !== "opnieuw");
+
   return (
     <Dialog.Root open={open} onOpenChange={(o) => { if (!o) sluit(); }} disablePointerDismissal>
       <Dialog.Portal>
@@ -119,7 +123,7 @@ export function UitnodigingPopup() {
           className="fixed left-1/2 top-1/2 z-[101] flex max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-card shadow-2xl outline-none"
         >
           <div className="border-b border-border px-4 py-3">
-            <Dialog.Title ref={titelRef} tabIndex={-1} className="text-title font-semibold text-brand-gray outline-none">
+            <Dialog.Title ref={titelRef} tabIndex={-1} className="text-lg font-semibold text-brand-gray outline-none">
               {lijst.length === 1 ? "Je bent uitgenodigd" : `Je bent uitgenodigd door ${lijst.length} bureaus`}
             </Dialog.Title>
             <Dialog.Description className="mt-0.5 text-meta text-muted-foreground">
@@ -137,7 +141,7 @@ export function UitnodigingPopup() {
                     <p className="text-sm font-medium text-brand-gray">{u.bureau || "Een bureau"}</p>
                     <p className="text-xs text-muted-foreground">als {u.rol}{geldigTot(u.verlooptOp)}</p>
                     <p className="mt-1 text-xs text-muted-foreground" data-uitnodiger>Uitgenodigd door {u.uitgenodigdDoor ?? "een onbekend adres"}</p>
-                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-200" data-uitnodiging-waarschuwing>
+                    <p className="mt-1 text-xs text-amber-700" data-uitnodiging-waarschuwing>
                       Accepteer alleen als je dit bureau en deze persoon kent. Wat je in dit bureau koppelt (zoals Google Ads), zien de
                       beheerders van dit bureau.
                     </p>
@@ -151,7 +155,8 @@ export function UitnodigingPopup() {
                         {uit.tekst}
                       </p>
                     )}
-                    {!definitief && (
+                    {/* #93: bij één uitnodiging staat Accepteren in de voet, naast Later; bij meer per uitnodiging. */}
+                    {!definitief && !enkel && (
                       <Button className="mt-2 w-full sm:w-auto" disabled={bezig !== null} onClick={() => accepteer(u)}>
                         {bezig === u.id ? "Bezig..." : "Accepteren"}
                       </Button>
@@ -161,8 +166,13 @@ export function UitnodigingPopup() {
               })}
             </ul>
           </OnderdeelGrens>
-          <div className="flex justify-end border-t border-border px-4 py-3">
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border px-4 py-3">
             <Dialog.Close render={<Button variant="outline" />} disabled={bezig !== null}>{alles ? "Sluiten" : "Later"}</Dialog.Close>
+            {enkel && enkelOpen && (
+              <Button disabled={bezig !== null} onClick={() => accepteer(lijst[0])}>
+                {bezig === lijst[0].id ? "Bezig..." : "Accepteren"}
+              </Button>
+            )}
           </div>
         </Dialog.Popup>
       </Dialog.Portal>

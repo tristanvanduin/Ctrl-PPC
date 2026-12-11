@@ -101,6 +101,7 @@ export function MonthlyTrendBars({ clientId, countryFilter }: {
             tickLine={false}
             axisLine={false}
             tickMargin={6}
+            interval="equidistantPreserveStart"
           />
           <AsY formatter={kortGetal} width={36} domain={domain} tickCount={tickCount} />
           <Tip formatter={num} />

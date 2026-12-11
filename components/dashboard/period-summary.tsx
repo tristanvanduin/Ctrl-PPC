@@ -451,13 +451,12 @@ export function bandInhoud({ data, compact, bronnen, vorm = "band", taal = "omze
             scheidslijn tussen de tegels staat er daarom alleen waar ze naast elkaar passen. */}
         <div className={drie ? "grid grid-cols-2 sm:grid-cols-3" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"}>
           {tegels.map((t, i) => (
-            // De nadruk is een streep boven de tegel en geen kleurvlak: het cijfer zelf blijft
-            // even groot en even zwart als de andere vier. Een los streepje binnen de opvulling en
-            // geen rand van de tegel: een rand loopt door tot in de ronde hoek van de kaart en
-            // steekt daar uit, en zo staan de cijfers met en zonder nadruk op dezelfde lijn.
+            // De nadruk is een zacht vlak achter de tegel: het cijfer zelf blijft even groot en even
+            // zwart als de andere vier. Hier stond een los streepje op de bovenrand, en dat las in de
+            // visuele ronde (C11, #11/#54) als een achtergebleven focus- of selectie-indicator.
             <div key={t.label} data-nadruk={i === nadruk || undefined}
-              className="relative px-3 pb-2 pt-2.5 sm:pb-3 sm:pt-3 lg:border-l lg:border-l-border/60 lg:px-4 lg:first:border-l-0">
-              {i === nadruk && <span aria-hidden className="absolute inset-x-3 top-0 h-0.5 rounded-b-full bg-brand-gray lg:inset-x-4" />}
+              title={i === nadruk ? "Grootste verandering" : undefined}
+              className={`relative px-3 pb-2 pt-2.5 sm:pb-3 sm:pt-3 lg:border-l lg:border-l-border/60 lg:px-4 lg:first:border-l-0${i === nadruk ? " bg-muted/50" : ""}`}>
               <Kerncijfer
                 label={t.label}
                 waarde={t.waarde}

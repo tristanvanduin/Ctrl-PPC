@@ -13,6 +13,7 @@ import { ArrowRight, Lightbulb } from "lucide-react";
 import { KANAAL_NAAM } from "@/lib/kanalen/beschikbaar";
 import { LOGBOEK_DAGEN } from "@/lib/overzicht/logboek";
 import type { WachtendeStand } from "@/lib/feed/use-today-feed";
+import { toonAnalyseTitel } from "@/lib/weergave/analysetekst";
 
 /** Hoeveel klanten er staan voor "toon alle". */
 export const WACHTEND_ZICHTBAAR = 8;
@@ -49,7 +50,7 @@ export function WachtendeVoorstellenPerKlant({ stand, alles = false, onAlles }: 
                 </p>
                 {k.zwaarste ? (
                   <p className="text-body text-brand-gray">
-                    <span className="text-muted-foreground">Zwaarste: </span>{k.zwaarste.titel}
+                    <span className="text-muted-foreground">Zwaarste: </span>{toonAnalyseTitel(k.zwaarste.titel)}
                     <span className="ml-1.5 whitespace-nowrap text-meta text-muted-foreground">
                       {k.zwaarste.ice !== null ? `ICE ${ICE.format(k.zwaarste.ice)}` : "geen ICE"}{k.zwaarste.kanaal ? ` · ${KANAAL_NAAM[k.zwaarste.kanaal]}` : ""}
                     </span>

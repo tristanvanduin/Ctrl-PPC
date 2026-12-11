@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Loader2, Crown } from "lucide-react";
 import { Counter } from "@/components/ui/counter";
-import { compactCurrency, compactNumber } from "@/lib/format/compact-number";
+import { formatBedrag } from "@/lib/format/bedrag";
+import { formatConversies } from "@/lib/format/conversies";
+import { formatRoas } from "@/lib/forecast-format";
 import type { GodModeRow } from "@/app/api/platform/god-mode/route";
 import { isDemoMode } from "@/lib/demo/demo-mode";
 import { DEMO_GOD_MODE_DATA } from "@/lib/demo/god-view-demo";
@@ -43,15 +45,15 @@ interface GodModeData {
 
 function Ranglijst({ titel, rows }: { titel: string; rows: GodModeRow[] }) {
   return (
-    <div className="terminal rounded-xl border border-border bg-card p-5">
+    <div className="terminal min-w-0 rounded-xl border border-border bg-card p-5">
       <h3 className="mb-3 text-title font-semibold text-brand-gray">{titel}</h3>
       <div className="space-y-1">
         {rows.map((r, i) => (
           <div key={r.clientId} className="flex items-center gap-3 rounded-lg px-2 py-1.5 text-body hover:bg-[var(--terminal-accent-soft,rgba(0,0,0,0.03))]">
-            <span className="teller-waarde w-6 shrink-0 text-meta text-muted-foreground">{i + 1}</span>
+            <span className="w-6 shrink-0 text-meta tabular-nums text-muted-foreground">{i + 1}</span>
             <span className="min-w-0 flex-1 truncate text-brand-gray">{pseudoniem(r.clientId)}</span>
-            <span className="teller-waarde shrink-0 font-semibold" style={{ color: "var(--terminal-accent, var(--color-brand-blue-ink))" }}>
-              {compactCurrency(r.spend)}
+            <span className="shrink-0 font-semibold tabular-nums" style={{ color: "var(--terminal-accent, var(--color-brand-blue-ink))" }}>
+              {formatBedrag(r.spend, "EUR")}
             </span>
           </div>
         ))}
@@ -61,8 +63,30 @@ function Ranglijst({ titel, rows }: { titel: string; rows: GodModeRow[] }) {
   );
 }
 
+/**
+ * Top en Bottom, of één lijst (visuele ronde 11 december 2026, B12, #57/#71). Bij negen accounts
+ * toonden "Top 9" en "Bottom 9" dezelfde negen klanten, de tweede in omgekeerde volgorde: twee
+ * kaarten voor één lijst. Overlappen de twee (samen minstens zoveel als er accounts zijn), dan één
+ * ranglijst op spend.
+ */
+export function ranglijstIndeling(top: readonly GodModeRow[], bottom: readonly GodModeRow[], accountCount: number):
+  { soort: "een"; rows: GodModeRow[] } | { soort: "twee" } {
+  if (top.length + bottom.length >= accountCount) {
+    const gezien = new Set<string>();
+    const rows: GodModeRow[] = [];
+    for (const r of [...top, ...[...bottom].reverse()]) if (!gezien.has(r.clientId)) { gezien.add(r.clientId); rows.push(r); }
+    return { soort: "een", rows: rows.sort((a, b) => b.spend - a.spend) };
+  }
+  return { soort: "twee" };
+}
+
+/** De kolommen van de lijst met alle accounts: vaste breedtes, zodat de getallen naast de naam staan
+ *  en niet 800 px verderop tegen de rechterrand (B12, #71). */
+const RAUW_KOLOMMEN = "grid grid-cols-[minmax(0,1fr)_6.5rem_6rem_4.5rem] sm:grid-cols-[minmax(0,18rem)_8rem_8rem_6rem]";
+
 // Rauwe, ongefilterde tabel van ALLE accounts. Gevirtualiseerd: alleen de zichtbare rijen (plus
 // een kleine marge) staan in de DOM, dus dit blijft even snel bij 71 accounts als bij 5000+.
+// Daarom geen <table> maar een raster met rolnamen (een virtuele lijst plaatst elke regel absoluut).
 function RaweTabel({ rows }: { rows: GodModeRow[] }) {
   const parentRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
@@ -73,13 +97,13 @@ function RaweTabel({ rows }: { rows: GodModeRow[] }) {
   });
 
   return (
-    <div className="terminal rounded-xl border border-border bg-card p-5">
+    <div className="terminal rounded-xl border border-border bg-card p-5" role="table" aria-label={`Alle accounts (${rows.length})`}>
       <h3 className="mb-3 text-title font-semibold text-brand-gray">Alle accounts ({rows.length}), ongefilterd</h3>
-      <div className="mb-1.5 grid grid-cols-[1fr_auto_auto_auto] gap-3 px-2 text-micro font-semibold uppercase tracking-wide text-muted-foreground">
-        <span>Klant</span>
-        <span className="text-right">Spend</span>
-        <span className="text-right">Conversies</span>
-        <span className="text-right">ROAS</span>
+      <div role="row" className={`${RAUW_KOLOMMEN} mb-1.5 gap-3 px-2 text-micro font-semibold uppercase tracking-wide text-muted-foreground`}>
+        <span role="columnheader">Account</span>
+        <span role="columnheader" className="text-right">Kosten</span>
+        <span role="columnheader" className="text-right">Conversies</span>
+        <span role="columnheader" className="text-right">ROAS</span>
       </div>
       <div ref={parentRef} className="max-h-[420px] overflow-y-auto border-t border-border">
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
@@ -88,13 +112,14 @@ function RaweTabel({ rows }: { rows: GodModeRow[] }) {
             return (
               <div
                 key={r.clientId}
-                className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 px-2 text-body"
+                role="row"
+                className={`${RAUW_KOLOMMEN} items-center gap-3 px-2 text-body`}
                 style={{ position: "absolute", top: 0, left: 0, width: "100%", height: item.size, transform: `translateY(${item.start}px)` }}
               >
-                <span className="truncate text-brand-gray">{pseudoniem(r.clientId)}</span>
-                <span className="teller-waarde text-right">{compactCurrency(r.spend)}</span>
-                <span className="teller-waarde text-right">{compactNumber(r.conversions)}</span>
-                <span className="teller-waarde text-right">{r.roas != null ? `${r.roas}x` : "—"}</span>
+                <span role="cell" className="truncate text-brand-gray">{pseudoniem(r.clientId)}</span>
+                <span role="cell" className="text-right tabular-nums">{formatBedrag(r.spend, "EUR")}</span>
+                <span role="cell" className="text-right tabular-nums">{formatConversies(r.conversions)}</span>
+                <span role="cell" className="text-right tabular-nums">{r.roas != null ? formatRoas(r.roas) : "—"}</span>
               </div>
             );
           })}
@@ -144,19 +169,19 @@ export function GodMode() {
       )}
       <div className="flex items-center gap-2">
         <Crown className="h-5 w-5" style={{ color: "var(--terminal-accent, var(--color-brand-blue-ink))" }} />
-        <h1 className="text-page font-bold text-brand-blue-ink">God Mode</h1>
+        <h1 className="text-page font-bold text-brand-blue-ink">God View</h1>
         <span className="text-meta text-muted-foreground">platform-breed · {data.month.slice(0, 7)}</span>
       </div>
 
-      {/* Feedback (tweede ronde): "witruimtes gigantisch" -- vier telwaarden op de volle
-          paginabreedte (main is p-6, geen eigen max-breedte) trekt op een brede monitor zo ver
-          uit elkaar dat het als leegte leest. Zelfde oplossing als branding-view.tsx eerder kreeg
-          voor dezelfde klacht: een max-breedte i.p.v. de kaart zelf compacter proppen. */}
-      <div className="max-w-3xl grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-5 sm:grid-cols-4">
-        <Counter value={totalSpend} label="Totale spend" format="currency" isLive />
-        <Counter value={totalConversions} label="Conversies" isLive />
-        <Counter value={data.accountCount} label="Actieve accounts" isLive />
-        <Counter value={data.top10[0]?.roas ?? 0} label="Hoogste ROAS" suffix="x" isLive />
+      {/* Eén paginacontainer (visuele ronde 11 december 2026, B13, #70): hier stonden drie
+          breedtes onder elkaar (max-w-3xl voor de telwaarden, max-w-5xl voor God View, vol voor
+          de lijsten), een rafelige rechterrand. Nu volgt elk blok de breedte van de pagina, zoals
+          op de andere pagina's; de telwaarden verdelen die breedte in vier. */}
+      <div className="grid grid-cols-2 gap-4 rounded-xl border border-border bg-card p-5 sm:grid-cols-4">
+        <Counter value={totalSpend} label="Totale kosten" format="bedrag" isLive />
+        <Counter value={totalConversions} label="Conversies" format="aantal" isLive />
+        <Counter value={data.accountCount} label="Actieve accounts" format="aantal" isLive />
+        <Counter value={data.top10[0]?.roas ?? 0} label="Hoogste ROAS" format="roas" isLive />
       </div>
 
       <GodViewPremium />
@@ -165,10 +190,16 @@ export function GodMode() {
           bij 9 accounts (zoals hier in demo-modus) tonen beide lijsten dan dezelfde 9 klanten in
           omgekeerde volgorde onder een kop die "10" beweert. Het aantal in de kop volgt nu de
           werkelijke lengte van de rij. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Ranglijst titel={`Top ${data.top10.length} · spend`} rows={data.top10} />
-        <Ranglijst titel={`Bottom ${data.bottom10.length} · spend`} rows={data.bottom10} />
-      </div>
+      {(() => {
+        const indeling = ranglijstIndeling(data.top10, data.bottom10, data.accountCount);
+        if (indeling.soort === "een") return <Ranglijst titel={`Ranglijst op spend (${indeling.rows.length})`} rows={indeling.rows} />;
+        return (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Ranglijst titel={`Top ${data.top10.length} · spend`} rows={data.top10} />
+            <Ranglijst titel={`Bottom ${data.bottom10.length} · spend`} rows={data.bottom10} />
+          </div>
+        );
+      })()}
 
       <RaweTabel rows={data.all} />
     </div>

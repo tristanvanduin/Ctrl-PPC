@@ -141,6 +141,10 @@ export function AsX({ dataKey, formatter, basislijn = false }: {
       tickMargin={10}
       tickFormatter={formatter}
       minTickGap={16}
+      // C24 (visuele ronde 11 december 2026, #10/#52): met de standaard (preserveEnd) sloeg de as
+      // maanden onregelmatig over (jan, feb, apr, jun, jul, sep, nov). Nu elke n-de maand, met een
+      // vaste stap, zodat de gaten gelijk zijn.
+      interval="equidistantPreserveStart"
     />
   );
 }

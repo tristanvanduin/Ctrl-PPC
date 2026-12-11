@@ -42,6 +42,8 @@ import { useMinuutklok } from "@/lib/overzicht/use-minuutklok";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { MeerKnopPerBreedte, useTruncatedList } from "@/components/ui/disclosure";
 import { KANAAL_GLYPH } from "./kanaalkaarten";
+import { toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
+import { watNuItems } from "@/lib/overzicht/trechter";
 
 /** Hoeveel regels er staan voor "toon meer": wat naast de grafiek past. */
 export const LOGBOEK_ZICHTBAAR = 4;
@@ -129,7 +131,7 @@ function Rij({ item, nieuw, open, onWissel, nu, bekijkKanaal, onBeoordeel, smalV
           {/* Twee regels zolang de kaart smal is, één in een brede kaart: de titel is de inhoud van
               de regel. De volledige titel staat ook in het uitgeklapte paneel, niet alleen in een
               tooltip die een toetsenbord en een aanraakscherm niet kennen. */}
-          <span className="line-clamp-2 text-xs leading-snug text-brand-gray @md:line-clamp-1" title={item.titel}>{item.titel}</span>
+          <span className="line-clamp-2 text-xs leading-snug text-brand-gray @md:line-clamp-1" title={toonAnalyseTitel(item.titel)}>{toonAnalyseTitel(item.titel)}</span>
         </span>
         {item.chip && (
           <span className={`col-start-2 row-start-2 max-w-full justify-self-start truncate rounded-full px-1.5 py-px text-meta font-semibold @md:col-start-3 @md:row-start-1 @md:max-w-[10rem] ${TOON_CHIP[item.toon]}`} title={item.chip}>{item.chip}</span>
@@ -145,9 +147,9 @@ function Rij({ item, nieuw, open, onWissel, nu, bekijkKanaal, onBeoordeel, smalV
         <div id={paneel} className="overflow-hidden" hidden={!open}>
           <div className="flex flex-col gap-2 pb-2.5 pl-10 pr-2">
             {/* De titel voluit, als eerste alinea: in de regel erboven kan hij afgekapt zijn. */}
-            <p className="text-xs font-medium leading-relaxed text-brand-gray" data-logboek-titel>{item.titel}</p>
+            <p className="text-xs font-medium leading-relaxed text-brand-gray" data-logboek-titel>{toonAnalyseTitel(item.titel)}</p>
             {item.detail.map((alinea, i) => (
-              <p key={i} className="text-xs leading-relaxed text-brand-gray">{alinea}</p>
+              <p key={i} className="text-xs leading-relaxed text-brand-gray">{toonAnalyseTekst(alinea)}</p>
             ))}
             {(item.beoordeelbaar || bekijkKanaal) && (
               // Op een aanraakscherm 44 px hoog met 8 px ertussen; vanaf sm de compacte maat.
@@ -241,7 +243,7 @@ export function nieuwTekst(inp: { bekend: boolean; eerste: boolean; ijkpunt: str
  * De kaart zelf, zonder ophalen: alles wat hij toont komt via de props. Zo is hij te renderen
  * zonder netwerk en zonder opslag.
  */
-export function LogboekKaart({ logboek, laadt, fout, channel, kanalen, ijkpunt, bezoekBekend, eersteBezoek, onKies, onBeoordeel, nu = new Date() }: {
+export function LogboekKaart({ logboek, laadt, fout, channel, kanalen, ijkpunt, bezoekBekend, eersteBezoek, onKies, onBeoordeel, nu = new Date(), naastWatNu = false }: {
   logboek: Logboek | null;
   laadt: boolean;
   fout: string | null;
@@ -256,11 +258,16 @@ export function LogboekKaart({ logboek, laadt, fout, channel, kanalen, ijkpunt, 
   /** Naar Bevindingen: de enige plek om te beslissen. */
   onBeoordeel: () => void;
   nu?: Date;
+  /** Wat nu staat eronder: laat de voorstellen en to-do's die daar staan hier weg (C26). */
+  naastWatNu?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [openGroep, setOpenGroep] = useState<string | null>(null);
   const alle = logboek?.items ?? [];
-  const items = voorKanaal(alle, channel);
+  // C26 (#26): de open voorstellen en to-do's die Wat nu er direct onder toont, staan hier niet nog
+  // een keer (dezelfde vier voorstellen stonden in beide blokken).
+  const inWatNu = new Set(naastWatNu ? watNuItems(alle, channel).map((i) => i.id) : []);
+  const items = voorKanaal(alle, channel).filter((i) => !inWatNu.has(i.id));
   const { aandacht, routine } = deelLogboek(items);
   const lijst = useTruncatedList(aandacht, LOGBOEK_ZICHTBAAR);
   const nieuw = items.filter((i) => isNieuwSinds(i.tijd, ijkpunt)).length;
@@ -374,8 +381,10 @@ export function LogboekKaart({ logboek, laadt, fout, channel, kanalen, ijkpunt, 
         </ul>
       )}
       <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 px-2 pt-2 text-meta text-muted-foreground">
-        <button type="button" onClick={onBeoordeel} className="inline-flex min-h-11 items-center gap-1 font-medium text-brand-blue-ink hover:underline sm:min-h-6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue-ink">
-          Naar Bevindingen <ArrowRight className="h-3 w-3" aria-hidden />
+        {/* C26: dezelfde knopstijl als "Naar Bevindingen" in Wat nu. */}
+        <button type="button" onClick={onBeoordeel}
+          className="inline-flex min-h-11 items-center gap-1 rounded-md border border-border px-3 text-meta font-medium text-brand-blue-ink hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue-ink sm:min-h-8">
+          Naar Bevindingen <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </button>
         {logboek.wachtOpOordeel !== null && logboek.wachtOpOordeel > 0 && (
           <span>· {logboek.wachtOpOordeel} {logboek.wachtOpOordeel === 1 ? "voorstel wacht" : "voorstellen wachten"} op je oordeel</span>
@@ -420,6 +429,7 @@ export function OverzichtLogboek({ clientId, channel, kanalen, onKies, onBeoorde
   useMinuutklok();
   return (
     <LogboekKaart
+      naastWatNu
       logboek={stand.logboek}
       laadt={stand.laadt}
       fout={stand.fout}

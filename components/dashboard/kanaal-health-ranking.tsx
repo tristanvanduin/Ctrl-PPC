@@ -13,6 +13,7 @@ import type { RadarFactor } from "@/lib/health-radar";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Lade } from "@/components/ui/disclosure";
 import { Uitleg } from "@/components/ui/uitleg";
+import { factorLabel } from "@/lib/weergave/woordenlijst";
 
 /**
  * Account Health per kanaal, naast elkaar en op volgorde — de opener van "Alle kanalen".
@@ -392,7 +393,7 @@ function KanaalKop({ kanaal, health }: { kanaal: Kanaal; health: HealthScore }) 
         </span>
       ) : zwakste ? (
         <span className="text-meta text-muted-foreground">
-          zwakste: <span className="font-medium text-brand-gray">{zwakste.name}</span> {zwakste.score}/{zwakste.maxScore}
+          zwakste: <span className="font-medium text-brand-gray">{factorLabel(zwakste.name)}</span> {zwakste.score}/{zwakste.maxScore}
         </span>
       ) : null}
       {kritiek && (
@@ -428,7 +429,7 @@ function KanaalRegel({ kanaal, health, compact }: { kanaal: Kanaal; health: Heal
           <span
             key={f.name}
             className="flex min-w-0 items-center gap-1.5"
-            title={`${f.name}: ${f.assessed ? `${f.score}/${f.maxScore}` : "niet beoordeeld"}`}
+            title={`${factorLabel(f.name)}: ${f.assessed ? `${f.score}/${f.maxScore}` : "niet beoordeeld"}`}
           >
             <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-border/60">
               {/* Geen balk als de factor niet beoordeeld is: een balk op nul leest als "score
@@ -470,7 +471,7 @@ function KanaalRegel({ kanaal, health, compact }: { kanaal: Kanaal; health: Heal
         {health.factors.map((f) => (
           <div key={f.name} className="min-w-0">
             <div className="flex items-baseline justify-between gap-1">
-              <dt className={`text-micro truncate ${f.assessed ? "text-muted-foreground" : "text-muted-foreground/60"}`}>{f.name}</dt>
+              <dt className={`text-micro truncate ${f.assessed ? "text-muted-foreground" : "text-muted-foreground/60"}`}>{factorLabel(f.name)}</dt>
               <dd className={`text-micro shrink-0 tabular-nums ${f.assessed ? "text-brand-gray" : "text-muted-foreground/60"}`}>
                 {f.assessed ? f.score : "—"}
               </dd>

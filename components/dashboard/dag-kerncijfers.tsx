@@ -73,8 +73,8 @@ export function DagKerncijfers({ cijfers, laden, taal = "omzet" }: { cijfers: Da
       <div className={drie ? "grid grid-cols-2 sm:grid-cols-3" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"}>
         {tegels.map((t, i) => (
           <div key={t.label} data-nadruk={i === nadruk || undefined}
-            className="relative px-3 pb-2 pt-2.5 sm:pb-3 sm:pt-3 lg:border-l lg:border-l-border/60 lg:px-4 lg:first:border-l-0">
-            {i === nadruk && <span aria-hidden className="absolute inset-x-3 top-0 h-0.5 rounded-b-full bg-brand-gray lg:inset-x-4" />}
+            title={i === nadruk ? "Grootste verandering" : undefined}
+            className={`relative px-3 pb-2 pt-2.5 sm:pb-3 sm:pt-3 lg:border-l lg:border-l-border/60 lg:px-4 lg:first:border-l-0${i === nadruk ? " bg-muted/50" : ""}`}>
             <Kerncijfer label={t.label} waarde={t.waarde} delta={t.delta} deltaVorm="pil" strak />
           </div>
         ))}

@@ -2,6 +2,8 @@
 
 import { Loader2 } from "lucide-react";
 import { lifecycleOf, provenanceOf, type HypothesisRecord, type LifecycleStage } from "@/lib/decision-terminal/lifecycle";
+import { toonAnalyseTekst } from "@/lib/weergave/analysetekst";
+import { metriekLabel } from "@/lib/util/tekst";
 
 // Fase 2, Task 4: het Hypothesis Board. Hergebruikt sprint_hypotheses (de bestaande, persistente
 // tabel) in plaats van de Decision Core-signalen: die laatste worden vers per request berekend
@@ -39,11 +41,11 @@ function HypothesisCard({ h }: { h: HypothesisRecord }) {
         </span>
         <span className="teller-waarde text-micro text-muted-foreground">{formatWanneer(prov.wanneer)}</span>
       </div>
-      <p className="text-body text-brand-gray leading-snug">{h.hypothesis}</p>
+      <p className="text-body text-brand-gray leading-snug">{toonAnalyseTekst(h.hypothesis)}</p>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-muted-foreground">
         <span>Bedacht door: {prov.bedenker}</span>
-        {h.measurement_metric && <span>Metric: {h.measurement_metric}</span>}
-        {h.expected_result && <span className="truncate">Verwacht: {h.expected_result}</span>}
+        {h.measurement_metric && <span>Meetpunt: {metriekLabel(h.measurement_metric)}</span>}
+        {h.expected_result && <span className="truncate" title={toonAnalyseTekst(h.expected_result)}>Verwacht: {toonAnalyseTekst(h.expected_result)}</span>}
       </div>
     </div>
   );

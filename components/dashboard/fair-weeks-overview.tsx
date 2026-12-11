@@ -14,6 +14,7 @@ import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { Uitklap } from "@/components/ui/disclosure";
 import { Uitleg } from "@/components/ui/uitleg";
 import { WEEK_SOORT_LABEL, WEEK_SOORT_UITLEG, weekSoort } from "@/lib/overzicht/beursweek";
+import { toonDatum } from "@/lib/weergave/analysetekst";
 
 const ALLE_METRICS: ForecastMetric[] = ["conversions", "revenue", "roas", "cpa"];
 
@@ -162,7 +163,7 @@ function WeekCard({
             <span className="text-muted-foreground">Ratio</span>
             <span className={`font-semibold ${diffColor}`}>{formatPercent(ratio, 1)}</span>
           </div>
-          <div className="h-1.5 bg-white/80 rounded-full overflow-hidden">
+          <div className="h-1.5 bg-[var(--spoor)] rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-all ${isPositive ? "bg-green-500" : "bg-red-500"}`}
               style={{ width: `${Math.min(ratio * 100, 120)}%` }}
@@ -309,12 +310,12 @@ export function FairWeeksView({
           </h3>
           <p className="text-meta text-muted-foreground mt-0.5">
             {aftelling == null
-              ? <>{naam} ({edition.fairDate})</>
+              ? <>{naam} ({toonDatum(edition.fairDate)})</>
               : aftelling.fase === "beursweek"
-                ? <><strong className="text-brand-gray">Beursweek</strong>: {naam} ({edition.fairDate})</>
+                ? <><strong className="text-brand-gray">Beursweek</strong>: {naam} ({toonDatum(edition.fairDate)})</>
                 : aftelling.fase === "aanloop"
-                  ? <>Nog <strong className="text-brand-gray">{aftelling.weken} {aftelling.weken === 1 ? "week" : "weken"}</strong> tot {naam} ({edition.fairDate})</>
-                  : <>{naam} ({edition.fairDate}) is geweest</>}
+                  ? <>Nog <strong className="text-brand-gray">{aftelling.weken} {aftelling.weken === 1 ? "week" : "weken"}</strong> tot {naam} ({toonDatum(edition.fairDate)})</>
+                  : <>{naam} ({toonDatum(edition.fairDate)}) is geweest</>}
             {!heeftVerwachting && " · geen jaardoel ingesteld voor dit kanaal: gerealiseerd, en vooruit het huidige tempo"}
           </p>
         </div>

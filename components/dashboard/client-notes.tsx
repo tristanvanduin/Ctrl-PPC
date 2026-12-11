@@ -121,9 +121,51 @@ function NoteCard({
 // opslaan, verwijderen) blijft gedeeld: één tabel, één client_id-scope, dus de twee kaarten zijn
 // altijd gesynchroniseerd met elkaar en met elke andere plek die dezelfde klant leest (o.a.
 // lib/feed/use-today-feed.ts's open-to-do-teller).
+export type NotitieStand = "wacht" | "leest" | "klaar" | "fout";
+
+/** Wat er staat zolang de notities niet gelezen zijn: een skelet zonder tekst, of de fout met Opnieuw. */
+export function NotitiesNietGelezen({ stand, onOpnieuw }: { stand: NotitieStand; onOpnieuw: () => void }) {
+  if (stand === "fout") {
+    return (
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-gray-50 px-3 py-2 text-meta text-muted-foreground" data-notities="fout">
+        <span>De notities konden niet gelezen worden.</span>
+        <button type="button" onClick={onOpnieuw} className="font-medium text-brand-blue-ink hover:underline">Opnieuw</button>
+      </div>
+    );
+  }
+  return (
+    <div aria-busy="true" aria-label="Notities worden gelezen" className="space-y-2 py-1" data-notities="wacht">
+      <div className="h-9 rounded-lg bg-gray-100 animate-pulse" />
+      <div className="h-9 w-4/5 rounded-lg bg-gray-100 animate-pulse" />
+    </div>
+  );
+}
+
+/**
+ * Uiterlijk na zoveel ms lezen, ook als de kaarten niet in beeld komen (review visueel #9): een
+ * volledige-paginaopname of een kaart ver onder de vouw bleef anders eeuwig op het skelet staan.
+ */
+export const NOTITIES_UITERLIJK_MS = 4000;
+
+const GEEN_NOTITIES: ClientNote[] = [];
+
 export function ClientNotes({ clientId }: { clientId: string }) {
-  const [notes, setNotes] = useState<ClientNote[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [notesRuw, setNotes] = useState<ClientNote[]>([]);
+  // Voor welke klant de lezing hierboven is (review visueel #9): bij een klantwissel stonden de
+  // notities van de vorige klant er even. Tot de lezing van DEZE klant binnen is: het skelet.
+  const [gelezenVoor, setGelezenVoor] = useState<string | null>(null);
+  const actueel = !supabase || gelezenVoor === clientId;
+  const notes = actueel ? notesRuw : GEEN_NOTITIES;
+  // B4 (visuele ronde, 11 december 2026): hier stond één `loading` die op true begon, en de
+  // lezing vertrok pas als een IntersectionObserver de kaarten in beeld zag. Een pagina die niet
+  // scrolt (een volledige-paginaopname, een groot scherm met de kaarten net onder de rand) bleef
+  // dus eeuwig op "Laden..." staan, met "(0)" ernaast alsof er al geteld was. Nu vier standen:
+  // nog niet gelezen (een rustig skelet, geen teller), aan het lezen (idem), gelezen (lijst en
+  // teller) en mislukt (melding met Opnieuw).
+  // Zonder Supabase valt er niets te lezen: dan meteen "klaar" (een lege lijst), zoals voorheen.
+  const [standRuw, setStand] = useState<NotitieStand>(() => (supabase ? "wacht" : "klaar"));
+  const stand: NotitieStand = actueel ? standRuw : standRuw === "leest" ? "leest" : "wacht";
+  const loading = stand !== "klaar";
   const [editingId, setEditingId] = useState<string | null>(null);
   // Welke kaart een open toevoeg-formulier toont -- null als geen van beide.
   const [newOpen, setNewOpen] = useState<null | "note" | "todo">(null);
@@ -132,40 +174,60 @@ export function ClientNotes({ clientId }: { clientId: string }) {
   const [saving, setSaving] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
-  const fetchNotes = useCallback(async () => {
-    if (!supabase) { setLoading(false); return; }
-    // try/finally om de laadtoestand: zonder dit blijft de spinner bij een afwijzing voor altijd
+  // De lezing zelf geeft de nieuwe stand terug in plaats van hem te zetten: zo zet het effect
+  // hieronder de stand pas in de `.then` (na de lezing), nooit synchroon in het effect.
+  const leesNotities = useCallback(async (): Promise<{ stand: NotitieStand; notes?: ClientNote[]; voor: string }> => {
+    const voor = clientId;
+    if (!supabase) return { stand: "klaar", notes: [], voor };
+    // try/catch om de laadtoestand: zonder dit blijft de spinner bij een afwijzing voor altijd
     // staan, en dan is niet te zien of het traag is, leeg, of stuk. Ditzelfde patroon liet de
     // sprintpagina oneindig laden.
     try {
-      const { data } = await dbSelect<ClientNote>("client_notes", {
+      const { data, error } = await dbSelect<ClientNote>("client_notes", {
         select: "*", clientId, order: { column: "created_at", ascending: false },
       });
-      setNotes(data);
-    } finally {
-      setLoading(false);
+      if (error) return { stand: "fout", voor };
+      return { stand: "klaar", notes: data, voor };
+    } catch {
+      return { stand: "fout", voor };
     }
   }, [clientId]);
+  const verwerk = useCallback((r: { stand: NotitieStand; notes?: ClientNote[]; voor: string }) => {
+    setNotes(r.notes ?? []);
+    setGelezenVoor(r.voor);
+    setStand(r.stand);
+  }, []);
+  // Na opslaan of verwijderen opnieuw lezen.
+  const fetchNotes = useCallback(async () => { verwerk(await leesNotities()); }, [leesNotities, verwerk]);
 
-  // Pas lezen als de kaarten in beeld komen. Ze staan onderaan een pagina van ruim 5.000 px, en
+  // Pas lezen als de kaarten in de buurt komen. Ze staan onderaan een pagina van ruim 5.000 px, en
   // bij het laden van het Overzicht las dit al een verzoek dat de meeste bezoeken nooit te zien
-  // kregen. Een IntersectionObserver met wat voorsprong (200 px) laat het verzoek vertrekken vóór
-  // de kaarten de onderrand halen, zodat wie scrolt geen laadvlak ziet. Zonder observer (oude
-  // browser, test zonder DOM) meteen lezen, zoals voorheen.
+  // kregen. De voorsprong is een hele schermhoogte (was 200 px), zodat wie scrolt geen skelet ziet.
+  // Zonder observer (oude browser, test zonder DOM) meteen lezen, en met observer uiterlijk na
+  // NOTITIES_UITERLIJK_MS (review visueel #9). Tot de lezing staat er een rustig skelet zonder
+  // teller (zie `stand` hierboven), nooit "(0)".
   const wortel = useRef<HTMLDivElement>(null);
-  const [inBeeld, setInBeeld] = useState(false);
+  const [inBeeld, setInBeeld] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
     const el = wortel.current;
-    if (!el || typeof IntersectionObserver === "undefined") { setInBeeld(true); return; }
+    if (!el || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => { if (entries[0]?.isIntersecting) { setInBeeld(true); observer.disconnect(); } },
-      { rootMargin: "200px" }
+      { rootMargin: "100% 0px" }
     );
     observer.observe(el);
-    return () => observer.disconnect();
+    const uiterlijk = window.setTimeout(() => { setInBeeld(true); observer.disconnect(); }, NOTITIES_UITERLIJK_MS);
+    return () => { observer.disconnect(); window.clearTimeout(uiterlijk); };
   }, []);
-  // Eenmaal in beeld blijft hij lezen bij elke klantwissel (fetchNotes wisselt mee met clientId).
-  useEffect(() => { if (inBeeld) fetchNotes(); }, [inBeeld, fetchNotes]);
+  // Opnieuw na een fout: eerst terug naar het skelet (in de klik, niet in een effect), dan lezen.
+  const opnieuw = useCallback(() => { setStand("leest"); void fetchNotes(); }, [fetchNotes]);
+  // Eenmaal in beeld blijft hij lezen bij elke klantwissel (leesNotities wisselt mee met clientId).
+  useEffect(() => {
+    if (!inBeeld) return;
+    let weg = false;
+    void leesNotities().then((r) => { if (!weg) verwerk(r); });
+    return () => { weg = true; };
+  }, [inBeeld, leesNotities, verwerk]);
 
   const editingNote = editingId ? notes.find((n) => n.id === editingId) ?? null : null;
   const noteToDelete = deleteConfirm ? notes.find((n) => n.id === deleteConfirm) ?? null : null;
@@ -295,7 +357,7 @@ export function ClientNotes({ clientId }: { clientId: string }) {
           <div className="flex items-center gap-2">
             <ListChecks className="w-4 h-4 text-brand-blue-ink" />
             <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">To-do&apos;s</h3>
-            {openTodos.length > 0 && (
+            {!loading && openTodos.length > 0 && (
               <span className="text-micro font-semibold text-brand-blue-ink bg-brand-blue/10 rounded-full px-2 py-0.5">
                 {openTodos.length} open
               </span>
@@ -315,7 +377,7 @@ export function ClientNotes({ clientId }: { clientId: string }) {
         {noteToDelete?.is_todo === true && renderDeleteConfirm()}
 
         {loading ? (
-          <p className="text-meta text-muted-foreground py-4 text-center">Laden...</p>
+          <NotitiesNietGelezen stand={stand} onOpnieuw={opnieuw} />
         ) : (
           <div className="space-y-2 max-h-[480px] overflow-y-auto">
             {todos.length === 0 ? (
@@ -343,7 +405,7 @@ export function ClientNotes({ clientId }: { clientId: string }) {
           <div className="flex items-center gap-2">
             <StickyNote className="w-4 h-4 text-brand-blue-ink" />
             <h3 className="text-sm font-semibold text-brand-blue-ink uppercase tracking-wide">Notities</h3>
-            <span className="text-micro text-muted-foreground">({vrijeNotities.length})</span>
+            {!loading && <span className="text-micro text-muted-foreground">({vrijeNotities.length})</span>}
           </div>
           {!noteFormOpen && (
             <button
@@ -359,7 +421,7 @@ export function ClientNotes({ clientId }: { clientId: string }) {
         {noteToDelete?.is_todo === false && renderDeleteConfirm()}
 
         {loading ? (
-          <p className="text-meta text-muted-foreground py-4 text-center">Laden...</p>
+          <NotitiesNietGelezen stand={stand} onOpnieuw={opnieuw} />
         ) : (
           <div className="space-y-2 max-h-[480px] overflow-y-auto">
             {vrijeNotities.length === 0 ? (

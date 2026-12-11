@@ -69,6 +69,17 @@ export function EventTminusChart({
       <div className="mb-2 flex items-baseline gap-2">
         <p className="text-meta font-semibold uppercase tracking-wide text-muted-foreground">{title}</p>
         {subtitle && <span className="text-micro text-muted-foreground">{subtitle}</span>}
+        {/* C25 (#60): wat doorgetrokken en wat gestippeld is, stond nergens. */}
+        <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 text-micro text-muted-foreground" data-tminus-legenda>
+          <span className="inline-flex items-center gap-1.5">
+            <svg width="18" height="6" aria-hidden><line x1="0" y1="3" x2="18" y2="3" stroke="var(--terminal-accent, var(--color-brand-blue-ink))" strokeWidth="2.5" strokeLinecap="round" /></svg>
+            Deze editie
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <svg width="18" height="6" aria-hidden><line x1="0" y1="3" x2="18" y2="3" stroke={CHART_AXIS} strokeWidth="2" strokeDasharray="4 3" /></svg>
+            {previousLabel}
+          </span>
+        </span>
       </div>
       <div style={{ height }}>
         <ResponsiveContainer width="100%" height="100%">
@@ -85,7 +96,7 @@ export function EventTminusChart({
               dataKey="vorig"
               name={previousLabel}
               stroke={CHART_AXIS}
-              strokeWidth={1.5}
+              strokeWidth={2}
               strokeDasharray="4 3"
               dot={false}
               connectNulls

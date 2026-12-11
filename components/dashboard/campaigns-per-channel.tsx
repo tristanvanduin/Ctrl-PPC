@@ -22,7 +22,9 @@ import {
   type CampagneKanaal, type CampagneRij, type CampagneTelling, type CampagneVergelijking,
 } from "@/lib/campagnes/campagne-periode";
 import { useCampagnePeriode, type CampagnePeriodeStaat } from "@/lib/campagnes/use-campagne-periode";
-import { CampagneStatusCel } from "./campagne-verandering";
+import { CampagneStatusCel, heeftVerandering, redenGeenVerandering } from "./campagne-verandering";
+import { StilleRijenKnop, splitsStil, useStilleRijen } from "./stille-rijen";
+import { formatConversies } from "@/lib/format/conversies";
 
 /** De vensters van dit blok, in één functie zodat kop en query hetzelfde zeggen. */
 export function campagneVensters(vandaag: string): { sinceDay: string; sinceMonth: string; dagLabel: string; maandLabel: string } {
@@ -383,6 +385,14 @@ export function CampagneTabellenPeriode({ blokken, geoClone, fouten = [], vergel
  * dan telt de tabel alleen de campagnes van die beurs en de kanaalrij erboven het hele kanaal, en
  * zou de controle een verschil melden dat er per ontwerp is.
  */
+/**
+ * De kolombreedtes van de campagnetabellen per kanaal (B19, visuele ronde 11 december 2026, #44):
+ * ze staan onder elkaar, en met elk hun eigen breedtes sprongen Spend, Conversies en CPA van tabel
+ * naar tabel opzij. De naam neemt de rest.
+ */
+export const PERIODE_KOLOMMEN: readonly (string | null)[] = [null, "10rem", "10rem", "7rem"];
+export const VERANDERING_KOLOM = "10rem";
+
 function PeriodeTabel({ blok, vergelijkLabel, merk }: { blok: PeriodeBlok; vergelijkLabel: string | null; merk: boolean }) {
   const regels = blok.vergelijking.regels;
   const metVergelijking = blok.toen !== null;
@@ -390,6 +400,10 @@ function PeriodeTabel({ blok, vergelijkLabel, merk }: { blok: PeriodeBlok; verge
   const grootsteConv = Math.max(0, ...regels.map((c) => c.conversions));
   const tot = blok.nu.totaal;
   const kopId = `campagnes-${blok.kanaal}`;
+  // B2: stille campagnes dicht (een "gestopte" blijft staan); B3: een lege kolom Verandering weg.
+  const stille = useStilleRijen();
+  const getoond = splitsStil(regels, stille.open, (c) => c.status === "gestopt");
+  const toonVerandering = metVergelijking && heeftVerandering(regels);
   return (
     <section aria-labelledby={kopId} className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
       <div className="px-5 py-3 border-b border-border flex flex-wrap items-center gap-2">
@@ -408,23 +422,23 @@ function PeriodeTabel({ blok, vergelijkLabel, merk }: { blok: PeriodeBlok; verge
       {/* Het venster voluit als Google een deel per maand telde: de toevoeging in het label staat
           verder alleen in `title`, en die ziet niemand op een telefoon. */}
       {blok.nu.label && <p data-campagne-venster className="px-5 pt-2 text-meta text-muted-foreground">{blok.label}: {blok.nu.label}.</p>}
-      {metVergelijking && blok.vergelijking.reden && <p className="px-5 pt-2 text-meta text-muted-foreground">{blok.vergelijking.reden}</p>}
-      <Tabel>
+      {metVergelijking && (blok.vergelijking.reden || !toonVerandering) && <p className="px-5 pt-2 text-meta text-muted-foreground" data-geen-verandering={toonVerandering ? undefined : ""}>{toonVerandering ? blok.vergelijking.reden : redenGeenVerandering(regels, blok.vergelijking.reden)}</p>}
+      <Tabel kolommen={toonVerandering ? [...PERIODE_KOLOMMEN, VERANDERING_KOLOM] : PERIODE_KOLOMMEN}>
         <Kop>
           <KolomKop breed>Campagne</KolomKop>
           <KolomKop getal bijschrift="aandeel">Spend</KolomKop>
           <KolomKop getal bijschrift="aandeel">{blok.convLabel}</KolomKop>
           <KolomKop getal>CPA</KolomKop>
-          {metVergelijking && <KolomKop getal bijschrift={vergelijkLabel ? `t.o.v. ${vergelijkLabel.toLowerCase()}` : undefined}>Verandering</KolomKop>}
+          {toonVerandering && <KolomKop getal bijschrift={vergelijkLabel ? `t.o.v. ${vergelijkLabel.toLowerCase()}` : undefined}>Verandering</KolomKop>}
         </Kop>
         <Body>
-          {regels.map((c) => (
+          {getoond.zichtbaar.map((c) => (
             <Rij key={c.sleutel}>
               <NaamCel>{c.naam}</NaamCel>
               <AandeelCel waarde={eur(c.spend)} aandeel={grootsteSpend > 0 ? c.spend / grootsteSpend : 0} />
-              <AandeelCel waarde={fmt(c.conversions, 1)} aandeel={grootsteConv > 0 ? c.conversions / grootsteConv : 0} kleur={CHART_CATEGORICAL[2]} />
+              <AandeelCel waarde={formatConversies(c.conversions)} aandeel={grootsteConv > 0 ? c.conversions / grootsteConv : 0} kleur={CHART_CATEGORICAL[2]} />
               <GetalCel zacht>{c.conversions > 0 ? eur(c.spend / c.conversions) : "—"}</GetalCel>
-              {metVergelijking && <CampagneStatusCel r={c} />}
+              {toonVerandering && <CampagneStatusCel r={c} />}
             </Rij>
           ))}
         </Body>
@@ -434,11 +448,12 @@ function PeriodeTabel({ blok, vergelijkLabel, merk }: { blok: PeriodeBlok; verge
               kanaaltotalen erboven, op het attribuut en niet op de opmaak. De som van ALLE
               campagnerijen van de periode (CampagneTelling.totaal), niet alleen van de regels. */}
           <TotaalCel getal>{merk ? <span data-cijfer="campagnes-totaal-kosten" data-kanaal={blok.kanaal}>{eur(tot.spend)}</span> : eur(tot.spend)}</TotaalCel>
-          <TotaalCel getal>{merk ? <span data-cijfer="campagnes-totaal-conversies" data-kanaal={blok.kanaal}>{fmt(tot.conversions, 1)}</span> : fmt(tot.conversions, 1)}</TotaalCel>
+          <TotaalCel getal>{merk ? <span data-cijfer="campagnes-totaal-conversies" data-kanaal={blok.kanaal}>{formatConversies(tot.conversions)}</span> : formatConversies(tot.conversions)}</TotaalCel>
           <TotaalCel getal>{tot.conversions > 0 ? eur(tot.spend / tot.conversions) : "—"}</TotaalCel>
-          {metVergelijking && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
+          {toonVerandering && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
         </TotaalRij>
       </Tabel>
+      <StilleRijenKnop stil={getoond.stil} open={stille.open} onToggle={stille.toggle} />
     </section>
   );
 }

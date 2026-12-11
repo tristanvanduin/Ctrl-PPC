@@ -23,16 +23,17 @@ export function VerdelingRegel({ delen, waarvan, max = 4 }: {
   const getoond = delen.length > max ? delen.slice(0, max - 1) : delen;
   const rest = delen.length - getoond.length;
   return (
-    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body text-muted-foreground" data-verdeling-regel>
-      {getoond.map((d, i) => (
+    // Geen "·" tussen de delen (B5, visuele ronde, #42): bij een smalle kaart brak de regel en begon
+    // regel 2 met een losse punt. Het kleurvlakje scheidt de delen al; de tussenruimte doet de rest.
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-muted-foreground" data-verdeling-regel>
+      {getoond.map((d) => (
         <span key={d.sleutel} className="inline-flex items-center gap-1.5" data-verdeling-deel={d.sleutel}>
-          {i > 0 && <span aria-hidden>·</span>}
           <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: d.kleur }} aria-hidden />
           <span className="font-medium text-brand-gray">{d.label}</span>
           <span className="tabular-nums">{d.aandeel}</span>
         </span>
       ))}
-      {rest > 0 && <span>· en {rest} {rest === 1 ? "ander" : "andere"}</span>}
+      {rest > 0 && <span>en {rest} {rest === 1 ? "ander" : "andere"}</span>}
       <span>{waarvan}</span>
     </p>
   );

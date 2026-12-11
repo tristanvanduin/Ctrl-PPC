@@ -4,6 +4,7 @@
 
 import type { ChangeEvent } from "../learning/hypothesis-evaluator";
 import { lifecycleOf, type HypothesisRecord } from "./lifecycle";
+import { toonAnalyseTekst, toonAnalyseTitel } from "../weergave/analysetekst";
 
 export type TimelineEntryKind = "change" | "hypothesis_accepted" | "hypothesis_evaluated";
 
@@ -37,8 +38,10 @@ export function buildTimeline(changes: ChangeEvent[], hypotheses: HypothesisReco
       entries.push({
         date: geaccepteerd,
         kind: "hypothesis_accepted",
-        label: `Hypothese geaccepteerd: ${h.hypothesis.slice(0, 60)}`,
-        detail: h.hypothesis,
+        // De hele hypothese, opgeschoond (labels, decimalen, plaatshouders); de weergave kort hem in
+        // met line-clamp, niet op een tekenaantal midden in een woord (review visueel #4).
+        label: `Hypothese geaccepteerd: ${toonAnalyseTitel(h.hypothesis)}`,
+        detail: toonAnalyseTekst(h.hypothesis),
       });
     }
     const geevalueerd = naarDagDatum(h.evaluated_at);

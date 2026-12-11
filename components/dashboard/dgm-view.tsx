@@ -23,10 +23,12 @@ import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { Uitleg } from "@/components/ui/uitleg";
 import { metriekLabel } from "@/lib/util/tekst";
 import { useBlendedClientData } from "@/lib/use-blended-client-data";
+import { budgetBesluit, cpaDoelWeergave, doelbalkPosities, gemiddeldeBenutting } from "@/lib/doel/doel-weergave";
 import { budgetAdvies, doelOordeel, gebruikteDoelReeks, jaardoelBereik, oordeelOverTekst, reeksVanDoel, scenarioVak, type DoelReeks, type DoelRichting } from "@/lib/doel/jaardoel";
 import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { geenBeursfilterTekst } from "@/lib/overzicht/beursfilter";
+import { analyseThema, ernstLabel, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
 
 // ─── Account type vocabulary ─────────────────────────────────────────
 
@@ -256,9 +258,17 @@ function computeBusinessCauses(
   // Use DB insights first if available (they're more specific)
   if (dbInsights && dbInsights.length > 0) {
     const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, positive: 4 };
-    const sorted = [...dbInsights]
-      .filter((i) => i.severity !== "positive")
-      .sort((a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99));
+    // Ontdubbeld op de opgeschoonde titel: drie bijna gelijke "Impact: hoog"-kaarten (#31).
+    const sorted = ontdubbel(
+      [...dbInsights]
+        .filter((i) => i.severity !== "positive")
+        .sort((a, b) => (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99)),
+      (i) => translateInsightTitle(i),
+      (i) => i.severity,
+      // Op titel plus thema: twee bevindingen met dezelfde vertaalde titel en een ander thema
+      // blijven allebei (review visueel #1).
+      { beschrijving: (i) => i.description, ruweTitel: (i) => i.title },
+    );
 
     for (const ins of sorted.slice(0, 3)) {
       const impact = ins.severity === "critical" ? "hoog" : ins.severity === "high" ? "hoog" : "middel";
@@ -390,13 +400,23 @@ function translateInsightTitle(ins: DbInsight): string {
     return "Budget gaat naar irrelevante zoekopdrachten";
   }
 
-  // Default: use original but clean up
-  return ins.title;
+  // Default: de eigen titel, zonder labels, afkap of Engelse decimalen (lib/weergave/analysetekst).
+  return toonAnalyseTitel(ins.title);
+}
+
+/**
+ * Het thema (cluster) uit de opgeslagen titel vooraan de uitleg, als de beschrijving het zelf niet
+ * noemt: de titel toont het niet meer, en het is de diagnose (review visueel #1).
+ */
+function metThema(ruweTitel: string, tekst: string, ruweBeschrijving: string | null | undefined): string {
+  const thema = analyseThema(ruweTitel, null);
+  if (!thema || analyseThema(null, ruweBeschrijving)) return tekst;
+  return tekst ? `Thema: ${thema}. ${tekst}` : `Thema: ${thema}.`;
 }
 
 function translateInsightDescription(ins: DbInsight): string {
   // Use the existing description but clean up jargon if needed
-  let desc = ins.description;
+  let desc = metThema(ins.title, toonAnalyseTekst(ins.description), ins.description);
   desc = desc.replace(/Search Lost IS \(Budget\)/gi, "verloren zichtbaarheid door budget");
   desc = desc.replace(/Search Lost IS \(Rank\)/gi, "verloren zichtbaarheid door concurrentie");
   desc = desc.replace(/\bCVR\b/g, "conversieratio");
@@ -520,6 +540,7 @@ interface DecisionItem {
 function computeDecisions(
   forecast: ClientForecast,
   health: HealthScore,
+  doelGeldt: boolean,
   dbRecs?: DbRecommendation[],
   dbTasks?: DbTask[],
   impressionShare?: ImpressionShareData[],
@@ -528,51 +549,44 @@ function computeDecisions(
   const budget = forecast.budgetRecommendation;
   const conv = forecast.conversions.kpi;
 
-  // Check budget utilization: are campaigns actually spending their budgets?
+  // Het budgetbesluit volgt budgetAdvies (lib/doel/doel-weergave.ts, C5): hier stond een eigen
+  // tak "Bestedingscapaciteit verhogen" die vóór de efficiëntietoets kwam, en dan stond dat besluit
+  // naast "Meer budget is niet de oplossing" in de impactregel erboven (#5).
   const isData = impressionShare ?? [];
   const lowUtilCampaigns = isData.filter((c) => c.dailyBudget > 0 && (c.cost / 30) < c.dailyBudget * 0.5);
-  const avgUtilization = isData.length > 0
-    ? isData.reduce((s, c) => s + (c.dailyBudget > 0 ? Math.min((c.cost / 30) / c.dailyBudget, 1) : 1), 0) / isData.length
-    : 1;
-  const budgetUnderutilized = avgUtilization < 0.6;
-
-  // Budget decision — context-aware
-  const zonderConversies = cpaTrendVanForecast(forecast).zonderConversies;
-  if (budget.behindTarget && budget.spendIncreasePct > 5) {
-    if (zonderConversies.length > 0) {
-      // Zie computeBusinessImpact: geen budgetbesluit op een CPA met een maand zonder conversies
-      // erin. De voorwaarde hierboven (spendIncreasePct) komt uit die CPA, en twee van de drie
-      // takken noemen hem.
-      decisions.push({
-        decision: `Conversiemeting controleren vóór een budgetbesluit`,
-        reason: `In ${zonderConversies.join(", ")} waren er kosten zonder één conversie: daar is geen CPA te berekenen, en het budgetadvies rekent ermee. Controleer eerst de conversiemeting (tag, import, attributie) en of de campagnes leverden.`,
-        urgency: "hoog",
-        expectedEffect: `Daarna is te berekenen hoeveel budget het jaardoel vraagt, of dat eerst de efficiëntie hersteld moet worden.`,
-      });
-    } else if (budgetUnderutilized) {
-      // Budget is NOT the problem — campaigns aren't spending what they have
-      decisions.push({
-        decision: `Bestedingscapaciteit verhogen (budget wordt niet opgemaakt)`,
-        reason: `Het huidige budget wordt gemiddeld voor ${Math.round(avgUtilization * 100)}% benut. ${lowUtilCampaigns.length} campagne(s) besteden minder dan de helft van hun dagbudget. Meer budget toewijzen lost het probleem niet op — het volume moet omhoog.`,
-        urgency: "hoog",
-        expectedEffect: `Plan nodig: zoekwoorden verbreden, targeting uitbreiden, nieuwe campagnetypes (Shopping/PMax/Display), of biedingen verhogen om meer vertoningen te pakken.`,
-      });
-    } else if (budget.efficiencyBottleneck) {
-      // Budget wordt wél opgemaakt, maar tegen een te hoge CPA: efficiëntie, geen budgetkwestie.
-      decisions.push({
-        decision: `Efficiency verbeteren vóór budget verhogen`,
-        reason: `Het account ligt achter op doel, maar de CPA (${fmt(budget.currentCpa)}) ligt boven het doel${budget.cpaTarget != null ? ` (${fmt(budget.cpaTarget)})` : ""} terwijl het budget goed benut wordt (${Math.round(avgUtilization * 100)}%). Meer budget koopt dan dure conversies. Verschuif eerst budget van dure naar rendabele campagnes en herstel de conversieratio.`,
-        urgency: "hoog",
-        expectedEffect: `Doelbereik zonder ${Math.round(budget.spendIncreasePct)}% extra budget door de mix te herverdelen richting de campagnes onder het CPA-doel; schaal pas op als de CPA richting doel beweegt.`,
-      });
-    } else {
-      decisions.push({
-        decision: `Budget verhogen met ${Math.round(budget.spendIncreasePct)}%`,
-        reason: `Huidige budget is ontoereikend om het jaardoel te halen. Er is extra mediabudget nodig van ${fmt(budget.extraSpendNeeded)} verdeeld over de resterende maanden. Het budget wordt goed benut (${Math.round(avgUtilization * 100)}%).`,
-        urgency: budget.spendIncreasePct > 20 ? "hoog" : "middel",
-        expectedEffect: `Naar verwachting ${num(budget.conversionGap)} extra conversies bij ${budgetCpaNaam(budget)} van ${fmt(budget.currentCpa)}${budget.cpaUitDoel ? " (nog geen conversies YTD)" : ""}.`,
-      });
-    }
+  const benutting = gemiddeldeBenutting(isData);
+  const benutZin = benutting == null ? "" : ` Het budget wordt gemiddeld voor ${Math.round(benutting * 100)}% benut.`;
+  const advies = budgetAdvies(budget, cpaTrendVanForecast(forecast).zonderConversies, doelGeldt);
+  const besluit = budgetBesluit(advies, benutting);
+  if (besluit === "meting" && advies.soort === "meting") {
+    // Zie computeBusinessImpact: geen budgetbesluit op een CPA met een maand zonder conversies erin.
+    decisions.push({
+      decision: `Conversiemeting controleren vóór een budgetbesluit`,
+      reason: `In ${advies.maanden.join(", ")} waren er kosten zonder één conversie: daar is geen CPA te berekenen, en het budgetadvies rekent ermee. Controleer eerst de conversiemeting (tag, import, attributie) en of de campagnes leverden.`,
+      urgency: "hoog",
+      expectedEffect: `Daarna is te berekenen hoeveel budget het jaardoel vraagt, of dat eerst de efficiëntie hersteld moet worden.`,
+    });
+  } else if (besluit === "efficientie" && advies.soort === "efficientie") {
+    decisions.push({
+      decision: `Efficiëntie verbeteren vóór budget verhogen`,
+      reason: `Het account ligt achter op doel, maar de CPA (${fmt(advies.huidigeCpa)}) ligt boven het doel${advies.cpaDoel != null ? ` (${fmt(advies.cpaDoel)})` : ""}. Meer budget koopt dan dure conversies. Verschuif eerst budget van dure naar rendabele campagnes en herstel de conversieratio.`,
+      urgency: "hoog",
+      expectedEffect: `Doelbereik zonder extra budget door de mix te herverdelen richting de campagnes onder het CPA-doel; schaal pas op als de CPA richting doel beweegt.`,
+    });
+  } else if (besluit === "capaciteit") {
+    decisions.push({
+      decision: `Bestedingscapaciteit verhogen (budget wordt niet opgemaakt)`,
+      reason: `${benutZin.trim()} ${lowUtilCampaigns.length} ${lowUtilCampaigns.length === 1 ? "campagne besteedt" : "campagnes besteden"} minder dan de helft van het dagbudget. Meer budget toewijzen lost het niet op: het volume moet omhoog.`,
+      urgency: "hoog",
+      expectedEffect: `Zoekwoorden verbreden, targeting uitbreiden, nieuwe campagnetypes (Shopping, PMax, Display) of hogere biedingen om meer vertoningen te pakken.`,
+    });
+  } else if (besluit === "verhogen") {
+    decisions.push({
+      decision: `Budget verhogen met ${Math.round(budget.spendIncreasePct)}%`,
+      reason: `Het huidige budget is te laag om het jaardoel te halen. Er is ${fmt(budget.extraSpendNeeded)} extra mediabudget nodig, verdeeld over de resterende maanden.${benutZin}`,
+      urgency: budget.spendIncreasePct > 20 ? "hoog" : "middel",
+      expectedEffect: `Naar verwachting ${num(budget.conversionGap)} extra conversies bij ${budgetCpaNaam(budget)} van ${fmt(budget.currentCpa)}${budget.cpaUitDoel ? " (nog geen conversies dit jaar)" : ""}.`,
+    });
   }
 
   // Tasks waiting for approval
@@ -582,8 +596,8 @@ function computeDecisions(
     );
     for (const task of waitingTasks.slice(0, 2)) {
       decisions.push({
-        decision: task.title,
-        reason: task.description,
+        decision: toonAnalyseTitel(task.title),
+        reason: toonAnalyseTekst(task.description),
         urgency: task.priority === "critical" || task.priority === "high" ? "hoog" : "middel",
         expectedEffect: "Zie aanbeveling voor verwachte impact.",
       });
@@ -602,10 +616,10 @@ function computeDecisions(
       if (decisions.length >= 4) break;
 
       decisions.push({
-        decision: shortenHypothesis(rec.hypothesis),
-        reason: rec.expected_result,
+        decision: toonAnalyseTitel(rec.hypothesis),
+        reason: toonAnalyseTekst(rec.expected_result),
         urgency: rec.ice_impact >= 9 ? "hoog" : "middel",
-        expectedEffect: `Verwachte impact op ${rec.measurement_metric} binnen ${rec.timeframe}.`,
+        expectedEffect: verwachteImpactZin(rec.measurement_metric, rec.timeframe),
       });
     }
   }
@@ -624,15 +638,6 @@ function computeDecisions(
   }
 
   return decisions.slice(0, 4);
-}
-
-function shortenHypothesis(h: string): string {
-  // Shorten long hypotheses to a decision-style title
-  if (h.length <= 60) return h;
-  // Take first sentence or first 60 chars
-  const firstSentence = h.split(/[.!]/)[0];
-  if (firstSentence.length <= 80) return firstSentence;
-  return firstSentence.slice(0, 57) + "...";
 }
 
 interface ActionItem {
@@ -659,13 +664,13 @@ function computeActions(
       .filter((t) => t.status !== "completed" && t.status !== "afgerond")
       .sort((a, b) => (priorityOrder[a.priority] ?? 99) - (priorityOrder[b.priority] ?? 99));
 
-    for (const task of sorted.slice(0, 3)) {
+    for (const task of ontdubbel(sorted, (t) => t.title, (t) => t.priority, { beschrijving: (t) => t.description }).slice(0, 3)) {
       actions.push({
-        title: task.title,
-        why: task.description,
+        title: toonAnalyseTitel(task.title),
+        why: metThema(task.title, toonAnalyseTekst(task.description), task.description),
         impact: task.priority === "critical" || task.priority === "high" ? "hoog" : task.priority === "medium" ? "middel" : "laag",
-        status: translateStatus(task.status),
-        deadline: task.due_date ?? undefined,
+        status: statusLabel(task.status),
+        deadline: task.due_date ? toonDatum(task.due_date) : undefined,
       });
     }
   }
@@ -675,10 +680,11 @@ function computeActions(
     const remaining = 6 - actions.length;
     for (const rec of dbRecs.slice(0, remaining)) {
       // Don't duplicate
-      if (actions.some((a) => a.title === shortenHypothesis(rec.hypothesis))) continue;
+      const titel = toonAnalyseTitel(rec.hypothesis);
+      if (actions.some((a) => a.title.toLowerCase() === titel.toLowerCase())) continue;
       actions.push({
-        title: shortenHypothesis(rec.hypothesis),
-        why: rec.expected_result,
+        title: titel,
+        why: toonAnalyseTekst(rec.expected_result),
         impact: rec.ice_impact >= 8 ? "hoog" : rec.ice_impact >= 6 ? "middel" : "laag",
         status: "Aanbevolen",
         deadline: rec.timeframe,
@@ -746,19 +752,6 @@ function computeActions(
   return actions.slice(0, 6);
 }
 
-function translateStatus(status: string): string {
-  const map: Record<string, string> = {
-    pending: "Gepland",
-    in_progress: "Bezig",
-    completed: "Afgerond",
-    waiting: "Wachten op akkoord",
-    wachten_op_akkoord: "Wachten op akkoord",
-    direct: "Direct uitvoeren",
-    todo: "Gepland",
-  };
-  return map[status] ?? status;
-}
-
 // ─── Sub-components ──────────────────────────────────────────────────
 
 const statusConfig = {
@@ -814,6 +807,7 @@ function KpiCard({
   lagerIsBeter = false,
   richting,
   doelNaam = "Doel",
+  doelGemerkt = true,
 }: {
   label: string;
   /** Welk doel dit is, in de namen van de Prognose (ForecastMetric, plus adSpend): de cijfercontrole
@@ -844,6 +838,12 @@ function KpiCard({
   richting?: DoelRichting;
   /** Het woord voor het doel; "Geschat" bij een budget dat niemand heeft ingevoerd (vorig jaar +5%). */
   doelNaam?: string;
+  /**
+   * Of het doel het merkteken `data-cijfer="jaardoel"` draagt. Niet bij een AFGELEID CPA-doel
+   * (review visueel #8): de cijfercontrole legt het jaardoel naast dat van de Prognose
+   * (`result.kpi.annualTarget`), en een afgeleid doel uit het budgetadvies is een andere bron.
+   */
+  doelGemerkt?: boolean;
 }) {
   const fmtVal = format === "currency" ? fmt : format === "ratio" ? formatRoas : num;
   // Draai het teken om als lager beter is; daarna gelden dezelfde drempels voor alle metrics.
@@ -853,7 +853,10 @@ function KpiCard({
   const isWarning = oordeel === "let-op";
 
   // Zonder prognose geen oordeel: diffPct staat dan tegen een prognose die er niet is.
-  const statusColor = forecastVal === null ? "text-muted-foreground" : isGood ? "text-green-600" : isWarning ? "text-amber-600" : "text-red-600";
+  // Zonder doel (0) geen oordeel en geen percentage: "Doel: € 0" met een groene "(0%)" las als
+  // een gehaald doel (C4).
+  const geenDoel = !(target > 0);
+  const statusColor = forecastVal === null || geenDoel ? "text-muted-foreground" : isGood ? "text-green-600" : isWarning ? "text-amber-600" : "text-red-600";
   const barPct = realized !== null && target > 0 ? Math.min((realized / target) * 100, 100) : 0;
   const barColor = isGood ? "bg-green-500" : isWarning ? "bg-amber-500" : "bg-red-500";
 
@@ -881,13 +884,21 @@ function KpiCard({
           kaartenrij (data-voortgang-voorbehoud), niet op elke kaart en niet achter een i: het is
           geen methodetekst maar wat voorkomt dat "61% gehaald" en "35% achter" als tegenspraak
           lezen. */}
-      <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden">
+      <div className="mt-2 h-2 bg-muted rounded-full overflow-hidden">
         <div className={`h-full rounded-full ${barColor} transition-all`} style={{ width: `${barPct}%` }} />
       </div>
-      <div className="flex items-center justify-between mt-1">
-        <span className="text-micro text-muted-foreground">{doelNaam}: <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span></span>
-        <span className={`text-micro font-semibold ${statusColor}`}>
-          Prognose: {forecastVal === null ? "—" : `${fmtVal(forecastVal)} (${pct(diffPct)})`}
+      {/* B10: "Doel: 1.370" brak midden in het getal. Elk deel blijft heel; de rij breekt tussen de
+          delen als de tegel smal is. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 mt-1">
+        {geenDoel ? (
+          <span className="whitespace-nowrap text-micro text-muted-foreground">Geen doel ingesteld</span>
+        ) : (
+          <span className="whitespace-nowrap text-micro text-muted-foreground">{doelNaam}: {doelGemerkt
+            ? <span data-cijfer="jaardoel" data-kpi={kpi} data-reeks={reeks}>{fmtVal(target)}</span>
+            : <span data-doel-afgeleid="">{fmtVal(target)}</span>}</span>
+        )}
+        <span className={`whitespace-nowrap text-micro font-semibold ${statusColor}`}>
+          Prognose: {forecastVal === null ? "—" : geenDoel ? fmtVal(forecastVal) : `${fmtVal(forecastVal)} (${pct(diffPct)})`}
         </span>
       </div>
     </div>
@@ -900,6 +911,7 @@ function ForecastBar({
   target,
   forecast: forecastVal,
   richting = "hoger",
+  format = "number",
 }: {
   label: string;
   realized: number;
@@ -907,47 +919,77 @@ function ForecastBar({
   forecast: number;
   /** "rond" voor budget: een prognose 20% boven het budget is overbesteding, niet "op doel". */
   richting?: DoelRichting;
+  /** Bedragen met het euroteken (#20: "Doel: 243.493" bij de omzet). */
+  format?: "number" | "currency";
 }) {
-  const realizedPct = target > 0 ? Math.min((realized / target) * 100, 100) : 0;
-  const forecastPct = target > 0 ? Math.min((forecastVal / target) * 100, 120) : 0;
   const diff = forecastVal - target;
   const diffPctVal = target > 0 ? (diff / target) * 100 : 0;
   const isOnTarget = doelOordeel(diffPctVal, richting) === "goed";
+  // De schaal is het grootste van de drie (C3): het doel staat op zijn eigen plek met het label
+  // erboven, niet als eindpunt van de balk terwijl het het kleinste getal is (#35).
+  const pos = doelbalkPosities(realized, forecastVal, target);
+  const fmtVal = format === "currency" ? fmt : num;
+  const naam = { gerealiseerd: "Gerealiseerd", prognose: "Prognose", doel: "Doel" } as const;
+  const waarde = { gerealiseerd: realized, prognose: forecastVal, doel: target } as const;
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1.5" data-doelbalk>
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium text-brand-gray">{label}</span>
         <span className={`text-xs font-semibold ${isOnTarget ? "text-green-600" : "text-amber-600"}`}>
-          {pct(diffPctVal)} vs doel
+          {pct(diffPctVal)} t.o.v. doel
         </span>
       </div>
-      <div className="relative h-6 bg-gray-100 rounded-full overflow-hidden">
-        {/* Forecast bar (lighter) */}
-        <div
-          className={`absolute inset-y-0 left-0 rounded-full ${isOnTarget ? "bg-green-200" : "bg-amber-200"}`}
-          style={{ width: `${Math.min(forecastPct, 100)}%` }}
-        />
-        {/* Realized bar (solid) */}
-        <div
-          className={`absolute inset-y-0 left-0 rounded-full ${isOnTarget ? "bg-green-500" : "bg-amber-500"}`}
-          style={{ width: `${realizedPct}%` }}
-        />
-        {/* Target marker */}
-        {target > 0 && (
+      <div className="relative pt-4">
+        {pos.doelPct != null && (
+          <span
+            className="absolute top-0 -translate-x-1/2 whitespace-nowrap text-micro font-semibold text-brand-gray"
+            style={{ left: `clamp(1rem, ${pos.doelPct}%, calc(100% - 1rem))` }}
+          >
+            Doel
+          </span>
+        )}
+        <div className="relative h-6 bg-muted rounded-full overflow-hidden">
+          {/* Prognose (lichter) */}
           <div
-            className="absolute top-0 bottom-0 w-0.5 bg-brand-gray/40"
-            style={{ left: `${Math.min(100, (target / Math.max(target, forecastVal) * 100))}%` }}
+            className={`absolute inset-y-0 left-0 rounded-full ${isOnTarget ? "bg-green-200" : "bg-amber-200"}`}
+            style={{ width: `${pos.prognosePct}%` }}
+          />
+          {/* Gerealiseerd (vol) */}
+          <div
+            className={`absolute inset-y-0 left-0 rounded-full ${isOnTarget ? "bg-green-500" : "bg-amber-500"}`}
+            style={{ width: `${pos.gerealiseerdPct}%` }}
+          />
+        </div>
+        {pos.doelPct != null && (
+          <div
+            className="absolute bottom-0 h-6 w-0.5 -translate-x-1/2 bg-foreground"
+            style={{ left: `${pos.doelPct}%` }}
+            aria-hidden
           />
         )}
       </div>
-      <div className="flex justify-between text-micro text-muted-foreground">
-        <span>Gerealiseerd: {num(realized)}</span>
-        <span>Prognose: {num(forecastVal)}</span>
-        <span>Doel: {num(target)}</span>
+      <div className="flex flex-wrap justify-between gap-x-3 text-micro text-muted-foreground">
+        {pos.volgorde.map((k) => (
+          <span key={k} className="whitespace-nowrap">{naam[k]}: {fmtVal(waarde[k])}</span>
+        ))}
       </div>
     </div>
   );
+}
+
+/**
+ * De kolommen van de rij trajecttegels bij n tegels (B10): altijd de volle breedte, nooit een lege
+ * plek midden in het scherm. Vijf blijft de indeling van de KPI-band op Overzicht.
+ */
+export function trajectKolommen(n: number): string {
+  switch (n) {
+    case 0: case 1: return "";
+    case 2: return "sm:grid-cols-2";
+    case 3: return "sm:grid-cols-3";
+    case 4: return "sm:grid-cols-2 xl:grid-cols-4";
+    default: return "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5";
+  }
 }
 
 // ─── Main Component ──────────────────────────────────────────────────
@@ -1035,7 +1077,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
     dbInsights,
   );
   const actions = computeActions(forecast, doelGeldt, dbRecs, dbTasks);
-  const decisions = computeDecisions(forecast, health, dbRecs, dbTasks, dataState?.impressionShare);
+  const decisions = computeDecisions(forecast, health, doelGeldt, dbRecs, dbTasks, dataState?.impressionShare);
 
   const [detailsExpanded, setDetailsExpanded] = useState(false);
 
@@ -1126,7 +1168,13 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
         {/* Vijf doelen op drie kolommen liet de zesde plek leeg, en die plek staat midden in het
             scherm. Vijf kolommen op de volle breedte is dezelfde indeling als de KPI-band op
             Overzicht, dus de twee schermen lezen hetzelfde. */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        {/* B10 (visuele ronde, #20/#50): met drie doelen stonden er drie smalle tegels op 60% van de
+            breedte (vijf kolommen, twee leeg). Het aantal kolommen volgt nu het aantal tegels
+            (trajectKolommen), zodat de rij altijd de breedte vult. */}
+        <div className={`grid grid-cols-1 gap-4 ${trajectKolommen([
+          conv.annualTarget > 0, rev.annualTarget > 0, cpa.annualTarget > 0, spend.annualTarget > 0,
+          roas.annualTarget > 0 && settings.kpiTargets.roasTarget > 0,
+        ].filter(Boolean).length)}`} data-trajecttegels="">
           {conv.annualTarget > 0 && (
             <KpiCard
               kpi="conversions"
@@ -1152,7 +1200,11 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
             />
           )}
           {cpa.annualTarget > 0 && (() => {
-            const cpaTarget = settings.kpiTargets.cpaTarget;
+            // Eén bron voor het CPA-doel (C4): het ingestelde doel, anders het afgeleide waar het
+            // budgetadvies mee rekent, met die naam. Hier stond "Doel: € 0" met een groene "0%"
+            // naast een impactregel met een doel van € 178.
+            const cpaDoel = cpaDoelWeergave(settings.kpiTargets.cpaTarget, forecast.budgetRecommendation.cpaTarget ?? cpa.annualTarget);
+            const cpaTarget = cpaDoel?.waarde ?? 0;
             // Zonder noemer null, zoals Overzicht (ytdGerealiseerd, jaarprognoseVerhouding): hier stond
             // "Kosten per conversie € 0" na € 14.000 kosten zonder één conversie.
             const cpaForecast = jaarprognoseVerhouding(forecast, "cpa");
@@ -1167,6 +1219,8 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                 diffPct={cpaForecast === null ? 0 : diffPctVanWeergave(cpaTarget, cpaForecast)}
                 format="currency"
                 lagerIsBeter
+                doelNaam={cpaDoel?.herkomst === "afgeleid" ? "Afgeleid doel" : "Doel"}
+                doelGemerkt={cpaDoel?.herkomst !== "afgeleid"}
               />
             );
           })()}
@@ -1174,7 +1228,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
             <KpiCard
               kpi="adSpend"
               reeks={gebruikteReeks}
-              label="Advertentiebudget gebruikt"
+              label="Budget gebruikt"
               realized={spend.ytdRealized}
               target={spend.annualTarget}
               forecast={spend.adjustedAnnual}
@@ -1243,8 +1297,8 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
             {causes.map((cause, i) => (
               <div key={i} className="bg-card rounded-xl border border-border p-4 shadow-sm">
                 <div className="flex items-center gap-2 mb-2">
-                  <span className={`text-micro font-bold uppercase px-1.5 py-0.5 rounded ${impactColors[cause.impact]}`}>
-                    Impact: {cause.impact}
+                  <span className={`text-micro font-semibold px-1.5 py-0.5 rounded ${impactColors[cause.impact]}`}>
+                    Impact: {ernstLabel(cause.impact)}
                   </span>
                 </div>
                 <p className="text-sm font-medium text-brand-gray mb-1">{cause.title}</p>
@@ -1279,18 +1333,18 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                     afbreken en duwde de kaart op een telefoon 200 px buiten het scherm. */}
                 <div className="flex-1 min-w-0 break-words">
                   <div className="flex items-center gap-2 mb-0.5 min-w-0">
-                    <p className="min-w-0 text-sm font-medium text-brand-gray">{action.title}</p>
+                    <p className="min-w-0 text-sm font-medium text-brand-gray line-clamp-2" title={action.title}>{action.title}</p>
                   </div>
                   <p className="text-xs text-muted-foreground leading-relaxed">{action.why}</p>
                   <div className="flex flex-wrap gap-2 mt-1.5">
-                    <span className={`text-micro font-bold uppercase px-1.5 py-0.5 rounded ${impactColors[action.impact]}`}>
-                      Impact: {action.impact}
+                    <span className={`text-micro font-semibold px-1.5 py-0.5 rounded ${impactColors[action.impact]}`}>
+                      Impact: {ernstLabel(action.impact)}
                     </span>
                     <span className="text-micro font-medium px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">
                       {action.status}
                     </span>
                     {action.deadline && (
-                      <span className="text-micro text-muted-foreground px-1.5 py-0.5 rounded bg-gray-100">
+                      <span className="text-micro text-muted-foreground px-1.5 py-0.5 rounded bg-gray-100 whitespace-nowrap">
                         {action.deadline}
                       </span>
                     )}
@@ -1471,6 +1525,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               realized={rev.ytdRealized}
               target={rev.annualTarget}
               forecast={rev.adjustedAnnual}
+              format="currency"
             />
           )}
           {spend.annualTarget > 0 && (
@@ -1480,6 +1535,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               target={spend.annualTarget}
               forecast={spend.adjustedAnnual}
               richting="rond"
+              format="currency"
             />
           )}
         </div>
@@ -1538,9 +1594,9 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                   <ArrowRight className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
                   <div>
                     <div className="flex items-center gap-2 mb-0.5">
-                      <p className="text-sm font-semibold text-brand-gray">{item.decision}</p>
-                      <span className={`text-micro font-bold uppercase px-1.5 py-0.5 rounded ${impactColors[item.urgency]}`}>
-                        {item.urgency}
+                      <p className="text-sm font-semibold text-brand-gray line-clamp-2" title={item.decision}>{item.decision}</p>
+                      <span className={`shrink-0 text-micro font-semibold px-1.5 py-0.5 rounded ${impactColors[item.urgency]}`}>
+                        {ernstLabel(item.urgency)}
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground leading-relaxed mb-1">{item.reason}</p>
@@ -1595,12 +1651,12 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                 <div className="space-y-1.5">
                   {health.anomalies.map((a, i) => (
                     <div key={i} className="flex items-start gap-2 text-xs">
-                      <span className={`shrink-0 text-micro font-bold uppercase px-1 py-0.5 rounded ${
+                      <span className={`shrink-0 text-micro font-semibold px-1 py-0.5 rounded ${
                         a.severity === "critical" ? "bg-red-100 text-red-700" :
                         a.severity === "warning" ? "bg-amber-100 text-amber-700" :
                         "bg-blue-100 text-blue-700"
                       }`}>
-                        {a.severity}
+                        {ernstLabel(a.severity)}
                       </span>
                       <span className="text-muted-foreground">
                         <strong>{a.title}:</strong> {a.description}
@@ -1616,7 +1672,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               <p className="text-xs font-semibold text-brand-gray mb-2">Maandoverzicht {vocab.conversions.charAt(0).toUpperCase() + vocab.conversions.slice(1)}</p>
               <Tabel>
                 <Kop>
-                  <KolomKop breed>Maand</KolomKop>
+                  <KolomKop>Maand</KolomKop>
                   <KolomKop getal>Verwacht</KolomKop>
                   <KolomKop getal>Gerealiseerd</KolomKop>
                   <KolomKop getal>Prognose</KolomKop>

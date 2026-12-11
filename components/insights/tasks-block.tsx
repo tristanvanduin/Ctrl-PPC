@@ -8,13 +8,15 @@ import { budgetCpaNaam } from "@/lib/forecast-format";
 import { getClientSettings } from "@/lib/client-settings";
 import { supabase, type KpiSnapshot } from "@/lib/supabase";
 import { dbSelect } from "@/lib/data-access/client-read";
-import { channelOfSopType, type InsightChannel } from "@/lib/insights/channel-of";
+import { type InsightChannel } from "@/lib/insights/channel-of";
+import { takenTelling } from "@/lib/weergave/taken-telling";
 import { dbDelete, dbInsert, dbUpdate } from "@/lib/data-access/client-write";
 import { cpaTrendVanForecast } from "@/lib/analysis/trend";
 import { BRAND_NAME } from "@/lib/branding/brand";
 import { useTruncatedList, MeerKnop } from "@/components/ui/disclosure";
 import { EERST_CONTROLEREN_TITEL } from "@/lib/analysis/advies-cijferpoort";
 import { Uitleg } from "@/components/ui/uitleg";
+import { ernstLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum } from "@/lib/weergave/analysetekst";
 
 /** Hoeveel AI-taken standaard zichtbaar zijn voordat "Toon N meer" verschijnt -- zonder limiet
  *  liep deze lijst (ongefilterd, geen scroll-container zoals de legacy-takenlijst eronder wel
@@ -291,7 +293,6 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
   const data = useClientHistoricalData(clientId);
   const forecast = useMemo(() => computeForecast(data), [data]);
   const dynamicTasks = useMemo(() => generateDynamicTasks(forecast), [forecast]);
-  const dynamicCount = dynamicTasks.length;
 
   const [cadence, setCadence] = useState<Cadence>("actions");
   const [tasks, setTasks] = useState<Task[]>(() => loadTasks(clientId, "actions", dynamicTasks));
@@ -323,14 +324,12 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
   // Een taak zonder sop_type is niet toe te wijzen (zie migratie 104: alleen demo-dagen waarop
   // alle kanalen tegelijk draaiden) en valt uit elk kanaalfilter, in plaats van bij Google te
   // worden gerekend.
-  const filteredAiTasks = useMemo(() => {
-    const channelTasks = channel
-      ? aiTasks.filter((t) => t.sop_type != null && channelOfSopType(t.sop_type) === channel)
-      : aiTasks;
-    return selectedInsightId
-      ? channelTasks.filter((t) => t.recommendation_id && recInsightMap.get(t.recommendation_id) === selectedInsightId)
-      : channelTasks;
-  }, [aiTasks, channel, selectedInsightId, recInsightMap]);
+  const openInChecklist = tasks.filter((t) => !t.done).length;
+  const telling = useMemo(
+    () => takenTelling({ aiTaken: aiTasks, kanaal: channel, gekozenInzicht: selectedInsightId, inzichtVanAanbeveling: recInsightMap, opActies: cadence === "actions", openInChecklist }),
+    [aiTasks, channel, selectedInsightId, recInsightMap, cadence, openInChecklist],
+  );
+  const filteredAiTasks = telling.zichtbaar;
   const aiTakenLijst = useTruncatedList(filteredAiTasks, AI_TAKEN_ZICHTBAAR);
 
   useEffect(() => {
@@ -415,6 +414,12 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
 
   const completed = tasks.filter((t) => t.done).length;
   const allDone = completed === tasks.length;
+  // C27 (#6/#43): één telling per begrip. Op Acties staat de lijst van de analyses (als die er is),
+  // anders de checklist; de badge en de "n van m" tellen wat er werkelijk onder staat. De badge
+  // telde dynamische taken plus AI-taken op (493) naast een lijst van 3 en een kop "0 van 9".
+  // Sinds review visueel #3 ook gefilterd op kanaal en inzicht (lib/weergave/taken-telling.ts).
+  const { toontAiLijst, aantal: actieBadge } = telling;
+  const geenKanaalTaken = telling.kanaalTaken.length === 0;
 
   return (
     <div className="bg-card rounded-xl border border-border p-5 shadow-sm">
@@ -427,9 +432,16 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
               : `Analysechecklist op basis van de ${BRAND_NAME}-SOP.`}
           </Uitleg>
         </h3>
-        <span className="text-xs text-muted-foreground">
-          {completed}/{tasks.length} afgerond
-        </span>
+        {tasks.length > 0 && !toontAiLijst && (
+          <span className="text-xs text-muted-foreground">
+            {completed} van {tasks.length} afgerond
+          </span>
+        )}
+        {toontAiLijst && (
+          <span className="text-xs text-muted-foreground">
+            {telling.aantal} open {telling.aantal === 1 ? "actie" : "acties"}{selectedInsightId ? " bij dit inzicht" : ""}
+          </span>
+        )}
       </div>
 
       {/* Cadence tabs */}
@@ -446,22 +458,26 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
           >
             {CADENCE_CONFIG[c].icon}
             {CADENCE_CONFIG[c].label}
-            {c === "actions" && (dynamicCount + aiTasks.length) > 0 && cadence === "actions" && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 text-white dark:text-red-50 text-micro font-bold rounded-full flex items-center justify-center">
-                {dynamicCount + aiTasks.length}
+            {c === "actions" && actieBadge > 0 && cadence === "actions" && (
+              // B17 (visuele ronde, #6/#43): de badge stond absoluut op de hoek, vier pixels hoog en
+              // breed; "493" liep over de rand van de knop. Nu in de knop, en hij groeit met het getal.
+              <span data-taakbadge="" className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-micro font-bold tabular-nums text-white dark:text-red-50">
+                {actieBadge}
               </span>
             )}
-            {c !== "actions" && c === cadence && aiTasks.length > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 bg-brand-blue text-white text-micro font-bold rounded-full flex items-center justify-center">
-                {aiTasks.length}
+            {c !== "actions" && c === cadence && filteredAiTasks.length > 0 && (
+              <span data-taakbadge="" className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-brand-blue px-1 text-micro font-bold tabular-nums text-white">
+                {filteredAiTasks.length}
               </span>
             )}
           </button>
         ))}
       </div>
 
-      {/* Progress bar */}
-      <div className="mb-4">
+      {/* Progress bar. B17: zonder taken geen lege grijze balk; met taken zegt de kop erboven
+          "n van m afgerond", en de balk draagt dat ook voor een schermlezer. */}
+      {tasks.length > 0 && !toontAiLijst && (
+      <div className="mb-4" role="progressbar" aria-valuemin={0} aria-valuemax={tasks.length} aria-valuenow={completed} aria-label={`${completed} van ${tasks.length} afgerond`}>
         <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full transition-all ${allDone ? "bg-green-500" : cadence === "actions" ? "bg-brand-orange" : "bg-brand-blue"}`}
@@ -469,12 +485,13 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
           />
         </div>
       </div>
+      )}
 
       {/* AI-generated tasks from analysis */}
       {!aiTasksLoading && filteredAiTasks.length > 0 && (
         <div className="mb-4">
           <p className="text-micro font-semibold text-brand-blue-ink uppercase tracking-wide mb-2">
-            AI Analyse taken ({filteredAiTasks.length}{selectedInsightId ? " gefilterd" : ""})
+            Open acties uit de analyses ({filteredAiTasks.length}{selectedInsightId ? ", gefilterd" : ""})
           </p>
           <div className="space-y-1.5">
             {aiTakenLijst.zichtbaar.map((at) => {
@@ -490,20 +507,22 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
                 <div className="min-w-0 flex-1">
                   <button onClick={() => toggleExpanded(at.id)} className="flex items-start gap-1.5 w-full text-left group">
                     {isOpen ? <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" /> : <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0 mt-0.5" />}
-                    <span className={`text-sm font-medium text-brand-gray flex-1 group-hover:text-brand-blue-ink ${isOpen ? "" : "truncate"}`}>{at.title}</span>
+                    {/* line-clamp-2 en niet truncate: drie taken die pas na 60 tekens verschillen, lazen
+                        als drie dezelfde regels (visuele ronde #6). */}
+                    <span className={`text-sm font-medium text-brand-gray flex-1 group-hover:text-brand-blue-ink ${isOpen ? "" : "line-clamp-2"}`} title={toonAnalyseTitel(at.title)}>{toonAnalyseTitel(at.title)}</span>
                   </button>
                   {isOpen && (
-                    <span className="text-xs text-muted-foreground block mt-1 ml-5">{at.description}</span>
+                    <span className="text-xs text-muted-foreground block mt-1 ml-5">{toonAnalyseTekst(at.description)}</span>
                   )}
-                  <div className="flex items-center gap-2 mt-1.5 ml-5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 ml-5">
                     {/* Een taak van een advies dat de cijferpoort tegenhield: een controle, geen ingreep. */}
                     {at.title.startsWith(EERST_CONTROLEREN_TITEL) && (
                       <span data-advies-status="eerst-controleren" className="text-micro font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
                         Eerst controleren
                       </span>
                     )}
-                    <span className={`text-micro font-semibold uppercase px-1.5 py-0.5 rounded ${PRIORITY_COLORS[at.priority] ?? ""}`}>
-                      {at.priority}
+                    <span className={`text-micro font-semibold px-1.5 py-0.5 rounded ${PRIORITY_COLORS[at.priority] ?? ""}`}>
+                      {ernstLabel(at.priority)}
                     </span>
                     <span className="text-micro text-muted-foreground">
                       {ACTION_TYPE_LABELS[at.action_type] ?? at.action_type}
@@ -514,8 +533,8 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
                       </span>
                     )}
                     {at.due_date && (
-                      <span className="text-micro text-muted-foreground">
-                        Deadline: {at.due_date}
+                      <span className="text-micro text-muted-foreground whitespace-nowrap">
+                        Deadline: {toonDatum(at.due_date)}
                       </span>
                     )}
                   </div>
@@ -528,15 +547,22 @@ export function TasksBlock({ clientId, selectedInsightId, refreshKey, channel }:
         </div>
       )}
 
-      {/* Fallback message when no AI tasks on Acties tab */}
-      {cadence === "actions" && !aiTasksLoading && aiTasks.length === 0 && (
+      {/* Gekozen inzicht zonder taken in dit kanaal: zeg dat, in plaats van een lege kaart. */}
+      {!aiTasksLoading && telling.leegBijInzicht && (
+        <p data-taken-leeg-bij-inzicht="" className="text-micro text-muted-foreground mb-3 px-2 py-1.5 bg-gray-50 rounded-lg">
+          Geen open acties bij dit inzicht. Wis het filter bij Inzichten om alle acties te zien.
+        </p>
+      )}
+
+      {/* Fallback message when no AI tasks on Acties tab (voor dit kanaal) */}
+      {cadence === "actions" && !aiTasksLoading && geenKanaalTaken && (
         <p className="text-micro text-muted-foreground mb-3 px-2 py-1.5 bg-gray-50 rounded-lg">
-          Geen AI taken beschikbaar — draai eerst een analyse via /api/analysis/monthly
+          Nog geen acties uit een analyse. Draai een maandanalyse onder Analyseren; tot die tijd staat hieronder de checklist.
         </p>
       )}
 
       {/* Legacy tasks: show for non-actions tabs, or as fallback when no AI tasks */}
-      {(cadence !== "actions" || aiTasks.length === 0) && (
+      {(cadence !== "actions" || geenKanaalTaken) && (
       <div className="space-y-1 max-h-[400px] overflow-y-auto">
         {tasks.map((task) => (
           <button

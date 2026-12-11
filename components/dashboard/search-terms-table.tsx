@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { EERSTE_RIJEN, MeerKnop, useTruncatedList } from "@/components/ui/disclosure";
 import { AlertTriangle, Sparkles } from "lucide-react";
 import { useClientDataState } from "@/lib/client-data-provider";
 import { matchGeoCloneByCampaignName } from "@/lib/fair/geo-clone-catalog";
@@ -94,6 +95,12 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
     });
   }, [terms, sortBy, sortDir]);
 
+  // B1: de duurste twintig open, de rest achter "Toon N meer". Totalen en tellers blijven over ALLE
+  // regels gaan: de lijst is ingekort, de som niet.
+  const termLijst = useTruncatedList(sortedTerms, EERSTE_RIJEN);
+  const bleederLijst = useTruncatedList(bleeders, EERSTE_RIJEN);
+  const productLijst = useTruncatedList(productBleeders, EERSTE_RIJEN);
+
   const totalWaste = terms.reduce((s, t) => s + t.cost, 0);
   const totalBleederCost = bleeders.reduce((s, b) => s + b.cost, 0);
   const totalProductBleederCost = productBleeders.reduce((s, p) => s + p.cost, 0);
@@ -145,7 +152,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               subtab === "adgroups" ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground"
             }`}
           >
-            Ad group bleeders
+            Advertentiegroepen zonder resultaat
             {bleeders.length > 0 && (
               <span className="ml-1.5 px-1.5 py-0.5 text-micro font-bold rounded-full bg-red-100 text-red-600">
                 {bleeders.length}
@@ -195,6 +202,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
             Geen verspilde zoektermen gevonden. Goed bezig!
           </div>
         ) : (
+          <>
           <Tabel>
             <Kop>
               {sorteerKop("term", "Zoekterm", { breed: true })}
@@ -205,7 +213,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               <KolomKop getal>Conv.</KolomKop>
             </Kop>
             <Body>
-              {sortedTerms.map((term, i) => (
+              {termLijst.zichtbaar.map((term, i) => (
                 <Rij key={i}>
                   <NaamCel>
                     <span className="inline-flex items-center gap-2">
@@ -237,6 +245,8 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               <TotaalCel getal>0</TotaalCel>
             </TotaalRij>
           </Tabel>
+          <MeerKnop verborgen={termLijst.verborgen} uitgeklapt={termLijst.uitgeklapt} onToggle={termLijst.toggle} eenheid="zoektermen" />
+          </>
         )
       )}
 
@@ -247,6 +257,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
             Geen ad group bleeders gevonden.
           </div>
         ) : (
+          <>
           <Tabel>
             <Kop>
               <KolomKop breed>Ad Group</KolomKop>
@@ -257,7 +268,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               <KolomKop getal>Conv.</KolomKop>
             </Kop>
             <Body>
-              {bleeders.map((ag, i) => (
+              {bleederLijst.zichtbaar.map((ag, i) => (
                 <Rij key={i}>
                   <NaamCel>
                     <span className="inline-flex items-center gap-2">
@@ -286,6 +297,8 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               <TotaalCel getal>0</TotaalCel>
             </TotaalRij>
           </Tabel>
+          <MeerKnop verborgen={bleederLijst.verborgen} uitgeklapt={bleederLijst.uitgeklapt} onToggle={bleederLijst.toggle} eenheid="advertentiegroepen" />
+          </>
         )
       )}
 
@@ -296,6 +309,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
             Geen product bleeders gevonden.
           </div>
         ) : (
+          <>
           <Tabel>
             <Kop>
               <KolomKop breed>Product</KolomKop>
@@ -306,7 +320,7 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               <KolomKop getal>Conv.</KolomKop>
             </Kop>
             <Body>
-              {productBleeders.map((p, i) => (
+              {productLijst.zichtbaar.map((p, i) => (
                 <Rij key={i}>
                   <NaamCel sub={p.productId || undefined}>
                     <span className="inline-flex items-center gap-2">
@@ -335,6 +349,8 @@ export function SearchTermsTable({ clientId, countryFilter, geoClone }: { client
               <TotaalCel getal>0</TotaalCel>
             </TotaalRij>
           </Tabel>
+          <MeerKnop verborgen={productLijst.verborgen} uitgeklapt={productLijst.uitgeklapt} onToggle={productLijst.toggle} eenheid="producten" />
+          </>
         )
       )}
       {/* AI Analysis tab */}

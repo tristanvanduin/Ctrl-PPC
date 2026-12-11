@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { CheckCircle2, XCircle, Loader2, ExternalLink, Copy, Check, Eye, EyeOff, Building2, FolderPlus, Trash2, Pencil, Plus, X, FolderOpen, Sparkles, Globe, UserRound, Folder } from "lucide-react";
-import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Uitleg } from "@/components/ui/uitleg";
 import { AgencyBrandingSection } from "@/components/dashboard/agency-branding-section";
@@ -645,6 +644,9 @@ const OAUTH_PROVIDER_LABEL: Record<Provider, string> = {
 };
 
 export default function SettingsPage() {
+  // C33 (#83): de handmatige weg via .env.local is ontwikkelaarstekst: alleen voor een platformbeheerder.
+  const { stand: klantStand } = useKlanten();
+  const isPlatform = klantStand.isPlatform;
   const [status, setStatus] = useState<ConnectionStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [testingGoogle, setTestingGoogle] = useState(false);
@@ -769,8 +771,7 @@ export default function SettingsPage() {
         <h1 className="text-page font-bold text-brand-blue-ink">
           Instellingen
           <Uitleg label="Uitleg bij Instellingen" className="ml-2 align-middle">
-            API-koppelingen en dashboardconfiguratie. Verbind een platform met OAuth, of stel het
-            handmatig in via <code className="font-mono">.env.local</code>
+            Koppelingen en configuratie van het bureau. Verbind een platform met de knop Verbinden.
           </Uitleg>
         </h1>
       </div>
@@ -796,7 +797,7 @@ export default function SettingsPage() {
         <div className="px-4 py-3 bg-blue-50 border border-blue-200 rounded-lg" data-eerste-stap="google-ads">
           <p className="text-sm text-brand-blue-ink font-medium mb-1">Nog geen koppeling</p>
           <p className="text-xs text-muted-foreground">
-            Koppel hieronder Google Ads. Daarna zet het Platform de actieve accounts als klanten van je bureau
+            Koppel hieronder Google Ads. Daarna zet het platform de actieve accounts als klanten van je bureau
             klaar en haalt het de cijfers op; dat kan even duren.
           </p>
         </div>
@@ -871,7 +872,7 @@ export default function SettingsPage() {
           beschrijving="Campagnedata van het gekoppelde Meta-advertentieaccount."
           koppeling={status?.koppelingen.meta ?? null}
           onGewijzigd={naKoppelingWijziging}
-          envFallback={
+          envFallback={!isPlatform ? null : 
             <div className="space-y-4">
               <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
               <div className="space-y-2">
@@ -906,7 +907,7 @@ export default function SettingsPage() {
           beschrijving="Campagnedata van het gekoppelde LinkedIn-advertentieaccount."
           koppeling={status?.koppelingen.linkedin ?? null}
           onGewijzigd={naKoppelingWijziging}
-          envFallback={
+          envFallback={!isPlatform ? null : 
             <div className="space-y-4">
               <p>Of voeg deze variabelen toe aan je <code className="font-mono">.env.local</code>:</p>
               <div className="space-y-2">
@@ -922,6 +923,20 @@ export default function SettingsPage() {
               </ol>
             </div>
           }
+        />
+
+        {/* ── Microsoft Advertising ────────────────────────────── */}
+        {/* C33 (#83): het raster toonde Google, Meta en LinkedIn, maar Microsoft niet, terwijl het bureau
+            Microsoft net zo op bureauniveau koppelt (docs/kanalen-koppelen.md). */}
+        <KoppelingKaart
+          provider="microsoft_ads"
+          label="Microsoft Advertising"
+          beschrijving="Campagnedata van het gekoppelde Microsoft Advertising-account."
+          koppeling={status?.koppelingen.microsoft_ads ?? null}
+          onGewijzigd={naKoppelingWijziging}
+          koppelenUit={!status?.koppelbaar?.microsoft_ads}
+          envFallbackLabel="Wat is hiervoor nodig?"
+          envFallback={<p>Een eigen goedgekeurde Microsoft-app voor het platform; tot die er is, koppelt het platform Microsoft Advertising per bureau.</p>}
         />
 
         {/* ── GA4 ──────────────────────────────────────────────
@@ -988,46 +1003,12 @@ export default function SettingsPage() {
       {/* ── Google Ads: MCC en accounts van het bureau (lib/tenancy/google-accountkeuze.ts) ── */}
       {googleActief && <GoogleAccountsSectie openMccKeuze={openMccKeuze} automatischNaKoppelen={automatischNaKoppelen} />}
 
-      {/* ── Kanalen per klant voor het hele bureau (lib/kanaal-koppelen) ─────── */}
-      <div className="bg-card rounded-xl border border-border p-4 sm:p-6 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="font-semibold text-brand-blue-ink text-title">
-            Koppelingen per klant en kanaal
-            <Uitleg label="Uitleg bij Koppelingen per klant en kanaal" className="ml-1.5 align-middle">
-              Alle klanten tegelijk: Ctrl PPC zoekt per klant het Meta-, LinkedIn- en Microsoft-account; jij bevestigt voorstellen, kiest zelf of maakt een koppeling ongedaan.
-            </Uitleg>
-          </h3>
-        </div>
-        <Link href="/settings/koppelingen" className="text-sm font-semibold text-brand-blue-ink underline">Naar Koppelingen</Link>
-      </div>
-
+      {/* C33 (#83): hier stonden twee bijna gelijke kaarten ("Koppelingen per klant en kanaal" met een
+          link, en "Kanaalkoppelingen per klant"). Eén kaart, met de link naar het scherm voor alle
+          klanten tegelijk erin. */}
       {/* ── Kanaalkoppelingen per klant (Meta / LinkedIn / Microsoft) ─────── */}
-      <KanaalKoppelingenSectie />
+      <KanaalKoppelingenSectie naarAlleKlanten="/settings/koppelingen" />
 
-      {/* Architecture info */}
-      <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
-        <h3 className="font-semibold text-brand-blue-ink text-title mb-3">Architectuur</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-muted-foreground">
-          <p className="font-semibold text-brand-gray">
-            API Calls
-            <Uitleg label="Uitleg bij API Calls" className="ml-1.5 align-middle">
-              Alle API calls gaan via Next.js server-side routes. Credentials verlaten nooit de server.
-            </Uitleg>
-          </p>
-          <p className="font-semibold text-brand-gray">
-            Data Flow
-            <Uitleg label="Uitleg bij Data Flow" className="ml-1.5 align-middle">
-              Google Ads + Meta → Unified Adapter → ClientHistoricalData → Forecast Engine → Dashboard
-            </Uitleg>
-          </p>
-          <p className="font-semibold text-brand-gray">
-            Fallback
-            <Uitleg label="Uitleg bij Fallback" className="ml-1.5 align-middle">
-              Zonder API keys draait het dashboard op deterministische demo data. Geen data gaat verloren.
-            </Uitleg>
-          </p>
-        </div>
-      </div>
     </div>
   );
 }

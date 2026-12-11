@@ -1,6 +1,7 @@
 "use client";
 
 import { Loader2, ArrowRight } from "lucide-react";
+import { toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
 import { lifecycleOf, metricSnapshotsOf, provenanceOf, type HypothesisRecord } from "@/lib/decision-terminal/lifecycle";
 
 // Fase 2, Task 4: de Attribution View. Toont de compounding engine (H1-evaluator) per
@@ -36,18 +37,18 @@ function AttributionCard({ h }: { h: HypothesisRecord }) {
   return (
     <div className="terminal rounded-lg border border-border bg-card p-4">
       <div className="mb-2 flex items-start justify-between gap-3">
-        <p className="text-body font-medium text-brand-gray">{h.hypothesis}</p>
+        <p className="text-body font-medium text-brand-gray">{toonAnalyseTitel(h.hypothesis)}</p>
         <span className="shrink-0 text-micro font-medium text-muted-foreground">{lifecycle.label}</span>
       </div>
       {h.expected_result && (
-        <p className="mb-2 text-meta text-muted-foreground">Voorgesteld: <span className="text-brand-gray">{h.expected_result}</span></p>
+        <p className="mb-2 text-meta text-muted-foreground">Voorgesteld: <span className="text-brand-gray">{toonAnalyseTekst(h.expected_result)}</span></p>
       )}
       {snapshots.length > 0 && (
         <div className="mb-2 space-y-1 border-y border-border py-2">
           {snapshots.map((s) => <MetricRij key={s.metric} {...s} />)}
         </div>
       )}
-      {h.learning && <p className="text-meta text-muted-foreground">{h.learning}</p>}
+      {h.learning && <p className="text-meta text-muted-foreground">{toonAnalyseTekst(h.learning)}</p>}
       <p className="mt-1.5 text-micro text-muted-foreground/70">Bedacht door: {prov.bedenker}</p>
     </div>
   );

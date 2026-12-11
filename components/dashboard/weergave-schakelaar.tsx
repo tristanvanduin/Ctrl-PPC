@@ -34,7 +34,7 @@ export function WeergaveSchakelaar({ weergave, onKies, compactOpTelefoon = false
           de donkere merkkleur (aan) of een grijs met een rand (uit) in plaats van een tint van 40%. */}
       <span aria-hidden className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${
         compactOpTelefoon
-          ? (aan ? "bg-brand-blue-ink" : "bg-muted-foreground/70 ring-1 ring-muted-foreground")
+          ? (aan ? "bg-primary" : "bg-muted-foreground/70 ring-1 ring-muted-foreground")
           : (aan ? "bg-brand-blue" : "bg-muted-foreground/40")
       }`}>
         <span className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${aan ? "translate-x-3" : "translate-x-0"}`} />

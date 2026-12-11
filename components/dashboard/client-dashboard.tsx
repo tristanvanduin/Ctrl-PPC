@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback, useLayoutEffect, useDeferredValue } from "react";
+import { useState, useEffect, useMemo, useCallback, useLayoutEffect, useDeferredValue, useRef } from "react";
+import { ScrollVak } from "@/components/ui/scrollhint";
 import { useSearchParams } from "next/navigation";
 import { BarChart3, Settings, Target, Lightbulb, TrendingUp, Kanban, ClipboardCheck, Megaphone, Briefcase, Layers, Crown, Search } from "lucide-react";
 import { StatusRij, statusrijZichtbaar } from "./status-rij";
@@ -253,6 +254,15 @@ function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false, m
   const secties = metGodView ? CLIENT_SECTIONS : CLIENT_SECTIONS.map((s) => ({ ...s, tabs: s.tabs.filter((t) => t !== "godview") }));
   const activeSection = secties.find((s) => s.tabs.includes(activeTab)) ?? secties[0];
   const regel = eenRegel ? "w-max [&>button]:shrink-0 [&>button]:whitespace-nowrap" : "flex-wrap";
+  // B20: de actieve sectie en tab in beeld in een schuifbare tabbalk (alleen zijwaarts: "nearest"
+  // laat de pagina staan als de knop al zichtbaar is).
+  const actieveTabRef = useRef<HTMLButtonElement | null>(null);
+  const actieveSectieRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    for (const el of [actieveSectieRef.current, actieveTabRef.current]) {
+      if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [activeTab]);
   return (
     <div className="space-y-2">
       {/* Top: de vier secties */}
@@ -261,7 +271,7 @@ function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false, m
           const active = s.id === activeSection.id;
           const showBadge = s.tabs.includes("files") && sopErrorCount > 0;
           return (
-            <button key={s.id} onClick={() => onChange(s.tabs[0])}
+            <button key={s.id} onClick={() => onChange(s.tabs[0])} ref={active ? actieveSectieRef : undefined} aria-current={active ? "true" : undefined}
               className={`flex items-center gap-2 px-4 py-2 lg:max-2xl:px-3 lg:max-2xl:py-1.5 rounded-md text-sm font-medium transition-colors ${active ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"}`}>
               {s.icon}{s.label}
               {showBadge && <span className="ml-1 px-1.5 py-0.5 text-micro font-bold rounded-full bg-red-500 text-white">{sopErrorCount}</span>}
@@ -275,7 +285,7 @@ function GroupedTabNav({ activeTab, onChange, sopErrorCount, eenRegel = false, m
           {activeSection.tabs.map((t) => {
             const active = activeTab === t;
             return (
-              <button key={t} onClick={() => onChange(t)}
+              <button key={t} onClick={() => onChange(t)} ref={active ? actieveTabRef : undefined} aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-lead font-medium transition-colors ${active ? "bg-brand-blue text-white" : "bg-gray-100 text-muted-foreground hover:text-brand-gray"}`}>
                 {TAB_LABELS[t]}
                 {t === "files" && sopErrorCount > 0 && <span className="px-1.5 py-0.5 text-micro font-bold rounded-full bg-red-500 text-white">{sopErrorCount}</span>}
@@ -976,15 +986,17 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
           </div>
           {geenDataMelding}
           {/* Een schuifbaar vak: de tabbalk mag breder zijn dan een telefoon zonder dat de pagina
-              zelf opzij schuift. */}
+              zelf opzij schuift. B20 (visuele ronde, #55): met een vervaging aan de kant waar nog
+              tabbladen staan; die stonden op 390 halverwege afgesneden zonder dat iets zei dat er
+              meer was. De actieve tab schuift in beeld (GroupedTabNav). */}
           {/* Met de regel "Weergave: ..." erbij op dezelfde rij (geen wrap): hij duwt niets omlaag. Zonder
               regel precies de rij van altijd. */}
           {weergaveRegel ? (
             <div className="flex min-w-0 items-center gap-3">
-              <div className="min-w-0 max-w-full overflow-x-auto">{tabnav}</div>
+              <ScrollVak buitenClassName="max-w-full" kleur="from-background">{tabnav}</ScrollVak>
               {weergaveRegel}
             </div>
-          ) : <div className="max-w-full overflow-x-auto">{tabnav}</div>}
+          ) : <ScrollVak buitenClassName="max-w-full" kleur="from-background">{tabnav}</ScrollVak>}
           {codeRood}
           {activeTab === "dashboard" && !clientData.error && (
             <OverzichtBovenkant
@@ -1231,10 +1243,11 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
               ) : (
                 <>
                   <ChannelTabs channel={channel} onChange={setChannel} beschikbaar={kanalen ?? []} />
-                  {/* Fase 6: de T-minus Forecaster, los van de kalenderjaar-prognose hieronder en
-                      los van de kanaal-subtab hierboven (hij heeft zijn eigen kanaal-toggle). Toont
+                  {/* Fase 6: de T-minus Forecaster, los van de kalenderjaar-prognose hieronder. Sinds
+                      de visuele ronde (C22) volgt hij de kanaaltab hierboven in plaats van een eigen
+                      kanaal-toggle: twee filters boven elkaar spraken elkaar tegen. Toont
                       zichzelf niet als de klant geen events met een editiedatum heeft ingesteld. */}
-                  <EventForecaster clientId={client.id} />
+                  <EventForecaster clientId={client.id} kanaal={channel} />
                   {channel === "google" && <GoogleForecast clientId={client.id} />}
                   {channel === "blended" && (
                     <>
@@ -1356,7 +1369,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
                   </details>
                 </>
               ) : (
-                <SettingsSections client={client} nieuweWeergave={nieuweWeergave} />
+                <SettingsSections client={client} nieuweWeergave={nieuweWeergave} kanalen={kanalen} />
               )}
             </div>
           )}
@@ -1454,19 +1467,22 @@ const SETTINGS_GROEPEN = [
 
 type SettingsGroep = (typeof SETTINGS_GROEPEN)[number]["id"];
 
-function SettingsSections({ client, nieuweWeergave }: { client: Client; nieuweWeergave: boolean }) {
+function SettingsSections({ client, nieuweWeergave, kanalen = null }: { client: Client; nieuweWeergave: boolean; kanalen?: readonly Kanaal[] | null }) {
   const [groep, setGroep] = useState<SettingsGroep>("meten");
   const actief = SETTINGS_GROEPEN.find((g) => g.id === groep)!;
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-1 bg-gray-100 rounded-lg p-1 w-fit flex-wrap">
+      {/* C30 (#27): dezelfde subtabstijl als Prestaties, Analyse en Planning (de tabbalk bovenaan):
+          een gevulde pil voor de actieve, grijs voor de rest. Hier stond een witte pil in een grijze bak. */}
+      <div className="flex flex-wrap gap-1.5">
         {SETTINGS_GROEPEN.map((g) => (
           <button
             key={g.id}
             onClick={() => setGroep(g.id)}
-            className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-              g.id === groep ? "bg-card text-brand-blue-ink shadow-sm" : "text-muted-foreground hover:text-brand-gray"
+            aria-current={g.id === groep ? "page" : undefined}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-lead font-medium transition-colors ${
+              g.id === groep ? "bg-brand-blue text-white" : "bg-gray-100 text-muted-foreground hover:text-brand-gray"
             }`}
           >
             {g.label}
@@ -1477,9 +1493,9 @@ function SettingsSections({ client, nieuweWeergave }: { client: Client; nieuweWe
 
       {groep === "meten" && (
         <div className="space-y-6">
-          <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["kpi", "conversies", "overrides", "lag"]} />
+          <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["kpi", "conversies", "overrides", "lag"]} kanalenMetData={kanalen} />
           {/* Meta/LinkedIn direct onder de Google-conversie-acties: dezelfde vraag, ander kanaal. */}
-          <ChannelConversionSettings clientId={client.id} />
+          <ChannelConversionSettings clientId={client.id} kanalenMetData={kanalen} />
           {/* De stappen na de klik die het Overzicht in de nieuwe weergave toont: alleen daar, met de
               schakelaar uit verandert er niets. */}
           {nieuweWeergave && <ConversieTrechterSettings clientId={client.id} />}
@@ -1489,7 +1505,7 @@ function SettingsSections({ client, nieuweWeergave }: { client: Client; nieuweWe
       {groep === "merk" && (
         <div className="space-y-6">
           <BrandingView clientId={client.id} clientName={client.name} />
-          <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["logo"]} />
+          <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["logo"]} kanalenMetData={kanalen} />
           <FullBrandingToggle clientId={client.id} />
         </div>
       )}
@@ -1513,7 +1529,7 @@ function SettingsSections({ client, nieuweWeergave }: { client: Client; nieuweWe
             <h3 className="text-meta font-semibold uppercase tracking-wide text-muted-foreground mb-3">
               Accountcontext
             </h3>
-            <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["sector", "landen", "merchant"]} />
+            <ClientSettingsPanel clientId={client.id} clientName={client.name} kaarten={["sector", "landen", "merchant"]} kanalenMetData={kanalen} />
           </div>
           <div>
             <h3 className="text-meta font-semibold uppercase tracking-wide text-muted-foreground mb-3">
@@ -1708,17 +1724,29 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       )}
       {analysisChannel === "blended" && (
         <>
-          <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" uitleg="Cross-channel, uit één run.">
-            <div className="p-4">
-              {/* Cross-channel als losse sub-analyse-kaarten (net als de kanalen), uit één run. */}
-              <CrossChannelAnalyses clientId={clientId} />
-            </div>
-          </CollapsiblePanel>
+          {/* C29 (#28): ook de kanaaloverstijgende sub-analyses pas bij 2+ kanalen, net als de synthese
+              hieronder. Bij een klant met alleen Google stonden ze er, zonder iets om te vergelijken. */}
+          {kanalen.length > 1 ? (
+            <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" uitleg="Kanaaloverstijgend, uit één run.">
+              <div className="p-4">
+                {/* Kanaaloverstijgend als losse sub-analyse-kaarten (net als de kanalen), uit één run. */}
+                <CrossChannelAnalyses clientId={clientId} />
+              </div>
+            </CollapsiblePanel>
+          ) : (
+            // Review visueel #11: de uitleg achter een (i), zichtbaar alleen de stand.
+            <p className="flex items-center gap-1 text-meta text-muted-foreground" data-analyse-een-kanaal>
+              Kanaaloverstijgende analyses: vanaf twee kanalen met data.
+              <Uitleg label="Uitleg bij kanaaloverstijgende analyses">
+                Kanaaloverstijgende analyses vergelijken kanalen met elkaar. Bij één kanaal met data is er niets te vergelijken.
+              </Uitleg>
+            </p>
+          )}
           {/* Master Synthesis (Pijler 6) heeft pas iets kanaaloverstijgends te zeggen bij 2+
               kanalen -- zelfde grootheid (kanalen.length > 1) als meerdereKanalen elders op deze
               pagina. Bij één kanaal is elke aanbeveling per definitie van dat ene kanaal. */}
           {kanalen.length > 1 && (
-            <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Pijler 6" uitleg="Master Synthesis, kanaaloverstijgend.">
+            <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Kanaaloverstijgende synthese" uitleg="Eén synthese over alle kanalen samen: wat de kanalen elkaar doen en waar het budget het meest oplevert.">
               <div className="p-4">
                 <MasterSynthesisAnalysis clientId={clientId} />
               </div>
@@ -1767,7 +1795,7 @@ function GodViewTab({ clientId }: { clientId: string }) {
     <Sectie
       eerste
       icoon={<Crown className="w-4.5 h-4.5 text-brand-blue-ink" />}
-      titel="Cross-account & God View (demo)"
+      titel="God View (demo)"
       uitleg="Platform-/bureaubreed voorbeeld: hoort op de God View-pagina, hier alleen zichtbaar in demo-modus."
     >
       <GodViewDemo />
@@ -1808,14 +1836,18 @@ function OutcomesTab({ clientId }: { clientId: string }) {
           materiële vermoeidheid landt sowieso al als eigen inzicht hieronder via de kanaal-
           signalen -- een aparte, meestal-lege "geen materiële vermoeidheid"-tabel per kanaal,
           drie kaarten ver uit elkaar, voegde daarnaast niets toe. InsightsBlock heeft al zijn
-          eigen koptekst ("Inzichten"), dus geen dubbele Sectie-chrome eromheen. */}
-      <InsightsBlock
-        clientId={clientId}
-        selectedInsightId={selectedInsightId}
-        onSelectInsight={setSelectedInsightId}
-        refreshKey={refreshKey}
-        channel={channelFilter}
-      />
+          eigen koptekst ("Inzichten"), dus geen dubbele Sectie-chrome eromheen.
+          B18 (visuele ronde, #58): zonder Sectie ook zonder de bovenmarge van een Sectie, en dan
+          plakte de kaart onder de wachtrij. De marge staat hier, gelijk aan die tussen secties. */}
+      <div className="mt-10" data-inzichten-ruimte="">
+        <InsightsBlock
+          clientId={clientId}
+          selectedInsightId={selectedInsightId}
+          onSelectInsight={setSelectedInsightId}
+          refreshKey={refreshKey}
+          channel={channelFilter}
+        />
+      </div>
 
       {/* Geen demo-gate, in tegenstelling tot het God View-blok hierboven: dit is de echte,
           niet-fictieve God View-laag, alleen (nog) vrijwel altijd insufficient_data bij minder

@@ -14,6 +14,7 @@ import { beoordeel, zwaarste, type Licht } from "@/lib/adoptie/stoplicht";
 import { useKlanten } from "@/lib/clients";
 import { beursOpties } from "@/lib/auth/beurs-opties";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, Cel } from "@/components/dashboard/data-table";
+import { ScrollVak } from "@/components/ui/scrollhint";
 import { SegmentatieBulk } from "@/components/dashboard/segmentatie-bulk";
 import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
 import { MacroTrendsPreview } from "@/components/dashboard/macrotrends-preview";
@@ -251,7 +252,7 @@ function InhaalSectie() {
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button type="button" onClick={start} disabled={bezig || google.length === 0}
-          className="rounded-md bg-brand-blue-ink px-3 py-1.5 text-body font-medium text-white disabled:opacity-50">
+          className="rounded-md bg-primary px-3 py-1.5 text-body font-medium text-white disabled:opacity-50">
           {bezig ? `Bezig: ${uitkomst.length} van ${google.length}` : `Alle klanten inhalen (${google.length})`}
         </button>
         {!bezig && uitkomst.length > 0 && (
@@ -388,7 +389,7 @@ function KostenTabel({ titel, rijen, data }: { titel: string; rijen: KostenGroep
   return (
     <div className="min-w-0">
       <h3 className="mb-1 text-body font-semibold text-brand-gray">{titel}</h3>
-      <div className="overflow-x-auto">
+      <ScrollVak>
         <table className="w-full text-meta">
           <thead>
             <tr className="text-left text-muted-foreground">
@@ -410,7 +411,7 @@ function KostenTabel({ titel, rijen, data }: { titel: string; rijen: KostenGroep
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollVak>
     </div>
   );
 }
@@ -764,11 +765,15 @@ export default function AdminPage() {
     return huidig.includes(id) ? huidig.filter((c) => c !== id) : [...huidig, id];
   }
 
+  // B24 (visuele ronde, #85): hier stond een eigen container (mx-auto max-w-5xl px-4 py-8) binnen
+  // de padding van <main>: dubbele marge, gecentreerd waar elke andere pagina links begint. Nu de
+  // paginacontainer van de app (main), met alleen een leesbare bovengrens voor de formulieren. De
+  // gebruikerstabel scrolt op een telefoon binnen zijn rand, met de scrollhint van Tabel.
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8">
+    <div className="max-w-6xl" data-beheer-pagina="">
       <h1 className="mb-6 text-page font-bold text-brand-blue-ink">
-        Gebruikersbeheer
-        <Uitleg label="Uitleg bij Gebruikersbeheer" className="ml-2 align-middle">
+        Beheer
+        <Uitleg label="Uitleg bij Beheer" className="ml-2 align-middle">
           De rol bepaalt wat iemand mag, de beurzen bepalen waarover. Alleen voor admins.
         </Uitleg>
       </h1>

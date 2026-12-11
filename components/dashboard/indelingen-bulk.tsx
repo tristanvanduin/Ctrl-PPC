@@ -187,7 +187,7 @@ export function IndelingenBulk({ eigenBureau }: { eigenBureau: string | null }) 
               Proefrun
             </button>
             <button type="button" onClick={() => verstuur(false)} disabled={bezig || aangevinkt.length === 0}
-              className="rounded-lg bg-brand-blue-ink px-3 py-1.5 text-meta font-medium text-white disabled:opacity-40">
+              className="rounded-lg bg-primary px-3 py-1.5 text-meta font-medium text-white disabled:opacity-40">
               {bezig ? "Bezig…" : `Toepassen op ${aangevinkt.length} aangevinkte`}
             </button>
           </div>

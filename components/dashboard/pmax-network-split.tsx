@@ -15,6 +15,7 @@ import {
 } from "@/lib/pmax/network-split";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { Uitleg } from "@/components/ui/uitleg";
+import { formatConversies } from "@/lib/format/conversies";
 
 // Waar Performance Max je budget laat landen. PMax verdeelt zelf over Zoeken, Display, YouTube,
 // Discover en Gmail; die verdeling werd wel gesynct maar bereikte alleen de analyse-lagen.
@@ -154,7 +155,7 @@ export function PmaxNetworkSplit({ clientId }: { clientId: string }) {
             <figure className="flex flex-col items-center gap-2">
               <DonutChart
                 slices={convSlices}
-                centerValue={num(totals.conversions, 1)}
+                centerValue={formatConversies(totals.conversions)}
                 centerLabel="conversies"
                 format={(v) => num(v, 1)}
                 ariaLabel={`Conversieverdeling van Performance Max over de netwerken: ${slices.map((s) => `${s.label} ${pct(s.conversionShare)}`).join(", ")}`}
@@ -213,7 +214,7 @@ export function PmaxNetworkSplit({ clientId }: { clientId: string }) {
                     verhouding. Hier zijn de exacte cijfers het doel — dat is waarom de tabel er is. */}
                 <GetalCel>{eur(s.cost)}</GetalCel>
                 <GetalCel zacht>{pct(s.costShare)}</GetalCel>
-                <GetalCel>{s.conversions > 0 ? num(s.conversions, 1) : "—"}</GetalCel>
+                <GetalCel>{s.conversions > 0 ? formatConversies(s.conversions) : "—"}</GetalCel>
                 <GetalCel zacht>{pct(s.conversionShare)}</GetalCel>
                 <GetalCel zacht>{s.cpa == null ? "—" : eur(s.cpa)}</GetalCel>
               </Rij>
@@ -226,7 +227,7 @@ export function PmaxNetworkSplit({ clientId }: { clientId: string }) {
             <TotaalCel>Alle netwerken</TotaalCel>
             <TotaalCel getal>{eur(totals.cost)}</TotaalCel>
             <TotaalCel getal>100%</TotaalCel>
-            <TotaalCel getal>{totals.hasConversions ? num(totals.conversions, 1) : "—"}</TotaalCel>
+            <TotaalCel getal>{totals.hasConversions ? formatConversies(totals.conversions) : "—"}</TotaalCel>
             <TotaalCel getal>{totals.hasConversions ? "100%" : "—"}</TotaalCel>
             <TotaalCel getal>{totals.conversions > 0 ? eur(totals.cost / totals.conversions) : "—"}</TotaalCel>
           </TotaalRij>

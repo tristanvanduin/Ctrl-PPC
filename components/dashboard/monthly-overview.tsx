@@ -1,5 +1,6 @@
 "use client";
 
+import { ScrollVak } from "@/components/ui/scrollhint";
 import { useState } from "react";
 import { TrendingUp, TrendingDown, CheckCircle2, Clock, ArrowRight } from "lucide-react";
 import { useClientHistoricalData, useForecast } from "@/lib/client-data-provider";
@@ -153,7 +154,7 @@ function MonthCard({
             {formatPercent(ratio, 1)}
           </span>
         </div>
-        <div className="h-1.5 bg-white/80 rounded-full overflow-hidden">
+        <div className="h-1.5 bg-[var(--spoor)] rounded-full overflow-hidden">
           <div
             className={`h-full rounded-full transition-all ${
               isPositive ? "bg-green-500" : "bg-red-500"
@@ -172,7 +173,7 @@ function MonthCard({
                 {Math.round(monthProgressPct)}% van maand
               </span>
             </div>
-            <div className="h-1 bg-white/80 rounded-full overflow-hidden">
+            <div className="h-1 bg-[var(--spoor)] rounded-full overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${voortgangBalk}`}
                 style={{ width: `${Math.min(monthProgressPct, 100)}%` }}
@@ -361,7 +362,10 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
 
       {/* 3 main month cards */}
       <div className="px-5 pb-2">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {/* B6 (visuele ronde, #13): in december is er geen volgende maand, en dan stonden twee
+            kaarten op drie kolommen (1.020 van 1.560 px, rechts een leeg vlak). Het aantal kolommen
+            volgt het aantal kaarten. */}
+        <div className={`grid grid-cols-1 gap-3 ${[prevMonth, currMonth, nextMonth].filter(Boolean).length === 2 ? "md:grid-cols-2" : [prevMonth, currMonth, nextMonth].filter(Boolean).length === 1 ? "" : "md:grid-cols-3"}`} data-maandkaarten="">
           {prevMonth && <MonthCard pt={prevMonth} metric={metric} year={data.currentYear} format={format} variant="previous" label={kaartLabels.previous} metDoel={metDoel} inverted={isLowerBetter(metric)} />}
           {currMonth && <MonthCard pt={currMonth} metric={metric} year={data.currentYear} format={format} variant="current" label={kaartLabels.current} metDoel={metDoel} inverted={isLowerBetter(metric)} partialRealized={voortgang ? partialRealized : undefined} partialGeschat={partialGeschat} monthProgressPct={monthProgressPct} />}
           {nextMonth && <MonthCard pt={nextMonth} metric={metric} year={data.currentYear} format={format} variant="next" label={kaartLabels.next} metDoel={metDoel} inverted={isLowerBetter(metric)} />}
@@ -374,7 +378,9 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
       {/* All 12 months — focus months highlighted */}
       <div className="mt-2 border-t border-border">
         <div className="px-5 py-3">
-          <div className="flex gap-0.5 overflow-x-auto">
+          {/* B6 (#14): de strip schuift op een telefoon; met de scrollhint van ScrollVak en wat
+              lucht rechts, zodat de laatste maand niet tegen de rand plakt of half wegvalt. */}
+          <ScrollVak className="flex gap-0.5 pr-2">
             {result.points.map((pt, i) => {
               const value = pt.realized ?? pt.forecast ?? 0;
               const geenData = zonderData(pt);
@@ -428,7 +434,7 @@ export function MonthlyOverviewView({ data, forecast, vandaag }: {
                 </button>
               );
             })}
-          </div>
+          </ScrollVak>
         </div>
       </div>
 

@@ -28,6 +28,7 @@ import {
 } from "@/lib/overzicht/conversiestappen";
 import { laadConversiestappen, vergeetConversiestappen } from "@/lib/overzicht/use-conversiestappen";
 import { Uitleg } from "@/components/ui/uitleg";
+import { Button } from "@/components/ui/button";
 
 /** De dagkanalen: hun kolommen zijn de bronnen. Google komt uit de conversieacties. */
 const DAGKANALEN: readonly Kanaal[] = ["meta", "linkedin", "microsoft"];
@@ -182,7 +183,8 @@ export function ConversieTrechterSettings({ clientId }: { clientId: string }) {
 
       {kanalen.length === 0 && (
         <p className="mb-3 text-meta text-muted-foreground">
-          Er zijn bij deze klant nog geen conversieacties of events gevonden om uit te kiezen.
+          De trechter kent de conversieacties en events van deze klant nog niet: ze komen na de volgende
+          sync. De conversieselectie hierboven geldt los daarvan.
         </p>
       )}
 
@@ -251,10 +253,9 @@ export function ConversieTrechterSettings({ clientId }: { clientId: string }) {
         <button type="button" className={KNOP} onClick={() => { wijzig([...rijen, ...metId([{ naam: `Stap ${rijen.length + 1}`, bronnen: {} }])]); setSjabloon("eigen"); }}>
           <Plus className="h-4 w-4" aria-hidden /> Stap toevoegen
         </button>
-        <button type="button" onClick={bewaar} disabled={bezig}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-md bg-brand-blue-ink px-4 text-body font-semibold text-white disabled:opacity-50">
-          {bezig ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Save className="h-4 w-4" aria-hidden />} Opslaan
-        </button>
+        <Button type="button" onClick={bewaar} disabled={bezig} size="lg" className="min-h-11 px-4 sm:min-h-9">
+          {bezig ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Save className="h-4 w-4" aria-hidden />} Trechter opslaan
+        </Button>
         {bewaard && <span className="flex items-center gap-1 text-meta text-emerald-700" role="status"><CheckCircle2 className="h-4 w-4" aria-hidden /> Opgeslagen</span>}
         {fout && geladen && <span className="text-meta text-amber-800" role="alert">{fout}</span>}
       </div>

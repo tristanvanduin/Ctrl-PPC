@@ -5,6 +5,7 @@ import { Loader2, Calendar, CheckCircle2, AlertCircle, AlertTriangle, ChevronDow
 import { today } from "@/lib/reporting-date";
 import { dekkingUitPeriode, waarschuwingenUitDekking, voorbehoudenUitDekking, type DekkingRegel } from "@/lib/analysis/dekking-tekst";
 import { Uitleg } from "@/components/ui/uitleg";
+import { toonAnalyseTekst, toonDatum } from "@/lib/weergave/analysetekst";
 
 // De losse (standalone) Google-analyses. Elk endpoint deelt hetzelfde contract:
 // GET ?client_id= levert de laatst opgeslagen analyse, POST { client_id } draait hem opnieuw
@@ -159,7 +160,7 @@ export function StandaloneAnalyses({ clientId }: { clientId: string }) {
                 {s.lastDate && (
                   <div className="flex items-center gap-1 mt-2 text-micro text-muted-foreground">
                     <Calendar className="w-3 h-3" />
-                    Laatst: {s.lastDate}
+                    Laatst: {toonDatum(s.lastDate)}
                   </div>
                 )}
                 {s.dekking && (
@@ -207,7 +208,7 @@ export function StandaloneAnalyses({ clientId }: { clientId: string }) {
                   </button>
                   {s.expanded && (
                     <div className="rounded-md border border-border bg-gray-50 px-3 py-2 text-meta text-brand-gray whitespace-pre-wrap max-h-64 overflow-y-auto">
-                      {s.output}
+                      {toonAnalyseTekst(s.output)}
                     </div>
                   )}
                 </>

@@ -9,6 +9,9 @@ import { vergeetBlendedClientData } from "@/lib/use-blended-client-data";
 import { vergeetClientSettingsRij } from "@/lib/client-settings";
 import { meldKanaalselectieOpgeslagen } from "@/lib/use-channel-period-data";
 import { Uitleg } from "@/components/ui/uitleg";
+import { Button } from "@/components/ui/button";
+import type { Kanaal } from "@/lib/kanalen/beschikbaar";
+import { kanalenVoorConversieSelectie, type NietGoogleKanaal } from "@/lib/weergave/kanalen-regel";
 import {
   conversionSourcesFor,
   resolveChannelConversionConfig,
@@ -20,13 +23,19 @@ import {
 // Meta en LinkedIn. De selectie werkt door in de KPI's, forecasts en views (via
 // lib/analysis/channel-conversion-config). Opgeslagen in client_settings.channel_conversion_config.
 
-const CHANNELS: { channel: ChannelConversionChannel; label: string }[] = [
-  { channel: "meta_ads", label: "Meta" },
-  { channel: "linkedin_ads", label: "LinkedIn" },
-  { channel: "microsoft_ads", label: "Microsoft Ads" },
+const CHANNELS: { channel: ChannelConversionChannel; kanaal: NietGoogleKanaal; label: string }[] = [
+  { channel: "meta_ads", kanaal: "meta", label: "Meta" },
+  { channel: "linkedin_ads", kanaal: "linkedin", label: "LinkedIn" },
+  { channel: "microsoft_ads", kanaal: "microsoft", label: "Microsoft Advertising" },
 ];
 
-export function ChannelConversionSettings({ clientId }: { clientId: string }) {
+export function ChannelConversionSettings({ clientId, kanalenMetData = null }: {
+  clientId: string;
+  /** Alleen kanalen met cijfers krijgen een selectie (C6, #21); null = nog onbekend, dan alle drie. */
+  kanalenMetData?: readonly Kanaal[] | null;
+}) {
+  const zichtbaar = kanalenVoorConversieSelectie(kanalenMetData);
+  const kanaalRijen = CHANNELS.filter((c) => zichtbaar.includes(c.kanaal));
   const [config, setConfig] = useState<ChannelConversionConfig | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -84,6 +93,15 @@ export function ChannelConversionSettings({ clientId }: { clientId: string }) {
     return <div className="flex items-center gap-2 text-body text-muted-foreground py-8 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Laden...</div>;
   }
 
+  // Geen enkel ander kanaal met cijfers: een rustige regel in plaats van drie lijsten die niets doen.
+  if (kanaalRijen.length === 0) {
+    return (
+      <p className="text-meta text-muted-foreground" data-conversie-selectie-leeg>
+        Conversie-selectie voor Meta, LinkedIn en Microsoft: deze klant heeft (nog) geen cijfers van die kanalen.
+      </p>
+    );
+  }
+
   return (
     <div className="bg-card rounded-xl border border-border p-6 shadow-sm">
       <div className="flex items-center gap-2 mb-4">
@@ -102,7 +120,7 @@ export function ChannelConversionSettings({ clientId }: { clientId: string }) {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {CHANNELS.map(({ channel, label }) => {
+        {kanaalRijen.map(({ channel, label }) => {
           const selected = new Set(config[channel]);
           return (
             <div key={channel}>
@@ -132,14 +150,11 @@ export function ChannelConversionSettings({ clientId }: { clientId: string }) {
       </div>
 
       {error && <p className="text-meta text-red-500 mt-3">{error}</p>}
-      <button
-        onClick={save}
-        disabled={saving}
-        className="mt-5 flex items-center gap-2 px-4 py-2 rounded-md bg-brand-blue text-white text-body font-medium hover:bg-brand-blue/90 disabled:opacity-50 transition-all"
-      >
+      {/* Eén opslaanknop-stijl op Instellingen (C7, #59): de Button-component, zelfde maat. */}
+      <Button onClick={save} disabled={saving} size="lg" className="mt-5 min-h-11 px-4 sm:min-h-9">
         {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : saved ? <CheckCircle2 className="w-4 h-4" /> : <Save className="w-4 h-4" />}
         {saving ? "Opslaan..." : saved ? "Opgeslagen" : "Conversie-selectie opslaan"}
-      </button>
+      </Button>
     </div>
   );
 }

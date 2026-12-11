@@ -39,6 +39,7 @@
 import { ALLE_KANALEN, KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { dagLabel } from "@/lib/overzicht/logboek";
 import { channelOfSopType } from "@/lib/insights/channel-of";
+import { LABEL_VOORLOOP } from "@/lib/weergave/analysetekst";
 
 /** Eén maand van één kanaal, al met de conversieselectie van de klant geteld. */
 export type KanaalMaand = {
@@ -366,7 +367,7 @@ export function laatsteBevindingen(rijen: readonly InzichtRij[]): Bevindingregel
   const volgorde = [...ALLE_KANALEN, "cross"] as const;
   // De titels dragen technische labels vooraan ("[Stap 7][search_budget_cap] ..."): die zeggen het
   // model niets en kosten tokens. Twee bevindingen met na die labels dezelfde titel zijn er één.
-  const titelVan = (r: InzichtRij): string => inkorten((r.title ?? "").replace(/^(\s*\[[^\]]*\])+\s*/, ""));
+  const titelVan = (r: InzichtRij): string => inkorten((r.title ?? "").replace(LABEL_VOORLOOP, ""));
   return volgorde.flatMap((sleutel) => {
     const boven = nieuwste.get(sleutel);
     if (!boven) return [];

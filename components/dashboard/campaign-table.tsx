@@ -16,7 +16,8 @@ import { usePeriod } from "@/lib/period/period-context";
 import { uitMaandPeriode, type DagPeriode } from "@/lib/period/dag-periode";
 import { telCampagnes, vergelijkCampagnes, type CampagneRegel } from "@/lib/campagnes/campagne-periode";
 import { useCampagnePeriode } from "@/lib/campagnes/use-campagne-periode";
-import { CampagneStatusCel } from "./campagne-verandering";
+import { CampagneStatusCel, heeftVerandering, redenGeenVerandering } from "./campagne-verandering";
+import { StilleRijenKnop, splitsStil, useStilleRijen } from "./stille-rijen";
 
 interface CampaignRow {
   name: string;
@@ -493,7 +494,7 @@ const GOOGLE: readonly ["google"] = ["google"];
 /** De knopstijl van de filters, zoals in de vertrouwde tabel. */
 function filterKnop(actief: boolean, kleur: "blauw" | "oranje"): string {
   const aan = kleur === "blauw" ? "bg-brand-blue text-white" : "bg-brand-orange text-white";
-  const uit = kleur === "blauw" ? "bg-gray-100 text-muted-foreground hover:text-brand-gray" : "bg-orange-50 text-muted-foreground hover:text-brand-gray";
+  const uit = kleur === "blauw" ? "bg-gray-100 text-muted-foreground hover:text-brand-gray" : "bg-muted text-muted-foreground hover:text-brand-gray";
   return `px-2 py-1 text-micro font-medium rounded-md transition-colors ${actief ? aan : uit}`;
 }
 
@@ -513,6 +514,7 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
   const [search, setSearch] = useState("");
   const [purposeFilter, setPurposeFilter] = useState<string | null>(null);
   const [localCountryFilter, setLocalCountryFilter] = useState<string | null>(null);
+  const stille = useStilleRijen();
   const landFilter = onCountryFilterChange ? countryFilter : localCountryFilter;
   const setLandFilter = onCountryFilterChange ?? setLocalCountryFilter;
   const purposes = [...new Set(campagnes.map((x) => x.purpose))].sort();
@@ -531,6 +533,10 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
     : nu.totaal;
   const grootsteSpend = Math.max(0, ...filtered.map((x) => x.spend));
   const grootsteConv = Math.max(0, ...filtered.map((x) => x.conversions));
+  // B2: stille campagnes dicht (een "gestopte" blijft staan: dat is een verandering).
+  const getoond = splitsStil(filtered, stille.open, (x) => x.regel.status === "gestopt");
+  // B3: een kolom Verandering met alleen strepen valt weg, met de reden boven de tabel.
+  const toonVerandering = metVergelijking && heeftVerandering(filtered.map((x) => x.regel));
 
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
@@ -550,7 +556,7 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
         {/* Het venster voluit als Google een deel per maand telde: de toevoeging in het label staat
             verder alleen in `title`, en die ziet niemand op een telefoon. */}
         {nu.label && <p data-campagne-venster className="text-meta text-muted-foreground">Google Ads: {nu.label}.</p>}
-        {metVergelijking && reden && <p className="text-meta text-muted-foreground">{reden}</p>}
+        {metVergelijking && (reden || !toonVerandering) && <p className="text-meta text-muted-foreground" data-geen-verandering={toonVerandering ? undefined : ""}>{toonVerandering ? reden : redenGeenVerandering(filtered.map((x) => x.regel), reden)}</p>}
         <div className="flex items-center gap-2 flex-wrap">
           {landen.length > 1 && (
             <div className="flex gap-1 items-center flex-wrap" role="group" aria-label="Land">
@@ -593,10 +599,10 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
           <KolomKop getal bijschrift="aandeel">Spend</KolomKop>
           <KolomKop getal bijschrift="aandeel">Conv.</KolomKop>
           <KolomKop getal>CPA</KolomKop>
-          {metVergelijking && <KolomKop getal bijschrift={`t.o.v. ${vergelijkLabel.toLowerCase()}`}>Verandering</KolomKop>}
+          {toonVerandering && <KolomKop getal bijschrift={`t.o.v. ${vergelijkLabel.toLowerCase()}`}>Verandering</KolomKop>}
         </Kop>
         <Body>
-          {filtered.map((x) => (
+          {getoond.zichtbaar.map((x) => (
             <Rij key={x.regel.sleutel}>
               <NaamCel>
                 <span className="inline-flex items-center gap-2 min-w-0" title={x.name}>
@@ -613,8 +619,8 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
               <GetalCel zacht>{num(x.impressions)}</GetalCel>
               <AandeelCel waarde={fmt(x.spend)} aandeel={grootsteSpend > 0 ? x.spend / grootsteSpend : 0} />
               <AandeelCel waarde={num(x.conversions)} aandeel={grootsteConv > 0 ? x.conversions / grootsteConv : 0} kleur={CHART_CATEGORICAL[2]} />
-              <GetalCel>{x.cpa === 0 ? "—" : x.cpa === Infinity ? "∞" : fmt(x.cpa)}</GetalCel>
-              {metVergelijking && <CampagneStatusCel r={x.regel} />}
+              <GetalCel>{x.cpa === 0 ? "—" : x.cpa === Infinity ? <span title="Kosten zonder conversie">—</span> : fmt(x.cpa)}</GetalCel>
+              {toonVerandering && <CampagneStatusCel r={x.regel} />}
             </Rij>
           ))}
         </Body>
@@ -628,9 +634,10 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
           <TotaalCel getal>{gefilterd ? fmt(som.spend) : <span data-cijfer="campagnes-totaal-kosten" data-kanaal="google">{fmt(som.spend)}</span>}</TotaalCel>
           <TotaalCel getal>{gefilterd ? num(som.conversions) : <span data-cijfer="campagnes-totaal-conversies" data-kanaal="google">{num(som.conversions)}</span>}</TotaalCel>
           <TotaalCel getal>{som.conversions > 0 ? fmt(som.spend / som.conversions) : "—"}</TotaalCel>
-          {metVergelijking && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
+          {toonVerandering && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
         </TotaalRij>
       </Tabel>
+      <StilleRijenKnop stil={getoond.stil} open={stille.open} onToggle={stille.toggle} />
     </div>
   );
 }

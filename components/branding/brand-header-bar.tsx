@@ -6,6 +6,7 @@ import { FAIR_GEO_CLONES } from "@/lib/fair/geo-clone-catalog";
 import { fairCountdown, type UpcomingEdition } from "@/lib/fair/fair-weeks";
 import { inkOn } from "@/lib/branding/chart-colors";
 import { today } from "@/lib/reporting-date";
+import { initialen } from "@/lib/weergave/initialen";
 
 // De hero bovenaan de klantweergave.
 //
@@ -18,12 +19,6 @@ import { today } from "@/lib/reporting-date";
 // komen uit de CSS-variabelen die BrandThemeProvider zet — niet uit een vaste standaardkleur, want dit
 // dashboard is bedoeld om white-label te draaien.
 
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "•";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
 
 export function BrandHeaderBar({
   geoClone,
@@ -85,8 +80,9 @@ export function BrandHeaderBar({
       : null;
     return (
       // Vanaf een tablet een ondergrens: liever de kiezer ernaast naar een eigen regel dan een naam
-      // van drie letters met puntjes.
-      <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:min-w-64">
+      // van drie letters met puntjes. Op een telefoon een eigen regel over de volle breedte (B20,
+      // visuele ronde, #24/#55): naast de schakelaar en "Pagina aanpassen" bleef er "GreenTec…" over.
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 max-sm:basis-full sm:min-w-64" data-merkregel="">
         {theme.logoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={theme.logoUrl} alt="" className="h-8 w-8 shrink-0 rounded-md border border-border bg-white object-contain p-0.5" />
@@ -97,7 +93,7 @@ export function BrandHeaderBar({
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-body font-bold"
             style={{ background: `linear-gradient(135deg, ${theme.primary}, ${theme.accent})`, color: isHex(theme.primary) ? inkOn(theme.primary) : "#ffffff" }}
           >
-            {initials(name)}
+            {initialen(name)}
           </div>
         )}
         <div className="min-w-0">
@@ -142,7 +138,7 @@ export function BrandHeaderBar({
           <img src={theme.logoUrl} alt={name} className="h-12 w-12 lg:max-2xl:h-10 lg:max-2xl:w-10 rounded-lg object-contain bg-white p-1 shadow-sm shrink-0" />
         ) : (
           <div className="h-12 w-12 lg:max-2xl:h-10 lg:max-2xl:w-10 rounded-lg bg-white/95 flex items-center justify-center text-lead font-bold shrink-0" style={{ color: theme.primary }}>
-            {initials(name)}
+            {initialen(name)}
           </div>
         )}
 

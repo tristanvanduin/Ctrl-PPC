@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useKlanten } from "@/lib/clients";
 import { vergeetBronnen } from "@/lib/data-access/bron-cache";
 import { Uitleg } from "@/components/ui/uitleg";
+import Link from "next/link";
 
 type Kanaal = "meta" | "linkedin" | "microsoft";
 
@@ -53,7 +54,7 @@ function datumKort(iso: string | null): string {
   return iso.slice(0, 16).replace("T", " ");
 }
 
-export function KanaalKoppelingenSectie() {
+export function KanaalKoppelingenSectie({ naarAlleKlanten }: { naarAlleKlanten?: string } = {}) {
   // De klanten van het eigen bureau uit GET /api/klanten (lib/clients.ts), zonder demo's. De gekozen
   // klant wordt AFGELEID: staat de keuze (nog) niet in de lijst, dan de eerste. Geen setState in een
   // effect, en een klant die net is toegevoegd staat er na de herlading vanzelf in.
@@ -96,6 +97,11 @@ export function KanaalKoppelingenSectie() {
               de kanaalanalyse data.
             </Uitleg>
           </h3>
+          {naarAlleKlanten && (
+            <Link href={naarAlleKlanten} className="text-sm font-semibold text-brand-blue-ink underline">
+              Alle klanten tegelijk op Koppelingen
+            </Link>
+          )}
         </div>
         <Button variant="outline" size="sm" onClick={() => void laad()} disabled={laden || !clientId}>
           {laden ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
