@@ -632,6 +632,41 @@ export const DETAIL_GETTERS: readonly string[] = [
 ];
 
 /**
+ * De maanden ("YYYY-MM") waarvoor getPmaxPlacementViewByMonth een vraag stelt: de maanden van het detailvenster
+ * [detailVan, eind] waarin een PERFORMANCE_MAX-campagne vertoningen of kosten had, volgens de campagnemaanden van dezelfde
+ * run (getCampaignMetricsByMonth vanaf `historieVan`). Maanden vóór de maand van `historieVan` kent de run niet (een
+ * detailinhaal op een nacht met een korte historie): die gaan allemaal mee, want niet weten is geen "geen PMax". Puur.
+ */
+export function pmaxMaandenVoorPlaatsingen(
+  campagnes: readonly { campaignType?: string; date: string; impressions?: number; cost?: number }[],
+  historieVan: string,
+  detailVan: string,
+  eind: string
+): string[] {
+  const uit = new Set<string>();
+  const vanM = detailVan.slice(0, 7);
+  const eindM = eind.slice(0, 7);
+  const bekendVanaf = historieVan.slice(0, 7);
+  for (const c of campagnes) {
+    const m = String(c.date ?? "").slice(0, 7);
+    if (c.campaignType !== "PERFORMANCE_MAX" || !/^\d{4}-\d{2}$/.test(m)) continue;
+    if (m < vanM || m > eindM || m < bekendVanaf) continue;
+    if ((c.impressions ?? 0) > 0 || (c.cost ?? 0) > 0) uit.add(m);
+  }
+  // Onbekend deel: van de maand van detailVan tot (niet t/m) de maand van historieVan.
+  let j = Number(vanM.slice(0, 4));
+  let mnd = Number(vanM.slice(5, 7));
+  for (let n = 0; n < 1000; n += 1) {
+    const ym = `${j}-${String(mnd).padStart(2, "0")}`;
+    if (ym >= bekendVanaf || ym > eindM) break;
+    uit.add(ym);
+    mnd += 1;
+    if (mnd > 12) { mnd = 1; j += 1; }
+  }
+  return [...uit].sort();
+}
+
+/**
  * De rijen vanaf de MAAND van `van` (`date` is "YYYY-MM-DD"; op maand, zodat een venster dat midden in een maand
  * begint die maand meeneemt). Voor alles wat de orchestrator AFLEIDT uit de campagnemaanden: die komen op een
  * historienacht over 24 maanden, en een afleiding die naast een vraag met een korter venster staat, hoort hetzelfde

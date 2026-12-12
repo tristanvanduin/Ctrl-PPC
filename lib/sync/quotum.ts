@@ -18,6 +18,9 @@
 // verdeeld over enkele nachten door het tijdbudget per klant (GOOGLE_DAG_BUDGET_MS) en het regioplafond (24 per run);
 // daarna 10 per klant per nacht zoals voorheen. De PMax-zoekcategorieën vragen nu de campagnes met vertoningen in
 // de opgehaalde maanden, ook gestopte (+2 per zo'n campagne). De videoplaatsingen per maand: 0 extra.
+// De PMax-plaatsingen (performance_max_placement_view, 12 december 2026): die view kent geen segments.month, dus één vraag
+// per maand met PMax-vertoningen of -kosten (getPmaxPlacementViewByMonth): 0 zonder PMax (was 1), op een gewone nacht 1
+// of 2, eenmalig bij het inhalen van het detail hoogstens 25 per PMax-account.
 //
 // DE BRON. Het quotum hoort bij het Cloud-project, niet bij een bureau of een klantaccount: "API access
 // levels are now managed per Google Cloud project", Explorer 2.880 operaties per dag voor productie-

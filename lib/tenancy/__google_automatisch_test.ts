@@ -1096,8 +1096,11 @@ async function main(): Promise<void> {
     // Sinds pakket 1 (lib/sync/pakket1.ts, migratie 135; de nep-database heeft de tabellen) acht wekelijkse vragen: ook de
     // zoekwoordinventaris en de doelgroeplijsten.
     check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 9 wekelijkse vragen + 1 poort (de metadata elke nacht)", nachtLaag === nacht0 - 8, `${nachtLaag} tegen ${nacht0}`);
-    check("T-AQ1 pakket 1 en Auto-Apply: een volle nacht is 46 + zoekwoordinventaris + doelgroeplijsten + Auto-Apply", nacht0 === 49, `${nacht0}`);
-    check("T-AQ1 het slechtste geval (poort plus alles, 50) past in de marge van OPERATIES_PER_NACHTSYNC", OPERATIES_PER_NACHTSYNC - OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES >= nacht0 + 1, `${OPERATIES_PER_NACHTSYNC}`);
+    // Sinds 12 december 2026 vraagt de PMax-plaatsingsview per maand en alleen de maanden met PMax (lib/api/google-ads.ts,
+    // getPmaxPlacementViewByMonth): het nep-account zonder PMax kost die vraag niet meer (was 1), dus 49 - 1 = 48.
+    // OPERATIES_NACHTSYNC_GEMETEN blijft 49: een account met PMax vraagt er op een gewone nacht 1 of 2.
+    check("T-AQ1 pakket 1 en Auto-Apply: een volle nacht is 46 + zoekwoordinventaris + doelgroeplijsten + Auto-Apply - PMax-plaatsingsview zonder PMax", nacht0 === 48, `${nacht0}`);
+    check("T-AQ1 het slechtste geval (poort plus alles, 49) past in de marge van OPERATIES_PER_NACHTSYNC", OPERATIES_PER_NACHTSYNC - OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES >= nacht0 + 1, `${OPERATIES_PER_NACHTSYNC}`);
     // De teksten noemen de bovengrens van de eerste sync zoals de constante (review 11 december 2026: na Auto-Apply stond
     // er op vier plekken nog 219); een historische meting staat er met "meting van" bij.
     const bovengrensTeksten: Array<[string, RegExp]> = [

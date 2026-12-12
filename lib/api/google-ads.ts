@@ -4817,6 +4817,34 @@ function maandVanSegment(row: Record<string, unknown>, terugval: string): string
 }
 
 /**
+ * De kalendermaanden van [startDate, endDate] als vensters voor een vraag per maand: `maand` is het maandbegin
+ * ("YYYY-MM-01"), `van`/`tot` de eerste en laatste dag binnen het venster. Met `maanden` ("YYYY-MM") alleen die maanden.
+ * Puur (getPmaxPlacementViewByMonth).
+ */
+export function pmaxPlaatsingVensters(
+  startDate: string,
+  endDate: string,
+  maanden?: readonly string[]
+): { maand: string; van: string; tot: string }[] {
+  const wel = maanden ? new Set(maanden.map((m) => String(m).slice(0, 7))) : null;
+  const uit: { maand: string; van: string; tot: string }[] = [];
+  let j = Number(startDate.slice(0, 4));
+  let mnd = Number(startDate.slice(5, 7));
+  const eindM = endDate.slice(0, 7);
+  for (let n = 0; n < 1000; n += 1) {
+    const ym = `${j}-${String(mnd).padStart(2, "0")}`;
+    if (ym > eindM) break;
+    const laatste = new Date(Date.UTC(j, mnd, 0)).getUTCDate();
+    const van = ym === startDate.slice(0, 7) ? startDate : `${ym}-01`;
+    const tot = ym === eindM ? endDate : `${ym}-${String(laatste).padStart(2, "0")}`;
+    if (!wel || wel.has(ym)) uit.push({ maand: `${ym}-01`, van, tot });
+    mnd += 1;
+    if (mnd > 12) { mnd = 1; j += 1; }
+  }
+  return uit;
+}
+
+/**
  * Waar de video-advertenties daadwerkelijk zijn vertoond: YouTube-kanalen en -video's, apps en
  * sites in het Display-netwerk. Dit is de basis voor uitsluitingen — bij YouTube lekt budget
  * typisch weg naar kinder-apps, auto-play-kanalen en content die niets met de doelgroep te maken
@@ -4838,6 +4866,9 @@ export async function getVideoPlacementsByMonth(
     // queryError.BAD_ENUM_CONSTANT; live 8 december 2026, ads_video_placements). De velden zelf
     // mogen met detail_placement_view in FROM, ook metrics.video_trueview_views
     // (developers.google.com/google-ads/api/fields/v23/detail_placement_view, filter "Yes, it is").
+    // segments.month mag hier wél (12 december 2026, nagekeken naar aanleiding van de weigering op
+    // performance_max_placement_view): detail_placement_view noemt de datumsegmenten (date, week, month, quarter, year)
+    // als selecteerbaar, en in dezelfde handmatige sync weigerde Google alleen de PMax-view. Niet live opnieuw getoetst.
     const rows = await queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.id,
@@ -4897,15 +4928,41 @@ export async function getVideoPlacementsByMonth(
  *
  * Uitsluiten werkt bij PMax bovendien anders: dat gaat via de uitsluitingslijst op accountniveau,
  * niet per campagne.
+ *
+ * PER MAAND ZONDER segments.month (12 december 2026). performance_max_placement_view staat segments.month niet toe, in
+ * SELECT noch WHERE: Google weigert dan de hele vraag ("PROHIBITED_SEGMENT_IN_SELECT_OR_WHERE_CLAUSE ... could not
+ * support requested resources: 'PERFORMANCE_MAX_PLACEMENT_VIEW'", handmatige sync van een echt account). Daardoor
+ * mislukte ads_video_placements helemaal (ook de gewone videoplaatsingen), en noteerde de sync detailVan niet. Nu één
+ * vraag per kalendermaand met segments.date BETWEEN maandbegin en maandeinde (begrensd op het venster), en `month` is
+ * dat maandbegin. Wel toegestaan op deze view (Google-documentatie van de resource): segments.date; de andere
+ * datumsegmenten (week, quarter, year) zijn niet nagekeken en worden niet gebruikt.
+ *
+ * WELKE MAANDEN. Met `maanden` ("YYYY-MM") alleen die maanden: de orchestrator geeft de maanden waarin een
+ * PERFORMANCE_MAX-campagne vertoningen of kosten had (pmaxMaandenVoorPlaatsingen in lib/sync/wekelijkse-laag.ts). Zonder
+ * `maanden` alle maanden van het venster. Elke vraag is één operatie (kop van lib/sync/quotum.ts): op een gewone nacht
+ * één of twee, eenmalig bij het inhalen van het detail hoogstens 25.
+ *
+ * PLAFOND. PLAATSINGEN_LIMIET geldt PER MAAND (zoals hij bij de videoplaatsingen per maand geldt voor het hele venster):
+ * het plafond is er tegen een ontsporend antwoord, niet om te verdelen, en een maand met 10.000 PMax-plaatsingen met
+ * vertoningen is al ruim. Het verdelen over de maanden zou juist de drukke maanden afkappen.
+ *
+ * FOUTEN. Eén mislukte maand is een mislukte dataset: recordFetchFailure en [] (geen gedeeltelijke rijen), zodat
+ * syncDataset ads_video_placements als mislukt noteert en detailVan niet ten onrechte genoteerd wordt.
  */
 export async function getPmaxPlacementViewByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
   startDate: string,
-  endDate: string
+  endDate: string,
+  maanden?: readonly string[]
 ): Promise<VideoPlacementRow[]> {
   try {
-    const rows = await queryGoogleAds(credentials, customerId, `
+    const vensters = pmaxPlaatsingVensters(startDate, endDate, maanden);
+    const rows: { row: Record<string, unknown>; maand: string }[] = [];
+    // Hoogstens vier tegelijk: bij het inhalen 25 vragen, niet allemaal tegelijk op één token.
+    for (let i = 0; i < vensters.length; i += 4) {
+      const groep = vensters.slice(i, i + 4);
+      const antwoorden = await Promise.all(groep.map((v) => queryGoogleAds(credentials, customerId, `
       SELECT
         campaign.id,
         campaign.name,
@@ -4913,21 +4970,22 @@ export async function getPmaxPlacementViewByMonth(
         performance_max_placement_view.display_name,
         performance_max_placement_view.placement_type,
         performance_max_placement_view.target_url,
-        segments.month,
         metrics.impressions
       FROM performance_max_placement_view
-      WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
+      WHERE segments.date BETWEEN '${v.van}' AND '${v.tot}'
         AND metrics.impressions > 0
       ORDER BY metrics.impressions DESC
       LIMIT ${PLAATSINGEN_LIMIET}
-    `);
+    `)));
+      antwoorden.forEach((r, j) => { for (const row of r) rows.push({ row, maand: groep[j].maand }); });
+    }
 
-    return rows.map((row) => {
+    return rows.map(({ row, maand }) => {
       const c = row.campaign as Record<string, string>;
       const pv = (row.performanceMaxPlacementView || row.performance_max_placement_view) as Record<string, string>;
       const m = row.metrics as Record<string, number>;
       return {
-        month: maandVanSegment(row, startDate),
+        month: maand,
         campaignId: c?.id || "",
         campaignName: c?.name || "",
         placement: pv?.placement || "",

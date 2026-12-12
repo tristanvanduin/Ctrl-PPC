@@ -256,6 +256,32 @@ console.log("Review 11 december: de inventaris");
   check("R5 PMax-zoektermen: de bewaarregel", pz.uitkomst === "bewaarregel" || pz.uitkomst === "inhaal_loopt", pz.zin);
 }
 
+console.log("12 december: PMax-zoektermen zonder PMax in de bewaarperiode");
+{
+  // De meting: PMax liep mei 2025 t/m feb 2026; de PMax-zoektermen (pakket1, niet in dataset_results) stonden als
+  // "nog geen rijen; de sync haalt ze op" terwijl er in de bewaarperiode (de laatste 2 maanden) niets te halen viel.
+  const pmaxKosten: Record<string, number> = {};
+  for (let i = 0; i < 10; i += 1) pmaxKosten[maandTerugVan("2026-02-15", i)] = 500;
+  const leeg = (kpt?: VolledigheidInvoer["kostenPerType"]): VolledigheidInvoer => {
+    const inp = compleet();
+    return { ...inp, aanwezig: { ...inp.aanwezig, ads_pmax_search_terms_monthly: null }, laatsteOphaal: {}, ...(kpt ? { kostenPerType: kpt } : {}) };
+  };
+  const p1 = beoordeelDataset(v("ads_pmax_search_terms_monthly"), leeg({ PERFORMANCE_MAX: pmaxKosten, SEARCH: { "2026-12-01": 900 } }));
+  check("P1 geen PMax-kosten in de bewaarperiode, geen rijen, geen ophaal: niet van toepassing", p1.uitkomst === "niet_van_toepassing" && /bewaarperiode/.test(p1.zin) && /Performance Max/.test(p1.zin) && !isGat(p1), p1.zin);
+  const p2 = beoordeelDataset(v("ads_pmax_search_terms_monthly"), leeg({ PERFORMANCE_MAX: { ...pmaxKosten, "2026-11-01": 40 } }));
+  check("P2 wél PMax-kosten in de bewaarperiode, geen rijen, geen ophaal: blijft inhaal_loopt", p2.uitkomst === "inhaal_loopt", p2.zin);
+  const p2b = beoordeelDataset(v("ads_pmax_search_terms_monthly"), leeg({ PERFORMANCE_MAX: { "2026-12-01": 0.5 } }));
+  check("P2b een kleine PMax-uitgave in de bewaarperiode telt ook (geen drempel): inhaal_loopt", p2b.uitkomst === "inhaal_loopt", p2b.zin);
+  const p3 = beoordeelDataset(v("ads_pmax_search_terms_monthly"), leeg());
+  check("P3 zonder kostenPerType: het oude gedrag (inhaal_loopt)", p3.uitkomst === "inhaal_loopt", p3.zin);
+  const p4 = beoordeelDataset(v("ads_pmax_search_terms_monthly"), { ...leeg({ PERFORMANCE_MAX: pmaxKosten }), laatsteOphaal: { ads_pmax_search_terms_monthly: { success: false, error: "503" } } });
+  check("P4 een mislukte ophaal blijft mislukt, ook zonder PMax-kosten in de bewaarperiode", p4.uitkomst === "mislukt", p4.zin);
+  const p5 = beoordeelDataset(v("ads_search_terms_monthly"), { ...leeg({ SEARCH: { "2025-06-01": 100 } }), aanwezig: { ...compleet().aanwezig, ads_search_terms_monthly: null } });
+  check("P5 de gewone zoektermen: geen Search/Shopping/PMax-kosten in de bewaarperiode = niet van toepassing", p5.uitkomst === "niet_van_toepassing", p5.zin);
+  const p6 = beoordeelDataset(v("ads_search_terms_monthly"), { ...leeg({ SHOPPING: { "2026-11-01": 100 } }), aanwezig: { ...compleet().aanwezig, ads_search_terms_monthly: null } });
+  check("P6 de gewone zoektermen met Shopping-kosten in de bewaarperiode: inhaal_loopt", p6.uitkomst === "inhaal_loopt", p6.zin);
+}
+
 console.log("Review 11 december: gisteren afgesloten in de tijdzone van het account");
 {
   // Maandag 7 december 2026, 08:45 UTC (het venster van trigger-sops). Gisteren (Amsterdam) is zondag 6 december.

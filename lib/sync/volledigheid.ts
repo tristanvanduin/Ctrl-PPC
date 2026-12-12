@@ -189,18 +189,28 @@ export interface VolledigheidInvoer {
 
 /** Wat het account heeft, uit de campagnetypes met kosten in het verwachte venster. Zuiver; ook voor check-datavolledig.mjs. */
 export function profielUitTypen(typen: ReadonlySet<string>, opts: { checkout: boolean; regio: boolean }): Record<Voorwaarde, boolean> {
-  const heeft = (...t: string[]) => t.some((x) => typen.has(x));
+  const heeft = (v: keyof typeof VOORWAARDE_TYPEN) => VOORWAARDE_TYPEN[v].some((x) => typen.has(x));
   return {
-    pmax: heeft("PERFORMANCE_MAX"),
-    video: heeft("VIDEO", "DEMAND_GEN", "PERFORMANCE_MAX"),
-    shopping: heeft("SHOPPING", "PERFORMANCE_MAX"),
-    zoeken: heeft("SEARCH"),
-    zoektermen: heeft("SEARCH", "SHOPPING", "PERFORMANCE_MAX"),
-    vertoningsaandeel: heeft("SEARCH", "SHOPPING"),
+    pmax: heeft("pmax"),
+    video: heeft("video"),
+    shopping: heeft("shopping"),
+    zoeken: heeft("zoeken"),
+    zoektermen: heeft("zoektermen"),
+    vertoningsaandeel: heeft("vertoningsaandeel"),
     checkout: opts.checkout,
     regio: opts.regio,
   };
 }
+
+/** De campagnetypes achter een voorwaarde (checkout en regio hangen niet aan een type). */
+const VOORWAARDE_TYPEN = {
+  pmax: ["PERFORMANCE_MAX"],
+  video: ["VIDEO", "DEMAND_GEN", "PERFORMANCE_MAX"],
+  shopping: ["SHOPPING", "PERFORMANCE_MAX"],
+  zoeken: ["SEARCH"],
+  zoektermen: ["SEARCH", "SHOPPING", "PERFORMANCE_MAX"],
+  vertoningsaandeel: ["SEARCH", "SHOPPING"],
+} as const satisfies Partial<Record<Voorwaarde, readonly string[]>>;
 
 /** De tabellen met de historievraag (HISTORIE_DATASETS in wekelijkse-laag.ts); de rest van de maandtabellen is detail. */
 const HISTORIE_TABELLEN = new Set(["ads_account_monthly", "ads_account_weekly", "ads_campaign_monthly"]);
@@ -325,9 +335,23 @@ export function beoordeelDataset(v: DatasetVerwachting, inp: VolledigheidInvoer)
     const bewaarVan = v.korrel === "week" ? maandagVan(maandTerugVan(inp.eind, bewaar)) : maandTerugVan(inp.eind, bewaar);
     const regel = `bewust alleen de laatste ${bewaar} maanden bewaard (bewaarregel, privacyverklaring 2.3 en 7)`;
     if (!heeftRijen) {
-      return ophaal?.success
-        ? oordeel("bewaarregel", { van: bewaarVan, tot: verwacht.tot }, `${v.label}: geen rijen in de bewaarperiode; ${regel}`)
-        : oordeel("inhaal_loopt", { van: bewaarVan, tot: verwacht.tot }, `${v.label}: nog geen rijen; de sync haalt ze op`);
+      if (ophaal?.success) return oordeel("bewaarregel", { van: bewaarVan, tot: verwacht.tot }, `${v.label}: geen rijen in de bewaarperiode; ${regel}`);
+      // Zonder ophaal in de run (ads_pmax_search_terms_monthly is een pakket1-eenheid en staat niet in dataset_results):
+      // had het account in de bewaarperiode geen kosten in de typen achter de voorwaarde, dan valt er niets op te halen
+      // (12 december 2026: een PMax die mei 2025 t/m feb 2026 liep, gaf "nog geen rijen; de sync haalt ze op"). Kosten
+      // groter dan nul tellen (niet DEKKING_MIN_KOSTEN): een kleine PMax in de bewaarperiode blijft een gat tot er rijen
+      // of een ophaal zijn. Zonder kostenPerType: niet te beoordelen, het oude gedrag.
+      const typen: readonly string[] | undefined = v.dekking?.typen
+        ?? (v.voorwaarde && v.voorwaarde in VOORWAARDE_TYPEN ? VOORWAARDE_TYPEN[v.voorwaarde as keyof typeof VOORWAARDE_TYPEN] : undefined);
+      if (inp.kostenPerType && typen) {
+        const vanM = bewaarVan.slice(0, 7);
+        const kosten = typen.some((t) => Object.entries(inp.kostenPerType![t] ?? {}).some(([m, k]) => m.slice(0, 7) >= vanM && Number(k) > 0));
+        if (!kosten) {
+          const wat = v.voorwaarde ? VOORWAARDE_HEEFT[v.voorwaarde] : `kosten in ${typen.join(", ")}`;
+          return oordeel("niet_van_toepassing", { van: bewaarVan, tot: verwacht.tot }, `${v.label}: niet van toepassing (geen ${wat} in de bewaarperiode van ${bewaar} maanden)`);
+        }
+      }
+      return oordeel("inhaal_loopt", { van: bewaarVan, tot: verwacht.tot }, `${v.label}: nog geen rijen; de sync haalt ze op`);
     }
     return oordeel("bewaarregel", { van: bewaarVan, tot: verwacht.tot }, `${v.label}: ${regel}; aanwezig ${periodeTekst(aanwezig, v.korrel)}`);
   }

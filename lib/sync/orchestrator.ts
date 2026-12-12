@@ -174,7 +174,7 @@ import { maandagVanWeek } from "../api/google-weekvensters";
 import {
   leesLaagStand, planVooraf, poortVanaf, planNaPoort, planMaandvenster, overslaanTekst, conversieVensterDagen, maandSelectie,
   gebeurtenissenUit, MAANDLAAG, WEKELIJKSE_EENHEID_NAMEN, STANDAARD_CONVERSIEVENSTER_DAGEN,
-  planHistorie, historieStart, HISTORIE_DATASETS, DETAIL_GETTERS, vanafMaand, historieBeschikbaarheid,
+  planHistorie, historieStart, HISTORIE_DATASETS, DETAIL_GETTERS, vanafMaand, historieBeschikbaarheid, pmaxMaandenVoorPlaatsingen,
   type LaagInfo, type HistorieBesluit, type LaagPlan, type WekelijkseEenheid, type PoortUitkomst, type ConversieactieVenster,
 } from "./wekelijkse-laag";
 import { lokaal } from "./nacht-tijdzone";
@@ -980,6 +980,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   let campaignNegRaw: Awaited<ReturnType<typeof getCampaignNegatives>> = [];
   let sharedNegRaw: Awaited<ReturnType<typeof getSharedSetNegatives>> = [];
 
+  // De campagnemaanden één keer gevraagd en gedeeld: de PMax-plaatsingen vragen alleen de maanden waarin PMax liep
+  // (getPmaxPlacementViewByMonth: één vraag per maand, performance_max_placement_view kent geen segments.month).
+  const campagnesBelofte = getCampaignMetricsByMonth(credentials, customerId, historieVan, endDate, convActionIds);
   try {
     [
       monthlyRaw, weeklyRaw, campaignsRaw, isRaw,
@@ -1006,7 +1009,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       // ads_account_weekly alle conversieacties terwijl ads_account_monthly uit dezelfde run alleen
       // de aangevinkte telde, en lazen de weekroutes en de forecast meer conversies dan de maand.
       getAccountMetricsByWeek(credentials, customerId, maandagVanWeek(historieVan), endDate, convActionIds),
-      getCampaignMetricsByMonth(credentials, customerId, historieVan, endDate, convActionIds),
+      campagnesBelofte,
       getCampaignImpressionShareByMonth(credentials, customerId, detailVan, endDate),
       getAdGroupPerformanceByMonth(credentials, customerId, detailVan, endDate),
       getWastefulSearchTermsByMonth(credentials, customerId, maandStart, endDate),
@@ -1032,7 +1035,8 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       getPmaxSearchCategoriesByMonth(credentials, customerId, startDate, endDate),
       // YouTube-placements (video/Demand Gen) — de basis voor uitsluitingsvoorstellen.
       getVideoPlacementsByMonth(credentials, customerId, detailVan, endDate),
-      getPmaxPlacementViewByMonth(credentials, customerId, detailVan, endDate),
+      campagnesBelofte.then((c) => getPmaxPlacementViewByMonth(credentials, customerId, detailVan, endDate,
+        pmaxMaandenVoorPlaatsingen(c, historieVan, detailVan, endDate))),
       // RSA-assets plus ad-meta (migratie 020, het RSA/W1-duo)
       getRsaAssetMetricsByMonth(credentials, customerId, detailVan, endDate),
       haalt("google_ads_ad_meta") ? getAdMeta(credentials, customerId) : Promise.resolve([]),
