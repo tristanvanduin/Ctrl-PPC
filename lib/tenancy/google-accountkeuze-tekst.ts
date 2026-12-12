@@ -121,11 +121,22 @@ export const OPERATIES_NACHTSYNC_GEMETEN = 49;
 export const OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN = 41;
 export const OPERATIES_PER_PMAX_CAMPAGNE = 2;
 export const AANGENOMEN_PMAX_CAMPAGNES = 20;
+/**
+ * De PMax-plaatsingen (performance_max_placement_view, sinds 12 december 2026): die view kent geen segments.month, dus
+ * één vraag per maand met PMax-vertoningen of -kosten (getPmaxPlacementViewByMonth in lib/api/google-ads.ts). Op elke
+ * VOLLE maandnacht (planMaandvenster: de weekdag van het account, ongeveer wekelijks, en bij eerste, alles, mislukt,
+ * selectie gewijzigd en verouderd) en bij een eerste sync is het detailvenster 24 maanden (planHistorie met "detailVan"),
+ * dus tot 25 vragen voor een account dat al 24 maanden PMax draait, waar de metingen hierboven (het nep-account heeft
+ * geen PMax) er hoogstens 1 tellen: 24 erbij, ELKE volle nacht, niet eenmalig (review 12 december 2026). Een gewone
+ * nacht vraagt 1 of 2. Minder vragen op de volle nacht kan niet zonder de schrijfstap te veranderen: daar vervangt
+ * replaceBatch de hele tabel ads_video_placements, dus een maand die niet gevraagd wordt, verdwijnt.
+ */
+export const OPERATIES_PMAX_PLAATSINGEN_EXTRA = 24;
 const metMarge = (n: number) => Math.ceil(Math.ceil(n / 10) * 10 * 1.2);
 /** Een EERSTE sync (13 maanden historie; de maandcijfers per account en campagne 24, zonder extra operaties), conservatief. */
-export const OPERATIES_PER_SYNC = metMarge(OPERATIES_EERSTE_SYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES;
+export const OPERATIES_PER_SYNC = metMarge(OPERATIES_EERSTE_SYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES + OPERATIES_PMAX_PLAATSINGEN_EXTRA;
 /** Een gewone nachtsync van een bestaande klant, conservatief. */
-export const OPERATIES_PER_NACHTSYNC = metMarge(OPERATIES_NACHTSYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES;
+export const OPERATIES_PER_NACHTSYNC = metMarge(OPERATIES_NACHTSYNC_GEMETEN) + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES + OPERATIES_PMAX_PLAATSINGEN_EXTRA;
 /**
  * Hoogstens zoveel syncs overdag per QUOTUMDAG (vanaf de reset van Google, quotumDagStart in lib/sync/quotum.ts; niet
  * per UTC-dag), platformbreed: de eerste syncs op de achtergrond (na handmatig én automatisch toevoegen) plus de
@@ -149,10 +160,11 @@ export const LIJST_MAX_OPERATIES = 101;
  */
 export const MAX_ONTDEK_OPERATIES_PER_NACHT = 300;
 /**
- * Met Basic (15.000, 11 december 2026): 6 x 304 overdag + 14 x 304 eerste syncs PER QUOTUMDAG (begrensOpQuotumdag telt
+ * Met Basic (15.000, 11 december 2026): 6 x 328 overdag + 13 x 328 eerste syncs PER QUOTUMDAG (begrensOpQuotumdag telt
  * de eerste syncs die de cron die quotumdag al startte; tot de review van 11 december 2026 gold de 14 per uurrun en klopte
- * deze som niet) + 300 ontdekking = 6.380, en
- * (15.000 - 6.380) / 100 = 86 bestaande klanten. Open vraag A6 is daarmee opgelost (er staan er 29). De eenmalige
+ * deze som niet) + 300 ontdekking = 6.532, en
+ * (15.000 - 6.532) / 124 = 68 bestaande klanten (86 tot 12 december 2026: met 304 en 100, vóór de PMax-plaatsingen per
+ * maand, OPERATIES_PMAX_PLAATSINGEN_EXTRA). Open vraag A6 is daarmee opgelost (er staan er 29). De eenmalige
  * inhaalslag van de dagopslag (nieuwste eerst, lib/sync/google-dagen.ts) kost ~160 maandstukken voor de dagtabellen
  * plus ~530 voor de regio's (gemeten 11 december 2026 over 29 klanten), verdeeld over enkele nachten door het
  * tijdbudget per klant; detail en historie kosten 0 (zelfde verzoeken, eerder begin).

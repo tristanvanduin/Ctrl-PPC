@@ -20,7 +20,13 @@
 // de opgehaalde maanden, ook gestopte (+2 per zo'n campagne). De videoplaatsingen per maand: 0 extra.
 // De PMax-plaatsingen (performance_max_placement_view, 12 december 2026): die view kent geen segments.month, dus één vraag
 // per maand met PMax-vertoningen of -kosten (getPmaxPlacementViewByMonth): 0 zonder PMax (was 1), op een gewone nacht 1
-// of 2, eenmalig bij het inhalen van het detail hoogstens 25 per PMax-account.
+// of 2, maar op ELKE volle maandnacht (de weekdag van het account, ongeveer wekelijks, plus eerste, alles, mislukt,
+// selectie gewijzigd, verouderd), bij een eerste sync en bij het inhalen van het detail is het detailvenster 24 maanden:
+// tot 25 per PMax-account, dus tot 24 meer dan de metingen. Niet eenmalig (review 12 december 2026). Daarom tellen
+// OPERATIES_PER_SYNC en OPERATIES_PER_NACHTSYNC OPERATIES_PMAX_PLAATSINGEN_EXTRA (24) erbij (lib/tenancy/
+// google-accountkeuze-tekst.ts): 328 en 124 (waren 304 en 100). Een volle nacht van een PMax-account met 24 maanden
+// PMax en N PMax-campagnes is zo ~49 + catalogus 1 + PMax-zoektermen 1 + 24 + 2N; de conservatieve schatting dekt dat
+// tot N = 20.
 //
 // DE BRON. Het quotum hoort bij het Cloud-project, niet bij een bureau of een klantaccount: "API access
 // levels are now managed per Google Cloud project", Explorer 2.880 operaties per dag voor productie-
@@ -469,8 +475,9 @@ export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: 
 // per quotumdag wat hij al startte (sync_runs met triggered_by 'cron' sinds quotumDagStart, lib/sync/nacht-stand-lezen.ts)
 // en start hij boven dit budget geen klant meer (begrensOpQuotumdag in lib/sync/nacht-tijdzone.ts): wat niet past,
 // wacht op de volgende quotumdag. Het budget is wat er van GOOGLE_DAGQUOTA over is na de syncs overdag
-// (OVERDAG_SYNCS_PER_DAG eerste syncs), de ontdekking en het live plafond: 15.000 - 6 x 304 - 300 - 100 = 12.776, ruim
-// boven de ~2.900 die 29 klanten conservatief kosten (en boven de 86 klanten van BESTAANDE_KLANTEN_BINNEN_QUOTA). Een
+// (OVERDAG_SYNCS_PER_DAG eerste syncs), de ontdekking en het live plafond: 15.000 - 6 x 328 - 300 - 100 = 12.632 (12.776
+// tot de PMax-plaatsingen per maand van 12 december 2026, met 304 per eerste sync), ruim boven de ~3.600 die 29 klanten
+// conservatief kosten (124 per nacht; en boven de 68 klanten van BESTAANDE_KLANTEN_BINNEN_QUOTA, waren 86). Een
 // schatting per run, geen meting: een eerste sync (sync_type backfill, lib/sync/nacht-stand-lezen.ts) telt als
 // OPERATIES_PER_SYNC, elke andere cronrun als OPERATIES_PER_NACHTSYNC; bestaande klanten gaan voor de eerste syncs, en
 // eerste syncs hoogstens MAX_EERSTE_SYNCS_PER_NACHT per QUOTUMDAG (begrensOpQuotumdag; review 11 december 2026: tot dan

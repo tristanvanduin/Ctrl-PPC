@@ -26,7 +26,7 @@ import { NextRequest } from "next/server";
 import { installeerNepFetch, maakCheck, wisKanaalEnv, type NepRegel } from "../sync/__nep_api";
 import { FakeSupabase } from "../decision/__fake_supabase";
 import { syncClient } from "../sync/orchestrator";
-import { WEKELIJKSE_EENHEID_NAMEN, weekdagVanKlant, dagIndex } from "../sync/wekelijkse-laag";
+import { WEKELIJKSE_EENHEID_NAMEN, weekdagVanKlant, dagIndex, HISTORIE_MAANDEN } from "../sync/wekelijkse-laag";
 
 /** Een moment (08:20 UTC, december 2026) dat NIET op de weekdag van de wekelijkse laag van dit account valt. */
 function opAndereDag(clientId: string): Date {
@@ -58,7 +58,7 @@ import {
   moetAutomatischNaKoppelen, BESTAANDE_KLANTEN_BINNEN_QUOTA, EERSTE_SYNC_NACHT_AANDEEL, GOOGLE_DAGQUOTA,
   MAX_SYNC_ALLE, OVERDAG_SYNCS_PER_DAG, MAX_EERSTE_SYNCS_PER_NACHT, MAX_KOSTENCHECKS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN,
   LIJST_MAX_OPERATIES, MAX_ONTDEK_OPERATIES_PER_NACHT, inStapTwee, mccRegelTekst, overgeslagenReden, standSamenvatting, syncBelofte,
-  OPERATIES_NACHTSYNC_GEMETEN, OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_PMAX_CAMPAGNE, OPERATIES_PER_SYNC,
+  OPERATIES_NACHTSYNC_GEMETEN, OPERATIES_NACHTSYNC_INCREMENTEEL_GEMETEN, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_PMAX_CAMPAGNE, OPERATIES_PMAX_PLAATSINGEN_EXTRA, OPERATIES_PER_SYNC,
   AANGENOMEN_PMAX_CAMPAGNES,
 } from "./google-accountkeuze-tekst";
 import { synckandidaten } from "./klanten";
@@ -1098,9 +1098,10 @@ async function main(): Promise<void> {
     check("T-AQ1 de wekelijkse laag bespaart: gewone nacht = volle nacht - 9 wekelijkse vragen + 1 poort (de metadata elke nacht)", nachtLaag === nacht0 - 8, `${nachtLaag} tegen ${nacht0}`);
     // Sinds 12 december 2026 vraagt de PMax-plaatsingsview per maand en alleen de maanden met PMax (lib/api/google-ads.ts,
     // getPmaxPlacementViewByMonth): het nep-account zonder PMax kost die vraag niet meer (was 1), dus 49 - 1 = 48.
-    // OPERATIES_NACHTSYNC_GEMETEN blijft 49: een account met PMax vraagt er op een gewone nacht 1 of 2.
+    // OPERATIES_NACHTSYNC_GEMETEN blijft 49: een account met PMax vraagt er op een gewone nacht 1 of 2. Op een VOLLE
+    // maandnacht (zoals deze meting: geen stand, dus "eerste") tot 25: dat telt OPERATIES_PMAX_PLAATSINGEN_EXTRA (T-AQ1p).
     check("T-AQ1 pakket 1 en Auto-Apply: een volle nacht is 46 + zoekwoordinventaris + doelgroeplijsten + Auto-Apply - PMax-plaatsingsview zonder PMax", nacht0 === 48, `${nacht0}`);
-    check("T-AQ1 het slechtste geval (poort plus alles, 49) past in de marge van OPERATIES_PER_NACHTSYNC", OPERATIES_PER_NACHTSYNC - OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES >= nacht0 + 1, `${OPERATIES_PER_NACHTSYNC}`);
+    check("T-AQ1 het slechtste geval (poort plus alles, 49) past in de marge van OPERATIES_PER_NACHTSYNC", OPERATIES_PER_NACHTSYNC - OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES - OPERATIES_PMAX_PLAATSINGEN_EXTRA >= nacht0 + 1, `${OPERATIES_PER_NACHTSYNC}`);
     // De teksten noemen de bovengrens van de eerste sync zoals de constante (review 11 december 2026: na Auto-Apply stond
     // er op vier plekken nog 219); een historische meting staat er met "meting van" bij.
     const bovengrensTeksten: Array<[string, RegExp]> = [
@@ -1115,6 +1116,35 @@ async function main(): Promise<void> {
       check(`T-AQ1 ${pad} noemt de bovengrens van de eerste sync als OPERATIES_EERSTE_SYNC_GEMETEN (${re.source.slice(0, 30)})`, !!m && Number(m[1]) === OPERATIES_EERSTE_SYNC_GEMETEN, m ? m[1] : "niet gevonden");
     }
     check("T-AQ1 het label van het slechtste geval noemt nacht0 + 1", /slechtste geval \(poort plus alles, (\d+)\)/.exec(readFileSync(join(process.cwd(), "lib/tenancy/__google_automatisch_test.ts"), "utf8"))?.[1] === String(nacht0 + 1));
+
+    // T-AQ1p (review 12 december 2026): een account dat al 24 maanden PMax draait, op een VOLLE maandnacht (hier: geen
+    // stand, dus "eerste"; ook de weekdagnacht, elke week). Het detailvenster is dan 24 maanden, en de PMax-plaatsingsview
+    // vraagt elke maand apart: 25 vragen, niet 1 of 2. De conservatieve schattingen tellen er OPERATIES_PMAX_PLAATSINGEN_EXTRA bij.
+    {
+      await nep.wachtTotStil();
+      const maanden: string[] = [];
+      for (let i = HISTORIE_MAANDEN; i >= 0; i -= 1) {
+        const d = new Date(Date.UTC(2026, 11 - i, 1));
+        maanden.push(d.toISOString().slice(0, 10));
+      }
+      nep.zet([tokenRegel,
+        { naam: "campagnemaanden met PMax", past: (v) => v.url.includes("searchStream") && /FROM campaign\b/.test(v.body) && /campaign\.advertising_channel_type/.test(v.body) && /segments\.month/.test(v.body) && /metrics\.conversions_value/.test(v.body),
+          antwoord: { json: [{ results: maanden.map((m) => ({ campaign: { id: "900", name: "pmax", status: "ENABLED", advertisingChannelType: "PERFORMANCE_MAX" }, segments: { month: m }, metrics: { impressions: 1000, clicks: 10, costMicros: 5_000_000, conversions: 1, conversionsValue: 10 } })) }] } },
+        { naam: "rest", past: (v) => v.url.includes("searchStream"), antwoord: { json: [] } }]);
+      await syncClient({ supabase: new FakeSupabase({ upsertOpSleutel: true }) as never, credentials: { clientId: "a", clientSecret: "b", refreshToken: "rt-meting-pmax-plaatsingen", developerToken: "d" },
+        clientId: "k1", customerId: "1111111111", syncType: "manual", nu: new Date("2026-12-07T12:00:00Z") });
+      // Zonder startDate/endDate (geen vast venster): de maandlaag plant zelf, en zonder stand is dat de volle nacht.
+      await nep.wachtTotStil();
+      const plaatsingVragen = nep.verzoeken.filter((v) => v.url.includes("searchStream") && /FROM performance_max_placement_view/.test(v.body)).length;
+      check("T-AQ1p volle nacht met 24 maanden PMax: de plaatsingsview vraagt elke maand van het detailvenster (25)", plaatsingVragen === HISTORIE_MAANDEN + 1, `${plaatsingVragen}`);
+      check("T-AQ1p OPERATIES_PMAX_PLAATSINGEN_EXTRA telt de vragen boven de ene van de meting (24)", OPERATIES_PMAX_PLAATSINGEN_EXTRA === plaatsingVragen - 1, `${OPERATIES_PMAX_PLAATSINGEN_EXTRA} tegen ${plaatsingVragen}`);
+      check("T-AQ1p de conservatieve schattingen rekenen de plaatsingen mee", OPERATIES_PER_NACHTSYNC === 60 + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES + OPERATIES_PMAX_PLAATSINGEN_EXTRA
+        && OPERATIES_PER_SYNC === 264 + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES + OPERATIES_PMAX_PLAATSINGEN_EXTRA, `${OPERATIES_PER_NACHTSYNC} en ${OPERATIES_PER_SYNC}`);
+      // Een volle nacht van zo'n account: de meting (49, slechtste geval 50) + catalogus 1 + PMax-zoektermen 1 + 24 erbij,
+      // plus 2 per PMax-campagne: past in OPERATIES_PER_NACHTSYNC tot AANGENOMEN_PMAX_CAMPAGNES campagnes.
+      check("T-AQ1p een volle nacht van een PMax-account met 24 maanden PMax past in OPERATIES_PER_NACHTSYNC",
+        OPERATIES_NACHTSYNC_GEMETEN + 1 + 1 + 1 + OPERATIES_PMAX_PLAATSINGEN_EXTRA + OPERATIES_PER_PMAX_CAMPAGNE * AANGENOMEN_PMAX_CAMPAGNES <= OPERATIES_PER_NACHTSYNC, `${OPERATIES_PER_NACHTSYNC}`);
+    }
   }
   // De eerste sync: één mechanisme, planEersteSync (lib/sync/eerste-sync.ts), ook na het automatisch toevoegen.
   check("T-AQ2 het dagplafond van de eerste sync is de waarde uit de quotasom (één bron)", EERSTE_SYNC_PER_DAG === OVERDAG_SYNCS_PER_DAG && MAX_SYNC_ALLE === OVERDAG_SYNCS_PER_DAG);

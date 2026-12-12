@@ -4940,7 +4940,9 @@ export async function getVideoPlacementsByMonth(
  * WELKE MAANDEN. Met `maanden` ("YYYY-MM") alleen die maanden: de orchestrator geeft de maanden waarin een
  * PERFORMANCE_MAX-campagne vertoningen of kosten had (pmaxMaandenVoorPlaatsingen in lib/sync/wekelijkse-laag.ts). Zonder
  * `maanden` alle maanden van het venster. Elke vraag is één operatie (kop van lib/sync/quotum.ts): op een gewone nacht
- * één of twee, eenmalig bij het inhalen van het detail hoogstens 25.
+ * één of twee; op elke volle maandnacht (de weekdag van het account, ongeveer wekelijks), bij een eerste sync en bij het
+ * inhalen van het detail is het venster 24 maanden, dus tot 25 (OPERATIES_PMAX_PLAATSINGEN_EXTRA in
+ * lib/tenancy/google-accountkeuze-tekst.ts telt die mee; niet eenmalig, review 12 december 2026).
  *
  * PLAFOND. PLAATSINGEN_LIMIET geldt PER MAAND (zoals hij bij de videoplaatsingen per maand geldt voor het hele venster):
  * het plafond is er tegen een ontsporend antwoord, niet om te verdelen, en een maand met 10.000 PMax-plaatsingen met
