@@ -5,7 +5,7 @@
 // daar in drie schrijfwijzen uit kwam. Een test die de Nederlandse notatie vastlegt is de enige
 // manier waarop dat niet stilletjes terugkomt.
 
-import { formatRoas, formatPercent, formatDeltaPercent, formatCurrency, formatNumber } from "./forecast-format";
+import { formatRoas, formatPercent, formatDeltaPercent, formatCurrency, formatNumber, jaarRatio, maandRatioZichtbaar } from "./forecast-format";
 
 let passed = 0, failed = 0;
 function assert(condition: boolean, label: string): void {
@@ -39,6 +39,13 @@ assert(formatDeltaPercent(Infinity) === "—", "een oneindig verschil is geen ve
 // een gewone spatie tikt, krijgt een test die faalt op iets dat goed is.
 assert(formatCurrency(143520) === "€ 143.520", "een bedrag krijgt de Nederlandse duizendpunt en een harde spatie");
 assert(formatNumber(1196) === "1.196", "een aantal ook");
+
+// Ronde op een echte klant (11 december 2026): Prognose en Doelen gaven voor dezelfde maandtabel een andere
+// ratio (december 94% tegen "—", het jaar -22% tegen 75%). Eén regel, in de vorm van de maanden.
+assert(jaarRatio({ annualTarget: 1370, diffPct: -22.2 }, 1066) !== null && Math.abs(jaarRatio({ annualTarget: 1370, diffPct: -22.2 }, 1066)! - 0.778) < 1e-9, "jaarRatio: de jaarprognose tegen het doel, als deel (78%), niet als afwijking");
+assert(jaarRatio({ annualTarget: 0, diffPct: 0 }, 10) === null && jaarRatio({ annualTarget: 100, diffPct: 5 }, null) === null, "jaarRatio: zonder doel of prognose geen ratio");
+assert(maandRatioZichtbaar({ realized: null, forecast: 165 }, true), "een prognosemaand (december) krijgt zijn ratio, op beide tabbladen");
+assert(!maandRatioZichtbaar({ realized: null, forecast: null }, true) && !maandRatioZichtbaar({ realized: 10, forecast: null }, false), "geen data of geen doel: geen ratio");
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

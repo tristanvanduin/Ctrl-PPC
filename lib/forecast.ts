@@ -187,6 +187,9 @@ export interface ClientForecast {
    * jaardoel" kunnen zeggen. Ontbreekt hij, dan de schatting, zoals voorheen.
    */
   doelHerkomst?: DoelHerkomstPerMetric;
+  /** Het jaar van de prognose (ClientHistoricalData.currentYear): de maandlabels ("Sep") dragen geen jaar,
+   *  en de CPA-trend noemt zijn vensters met jaar, zoals de scorecard (vensterTekst). */
+  jaar?: number;
 }
 
 export const ALLE_FORECAST_METRICS: readonly ForecastMetric[] = ["conversions", "revenue", "roas", "cpa"];
@@ -1539,5 +1542,6 @@ export function computeForecast(data: ClientHistoricalData): ClientForecast {
     dataMaturity: maturity,
     // Alleen als hij er is: een prognose zonder herkomst blijft hetzelfde object als voorheen.
     ...(data.doelHerkomst ? { doelHerkomst: data.doelHerkomst } : {}),
+    ...(Number.isInteger(data.currentYear) ? { jaar: data.currentYear } : {}),
   };
 }

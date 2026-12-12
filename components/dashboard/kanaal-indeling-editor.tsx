@@ -17,8 +17,10 @@
 // de oude nummering (1 Blokken, 2 Blok toevoegen).
 // Het sjabloon is dat van de KLANT, niet van dit tabblad: kiezen op Google geldt voor de hele klant, met
 // dezelfde opslag als de editor van het Overzicht (lib/indeling/kanaal-sjabloon.ts). Bij een klant met één
-// kanaal (geen tabblad Alle kanalen) is deze editor zo de volledige editor. Opslaan schrijft eerst het
-// sjabloon (alleen als er een ander gekozen is), dan de blokken van dit tabblad. Alleen voor "Alleen deze
+// kanaal (geen tabblad Alle kanalen) is deze editor zo de volledige editor, en zet het sjabloon de blokken
+// van dit tabblad (besluit eigenaar 12 december 2026, lib/indeling/kanaal-sjabloon.ts): een klik op een
+// kaartje toont ze meteen (kiesSjabloon), zolang dit tabblad geen eigen blokken heeft. Opslaan schrijft eerst
+// het sjabloon (alleen als er een ander gekozen is), dan de blokken van dit tabblad (een volger: niets). Alleen voor "Alleen deze
 // klant": als bureaustandaard staat stap 1 er niet (het sjabloon van het bureau kies je op Alle kanalen).
 // De handlers van vóór het herontwerp zijn ongewijzigd (lib/indeling/__pagina_aanpassen_test.ts hasht ze);
 // het sjabloon zit in een eigen handler ervoor (opslaanMetSjabloon).
@@ -46,7 +48,7 @@ import type { IndelingRechten } from "@/lib/indeling/antwoord";
 import { TOEVOEG_KOP_ID, VAST_UITLEG, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
 import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import type { BlokInstelling, DashboardIndeling } from "@/lib/indeling/sjablonen";
-import { moetSjabloonOpslaan, sjabloonOpslag } from "@/lib/indeling/kanaal-sjabloon";
+import { moetSjabloonOpslaan, sjabloonKiesbaar, sjabloonOpslag, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
 import { SjabloonKeuze } from "./sjabloon-keuze";
 import {
   ANNULEER_KLASSE, BlokMenu, DoelKeuze, Groepkop, KlantZietSchakelaar, PaneelKop, PaneelUitleg, PRIMAIR_KLASSE, Stap, TERUG_KLASSE, ToevoegRij,
@@ -87,10 +89,30 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
     huidig: SjabloonId;
     bureau: DashboardIndeling | null | undefined;
     slaOp: (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null) => Promise<string | null>;
+    /** Wat opslaan hier zichtbaar maakt (sjabloonEffectOpKanaal); weglaten: het Overzicht en de woorden. */
+    effect?: SjabloonEffect;
+    /** Of de klant omzet heeft (de zin onder de kaartjes noemt de woorden alleen zonder omzet). */
+    heeftOmzet?: boolean | null;
+    /**
+     * Bij één kanaal zonder eigen kanaalindeling (effect "tabblad"): de blokken van een sjabloon op dit
+     * kanaal (kanaalSjabloonVariant; null = Standaard). Een klik op een kaartje laat ze dan meteen als
+     * voorbeeld zien, zolang dit tabblad het sjabloon volgt.
+     */
+    variant?: (s: SjabloonId) => readonly KanaalBlokInstelling[] | null;
+    /** ?indeling=sjabloon:<id> bij één kanaal: het tabblad toont dat sjabloon al, dus de editor begint daar (Opslaan schrijft het). */
+    beginGekozen?: SjabloonId | null;
+    /** Het kanaal van de kaartjes: bij effect "tabblad" beschrijven ze de kanaalvariant (kanaalVariantOmschrijving). */
+    kanaal?: Kanaal;
   };
 }) {
-  const volgt = bron === "bureau" || bron === "product";
-  const [concept, setConcept] = useState<KanaalConcept>(() => beginKanaalConcept(kanaal, begin, weergave, volgt));
+  // De kanaalvariant van het sjabloon (bron "sjabloon", één kanaal) is ook volgen: geen eigen keuze.
+  const volgt = bron === "bureau" || bron === "product" || bron === "sjabloon";
+  // Met een sjabloon uit de adresbalk (beginGekozen) begint het concept bij de blokken van dat sjabloon: dat
+  // toont het tabblad al, en anders sprong het bij openen terug naar het opgeslagen sjabloon.
+  const beginSjabloon = sjabloon?.beginGekozen && sjabloon.beginGekozen !== sjabloon.huidig ? sjabloon.beginGekozen : null;
+  const [concept, setConcept] = useState<KanaalConcept>(() => (beginSjabloon && sjabloon?.variant && volgt
+    ? beginKanaalConcept(kanaal, sjabloon.variant(beginSjabloon), weergave, true)
+    : beginKanaalConcept(kanaal, begin, weergave, volgt)));
   const [bezig, setBezig] = useState(false);
   const [fout, setFout] = useState<string | null>(null);
   const [doel, setDoel] = useState<"klant" | "bureau">("klant");
@@ -98,7 +120,7 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
   const [ookEigen, setOokEigen] = useState(false);
   const [sleept, setSleept] = useState<number | null>(null);
   // Het sjabloon dat in deze editor gekozen is; null = niets gekozen (het huidige blijft).
-  const [gekozenSjabloon, setGekozenSjabloon] = useState<SjabloonId | null>(null);
+  const [gekozenSjabloon, setGekozenSjabloon] = useState<SjabloonId | null>(beginSjabloon);
   const naamKanaal = KANAAL_NAAM[kanaal];
 
   // Elke wijziging gaat meteen als voorbeeld naar het tabblad, en een eerdere proefrun telt niet meer.
@@ -158,7 +180,7 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
   // Eerst het sjabloon van de klant (alleen als er een ander gekozen is), met dezelfde opslag als de
   // Overzicht-editor; lukt dat niet, dan niets van dit tabblad. Daarna het gewone opslaan hierboven.
   const opslaanMetSjabloon = async () => {
-    if (sjabloon && doel === "klant" && moetSjabloonOpslaan(gekozenSjabloon, sjabloon.huidig)) {
+    if (sjabloon && doel === "klant" && sjabloonKiesbaar(sjabloon.effect ?? "overzicht-en-woorden") && moetSjabloonOpslaan(gekozenSjabloon, sjabloon.huidig)) {
       const v = sjabloonOpslag(gekozenSjabloon, weergave, sjabloon.bureau);
       if (!v.ok) { setFout(v.fout); return; }
       setBezig(true);
@@ -168,6 +190,19 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
       if (melding) { setFout(melding); return; }
     }
     await opslaan();
+  };
+
+  // Een kaartje in stap 1. Bij één kanaal, zolang dit tabblad het sjabloon volgt (geen eigen blokken in dit
+  // concept), meteen de blokken van dat sjabloon als voorbeeld; het concept blijft een volger, dus Opslaan
+  // schrijft alleen het sjabloon en geen eigen kanaalindeling (die zou het sjabloon daarna overschrijven).
+  // Terug naar het huidige sjabloon (nieuw null): het begin van de editor, wat na Opslaan blijft staan. Niet de
+  // variant van het huidige: komt dat uit de bureaustandaard en heeft het bureau een kanaalindeling, dan staat
+  // die er (review 12 december 2026).
+  const kiesSjabloon = (s: SjabloonId) => {
+    const nieuw = s === sjabloon?.huidig ? null : s;
+    setGekozenSjabloon(nieuw);
+    setFout(null);
+    if (sjabloon?.variant && concept.volgt) wijzig(nieuw === null ? beginKanaalConcept(kanaal, begin, weergave, volgt) : beginKanaalConcept(kanaal, sjabloon.variant(nieuw), weergave, true));
   };
 
   async function terugNaarStandaard() {
@@ -262,10 +297,12 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
         </p>
 
         {metSjabloon && sjabloon && (
-          <Stap kopId="stap-sjabloon" titel="1 · Kies een sjabloon"
-            uitleg={{ label: "Uitleg bij het sjabloon", tekst: "Het sjabloon bepaalt de opbouw van het Overzicht en de woorden in de kerncijfers (omzet, leads of conversies). Het geldt voor de hele klant; de blokken hieronder zijn alleen van dit tabblad." }}>
-            <SjabloonKeuze huidig={sjabloon.huidig} gekozen={gekozenSjabloon}
-              onKies={(s) => { setGekozenSjabloon(s === sjabloon.huidig ? null : s); setFout(null); }} />
+          <Stap kopId="stap-sjabloon" titel={sjabloonKiesbaar(sjabloon.effect ?? "overzicht-en-woorden") ? "1 · Kies een sjabloon" : "1 · Sjabloon"}
+            uitleg={{ label: "Uitleg bij het sjabloon", tekst: (sjabloon.effect ?? "overzicht-en-woorden") === "overzicht-en-woorden"
+              ? "Het sjabloon bepaalt de opbouw van het Overzicht en de woorden in de kerncijfers (omzet, leads of conversies). Het geldt voor de hele klant; de blokken hieronder zijn alleen van dit tabblad."
+              : "Deze klant heeft één kanaal, dus dit tabblad is zijn Overzicht. Het sjabloon bepaalt hier de blokken (tenzij dit tabblad een eigen indeling heeft), zonder omzet de woorden in de kerncijfers (leads of conversies), en de opbouw van het klantrapport." }}>
+            <SjabloonKeuze huidig={sjabloon.huidig} gekozen={gekozenSjabloon} effect={sjabloon.effect} heeftOmzet={sjabloon.heeftOmzet ?? null} kanaal={sjabloon.kanaal}
+              onKies={kiesSjabloon} />
           </Stap>
         )}
 

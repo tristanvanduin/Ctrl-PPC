@@ -13,7 +13,8 @@
 // (verzonnen namen en id's) en faalt op de code van 67ac73c.
 
 import { FakeSupabase } from "../decision/__fake_supabase";
-import { runSecondOpinionAudit } from "./evaluator";
+import { ontbrekendeKoppeling, runSecondOpinionAudit } from "./evaluator";
+import { readFileSync } from "node:fs";
 import { computeExecutiveSummary, TOP_ACTIES_UITLEG } from "./types";
 import { accountSoort, mixVan, nietAankoopTekst, perActieAnalyse, soortVanActie, type ActieInfo, type ActieMaandRij } from "./conversiemix";
 import { meetcontrole, type MaandRij } from "./meetcontrole";
@@ -339,6 +340,18 @@ async function main() {
     const rijen: MaandRij[] = maanden("2025-12-01", EIND).map((month) => ({ month, cost: 300, conversions: 0, conversions_value: 0 }));
     const m = meetcontrole(rijen, EIND, false, geld);
     check("#50 zonder één conversie in 12 maanden: Niet beoordeeld, geen 'Geen meetafwijkingen: .'", m.score === "Niet beoordeeld" && !m.comments.includes("Geen meetafwijkingen: .") && m.comments.includes("Geen enkele conversie"), `${m.score}: ${m.comments}`);
+  }
+
+  {
+    // Review 11 december 2026: een gekoppelde klant kreeg vier controles "niet beoordeeld" met alleen een
+    // info-regel zonder klant en zonder oorzaak. Nu een waarschuwing met clientId en wat ontbrak.
+    const zonderId = ontbrekendeKoppeling("k1", null, null);
+    check("koppeling: zonder customerId zegt de log dat", zonderId?.ontbreekt === "customerId" && zonderId.clientId === "k1");
+    const kapot = ontbrekendeKoppeling("k1", "123", { ok: false, toestand: "kapot", agencyId: "b1", melding: "x", reden: "invalid_grant", opnieuwKoppelen: true });
+    check("koppeling: zonder bruikbare bureaukoppeling de toestand, het bureau en de reden", kapot?.ontbreekt === "credentials" && kapot.toestand === "kapot" && kapot.agencyId === "b1" && kapot.reden === "invalid_grant", JSON.stringify(kapot));
+    check("koppeling: met beide niets te melden", ontbrekendeKoppeling("k1", "123", { ok: true, credentials: {} as never, agencyId: "b1" }) === null);
+    const bron = readFileSync("lib/second-opinion/evaluator.ts", "utf8");
+    check("koppeling: de log staat op warn", /logger\.warn\("\[second-opinion\] geen bruikbare Google-koppeling[^"]*", ontbreekt\)/.test(bron));
   }
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);

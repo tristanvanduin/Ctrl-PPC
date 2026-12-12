@@ -215,8 +215,11 @@ async function main() {
     && mo.indexOf("credentials: await merchantCredentialsVanBureau(supabase, clientId)") > i2
     && (mo.match(/googleToegangVoorKlant\(/g) ?? []).length === 1, String(i2));
   const ev = lees("lib/second-opinion/evaluator.ts");
-  check("second opinion: credentialsVoorKlant(supabase, clientId), één keer, doorgegeven aan loadFromSupabase",
-    (ev.match(/credentialsVoorKlant\(supabase, clientId\)/g) ?? []).length === 1 && /loadFromSupabase\([^)]*credentials, customerId\)/.test(ev));
+  // Sinds de review van 11 december 2026 googleToegangVoorKlant (met de toestand, voor de waarschuwing in de log);
+  // dezelfde bureaukoppeling van dezelfde klant als credentialsVoorKlant.
+  check("second opinion: googleToegangVoorKlant(supabase, clientId), één keer, doorgegeven aan loadFromSupabase",
+    (ev.match(/googleToegangVoorKlant\(supabase, clientId\)/g) ?? []).length === 1 && /toegang\?\.ok \? toegang\.credentials : null/.test(ev)
+    && /loadFromSupabase\([^)]*credentials, customerId\)/.test(ev));
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);

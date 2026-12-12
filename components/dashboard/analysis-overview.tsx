@@ -6,6 +6,7 @@ import { dbSelect } from "@/lib/data-access/client-read";
 import {
   ANALYSE_CATALOGUS,
   KANAAL_LABEL,
+  analysesVoorKanalen,
   groepeerOpStatus,
   laatsteRunPerSectie,
   type AnalyseKanaal,
@@ -76,8 +77,11 @@ function Regel({ a, onKies }: { a: AnalyseStatus; onKies?: (k: AnalyseKanaal) =>
 export function AnalysisOverview({
   clientId,
   onKiesKanaal,
+  kanalen = null,
 }: {
   clientId: string;
+  /** De kanalen van de klant: alleen hun analyses tellen (analysesVoorKanalen). Null: de hele catalogus. */
+  kanalen?: readonly string[] | null;
   /** Klik op een regel springt naar het kanaaltabblad waar die analyse te draaien is. */
   onKiesKanaal?: (kanaal: AnalyseKanaal) => void;
 }) {
@@ -105,7 +109,8 @@ export function AnalysisOverview({
   // elke render, en dan klapt React eruit op het moment dat de data binnenkomt -- precies de
   // volgorde die je in de demo pas ziet, niet in tsc. Bij runs === null is de kaart een laadvlak
   // en zijn deze twee onschadelijk.
-  const { uitgevoerd, open } = groepeerOpStatus(runs ?? new Map());
+  const { uitgevoerd, open } = groepeerOpStatus(runs ?? new Map(), undefined, kanalen);
+  const totaal = analysesVoorKanalen(kanalen).length;
   const openLijst = useTruncatedList(open, openZichtbaar(uitgevoerd.length));
   const uitgevoerdLijst = useTruncatedList(uitgevoerd, UITGEVOERD_ZICHTBAAR);
 
@@ -120,7 +125,7 @@ export function AnalysisOverview({
         <div className="flex-1">
           <h3 className="text-title font-semibold text-brand-gray">Alle analyses</h3>
           <p className="text-micro text-muted-foreground mt-0.5">
-            {uitgevoerd.length} van {ANALYSE_CATALOGUS.length} gedraaid · klik een regel om naar het kanaal te gaan waar hij staat
+            {uitgevoerd.length} van {totaal} gedraaid · klik een regel om naar het kanaal te gaan waar hij staat
           </p>
         </div>
       </div>

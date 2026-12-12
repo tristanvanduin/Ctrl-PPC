@@ -222,14 +222,14 @@ export function computeHealthScore(
       anomalies.push({
         severity: "warning",
         title: "CPA stijgt snel",
-        description: `CPA steeg ${Math.round(cpaTrend)}% van ${fmt(firstCpa)} naar ${fmt(lastCpa)}.`,
+        description: `CPA steeg ${Math.round(cpaTrend)}% van ${fmt(firstCpa)} naar ${fmt(lastCpa)}${t.vensters ? ` (${t.vensters}, heel account)` : ""}.`,
       });
     }
     if (cpaTrend < -25) {
       anomalies.push({
         severity: "info",
         title: "CPA daalt sterk",
-        description: `CPA daalde ${Math.round(Math.abs(cpaTrend))}%. Efficiency verbetert.`,
+        description: `CPA daalde ${Math.round(Math.abs(cpaTrend))}%${t.vensters ? ` (${t.vensters}, heel account)` : ""}. Efficiency verbetert.`,
       });
     }
   }

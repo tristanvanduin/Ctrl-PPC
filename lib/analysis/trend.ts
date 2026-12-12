@@ -91,6 +91,12 @@ export interface CpaTrend {
   huidig: number;
   /** De maanden die vergeleken zijn, voor in de tekst naar de gebruiker. */
   periode: string;
+  /**
+   * De twee vensters voluit: "sep–nov 2026 tegen jun–aug 2026" (vensterTekst). Leeg zonder maanden. Ronde op een
+   * echte klant (11 december 2026): het Overzicht zei "CPA steeg 27%" en de scorecard op Campagnes "CPA-trend
+   * −23% over de laatste maanden", en geen van beide noemde welke maanden.
+   */
+  vensters?: string;
   stijgt: boolean;
   stijgtHard: boolean;
   daalt: boolean;
@@ -154,13 +160,14 @@ export function cpaTrendFrom(points: readonly TrendPunt[]): CpaTrend {
     pct = trendOver(waarden);
   }
 
+  const vensters = vensterTekst(recentVenster.map((p) => p.monthLabel), eerderVenster.map((p) => p.monthLabel));
   const eersteLabel = gerealiseerd[gerealiseerd.length - 2 * venster]?.monthLabel;
   const laatsteLabel = gerealiseerd[gerealiseerd.length - 1]?.monthLabel;
-  const periode = eersteLabel && laatsteLabel ? ` (${eersteLabel} t/m ${laatsteLabel})` : "";
+  const periode = eersteLabel && laatsteLabel ? ` (${maandKort(eersteLabel)} t/m ${maandKort(laatsteLabel)})` : "";
 
   const oordeel = zonderConversies.length === 0 && !teWeinigConversies;
   return {
-    pct: teWeinigConversies ? null : Number.isFinite(pct) ? pct : 0, vorig, huidig, periode,
+    pct: teWeinigConversies ? null : Number.isFinite(pct) ? pct : 0, vorig, huidig, periode, vensters,
     stijgt: oordeel && pct > CPA_TREND.stijgt,
     stijgtHard: oordeel && pct > CPA_TREND.stijgtHard,
     daalt: oordeel && pct < CPA_TREND.daalt,
@@ -170,6 +177,23 @@ export function cpaTrendFrom(points: readonly TrendPunt[]): CpaTrend {
 }
 
 const isGetal = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** "2026-09-01" -> "sep 2026"; een label dat al leesbaar is ("Sep") blijft zoals het is. */
+function maandKort(label: string | undefined): string {
+  const m = /^(\d{4})-(\d{2})/.exec(label ?? "");
+  if (!m) return (label ?? "").trim();
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)).toLocaleDateString("nl-NL", { month: "short", year: "numeric", timeZone: "UTC" }).replace(".", "");
+}
+
+/** "sep 2026–nov 2026 tegen jun 2026–aug 2026": het recente venster tegen het eerdere. Leeg zonder labels. */
+export function vensterTekst(recent: readonly (string | undefined)[], eerder: readonly (string | undefined)[]): string {
+  const deel = (xs: readonly (string | undefined)[]) => {
+    const a = maandKort(xs[0]), b = maandKort(xs[xs.length - 1]);
+    return !a || !b ? "" : a === b ? a : `${a}–${b}`;
+  };
+  const r = deel(recent), e = deel(eerder);
+  return r && e ? `${r} tegen ${e}` : "";
+}
 
 /**
  * De CPA-punten van een forecast met de kosten en conversies van dezelfde maand erbij, zodat
@@ -202,7 +226,8 @@ export function cpaTrendUitMaanden(maanden: readonly { cost: number; conversions
 }
 
 /** De CPA-factor van een scorecard: het percentage, of waarom er geen is. */
-export function cpaFactorTekst(t: CpaTrend): { beoordeeld: boolean; pct: number; tekst: string } {
+/** `scope`: waarover de trend gaat ("Search-campagnes"), zodat hij niet leest als die van het hele account. */
+export function cpaFactorTekst(t: CpaTrend, scope?: string): { beoordeeld: boolean; pct: number; tekst: string } {
   if (t.pct === null) {
     return {
       beoordeeld: false, pct: 0,
@@ -211,7 +236,7 @@ export function cpaFactorTekst(t: CpaTrend): { beoordeeld: boolean; pct: number;
         : "Te weinig maanden met conversies voor een CPA-trend — niet beoordeeld",
     };
   }
-  return { beoordeeld: true, pct: t.pct, tekst: `CPA-trend ${t.pct >= 0 ? "+" : ""}${Math.round(t.pct)}% over de laatste maanden (kosten gedeeld door conversies per venster)` };
+  return { beoordeeld: true, pct: t.pct, tekst: `CPA-trend ${t.pct >= 0 ? "+" : ""}${Math.round(t.pct)}% ${t.vensters ? `(${t.vensters}${scope ? `, ${scope}` : ""})` : `over de laatste maanden${scope ? ` (${scope})` : ""}`} (kosten gedeeld door conversies per venster)` };
 }
 
 /**
@@ -232,12 +257,25 @@ export function cpaFactorTekst(t: CpaTrend): { beoordeeld: boolean; pct: number;
  * € 2,80 met één conversie "niet beoordeeld". Twee maanden kosten zonder één conversie blijven
  * gemarkeerd.
  */
-export function cpaTrendVanForecast(forecast: Pick<ClientForecast, "cpa" | "adSpend"> & Partial<Pick<ClientForecast, "conversions">>): CpaTrend {
-  const punten = cpaPuntenMetSommen(forecast, forecast.cpa.points);
+export function cpaTrendVanForecast(forecast: Pick<ClientForecast, "cpa" | "adSpend"> & Partial<Pick<ClientForecast, "conversions" | "jaar">>): CpaTrend {
+  // Met het jaar van de prognose krijgen de maanden een label met jaar ("2026-09"), zodat de vensters
+  // dezelfde notatie hebben als die van de scorecard ("sep 2026–nov 2026"; review 11 december 2026:
+  // "Sep–Nov tegen Jun–Aug" naast "sep 2026–nov 2026 tegen jun 2026–aug 2026").
+  // De maanden zonder conversies houden hun eigen label ("Jul"): die zinnen noemen de maand zoals de grafiek.
+  const jaar = forecast.jaar;
+  const oudLabel = new Map<string, string>();
+  const metJaar = <P extends { month: number; monthLabel?: string }>(p: P): P => {
+    if (!jaar || !(p.month >= 1 && p.month <= 12)) return p;
+    const label = `${jaar}-${String(p.month).padStart(2, "0")}-01`;
+    if (p.monthLabel !== undefined) oudLabel.set(label, p.monthLabel);
+    return { ...p, monthLabel: label };
+  };
+  const punten = cpaPuntenMetSommen(forecast, forecast.cpa.points.map(metJaar));
   const gewoon = median(punten.filter((p) => p.realized !== null).map((p) => p.realized as number))
     ?? (forecast.cpa.kpi.annualTarget > 0 ? forecast.cpa.kpi.annualTarget : null);
   const maandenMetKosten = punten.filter((p) => p.realized !== null || p.geenNoemer).length;
   const telt = (p: (typeof punten)[number]) =>
     !p.geenNoemer || (gewoon === null ? maandenMetKosten >= 2 : (forecast.adSpend.points[p.month - 1]?.realized ?? 0) >= gewoon);
-  return cpaTrendFrom(punten.filter((p) => (p.realized !== null || p.geenNoemer) && telt(p)));
+  const t = cpaTrendFrom(punten.filter((p) => (p.realized !== null || p.geenNoemer) && telt(p)));
+  return oudLabel.size ? { ...t, zonderConversies: t.zonderConversies.map((l) => oudLabel.get(l) ?? l) } : t;
 }

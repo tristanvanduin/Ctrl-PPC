@@ -6,7 +6,8 @@
 // ── WAT "HET KANAALTABBLAD" HIER IS ─────────────────────────────────────────
 //
 // Wat het tabblad Overzicht tekent als er een kanaal gekozen is: GoogleView, MetaView, LinkedInView en
-// MicrosoftView (client-dashboard.tsx). Voor de klanten met één kanaal IS dat hun hele Overzicht.
+// MicrosoftView (client-dashboard.tsx). Voor de klanten met één kanaal IS dat hun hele Overzicht, en daar zet
+// het sjabloon van de klant de blokken (een keuze uit deze catalogus, lib/indeling/kanaal-sjabloon.ts).
 // Buiten de indeling, en dus vast:
 //   - de kop van de pagina: de kanaaltabs en de KPI-band (vertrouwd), OverzichtBovenkant (nieuw); de
 //     kanaaltaal blijft daar precies zoals hij was;

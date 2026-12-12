@@ -136,8 +136,10 @@ export function geoDagRegels(kanalen: readonly GeoPeriodeKanaal[], niveau: GeoNi
   const regels: string[] = [];
   const zonder: string[] = [];
   let deelsMaand = false;
+  const onvolledig: string[] = [];
   for (const k of kanalen) {
     const t = k.nu[niveau];
+    if (t.onvolledig && t.rows.length > 0) onvolledig.push(KANAAL_NAAM[k.kanaal]);
     const v = k.toen?.[niveau] ?? null;
     if (t.label) { regels.push(`${KANAAL_NAAM[k.kanaal]}: ${t.label}.`); deelsMaand = true; }
     if (v?.label) regels.push(`${KANAAL_NAAM[k.kanaal]} in de vergelijkingsperiode: ${v.label}.`);
@@ -145,7 +147,7 @@ export function geoDagRegels(kanalen: readonly GeoPeriodeKanaal[], niveau: GeoNi
     if (t.rows.length === 0) zonder.push(KANAAL_NAAM[k.kanaal]);
   }
   regels.push(...buiten);
-  const delen = [deelsMaand ? "Google deels per maand" : null, zonder.length ? `zonder ${zonder.join(", ")}` : null].filter((x): x is string => !!x);
+  const delen = [deelsMaand ? "Google deels per maand" : null, onvolledig.length ? `${onvolledig.join(", ")} niet over de hele periode` : null, zonder.length ? `zonder ${zonder.join(", ")}` : null].filter((x): x is string => !!x);
   return { toevoeging: delen.length ? delen.join(" · ") : null, regels: [...new Set(regels)] };
 }
 

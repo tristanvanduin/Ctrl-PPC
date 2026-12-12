@@ -246,6 +246,17 @@ console.log("De tabbladen: aan samengevat, uit ongewijzigd");
   }));
   check("kanaal, nieuw: Account Health samengevat", /data-samenvatting="health"/.test(html) && /aria-controls="uitklap-health-meta"/.test(html));
   check("kanaal, nieuw: Pacing & jaaroverzicht met de samenvatting en de tabel achter een knop", /data-pacing-samenvatting/.test(html) && /aria-controls="uitklap-pacing-tabel-kanaal"/.test(html));
+  // 11 december 2026 (ronde op een echte klant): op 1920 px stonden Account Health (502 px, vijf
+  // anomalieën) en Pacing (364 px) naast elkaar zonder vrijstelling: check-kaarthoogte keurde de rij
+  // als rafelig af. De rij mag ongelijk zijn, met reden; op Google (nieuw) net zo.
+  const rijGezondheid = /<div class="[^"]*min-\[1800px\]:grid-cols-2" data-rij-ongelijk="([^"]+)">(?:(?!<\/section)[\s\S])*data-samenvatting="health"/.exec(html);
+  check("kanaal, nieuw: de rij Account Health | Pacing draagt data-rij-ongelijk met reden", !!rijGezondheid && rijGezondheid[1].trim().length > 10);
+  {
+    const g = readFileSync(join(__dirname, "..", "components", "dashboard", "google-view.tsx"), "utf8");
+    const i = g.indexOf('titel="Gezondheid en pacing"');
+    const rij = g.slice(i, g.indexOf("<HealthBadge", i));
+    check("Google, nieuw: de rij Account Health | Pacing draagt data-rij-ongelijk met reden", i > 0 && /data-rij-ongelijk="[^"]{10,}"/.test(rij));
+  }
 
   // SCHAKELAAR UIT. MetaView en CrossChannelView renderen hier zonder hun eigen provider alleen de
   // laadstaat, dus een vergelijking van die twee zou niets zeggen over de gewijzigde blokken. Wat

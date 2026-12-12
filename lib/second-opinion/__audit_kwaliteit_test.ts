@@ -206,6 +206,12 @@ async function main() {
   // Google-aanroep). Hier staan er geen rijen: dan "opgehaald, maar onvolledig", nooit "geen in account".
   check("zonder koppeling en zonder rijen: 'Geen conversieacties opgehaald', niet 'geen in account', en niet onvolledig",
     zonder.rij(9).comments.includes("Geen conversieacties opgehaald") && !zonder.rij(9).comments.includes("in het account gevonden") && !zonder.result.context!.onvolledig, `${zonder.rij(9).comments} / ${zonder.result.context!.onvolledigReden}`);
+  // Ronde op een echte klant (11 december 2026): "(bron niet opgehaald: locatietargeting (live) (geen Google
+  // Ads-koppeling))" bij een klant die in Instellingen gekoppeld staat. De audit noemt de vaste zin.
+  for (const id of [43]) {
+    const c = zonder.rij(id).comments;
+    check(`#${id} zonder bruikbare koppeling: de vaste zin, niet 'geen Google Ads-koppeling'`, c.includes("instelling vandaag niet opgehaald") && !c.includes("geen Google Ads-koppeling"), c);
+  }
   const sbFout = new FakeSupabase();
   zaai(sbFout);
   sbFout.faalOp("ads_search_terms_monthly", "canceling statement due to statement timeout");

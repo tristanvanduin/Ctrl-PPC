@@ -119,6 +119,7 @@ const TOEGESTAAN_HOOG = [
   ["Taken", "takenlijst; groeit met het aantal open taken"],
   ["Lopende acties en aanbevelingen", "lijst op Doelen & voortgang; groeit met het aantal acties"],
   ["Per maand", "maandtabel van een kanaal (twaalf of dertien rijen)"],
+  ["Campagnetabel", "campagnetabel van Google (sr-only kop): de duurste twintig open, de rest achter 'Toon nog N campagnes'"],
   ["Conversietrechter", "instellingenformulier (Instellingen, nieuwe weergave): een invoerveld per conversiestap"],
 ];
 

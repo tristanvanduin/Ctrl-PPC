@@ -134,3 +134,24 @@ export function geenWaardeLabel(p: { geenNoemer?: boolean; geenNoemerPrognose?: 
 export function budgetCpaNaam(budget: Pick<BudgetRecommendation, "cpaUitDoel">): string {
   return budget.cpaUitDoel ? "het CPA-doel" : "de huidige CPA";
 }
+
+/**
+ * De ratio van het hele jaar in een maandtabel (Prognose: Maandelijkse uitsplitsing; Doelen: Maandoverzicht):
+ * de jaarprognose als deel van het doel, in DEZELFDE vorm als de maanden erboven (78%, niet -22%). Null
+ * zonder doel of zonder prognose.
+ *
+ * WAAROM (ronde op een echte klant, 11 december 2026). Dezelfde tabel stond op twee tabbladen met elk een
+ * eigen regel: Prognose gaf december "94%" en het totaal "-22%" (een afwijking, in een kolom met
+ * percentages van verwacht), Doelen gaf december "—" en het hele jaar "75%" (gerealiseerd tegen verwacht
+ * tot nu, zonder december). Nu één regel: een maand met realisatie of prognose krijgt zijn ratio
+ * (maandRatioZichtbaar), en het totaal is de jaarprognose tegen het doel, in de vorm van de maanden.
+ */
+export function jaarRatio(kpi: { annualTarget: number; diffPct: number }, jaarprognose: number | null): number | null {
+  if (!(kpi.annualTarget > 0) || jaarprognose === null || !Number.isFinite(kpi.diffPct)) return null;
+  return 1 + kpi.diffPct / 100;
+}
+
+/** Of de ratio van een maand er staat: met een doel, en met realisatie of prognose (zonderData). */
+export function maandRatioZichtbaar(p: { realized: number | null; forecast: number | null }, metDoel: boolean): boolean {
+  return metDoel && !zonderData(p);
+}

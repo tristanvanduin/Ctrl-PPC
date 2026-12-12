@@ -11,7 +11,7 @@ import { useKlanten } from "@/lib/clients";
 import { zaadNogVers, type Zaad } from "@/lib/overzicht/zaadbak";
 import { SecondOpinionView } from "./second-opinion-view";
 import { AnalysisOverview } from "./analysis-overview";
-import { useUpcomingEdition } from "@/lib/fair/use-upcoming-edition";
+import { useBeursStand, useUpcomingEdition } from "@/lib/fair/use-upcoming-edition";
 import { ClientSettingsPanel } from "./client-settings";
 import { InsightsBlock } from "../insights/insights-block";
 import { RecommendationsBlock } from "../insights/recommendations-block";
@@ -83,7 +83,12 @@ import { kijkerBlokIds, voorKijker } from "@/lib/indeling/kijker";
 import type { IndelingAntwoord } from "@/lib/indeling/antwoord";
 import { EDITOR_PARAM, editorUitUrl } from "@/lib/indeling/indeling-url";
 import { PaginaAanpassenKnop, VoegBlokToeLink, WeergaveRegel, toonToevoegStap } from "./pagina-aanpassen";
-import { paginaAanpassenDoel, weergaveRegelPlek, weergaveTekstKanaal, weergaveTekstOverzicht, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import { indelingParamRaaktKanaalNiet, paginaAanpassenDoel, weergaveRegelPlek, weergaveTekstKanaal, weergaveTekstOverzicht, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
+import {
+  DEMO_KANAAL_PARAM, isEnigKanaal, kanaalSjabloonLagen, kanaalSjabloonMerkteken, kanaalSjabloonVariant, kanalenMetDemoKanaal, sjabloonEffectOpKanaal,
+  sjabloonToontVariant, sjabloonUitlegOpKanaal,
+  type KanaalSjabloonLagen,
+} from "@/lib/indeling/kanaal-sjabloon";
 import { IndelingEditor } from "./indeling-editor";
 import { KanaalIndelingEditor } from "./kanaal-indeling-editor";
 import { KANAAL_TABS, type KanaalBlokContext } from "@/lib/indeling/kanaal-catalogus";
@@ -521,7 +526,14 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   // Microsoft-tab, die de Google-route niet eens leest.
   const [kanalenBekend, setKanalenBekend] = useState<{ clientId: string; kanalen: Kanaal[] } | null>(null);
   useEffect(() => { if (kanalenNu) setKanalenBekend({ clientId: client.id, kanalen: kanalenNu }); }, [client.id, kanalenNu]);
-  const kanalen = kanalenNu ?? (kanalenBekend?.clientId === client.id ? kanalenBekend.kanalen : null);
+  const kanalenGeladen = kanalenNu ?? (kanalenBekend?.clientId === client.id ? kanalenBekend.kanalen : null);
+  // ?demokanaal=<kanaal>: alleen een demo-klant doet alsof hij één kanaal heeft (de browserpoort opent zo
+  // elk sjabloon op een klant met één kanaal; lib/indeling/kanaal-sjabloon.ts). Elke andere klant: niets.
+  const demoKanaalParam = searchParams.get(DEMO_KANAAL_PARAM);
+  const kanalen = useMemo(
+    () => kanalenMetDemoKanaal({ demo: isDemoClientId(client.id), ruw: demoKanaalParam, kanalen: kanalenGeladen }),
+    [client.id, demoKanaalParam, kanalenGeladen],
+  );
 
   // Het sjabloon van deze klant en de kanaaltaal van de kerncijfers (fase 1 van de
   // dashboard-indelingen, lib/indeling/use-indeling.ts). Uit de twee routes die hierboven al laden;
@@ -689,6 +701,9 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   // Met de gekozen beurs: zonder geo stond in de hero de naam van de gekozen beurs naast de
   // aftelling van welke ingestelde beurs toevallig de eerstvolgende was.
   const upcomingEdition = useUpcomingEdition(client.id, geoClone);
+  // Wat er over de beurzen bekend is (laadt, geen, wel beurzen maar geen editie): de uitleg van het
+  // sjabloon Beurs bij één kanaal. Dezelfde gedeelde client_settings-rij, geen extra verzoek.
+  const beursStand = useBeursStand(client.id, geoClone);
 
   // ── De indeling van de kanaaltabbladen (dashboard-indelingen fase 7) ─────────────────────────────
   // Per kanaal dezelfde keten als het Overzicht, zonder sjabloon: ?kanaalindeling= (alleen voor het
@@ -698,9 +713,17 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   // standaard, tekent de standaardopmaak (kanaalRasterTekst). "Niet voor klant": de server liet het al
   // weg voor een viewer; hier nog eens, voor ?kanaalindeling= en een rol die nog niet bekend is.
   const kanaalParam = searchParams.get(KANAAL_INDELING_PARAM);
+  // Bij één kanaal is het kanaaltabblad het Overzicht, en zet het sjabloon van de klant (opgeslagen, of
+  // ?indeling=sjabloon:) daar de blokken (besluit eigenaar 12 december 2026, lib/indeling/kanaal-sjabloon.ts).
+  // Een eigen kanaalindeling van de klant wint. Bij meer kanalen is er geen enkele laag: niets verandert.
+  const sjabloonLagen = useMemo(() => {
+    const url = indelingUitUrl(indelingParam);
+    return Object.fromEntries(KANAAL_TABS.map((k) => [k,
+      kanaalSjabloonLagen({ kanalen, k, url, keuze: indeling.klantIndeling, bureau: indeling.bureauIndeling, kijker })])) as Record<Kanaal, KanaalSjabloonLagen>;
+  }, [kanalen, indelingParam, indeling.klantIndeling, indeling.bureauIndeling, kijker]);
   const kanaalGeldend = useMemo(() => Object.fromEntries(KANAAL_TABS.map((k) => [k,
-    kiesKanaalIndeling({ url: null, keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k] })])) as Record<Kanaal, ReturnType<typeof kiesKanaalIndeling>>,
-  [indeling.kanaalKeuze, indeling.kanaalBureau]);
+    kiesKanaalIndeling({ url: null, keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k], sjabloon: sjabloonLagen[k].geldend })])) as Record<Kanaal, ReturnType<typeof kiesKanaalIndeling>>,
+  [indeling.kanaalKeuze, indeling.kanaalBureau, sjabloonLagen]);
   // De kanaal-editor. Hij hoort bij het tabblad waarop hij openging: een wissel van kanaal of tabblad
   // sluit hem en gooit het concept weg (zoals de Overzicht-editor bij een wissel weg van Alle kanalen).
   // ?editor=open opent hem alleen als de pagina OP een kanaal uitkomt zodra de kanalen bekend zijn (een
@@ -737,10 +760,28 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
       // lijst alleen inperken (kanaalLijstVoorPagina, kop daarvan).
       const lijst = kanaalEditorOpen && kanaalEditorVoor === k && kanaalConcept
         ? (kijker ? voorKijkerKanaal(k, kanaalConcept) : kanaalConcept)
-        : kanaalLijstVoorPagina(k, { url: kanaalIndelingUitUrl(k, k === channel ? kanaalParam : null, indelingParam), keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k], kijker, gelezen: kanalenGelezen });
+        : kanaalLijstVoorPagina(k, {
+          url: kanaalIndelingUitUrl(k, k === channel ? kanaalParam : null, indelingParam), keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k], kijker, gelezen: kanalenGelezen,
+          sjabloon: sjabloonLagen[k].geldend, sjabloonUrl: sjabloonLagen[k].url,
+        });
       return [k, kanaalRasterTekst(k, lijst, indelingWeergave, ctx)];
     })) as Record<Kanaal, string | null>;
-  }, [kanaalEditorOpen, kanaalEditorVoor, kanaalConcept, channel, kanaalParam, indelingParam, indeling.kanaalKeuze, indeling.kanaalBureau, kijker, kanalenGelezen, indelingWeergave, kanaalBeurs, kanaalGeoClone]);
+  }, [kanaalEditorOpen, kanaalEditorVoor, kanaalConcept, channel, kanaalParam, indelingParam, indeling.kanaalKeuze, indeling.kanaalBureau, kijker, kanalenGelezen, indelingWeergave, kanaalBeurs, kanaalGeoClone, sjabloonLagen]);
+  // Waar de lijst van elk kanaaltabblad vandaan komt (zonder concept): de regel "Weergave:", het merkteken
+  // data-kanaal-sjabloon en de uitleg hieronder.
+  const kanaalGetoond = useMemo(() => Object.fromEntries(KANAAL_TABS.map((k) => [k,
+    kiesKanaalIndeling({ url: kanaalIndelingUitUrl(k, k === channel ? kanaalParam : null, indelingParam), keuze: indeling.kanaalKeuze[k], bureau: indeling.kanaalBureau[k], sjabloon: sjabloonLagen[k].url ?? sjabloonLagen[k].geldend })])) as Record<Kanaal, ReturnType<typeof kiesKanaalIndeling>>,
+  [channel, kanaalParam, indelingParam, indeling.kanaalKeuze, indeling.kanaalBureau, sjabloonLagen]);
+  // Het sjabloon dat het getoonde kanaaltabblad zet (alleen bij één kanaal, zonder open concept), en de
+  // rustige uitleg als dat sjabloon iets vraagt wat de klant hier niet heeft (sjabloonUitlegOpKanaal).
+  // Standaard (ook ?indeling=sjabloon:standaard) is het tabblad van altijd: geen merkteken (kanaalSjabloonMerkteken).
+  const tabbladSjabloon = kanaalOnder !== "blended" && !(kanaalEditorOpen && kanaalConcept)
+    ? kanaalSjabloonMerkteken(sjabloonLagen[kanaalOnder], kanaalGetoond[kanaalOnder].bron) : null;
+  // De verwijzing naar Instellingen alleen voor wie daar mag komen (een meekijker niet).
+  const metInstellingen = !kijker && !toegang.loading && toegang.can("settings:write");
+  const tabbladSjabloonUitleg = tabbladSjabloon && kanaalOnder !== "blended"
+    ? sjabloonUitlegOpKanaal({ sjabloon: tabbladSjabloon, k: kanaalOnder, beurs: beursStand, heeftOmzet: indeling.heeftOmzet, taal: indeling.taal, metInstellingen })
+    : null;
   // Aanpassen op een kanaaltabblad: dezelfde rechten als op het Overzicht (Growth+ en settings:write),
   // en alleen als de kanaalrijen gelezen zijn: niet te lezen is niet niets gekozen, en anders
   // overschreef Opslaan een keuze die niet te zien was.
@@ -750,7 +791,10 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   // kanaalOnder (het tabblad dat getoond wordt) en met dezelfde adresbalkregel als kanaalTekst.
   const tabbladWacht = kanaalOnder === "blended"
     ? overzichtWacht
-    : wachtOpKanaal({ laden: indeling.kanalenLaden, kijker, metUrl: kanaalIndelingUitUrl(kanaalOnder, kanaalOnder === channel ? kanaalParam : null, indelingParam) !== null });
+    : wachtOpKanaal({ laden: indeling.kanalenLaden, kijker, metUrl: kanaalIndelingUitUrl(kanaalOnder, kanaalOnder === channel ? kanaalParam : null, indelingParam) !== null })
+      // Bij één kanaal hangt het tabblad ook aan het sjabloon (de Overzicht-lezing): anders stond eerst de
+      // standaard er en sprong hij daarna naar de blokken van het sjabloon.
+      || (isEnigKanaal(kanalen, kanaalOnder) && overzichtWacht);
   // Het merkteken data-indeling-stand (docs/indeling-laden.md): wat het tabblad nu tekent, uit dezelfde
   // tekst die het tabblad krijgt (null = de standaardopmaak, "" = een leeg raster).
   const indelingStand = indelingStandUit({ wacht: tabbladWacht, raster: kanaalOnder === "blended" ? rasterTekst : kanaalTekst[kanaalOnder] });
@@ -837,10 +881,25 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   // "Weergave: <naam>", alleen voor wie mag aanpassen: rechts in de tabrij, of, waar die er niet is (de
   // vertrouwde weergave bij een klant met één kanaal), links in de kopregel (weergaveRegelPlek).
   const regelPlek = weergaveRegelPlek({ nieuweWeergave, tabsInRij: zichtbareTabs(kanalen ?? []).length > 0 || (kanalen === null && hadKanaalbalk) });
+  // Op een kanaaltabblad: bij één kanaal is dit tabblad het Overzicht, dus het sjabloon van de klant erbij,
+  // en een sjabloon in de adresbalk dat dit tabblad niet raakt wordt genoemd (ronde 11 december 2026).
+  // Het sjabloon alleen als het hier iets zichtbaars doet (sjabloonEffectOpKanaal): bij één kanaal met
+  // omzet noemde de regel een sjabloon dat op de pagina nergens terug te zien is (review 11 december 2026).
+  // Sinds het besluit van 12 december 2026 zet het sjabloon bij één kanaal de blokken van dit tabblad,
+  // tenzij er een eigen kanaalindeling van de klant staat (die wint).
+  const eenKanaal = channel !== "blended" && isEnigKanaal(kanalen, channel);
+  const kanaalSjabloonEffect = sjabloonEffectOpKanaal({
+    eenKanaal, eigenKanaalIndeling: channel !== "blended" && indeling.kanaalKeuze[channel] != null, bron: channel !== "blended" ? kanaalGeldend[channel].bron : undefined,
+  });
+  const kanaalRegelExtra = {
+    sjabloon: eenKanaal ? sjabloonLagen[channel].sjabloon : null,
+    sjabloonBron: eenKanaal ? sjabloonLagen[channel].bron : null,
+    urlGenegeerd: indelingParamRaaktKanaalNiet(indelingParam, kanaalParam, eenKanaal) ? (eenKanaal ? "een-kanaal" as const : true) : false,
+  };
   const weergaveRegel = aanpasDoel === "overzicht"
     ? <WeergaveRegel plek={regelPlek} {...weergaveTekstOverzicht(concept ?? getoond.indeling, concept ? "concept" : getoond.bron)} />
     : aanpasDoel === "kanaal" && channel !== "blended"
-      ? <WeergaveRegel plek={regelPlek} kanaal={channel} {...weergaveTekstKanaal(kanaalOmschrijving(channel), kanaalEditorOpen && kanaalConcept ? "concept" : kiesKanaalIndeling({ url: kanaalIndelingUitUrl(channel, kanaalParam, indelingParam), keuze: indeling.kanaalKeuze[channel], bureau: indeling.kanaalBureau[channel] }).bron)} />
+      ? <WeergaveRegel plek={regelPlek} kanaal={channel} {...weergaveTekstKanaal(kanaalOmschrijving(channel), kanaalEditorOpen && kanaalConcept ? "concept" : kanaalGetoond[channel].bron, kanaalRegelExtra)} />
       : null;
   const bandKlaar = kanalen !== null && eigenStandBekend;
   // Het zaad is ALLEEN voor de eerste laad. Is de band hier één keer zelf klaar geweest, dan is elke
@@ -1110,6 +1169,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
               aria-busy={onderLooptAchter || undefined}
               data-tabblad-kanaal={kanaalOnder}
               data-indeling-stand={indelingStand}
+              data-kanaal-sjabloon={tabbladSjabloon ?? undefined}
             >
               {/* De kanaaltabs en de KPI-band staan hierboven, buiten de datapoort. */}
               {/* Een viewer bij wie de kanaalindeling ook na de nieuwe poging niet te lezen was: het raster
@@ -1139,6 +1199,13 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
               {/* Taak 6: zolang de eerste lezing van deze klant er niet is, een laadvlak en niet de
                   standaard (die daarna omsprong). Hetzelfde vlak als de datapoort, zodat het naadloos
                   aansluit. Binnen OnderdeelGrens en de tab-div, zoals de views. */}
+              {/* Bij één kanaal: het sjabloon vraagt iets wat de klant hier niet heeft (een beurs, landcijfers,
+                  leads, omzet). Een rustige uitleg, geen lege of misleidende kaart (kanaal-sjabloon.ts). */}
+              {!tabbladWacht && tabbladSjabloonUitleg && (
+                <p data-sjabloon-uitleg={tabbladSjabloon ?? ""} className="rounded-xl border border-border bg-card px-4 py-3 text-meta text-muted-foreground">
+                  {tabbladSjabloonUitleg}
+                </p>
+              )}
               {tabbladWacht ? (
                 <div data-indeling-laadt aria-busy="true">
                   <PaginaLaadvlak metBand={false} />
@@ -1305,7 +1372,9 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
             <div className="space-y-6">
               <GeenBeursfilter geo={geoClone} onderwerp="Bevindingen" meervoud />
               <InsightsTab
-                kanalen={kanalen ?? []}
+                // Null zolang de kanalen laden (of het laden mislukte): dan de hele catalogus, niet
+                // "0 van 0 gedraaid" (analysesVoorKanalen(null); review 11 december 2026).
+                kanalen={kanalen}
                 clientId={client.id}
                 onSopError={(error) => setSopErrors((prev) => [...prev, error])}
               />
@@ -1447,7 +1516,15 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
           beginStap={paneelStap}
           // Stap 1: het sjabloon van de klant, met dezelfde opslag als de editor van het Overzicht (akkoord
           // eigenaar 10 december 2026). Alleen als hij het Overzicht ook mag aanpassen.
-          sjabloon={magAanpassen ? { huidig: geldendeIndeling.indeling.sjabloon, bureau: indeling.bureauIndeling, slaOp: indeling.slaOp } : undefined}
+          sjabloon={magAanpassen ? {
+            huidig: geldendeIndeling.indeling.sjabloon, bureau: indeling.bureauIndeling, slaOp: indeling.slaOp, effect: kanaalSjabloonEffect, heeftOmzet: indeling.heeftOmzet,
+            // Bij één kanaal zonder eigen kanaalindeling toont een klik op een kaartje meteen de blokken van dat
+            // sjabloon (Standaard: wat er dan staat, de kanaalindeling van het bureau of de productstandaard).
+            variant: sjabloonToontVariant(kanaalSjabloonEffect) ? (s) => kanaalSjabloonVariant(s, channel) ?? indeling.kanaalBureau[channel] ?? null : undefined,
+            // Met ?indeling=sjabloon:<id> begint de editor bij dat sjabloon (het tabblad toont het al), niet bij het opgeslagen.
+            beginGekozen: eenKanaal && sjabloonLagen[channel].bron === "url" ? sjabloonLagen[channel].sjabloon : null,
+            kanaal: channel,
+          } : undefined}
         />
       )}
     </div>
@@ -1553,7 +1630,7 @@ function SettingsSections({ client, nieuweWeergave, kanalen = null }: { client: 
   );
 }
 
-function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSopError?: (error: SopError) => void; kanalen: readonly Kanaal[] }) {
+function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSopError?: (error: SopError) => void; kanalen: readonly Kanaal[] | null }) {
   const [, setRefreshKey] = useState(0);
   const [analysisChannel, setAnalysisChannel] = useState<Channel>("blended");
 
@@ -1732,8 +1809,9 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       {analysisChannel === "blended" && (
         <>
           {/* C29 (#28): ook de kanaaloverstijgende sub-analyses pas bij 2+ kanalen, net als de synthese
-              hieronder. Bij een klant met alleen Google stonden ze er, zonder iets om te vergelijken. */}
-          {kanalen.length > 1 ? (
+              hieronder. Bij een klant met alleen Google stonden ze er, zonder iets om te vergelijken.
+              Zolang de kanalen laden (null) nog niets: geen "vanaf twee kanalen" dat daarna verspringt. */}
+          {kanalen === null ? null : kanalen.length > 1 ? (
             <CollapsiblePanel id="analyse-kern-blended" icon={<Layers className="w-4 h-4 text-brand-blue-ink" />} title="Sub-analyses" uitleg="Kanaaloverstijgend, uit één run.">
               <div className="p-5">
                 {/* Kanaaloverstijgend als losse sub-analyse-kaarten (net als de kanalen), uit één run. */}
@@ -1752,7 +1830,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
           {/* Master Synthesis (Pijler 6) heeft pas iets kanaaloverstijgends te zeggen bij 2+
               kanalen -- zelfde grootheid (kanalen.length > 1) als meerdereKanalen elders op deze
               pagina. Bij één kanaal is elke aanbeveling per definitie van dat ene kanaal. */}
-          {kanalen.length > 1 && (
+          {(kanalen?.length ?? 0) > 1 && (
             <CollapsiblePanel id="analyse-verdieping-blended" defaultOpen={false} icon={<Search className="w-4 h-4 text-brand-blue-ink" />} title="Kanaaloverstijgende synthese" uitleg="Eén synthese over alle kanalen samen: wat de kanalen elkaar doen en waar het budget het meest oplevert.">
               <div className="p-5">
                 <MasterSynthesisAnalysis clientId={clientId} />
@@ -1772,7 +1850,7 @@ function InsightsTab({ clientId, onSopError, kanalen }: { clientId: string; onSo
       >
         Wat er klaarstaat
       </Section>
-      <AnalysisOverview clientId={clientId} onKiesKanaal={setAnalysisChannel} />
+      <AnalysisOverview clientId={clientId} onKiesKanaal={setAnalysisChannel} kanalen={kanalen} />
     </div>
   );
 }

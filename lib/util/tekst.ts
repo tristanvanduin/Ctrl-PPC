@@ -82,3 +82,25 @@ export function metriekLabel(metriek: string | null | undefined): string | null 
   if (!sleutel) return null;
   return METRIEK_LABEL[sleutel.toLowerCase()] ?? sleutel;
 }
+
+/**
+ * Afkappen op een woordgrens, met "…" (uit lib/weergave/analysetekst.ts, sinds 11 december 2026 gedeeld met de
+ * maandroute: die kapte taaktitels hard op 80 tekens af, midden in een woord: "… voordat bied-").
+ */
+export function kapAfOpWoord(t: string, max: number): string {
+  if (t.length <= max) return t;
+  // Ruimte voor "…": het resultaat is nooit langer dan `max` (review 11 december 2026: zonder woordgrens in
+  // de tweede helft werd het max + 1).
+  const kort = t.slice(0, max - 1);
+  const grens = t.slice(0, max).replace(/\s+\S*$/, "");
+  return `${(grens.length >= max * 0.5 && grens.length <= max - 1 ? grens : kort).replace(/[\s,;:.-]+$/, "")}…`;
+}
+
+/**
+ * De lengte van een taaktitel uit de maandroute (strategie: actie). Eén onder de 80 van de oude pijplijn
+ * (PIJPLIJN_TITEL_MAX in lib/weergave/analysetekst.ts) met opzet: een nieuwe titel is dan nooit precies 80
+ * tekens, en de heuristiek van schoneTitel (precies 80 zonder slotteken = door de pijplijn afgekapt) raakt
+ * alleen nog rijen van vóór 11 december 2026. Anders verloor een natuurlijke titel van precies 80 tekens
+ * zijn laatste woord (review 11 december 2026).
+ */
+export const TAAKTITEL_MAX = 79;

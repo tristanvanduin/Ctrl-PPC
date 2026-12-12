@@ -48,7 +48,7 @@ import type {
   FrequencyCapInfo,
 } from "../api/google-ads";
 import { leesConversieactiesUitDb } from "@/lib/google-db/conversieacties-uit-db";
-import { leesAuditInstellingen, type AuditLiveInstellingen } from "@/lib/google-db/live-uitzondering";
+import { INSTELLING_NIET_OPGEHAALD, leesAuditInstellingen, type AuditLiveInstellingen } from "@/lib/google-db/live-uitzondering";
 import { recordFetchFailure } from "../api/fetch-failures";
 import { mergeConversionActionsWithLiveStatus } from "../client-settings";
 import { today } from "../reporting-date";
@@ -59,7 +59,7 @@ import { BEWIJS_FACTOR_NUL, DREMPELS } from "../analysis/maand-v3/drempels";
 import { safeDiv } from "../util/math";
 import { formatRoas } from "../forecast-format";
 import { externAccountId } from "@/lib/tenancy/klanten";
-import { credentialsVoorKlant } from "@/lib/tenancy/credentials";
+import { googleToegangVoorKlant, type GoogleToegang } from "@/lib/tenancy/credentials";
 import { withFetchFailures } from "../api/fetch-failures";
 import {
   type BronSleutel,
@@ -342,6 +342,21 @@ function standaardBronnen(supabase: SupabaseClient, clientId: string): { bronnen
   return { bronnen, stand: () => vastgelegd };
 }
 
+/**
+ * Waarom de audit geen bruikbare Google-koppeling heeft, voor de log (review 11 december 2026): een klant
+ * die als gekoppeld staat kreeg vier controles "niet beoordeeld", met alleen een info-regel zonder klant
+ * en zonder oorzaak. Nu een waarschuwing met clientId en WELKE van de twee ontbrak: het customerId van
+ * de klant (accounts.external_id), of de koppeling van zijn bureau (met de toestand en het bureau).
+ * Null als er niets ontbreekt.
+ */
+export function ontbrekendeKoppeling(
+  clientId: string, customerId: string | null, toegang: GoogleToegang | null,
+): { clientId: string; ontbreekt: "customerId" | "credentials"; toestand: string | null; agencyId: string | null; reden: string | null } | null {
+  if (!customerId) return { clientId, ontbreekt: "customerId", toestand: null, agencyId: null, reden: null };
+  if (toegang?.ok) return null;
+  return { clientId, ontbreekt: "credentials", toestand: toegang?.toestand ?? null, agencyId: toegang?.agencyId ?? null, reden: toegang?.reden ?? null };
+}
+
 export interface AuditOpties {
   /** De datum van de run ("YYYY-MM-DD"); standaard vandaag. Bepaalt het venster. */
   vandaag?: string;
@@ -362,7 +377,11 @@ async function metStatus<T>(
   f: () => Promise<T[]>,
 ): Promise<T[]> {
   if (!koppeling) {
-    bronnen[sleutel] = { sleutel, status: "niet_opgehaald", detail: "geen Google Ads-koppeling" };
+    // De vaste zin (AGENTS.md, Google-cijfers uit de database): "geen Google Ads-koppeling" stond in de audit
+    // van een klant die in Instellingen als gekoppeld staat (ronde op een echte klant, 11 december 2026). Wat
+    // ontbreekt is een bruikbare koppeling van HET BUREAU van deze klant; dat staat in de log, niet in de audit.
+    logger.info("[second-opinion] audit-instelling niet live gelezen: geen bruikbare bureaukoppeling (zie de waarschuwing met de oorzaak)", { sleutel });
+    bronnen[sleutel] = { sleutel, status: "niet_opgehaald", detail: INSTELLING_NIET_OPGEHAALD };
     return [];
   }
   try {
@@ -436,7 +455,10 @@ async function loadAccountContext(
     customerId = opts.koppeling?.customerId ?? null;
   } else {
     customerId = await getCustomerId(supabase, clientId);
-    credentials = customerId ? (await credentialsVoorKlant(supabase, clientId))?.credentials ?? null : null;
+    const toegang = customerId ? await googleToegangVoorKlant(supabase, clientId) : null;
+    credentials = toegang?.ok ? toegang.credentials : null;
+    const ontbreekt = ontbrekendeKoppeling(clientId, customerId, toegang);
+    if (ontbreekt) logger.warn("[second-opinion] geen bruikbare Google-koppeling: vier audit-instellingen niet beoordeeld", ontbreekt);
   }
   const gekoppeld = !!(credentials && customerId);
 

@@ -5,13 +5,14 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SJABLOON_IDS } from "../benchmark/sjabloon-voorstel";
+import { SJABLOON_IDS, isSjabloonId } from "../benchmark/sjabloon-voorstel";
+import { DEMO_KANAAL_PARAM, kanaalSjabloonLagen, kanaalSjabloonMerkteken, sjabloonUitlegOpKanaal } from "./kanaal-sjabloon";
 import { MAX_BLOKKEN, rasterBlokken, verwachtKerncijfer, BLOK_IDS } from "./catalogus";
 import { blokkenVanIndeling } from "./sjablonen";
 import { EDITOR_PARAM, editorUitUrl, indelingUitUrl } from "./indeling-url";
 import type { Kanaal } from "../kanalen/beschikbaar";
 import { KANAAL_TABS, kanaalBlokken } from "./kanaal-catalogus";
-import { KANAAL_INDELING_PARAM, kanaalIndelingUitUrl, kanaalRasterTekst } from "./kanaal-indeling";
+import { KANAAL_INDELING_PARAM, kanaalIndelingUitUrl, kanaalRasterTekst, kiesKanaalIndeling } from "./kanaal-indeling";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -103,6 +104,41 @@ async function main(): Promise<void> {
     check("de rookproef: de kanaaltabbladen van altijd op ?kanaalindeling=standaard",
       /klant\(weergave, `&kanaal=\$\{kanaal\}&kanaalindeling=standaard`\)/.test(rook));
     check("de kaartoverloop: idem", ["Google Ads", "Meta", "LinkedIn", "Microsoft"].every((n) => new RegExp(`\\$\\{KLANT_URL\\}&kanaalindeling=standaard\`, \\[/\\^${n}\\$/\\]`).test(kaart)));
+  }
+
+  // Besluit eigenaar 12 december 2026: bij één kanaal zet het sjabloon het kanaaltabblad. De rookproef opent
+  // een demo-klant als klant met één kanaal (?demokanaal=) met elk sjabloon, en eist het merkteken.
+  console.log("een klant met één kanaal, per sjabloon");
+  {
+    const { EEN_KANAAL_PROEFPAGINAS } = (await import("../../scripts/indeling-proefpaginas.mjs")) as unknown as {
+      EEN_KANAAL_PROEFPAGINAS: Array<[Kanaal, string, string]>;
+    };
+    const opGoogle = new Set(EEN_KANAAL_PROEFPAGINAS.filter(([k]) => k === "google").map(([, s]) => s));
+    check("elk sjabloon op een klant met alleen Google", SJABLOON_IDS.every((s) => opGoogle.has(s)), [...opGoogle].join(","));
+    for (const [k, s, eist] of EEN_KANAAL_PROEFPAGINAS) {
+      check(`${k} ${s}: een geldig sjabloon en een kanaal`, isSjabloonId(s) && KANAAL_TABS.includes(k));
+      check(`${k} ${s}: de selector eist het merkteken dat de pagina zet`, s === "standaard" ? eist.includes(":not([data-kanaal-sjabloon])")
+        : eist.includes(`data-kanaal-sjabloon="${s}"`) || eist.includes(`data-sjabloon-uitleg="${s}"`), eist);
+    }
+    check("de uitleg op Microsoft met Lokaal staat er echt (regio's en locaties nog niet)", sjabloonUitlegOpKanaal({ sjabloon: "lokaal", k: "microsoft", beurs: "geen-events", heeftOmzet: true, taal: "omzet", metInstellingen: true }) !== null
+      && EEN_KANAAL_PROEFPAGINAS.some(([k, s, e]) => k === "microsoft" && s === "lokaal" && e.includes("data-sjabloon-uitleg")));
+    // Review 12 december 2026: de selector eiste bij Standaard dat het merkteken ontbrak, terwijl de pagina
+    // data-kanaal-sjabloon="standaard" zette. Nu dezelfde afleiding als de pagina (kanaalSjabloonLagen,
+    // kiesKanaalIndeling zonder eigen of bureau-indeling, kanaalSjabloonMerkteken) naast de selector.
+    for (const [k, s, eist] of EEN_KANAAL_PROEFPAGINAS) {
+      const lagen = kanaalSjabloonLagen({ kanalen: [k], k, url: indelingUitUrl(`sjabloon:${s}`), keuze: null, bureau: null });
+      const bron = kiesKanaalIndeling({ url: kanaalIndelingUitUrl(k, null, `sjabloon:${s}`), keuze: null, bureau: null, sjabloon: lagen.url ?? lagen.geldend }).bron;
+      const merkteken = kanaalSjabloonMerkteken(lagen, bron);
+      const verwacht = /data-kanaal-sjabloon="([^"]+)"/.exec(eist)?.[1] ?? null;
+      if (eist.includes(":not([data-kanaal-sjabloon])")) check(`${k} ${s}: de pagina zet geen merkteken, zoals de selector eist`, merkteken === null, String(merkteken));
+      else if (verwacht) check(`${k} ${s}: de pagina zet data-kanaal-sjabloon="${verwacht}"`, merkteken === verwacht, String(merkteken));
+      else check(`${k} ${s}: de uitleg die de selector eist, staat er`, merkteken !== null
+        && sjabloonUitlegOpKanaal({ sjabloon: merkteken, k, beurs: "geen-events", heeftOmzet: true, taal: "omzet", metInstellingen: true }) !== null);
+    }
+    const rook = bron("scripts/rookproef.mjs");
+    check("de rookproef opent ze met ?demokanaal= en ?indeling=sjabloon:, zonder ?kanaalindeling=",
+      /for \(const \[kanaal, sjabloon, eist\] of EEN_KANAAL_PROEFPAGINAS\)/.test(rook) && /`&demokanaal=\$\{kanaal\}&indeling=sjabloon:\$\{sjabloon\}`\), \[\], true, eist\]/.test(rook));
+    check("?demokanaal= is de parameter die de pagina leest", DEMO_KANAAL_PARAM === "demokanaal");
   }
 
   console.log("de cijfercontrole leest de standaard");

@@ -6,7 +6,7 @@
 // Geen nieuwe rechtenregel: wie de knop ziet, volgt uit dezelfde twee booleans als de oude balk
 // (magAanpassen en magAanpassenKanaal in client-dashboard.tsx).
 
-import { SJABLOON_LABEL } from "@/lib/benchmark/sjabloon-voorstel";
+import { SJABLOON_LABEL, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import type { DashboardIndeling, IndelingBron } from "./sjablonen";
 import type { KanaalIndelingBron } from "./kanaal-indeling";
 
@@ -65,12 +65,45 @@ export function weergaveTekstOverzicht(i: DashboardIndeling, bron: WeergaveBron)
 }
 
 /**
- * Op een kanaaltabblad (geen sjabloon): "Standaard" of een eigen lijst. Een eigen lijst van het bureau
- * heet "Aangepast" en niet "Eigen indeling": "Eigen indeling · bureaustandaard" sprak zichzelf tegen.
+ * Op een kanaaltabblad: "Standaard" of een eigen lijst. Een eigen lijst van het bureau heet "Aangepast" en
+ * niet "Eigen indeling": "Eigen indeling · bureaustandaard" sprak zichzelf tegen.
+ *
+ * Bij één kanaal (besluit eigenaar 12 december 2026) kan de lijst de kanaalvariant van het sjabloon zijn
+ * (bron "sjabloon"): dan is de naam het sjabloon zelf ("Weergave: E-commerce"), met waar het vandaan komt.
+ * Wint daar een eigen kanaalindeling van het sjabloon, dan zegt de regel dat ("gaat voor sjabloon ...").
  */
-export function weergaveTekstKanaal(omschrijving: "standaard" | "eigen indeling", bron: KanaalIndelingBron | "concept"): { naam: string; achter: string } {
+export function weergaveTekstKanaal(
+  omschrijving: "standaard" | "eigen indeling",
+  bron: KanaalIndelingBron | "concept",
+  extra: {
+    /** Bij een klant met één kanaal: het sjabloon dat getoond wordt (adresbalk, opgeslagen of bureau).
+     *  Standaard noemt hij niet. */
+    sjabloon?: SjabloonId | null;
+    /** Waar dat sjabloon vandaan komt (alleen bij bron "sjabloon" gebruikt). */
+    sjabloonBron?: "url" | "keuze" | "bureau" | null;
+    /** ?indeling= die dit tabblad niet raakt, en dat staat er dan bij in plaats van stil te negeren:
+     *  true bij meer kanalen (sjabloon of blokken: alleen Alle kanalen), "een-kanaal" bij een blokkenlijst
+     *  op het enige kanaal (een sjabloon raakt dat tabblad wel). */
+    urlGenegeerd?: boolean | "een-kanaal";
+  } = {},
+): { naam: string; achter: string } {
+  const genegeerd = extra.urlGenegeerd === "een-kanaal" ? " · een blokkenlijst in de adresbalk geldt niet voor een kanaaltabblad"
+    : extra.urlGenegeerd ? " · sjabloon in de adresbalk geldt alleen voor Alle kanalen" : "";
+  if (bron === "sjabloon" && extra.sjabloon) {
+    return { naam: SJABLOON_LABEL[extra.sjabloon], achter: `${extra.sjabloonBron ? achterVan(extra.sjabloonBron) : ""}${genegeerd}` };
+  }
   const naam = omschrijving === "standaard" ? "Standaard" : bron === "bureau" ? "Aangepast" : "Eigen indeling";
-  return { naam, achter: achterVan(bron) };
+  const sjabloon = extra.sjabloon && extra.sjabloon !== "standaard" && bron !== "concept" ? ` · gaat voor sjabloon ${SJABLOON_LABEL[extra.sjabloon]}` : "";
+  return { naam, achter: `${achterVan(bron)}${sjabloon}${genegeerd}` };
+}
+
+/**
+ * ?indeling= met een sjabloon of een blokkenlijst die een kanaaltabblad niet raakt (kanaalIndelingUitUrl).
+ * Bij één kanaal raakt een sjabloon het tabblad wel (kanaal-sjabloon.ts); alleen een blokkenlijst niet.
+ */
+export function indelingParamRaaktKanaalNiet(indelingParam: string | null | undefined, kanaalParam: string | null | undefined, eenKanaal = false): boolean {
+  if ((kanaalParam ?? "").trim()) return false;
+  return (eenKanaal ? /^blokken:/ : /^(sjabloon|blokken):/).test((indelingParam ?? "").trim());
 }
 
 // ── De eenmalige hint ("Nieuw: pas deze pagina aan voor deze klant") ─────────────────────────────

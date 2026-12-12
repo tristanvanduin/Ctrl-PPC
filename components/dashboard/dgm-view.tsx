@@ -10,14 +10,15 @@ import {
 import { useClientHistoricalData, useClientDataState } from "@/lib/client-data-provider";
 import { isTeamOwner, OWNER_TEAM, ownerLabel } from "@/lib/branding/brand";
 import { computeForecast, geenDoelVoor, jaarprognoseVerhouding, ytdGerealiseerd, type ClientForecast, type ForecastKPI } from "@/lib/forecast";
-import { geenDoelZin } from "@/lib/analysis/standaard-jaardoel";
+import { geenDoelZin, jaardoelTekst } from "@/lib/analysis/standaard-jaardoel";
+import { bronInGewoneTaal } from "@/lib/voorstel-herkomst";
 import { budgetGeschat } from "@/lib/pacing/budget-status";
 import { googleHealthScore, type HealthScore, type Anomaly } from "@/lib/health-score";
 import { getClientSettings, kpiDoelenIngevoerd } from "@/lib/client-settings";
 import { dbSelect } from "@/lib/data-access/client-read";
 import type { ImpressionShareData, WastefulSearchTermData, AdGroupBleederData } from "@/lib/use-client-data";
 import { cpaPuntenMetSommen, cpaTrendFrom, cpaTrendVanForecast } from "@/lib/analysis/trend";
-import { budgetCpaNaam, formatRoas, formatPercent } from "@/lib/forecast-format";
+import { budgetCpaNaam, formatRoas, formatPercent, jaarRatio, maandRatioZichtbaar } from "@/lib/forecast-format";
 import { Tabel, Kop, KolomKop, Body, Rij, NaamCel, GetalCel, AandeelCel, TotaalRij, TotaalCel } from "./data-table";
 import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { Uitleg } from "@/components/ui/uitleg";
@@ -29,7 +30,7 @@ import { KANAAL_NAAM, type Kanaal } from "@/lib/kanalen/beschikbaar";
 import { Laadvlak } from "@/components/ui/laadvlak";
 import { geenBeursfilterTekst } from "@/lib/overzicht/beursfilter";
 import { nevendoelen, nevendoelenVoorReeks, nevendoelenZin, nevendoelSlecht, type NevenDoel } from "@/lib/doel/nevendoelen";
-import { analyseThema, ernstLabel, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
+import { analyseThema, ernstLabel, isAfgeslotenStatus, ontdubbel, statusLabel, toonAnalyseTekst, toonAnalyseTitel, toonDatum, verwachteImpactZin } from "@/lib/weergave/analysetekst";
 
 // ─── Account type vocabulary ─────────────────────────────────────────
 
@@ -66,6 +67,9 @@ interface DbInsight {
   affected_entity_type: string;
   metric: string;
   action_required: boolean;
+  /** Welke analyse en wanneer: de oorzaak staat op het venster van DIE analyse, niet op de periode van de pagina. */
+  sop_type?: string | null;
+  analysis_date?: string | null;
 }
 
 interface DbRecommendation {
@@ -160,6 +164,8 @@ export function computeTrajectStatus(
   /** De oordelen van de CPA- en budgetkaart (lib/doel/nevendoelen.ts). Een doel dat ver buiten zijn
    *  grens ligt, houdt de status uit het groen: hier stond "OP KOERS" boven een budget van +206%. */
   neven: readonly NevenDoel[] = [],
+  /** Geldt het doel van de klant voor deze reeks (zie doelNamenVan)? False: een eigen schatting. */
+  doelGeldt = true,
 ): TrajectInfo {
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;
@@ -210,27 +216,43 @@ export function computeTrajectStatus(
   if (nevenSlecht) status = "oranje";
   const nevenZin = nevendoelenZin(neven);
 
+  // Een GESCHAT doel (vorig jaar +10%, niets ingevoerd) heet ook in de kop zo, met dezelfde herkomst als
+  // de kaarten (doelNamenVan/jaardoelTekst), en op alleen een schatting geen "Actie vereist" (review
+  // 11 december 2026: de kaarten zeiden "Geschat doel", de kop "ACTIE VEREIST ... Zonder ingrijpen wordt
+  // het jaardoel niet gehaald").
+  const hoofdHerkomst = mainMetric === "conversions" ? forecast.doelHerkomst?.conversions : forecast.doelHerkomst?.revenue;
+  const doelTekst = jaardoelTekst(hoofdHerkomst, { lidwoord: true, metric: mainMetric === "conversions" ? "conversions" : "revenue" });
+  const geschat = doelNamenVan(forecast, doelGeldt)[mainMetric === "conversions" ? "conversions" : "revenue"] !== "Doel";
+  const hetJaardoel = geschat ? "het geschatte jaardoel" : "het jaardoel";
+  const opDoel = geschat ? "op het geschatte doel" : "op doel";
+  const toelichting = geschat ? (doelTekst.ingevoerd ? "een schatting voor dit kanaal" : doelTekst.toelichting ?? "een schatting") : null;
+  const opSchatting = geschat && status === "rood";
+  if (opSchatting) status = "oranje";
+
   // Build summary in business language
   let summary: string;
 
   if (nevenSlecht) {
-    summary = `${hoofdLabel === "conversies" ? "Conversies liggen" : "Omzet ligt"} op koers (prognose ${pct(diffPct)} tegen het jaardoel), maar niet binnen de andere doelen: ${nevenZin}. Daar is aandacht nodig.`;
+    summary = `${hoofdLabel === "conversies" ? "Conversies liggen" : "Omzet ligt"} op koers (prognose ${pct(diffPct)} tegen ${hetJaardoel}), maar niet binnen de andere doelen: ${nevenZin}. Daar is aandacht nodig.`;
+  } else if (opSchatting) {
+    const behindBy = Math.abs(Math.round(diffPct));
+    summary = `Het traject loopt ${behindBy}% onder het geschatte jaardoel (${toelichting}). Dat is geen ingevoerd doel: voer een doel in bij Instellingen om te beoordelen of dit een probleem is.`;
   } else if (getemperd) {
     const behindBy = Math.abs(Math.round(diffPct));
-    summary = `${hoofdLabel === "conversies" ? "Conversies lopen" : "Omzet loopt"} ${behindBy}% achter op doel, maar ${anderLabel} ligt ruim boven doel (${pct(ander.diffPct)}) -- een nuance, geen crisis. Wel de moeite waard om te bekijken waarom dat niet doorwerkt in ${hoofdLabel}.`;
+    summary = `${hoofdLabel === "conversies" ? "Conversies lopen" : "Omzet loopt"} ${behindBy}% achter ${opDoel}, maar ${anderLabel} ligt ruim boven doel (${pct(ander.diffPct)}) -- een nuance, geen crisis. Wel de moeite waard om te bekijken waarom dat niet doorwerkt in ${hoofdLabel}.`;
   } else if (status === "groen") {
     if (diffPct > 5) {
-      summary = `Het traject presteert boven verwachting. De prognose ligt ${Math.round(diffPct)}% boven het jaardoel.`;
+      summary = `Het traject presteert boven verwachting. De prognose ligt ${Math.round(diffPct)}% boven ${hetJaardoel}.`;
     } else {
-      summary = nevenZin ? `Het traject ligt op schema richting het jaardoel.` : `Het traject ligt op schema richting het jaardoel. Geen directe actie nodig.`;
+      summary = nevenZin ? `Het traject ligt op schema richting ${hetJaardoel}.` : `Het traject ligt op schema richting ${hetJaardoel}. Geen directe actie nodig.`;
     }
     if (nevenZin) summary += ` Let op: ${nevenZin}.`;
   } else if (status === "oranje") {
     const behindBy = Math.abs(Math.round(diffPct));
     if (forecast.budgetRecommendation.behindTarget) {
-      summary = `Groei blijft ${behindBy}% achter op doel. Met gerichte interventies is het jaardoel nog haalbaar.`;
+      summary = `Groei blijft ${behindBy}% achter ${opDoel}. Met gerichte interventies is ${hetJaardoel} nog haalbaar.`;
     } else {
-      summary = `Het traject wijkt licht af van het doel (${behindBy}%). Aandacht nodig om op koers te blijven.`;
+      summary = `Het traject wijkt licht af van ${geschat ? "het geschatte doel" : "het doel"} (${behindBy}%). Aandacht nodig om op koers te blijven.`;
     }
   } else {
     const behindBy = Math.abs(Math.round(diffPct));
@@ -254,6 +276,21 @@ interface BusinessCause {
   title: string;
   explanation: string;
   impact: "hoog" | "middel" | "laag";
+  /** Bij een oorzaak uit een analyse: "Uit Google Ads, maandanalyse van 11 dec 2026" (bronVanInzicht). */
+  bron?: string;
+}
+
+/**
+ * Waar een oorzaak uit een analyse vandaan komt, als één regel (ronde op een echte klant, 11 december 2026).
+ * Doelen zei "rendement op advertentiebudget: 0,13 (was 3,11)" zonder venster, naast een ROAS-tegel op het
+ * Overzicht van 0,83× (+193%) over twaalf maanden: twee tegengestelde verhalen over dezelfde KPI, en de lezer
+ * kon ze niet verzoenen. De analyse bewaart haar venster niet; wel welke analyse het was en wanneer.
+ */
+export function bronVanInzicht(i: { sop_type?: string | null; analysis_date?: string | null }): string | undefined {
+  if (!i.sop_type && !i.analysis_date) return undefined;
+  const wat = i.sop_type ? bronInGewoneTaal(i.sop_type) : "een analyse";
+  const wanneer = i.analysis_date ? ` van ${toonDatum(i.analysis_date)}` : "";
+  return `Uit ${wat}${wanneer}, over het venster van die analyse; niet de periode van de cijfers hierboven.`;
 }
 
 function computeBusinessCauses(
@@ -287,6 +324,7 @@ function computeBusinessCauses(
         title: translateInsightTitle(ins),
         explanation: translateInsightDescription(ins),
         impact,
+        bron: bronVanInzicht(ins),
       });
     }
     return causes;
@@ -679,7 +717,7 @@ interface ActionItem {
   metric?: string;
 }
 
-function computeActions(
+export function computeActions(
   forecast: ClientForecast,
   doelGeldt: boolean,
   dbRecs?: DbRecommendation[],
@@ -691,7 +729,8 @@ function computeActions(
   if (dbTasks && dbTasks.length > 0) {
     const priorityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
     const sorted = [...dbTasks]
-      .filter((t) => t.status !== "completed" && t.status !== "afgerond")
+      // Alleen wat loopt: niet afgerond, afgewezen, verlopen of vervangen door een nieuwere run (isAfgeslotenStatus).
+      .filter((t) => !isAfgeslotenStatus(t.status))
       .sort((a, b) => (priorityOrder[a.priority] ?? 99) - (priorityOrder[b.priority] ?? 99));
 
     for (const task of ontdubbel(sorted, (t) => t.title, (t) => t.priority, { beschrijving: (t) => t.description }).slice(0, 3)) {
@@ -942,6 +981,7 @@ function ForecastBar({
   forecast: forecastVal,
   richting = "hoger",
   format = "number",
+  doelNaam = "Doel",
 }: {
   label: string;
   realized: number;
@@ -951,6 +991,8 @@ function ForecastBar({
   richting?: DoelRichting;
   /** Bedragen met het euroteken (#20: "Doel: 243.493" bij de omzet). */
   format?: "number" | "currency";
+  /** "Geschat doel" als niemand het doel invoerde (doelNamenVan). */
+  doelNaam?: string;
 }) {
   const diff = forecastVal - target;
   const diffPctVal = target > 0 ? (diff / target) * 100 : 0;
@@ -959,7 +1001,7 @@ function ForecastBar({
   // erboven, niet als eindpunt van de balk terwijl het het kleinste getal is (#35).
   const pos = doelbalkPosities(realized, forecastVal, target);
   const fmtVal = format === "currency" ? fmt : num;
-  const naam = { gerealiseerd: "Gerealiseerd", prognose: "Prognose", doel: "Doel" } as const;
+  const naam = { gerealiseerd: "Gerealiseerd", prognose: "Prognose", doel: doelNaam } as const;
   const waarde = { gerealiseerd: realized, prognose: forecastVal, doel: target } as const;
 
   return (
@@ -967,7 +1009,7 @@ function ForecastBar({
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium text-brand-gray">{label}</span>
         <span className={`text-xs font-semibold ${isOnTarget ? "text-green-600" : "text-amber-600"}`}>
-          {pct(diffPctVal)} t.o.v. doel
+          {pct(diffPctVal)} t.o.v. {doelNaam.toLowerCase()}
         </span>
       </div>
       <div className="relative pt-4">
@@ -976,7 +1018,7 @@ function ForecastBar({
             className="absolute top-0 -translate-x-1/2 whitespace-nowrap text-micro font-semibold text-brand-gray"
             style={{ left: `clamp(1rem, ${pos.doelPct}%, calc(100% - 1rem))` }}
           >
-            Doel
+            {doelNaam}
           </span>
         )}
         <div className="relative h-6 bg-muted rounded-full overflow-hidden">
@@ -1012,6 +1054,24 @@ function ForecastBar({
  * De kolommen van de rij trajecttegels bij n tegels (B10): altijd de volle breedte, nooit een lege
  * plek midden in het scherm. Vijf blijft de indeling van de KPI-band op Overzicht.
  */
+/**
+ * Het woord voor het doel per metric op Doelen & voortgang (ronde op een echte klant, 11 december 2026).
+ * Het Overzicht noemde 1.370 conversies "het geschatte jaardoel (vorig jaar +10%; er is nog geen doel
+ * ingevoerd)", Doelen toonde hetzelfde getal als "Doel: 1.370" en "−22% t.o.v. doel", en het budget heette
+ * op dezelfde pagina "Geschat: € 243.493" in de kaart en "Doel: € 243.493" in Prognose vs jaardoel.
+ * Een ingevoerd doel (vast of groei) heet "Doel"; een schatting "Geschat doel" (budget: "Geschat budget").
+ * Een kanaal dat tegen zijn eigen schatting staat (`doelGeldt` false) is ook geschat.
+ */
+export function doelNamenVan(forecast: Pick<ClientForecast, "doelHerkomst">, doelGeldt: boolean): { conversions: string; revenue: string; adSpend: string } {
+  const h = forecast.doelHerkomst;
+  const naam = (ingevoerd: boolean) => (doelGeldt && ingevoerd ? "Doel" : "Geschat doel");
+  return {
+    conversions: naam(jaardoelTekst(h?.conversions).ingevoerd),
+    revenue: naam(jaardoelTekst(h?.revenue, { metric: "revenue" }).ingevoerd),
+    adSpend: doelGeldt && !budgetGeschat(h?.adSpend) ? "Doel" : "Geschat budget",
+  };
+}
+
 export function trajectKolommen(n: number): string {
   switch (n) {
     case 0: case 1: return "";
@@ -1064,7 +1124,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
 
   useEffect(() => {
     dbSelect<DbInsight>("sop_insights", {
-      select: "id, title, description, severity, insight_type, affected_entity, affected_entity_type, metric, action_required",
+      select: "id, title, description, severity, insight_type, affected_entity, affected_entity_type, metric, action_required, sop_type, analysis_date",
       clientId, order: { column: "created_at", ascending: false }, limit: 20,
     }).then(({ data: rows }) => setDbInsights(rows));
 
@@ -1089,7 +1149,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
   }, [clientId]);
 
   const neven = nevendoelenVoorReeks(nevendoelen(forecast, settings.kpiTargets.cpaTarget, vocab.cpa), doelGeldt);
-  const traject = computeTrajectStatus(forecast, health, neven);
+  const traject = computeTrajectStatus(forecast, health, neven, doelGeldt);
   const sc = statusConfig[traject.status];
   const conv = forecast.conversions.kpi;
   const rev = forecast.revenue.kpi;
@@ -1098,6 +1158,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
   const roas = forecast.roas.kpi;
 
   const businessImpact = computeBusinessImpact(forecast, doelGeldt, neven);
+  const doelNamen = doelNamenVan(forecast, doelGeldt);
   // Voor de scenariotekst onder "Prognose vs jaardoel"; de regel staat bij computeBusinessImpact.
   const zonderConversies = cpaTrendVanForecast(forecast).zonderConversies;
   const causes = computeBusinessCauses(
@@ -1216,6 +1277,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               forecast={conv.adjustedAnnual}
               diffPct={conv.diffPct}
               format="number"
+              doelNaam={doelNamen.conversions}
             />
           )}
           {rev.annualTarget > 0 && (
@@ -1228,6 +1290,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               forecast={rev.adjustedAnnual}
               diffPct={rev.diffPct}
               format="currency"
+              doelNaam={doelNamen.revenue}
             />
           )}
           {cpa.annualTarget > 0 && (() => {
@@ -1266,7 +1329,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               diffPct={spend.diffPct}
               format="currency"
               richting="rond"
-              doelNaam={budgetGeschat(forecast.doelHerkomst?.adSpend) ? "Geschat" : "Doel"}
+              doelNaam={doelNamen.adSpend}
             />
           )}
           {roas.annualTarget > 0 && settings.kpiTargets.roasTarget > 0 && (() => {
@@ -1334,6 +1397,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                 </div>
                 <p className="text-sm font-medium text-brand-gray mb-1">{cause.title}</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">{cause.explanation}</p>
+                {cause.bron && <p className="mt-2 text-micro text-muted-foreground" data-oorzaak-bron>{cause.bron}</p>}
               </div>
             ))}
           </div>
@@ -1548,6 +1612,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               realized={conv.ytdRealized}
               target={conv.annualTarget}
               forecast={conv.adjustedAnnual}
+              doelNaam={doelNamen.conversions}
             />
           )}
           {rev.annualTarget > 0 && (
@@ -1557,6 +1622,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               target={rev.annualTarget}
               forecast={rev.adjustedAnnual}
               format="currency"
+              doelNaam={doelNamen.revenue}
             />
           )}
           {spend.annualTarget > 0 && (
@@ -1567,6 +1633,7 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
               forecast={spend.adjustedAnnual}
               richting="rond"
               format="currency"
+              doelNaam={doelNamen.adSpend}
             />
           )}
         </div>
@@ -1710,7 +1777,9 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                   <KolomKop getal>Ratio</KolomKop>
                 </Kop>
                 <Body>
-                  {/* Zonder conversiedoel geen verwachting en geen ratio: die zijn dan 0 en 100%. */}
+                  {/* Zonder conversiedoel geen verwachting en geen ratio: die zijn dan 0 en 100%. Dezelfde
+                      regel als de Maandelijkse uitsplitsing op Prognose (maandRatioZichtbaar, jaarRatio):
+                      daar stond december op 94% en hier op "—", en het jaar op -22% tegen 75%. */}
                   {forecast.conversions.points.map((p) => (
                     <Rij key={p.month}>
                       <NaamCel>{p.monthLabel}</NaamCel>
@@ -1719,36 +1788,35 @@ export function DgmView({ clientId, kanalen = null, geoClone = null }: {
                       <GetalCel zacht>{p.forecast !== null ? num(p.forecast) : "—"}</GetalCel>
                       <GetalCel
                         className={
-                          p.realized === null || !(forecast.conversions.kpi.annualTarget > 0) ? "text-muted-foreground" :
+                          !maandRatioZichtbaar(p, forecast.conversions.kpi.annualTarget > 0) ? "text-muted-foreground" :
                           p.monthRatio >= 1 ? "text-green-600 font-medium" :
                           p.monthRatio >= 0.85 ? "text-amber-600 font-medium" : "text-red-600 font-medium"
                         }
                       >
-                        {p.realized !== null && forecast.conversions.kpi.annualTarget > 0 ? formatPercent(p.monthRatio, 0) : "—"}
+                        {maandRatioZichtbaar(p, forecast.conversions.kpi.annualTarget > 0) ? formatPercent(p.monthRatio, 0) : "—"}
                       </GetalCel>
                     </Rij>
                   ))}
                 </Body>
-                {/* De ratio in de totaalrij komt uit de opgetelde maanden en niet uit een gemiddelde
-                    van de maandratio's: een maand met tien conversies mag niet even zwaar wegen als
-                    een met tweehonderd. */}
+                {/* De ratio in de totaalrij is de jaarprognose tegen het doel (jaarRatio), uit de
+                    opgetelde maanden en niet uit een gemiddelde van de maandratio's. */}
                 {(() => {
                   const t = forecast.conversions.points.reduce(
                     (a, p) => ({
                       verwacht: a.verwacht + p.expected,
                       gerealiseerd: a.gerealiseerd + (p.realized ?? 0),
                       prognose: a.prognose + (p.forecast ?? 0),
-                      verwachtTotNu: a.verwachtTotNu + (p.realized !== null ? p.expected : 0),
                     }),
-                    { verwacht: 0, gerealiseerd: 0, prognose: 0, verwachtTotNu: 0 },
+                    { verwacht: 0, gerealiseerd: 0, prognose: 0 },
                   );
+                  const jr = jaarRatio(forecast.conversions.kpi, forecast.conversions.kpi.adjustedAnnual);
                   return (
                     <TotaalRij>
                       <TotaalCel>Heel jaar</TotaalCel>
                       <TotaalCel getal>{t.verwacht > 0 ? num(t.verwacht) : "—"}</TotaalCel>
                       <TotaalCel getal>{num(t.gerealiseerd)}</TotaalCel>
                       <TotaalCel getal>{num(t.prognose)}</TotaalCel>
-                      <TotaalCel getal>{t.verwachtTotNu > 0 ? formatPercent(t.gerealiseerd / t.verwachtTotNu, 0) : "—"}</TotaalCel>
+                      <TotaalCel getal>{jr === null ? "—" : formatPercent(jr, 0)}</TotaalCel>
                     </TotaalRij>
                   );
                 })()}

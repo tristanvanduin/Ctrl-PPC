@@ -5,7 +5,8 @@
 //
 // ── ANDERS DAN HET OVERZICHT ────────────────────────────────────────────────
 //
-// Een kanaal heeft geen sjabloon. Een kanaalindeling is dus altijd een lijst blokken, of niets (de
+// Een kanaal heeft geen eigen sjabloon (bij één kanaal geeft het sjabloon van de KLANT wel een laag in de
+// keten, de kanaalvariant: kanaal-sjabloon.ts). Een kanaalindeling is dus altijd een lijst blokken, of niets (de
 // productstandaard: de JSX van vandaag). "Terug naar standaard" is geen keuze maar een volg-rij in de
 // opslag (lib/indeling/keuze-opslag.ts), en leest hier als geen keuze. Een blok kent alleen `id` en
 // `voorKlant`: geen kanaalonderdeel volgt een metric (dezelfde regel als METRIC_KEUZE op het Overzicht).
@@ -35,7 +36,19 @@ export interface KanaalBlokInstelling {
   voorKlant?: boolean;
 }
 
-export type KanaalIndelingBron = "url" | "keuze" | "bureau" | "product";
+/** "sjabloon": de kanaalvariant van het sjabloon van de klant, alleen bij één kanaal (kanaal-sjabloon.ts). */
+export type KanaalIndelingBron = "url" | "keuze" | "sjabloon" | "bureau" | "product";
+
+/**
+ * De kanaalvariant van het sjabloon als laag in de keten (alleen bij één kanaal, kanaal-sjabloon.ts).
+ * `blokken` null = de productstandaard (Standaard in de adresbalk). `naBureau`: het sjabloon komt uit de
+ * bureaustandaard, en dan gaat de kanaalindeling van het bureau voor; een keuze van de klant (of de
+ * adresbalk) gaat juist voor de kanaalindeling van het bureau.
+ */
+export interface KanaalSjabloonLaag {
+  blokken: KanaalBlokInstelling[] | null;
+  naBureau: boolean;
+}
 
 /** Ziet de klant (de rol viewer) dit blok? Het blok zelf, anders de standaard uit de catalogus. */
 export function voorKlantVanKanaal(k: Kanaal, b: KanaalBlokInstelling): boolean {
@@ -106,6 +119,9 @@ export function leesKanaalIndeling(k: Kanaal, blokken: unknown, opties: { leegMa
 /**
  * Welke indeling een kanaaltabblad toont: de adresbalk, dan de keuze van de klant voor dit kanaal, dan
  * de bureaustandaard voor dit kanaal, dan de productstandaard (blokken null: de JSX van vandaag).
+ * Bij één kanaal zit daartussen de kanaalvariant van het sjabloon (`sjabloon`, besluit eigenaar 12
+ * december 2026): na de eigen keuze van de klant (die wint), vóór de kanaalindeling van het bureau als
+ * het sjabloon van de klant komt, erna als het uit de bureaustandaard komt.
  * `undefined` (laadt nog, niet te lezen) en `null` tellen als niets. Een LEGE lijst telt als keuze: dat
  * is het antwoord aan een viewer voor wie alles op dit kanaal verborgen is, en anders kreeg hij de
  * standaard terug (met de blokken die het bureau voor hem verborg, als die erin staan).
@@ -114,12 +130,26 @@ export function kiesKanaalIndeling(p: {
   url: KanaalBlokInstelling[] | "standaard" | null;
   keuze: readonly KanaalBlokInstelling[] | null | undefined;
   bureau: readonly KanaalBlokInstelling[] | null | undefined;
+  sjabloon?: KanaalSjabloonLaag | null;
 }): { blokken: KanaalBlokInstelling[] | null; bron: KanaalIndelingBron } {
+  // "Niet voor klant" van de kanaalindeling van het bureau gaat mee naar de variant (review 12 december 2026):
+  // wat het bureau op dit kanaal voor de klant verborg, blijft verborgen als het sjabloon de blokken zet.
+  // Een vlag die de variant zelf al draagt (false, van het Overzicht van de klant) gaat voor.
+  const laag = (s: KanaalSjabloonLaag) => ({ blokken: s.blokken ? s.blokken.map((b) => metVlagVan(b, p.bureau)) : null, bron: "sjabloon" as const });
   if (p.url === "standaard") return { blokken: null, bron: "url" };
   if (p.url) return { blokken: p.url.map((b) => ({ ...b })), bron: "url" };
   if (p.keuze !== null && p.keuze !== undefined) return { blokken: p.keuze.map((b) => ({ ...b })), bron: "keuze" };
+  if (p.sjabloon && !p.sjabloon.naBureau) return laag(p.sjabloon);
   if (p.bureau !== null && p.bureau !== undefined) return { blokken: p.bureau.map((b) => ({ ...b })), bron: "bureau" };
+  if (p.sjabloon) return laag(p.sjabloon);
   return { blokken: null, bron: "product" };
+}
+
+/** Het blok met de voorKlant-vlag uit `bron` (de kanaalindeling van het bureau), tenzij het blok al verborgen is. */
+function metVlagVan(b: KanaalBlokInstelling, bron: readonly KanaalBlokInstelling[] | null | undefined): KanaalBlokInstelling {
+  if (b.voorKlant === false) return { ...b };
+  const daar = bron?.find((x) => x.id === b.id);
+  return typeof daar?.voorKlant === "boolean" ? { ...b, voorKlant: daar.voorKlant } : { ...b };
 }
 
 /**
@@ -166,6 +196,10 @@ export function voorKijkerKanaal(k: Kanaal, blokken: readonly KanaalBlokInstelli
  *   browser weet niet meer dat het er was).
  * - Viewer zonder geldende lijst (de productstandaard): de adresbalk zoals voor iedereen; de standaard
  *   bevat geen blok dat standaard niet voor de klant is, en voorKijkerKanaal haalt de rest weg.
+ * - Bij één kanaal (kanaal-sjabloon.ts): `sjabloon` is de opgeslagen sjabloonlaag, `sjabloonUrl` die van
+ *   ?indeling=sjabloon:. Geen viewer: de adresbalk vervangt de opgeslagen laag. Een viewer: de opgeslagen
+ *   laag hoort bij zijn geldende lijst, en het sjabloon uit de adresbalk is een lijst uit de adresbalk
+ *   (alleen inperken), behalve als zijn eigen kanaalkeuze toch al wint.
  */
 export function kanaalLijstVoorPagina(k: Kanaal, p: {
   url: KanaalBlokInstelling[] | "standaard" | null;
@@ -174,16 +208,20 @@ export function kanaalLijstVoorPagina(k: Kanaal, p: {
   kijker: boolean;
   /** Zijn de kanaalrijen gelezen (indeling.kanalenGelezen)? */
   gelezen: boolean;
+  sjabloon?: KanaalSjabloonLaag | null;
+  sjabloonUrl?: KanaalSjabloonLaag | null;
 }): KanaalBlokInstelling[] | null {
-  if (!p.kijker) return kiesKanaalIndeling({ url: p.url, keuze: p.keuze, bureau: p.bureau }).blokken;
+  if (!p.kijker) return kiesKanaalIndeling({ url: p.url, keuze: p.keuze, bureau: p.bureau, sjabloon: p.sjabloonUrl ?? p.sjabloon }).blokken;
   if (!p.gelezen) return [];
-  const geldend = kiesKanaalIndeling({ url: null, keuze: p.keuze, bureau: p.bureau }).blokken;
+  const geldend = kiesKanaalIndeling({ url: null, keuze: p.keuze, bureau: p.bureau, sjabloon: p.sjabloon }).blokken;
+  const metKeuze = p.keuze !== null && p.keuze !== undefined;
+  const url: KanaalBlokInstelling[] | "standaard" | null = p.url ?? (p.sjabloonUrl && !metKeuze ? (p.sjabloonUrl.blokken ?? "standaard") : null);
   let lijst: KanaalBlokInstelling[] | null;
-  if (geldend === null) lijst = kiesKanaalIndeling({ url: p.url, keuze: null, bureau: null }).blokken;
-  else if (p.url === null || p.url === "standaard") lijst = geldend;
+  if (geldend === null) lijst = kiesKanaalIndeling({ url, keuze: null, bureau: null }).blokken;
+  else if (url === null || url === "standaard") lijst = geldend;
   else {
     const toegestaan = new Map(geldend.map((b) => [b.id, b] as const));
-    lijst = p.url.filter((b) => toegestaan.has(b.id)).map((b) => ({ ...toegestaan.get(b.id)! }));
+    lijst = url.filter((b) => toegestaan.has(b.id)).map((b) => ({ ...toegestaan.get(b.id)! }));
   }
   return voorKijkerKanaal(k, lijst);
 }
@@ -195,7 +233,8 @@ export const KANAAL_INDELING_PARAM = "kanaalindeling";
  * Wat de adresbalk voor dit kanaal zegt. `kanaalParam` (?kanaalindeling=, alleen voor het getoonde
  * kanaal): "standaard", of "blokken:<id>,<id>" door de validator (ongeldig telt als geen parameter).
  * Daarna ?indeling=standaard: dat zet ook elk kanaaltabblad op de productstandaard (één parameter voor
- * "wat er altijd stond"). `sjabloon:` en `blokken:` van ?indeling= raken de kanaaltabbladen niet.
+ * "wat er altijd stond"). `sjabloon:` en `blokken:` van ?indeling= raken de kanaaltabbladen hier niet; bij één
+ * kanaal zet `sjabloon:` wel het enige kanaaltabblad, als laag (kanaalSjabloonLagen in kanaal-sjabloon.ts).
  */
 export function kanaalIndelingUitUrl(k: Kanaal, kanaalParam: string | null | undefined, indelingParam: string | null | undefined): KanaalBlokInstelling[] | "standaard" | null {
   const w = (kanaalParam ?? "").trim();

@@ -25,6 +25,9 @@ import {
   analyseThema,
 } from "./analysetekst";
 import { IssueClusterEnum } from "@/lib/schema/analysis-schema";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { kapAfOpWoord, TAAKTITEL_MAX } from "@/lib/util/tekst";
 
 let passed = 0;
 let failed = 0;
@@ -199,6 +202,24 @@ console.log("\nReview visueel #5: alleen een pijplijntitel wordt als afgekapt ge
   check("vrije tekst van 80 tekens blijft heel", !v.afgekapt && !v.tekst.endsWith("…"), JSON.stringify(v));
 }
 
+console.log("\nRonde op een echte klant (11 december 2026): een taaktitel van de maandroute is ook afgekapt");
+{
+  // Zoals hij in de database staat: `${strategyLabel}: ${actie}`.slice(0, 80).
+  const opgeslagen = "Validatie: Valideer tracking en conversiemeting voor Heel account voordat bied- of budgetwijzigingen live gaan".slice(0, 80);
+  check("testtitel is 80 tekens en eindigt midden in een woord", opgeslagen.length === 80 && opgeslagen.trimEnd().endsWith("bied-"));
+  const t = schoneTitel(opgeslagen);
+  check("de taaktitel krijgt … op een woordgrens", t.afgekapt && t.tekst.endsWith("voordat…") && !t.tekst.includes("bied-"), t.tekst);
+  const herstel = schoneTitel("Recovery: Voeg negatieve zoekwoorden toe op exact/modifier-niveau voor irrelevante termen".slice(0, 80));
+  check("ook Recovery", herstel.afgekapt && !/irrelevan…$/.test(herstel.tekst) && herstel.tekst.endsWith("…"), herstel.tekst);
+}
+{
+  // En bij het maken: de maandroute kapt op een woordgrens.
+  const bron = readFileSync(join(process.cwd(), "lib/analysis/monthly-structured.ts"), "utf8");
+  check("de maandroute kapt de taaktitel op een woordgrens (kapAfOpWoord), niet met .slice(0, 80)",
+    /const title = kapAfOpWoord\(`\$\{strategyLabel\(/.test(bron) && !/const title = `\$\{strategyLabel[^\n]*\.slice\(0, 80\)/.test(bron));
+  check("kapAfOpWoord: op een woordgrens met …", kapAfOpWoord("Valideer tracking voordat bied- of budgetwijzigingen live gaan", 30) === "Valideer tracking voordat…");
+}
+
 console.log("\nReview visueel #6: namen blijven zoals ze zijn");
 gelijk("snake_case-naam na een punt", schoneTekst("Kosten stegen. pmax_shopping_nl verloor 20%."), "Kosten stegen. pmax_shopping_nl verloor 20%.");
 gelijk("iPad na een punt", schoneTekst("Mobiel daalt. iPad ook."), "Mobiel daalt. iPad ook.");
@@ -247,6 +268,23 @@ gelijk("22:30Z in de zomer ook", toonDatum("2026-07-08T22:30:00.000Z"), "9 jul 2
 gelijk("met offset", toonDatum("2026-12-08T23:30:00+00:00"), "9 dec 2026");
 gelijk("kale datum blijft die dag", toonDatum("2026-12-08"), "8 dec 2026");
 gelijk("in lopende tekst", toonAnalyseTekst("GRN 2026 (2026-11-04)"), "GRN 2026 (4 nov 2026)");
+
+// Review 11 december 2026: kapAfOpWoord kon max + 1 opleveren, en een natuurlijke taaktitel van precies 80
+// tekens verloor in schoneTitel zijn laatste woord.
+{
+  const zonderSpatie = "Containment: " + "x".repeat(100);
+  check("kapAfOpWoord: nooit langer dan max, ook zonder woordgrens", kapAfOpWoord(zonderSpatie, 80).length === 80 && kapAfOpWoord(zonderSpatie, 80).endsWith("…"), String(kapAfOpWoord(zonderSpatie, 80).length));
+  for (const n of [79, 80, 81, 95, 140]) {
+    const t = ("Containment: Verlaag het budget op de campagne " + "woord ".repeat(30)).slice(0, n).trim();
+    const uit = kapAfOpWoord(t, TAAKTITEL_MAX);
+    check(`taaktitel van ${t.length} tekens: hoogstens ${TAAKTITEL_MAX}, nooit precies 80`, uit.length <= TAAKTITEL_MAX && uit.length !== 80, `${uit.length}`);
+  }
+  const bron = readFileSync(join(process.cwd(), "lib/analysis/monthly-structured.ts"), "utf8");
+  check("de maandroute kapt op TAAKTITEL_MAX", /kapAfOpWoord\(`\$\{strategyLabel\([^\n]*, TAAKTITEL_MAX\)/.test(bron));
+  // Een nieuwe titel die de route NIET afkapte (79 tekens) houdt in schoneTitel zijn laatste woord.
+  const heel = "Containment: Verlaag het dagbudget van de brandcampagne tot de meting klopt ok";
+  check("een natuurlijke titel onder 80 tekens blijft heel", heel.length <= TAAKTITEL_MAX && schoneTitel(heel).tekst.endsWith("klopt ok") && !schoneTitel(heel).afgekapt, `${heel.length} ${schoneTitel(heel).tekst}`);
+}
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

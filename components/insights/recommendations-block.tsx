@@ -6,6 +6,7 @@ import { Lightbulb, ChevronDown, ChevronUp } from "lucide-react";
 import { useClientHistoricalData, useClientDataState, useForecast } from "@/lib/client-data-provider";
 import { computeForecast, type ClientForecast } from "@/lib/forecast";
 import { budgetCpaNaam } from "@/lib/forecast-format";
+import { budgetGeschat } from "@/lib/pacing/budget-status";
 import { getClientSettings } from "@/lib/client-settings";
 import { dbSelect } from "@/lib/data-access/client-read";
 import type { ImpressionShareData } from "@/lib/use-client-data";
@@ -39,7 +40,7 @@ function fmt(v: number): string {
   }).format(v);
 }
 
-function generateRecommendations(forecast: ClientForecast, clientId: string, impressionShare?: ImpressionShareData[]): Recommendation[] {
+export function generateRecommendations(forecast: ClientForecast, clientId: string, impressionShare?: ImpressionShareData[]): Recommendation[] {
   const recs: Recommendation[] = [];
   const settings = getClientSettings(clientId);
 
@@ -69,19 +70,28 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
   // budget op basis van de CPA tot dat duidelijk is" (Conversiemeting). Dit advies rekent met juist
   // die CPA ("Bij de huidige CPA van € 25 levert dit 48 extra conversies"), dus het wacht ook.
   const metingOnzeker = cpaT.zonderConversies.length > 0;
+  // Overbesteding: de prognose ligt meer dan 5% boven het jaarbudget. Dan vraagt geen enkel advies om
+  // meer uitgave (review 11 december 2026: "CPA-kans" en "Bereik uitbreiden" deden dat nog, naast
+  // "meer budget is niet de oplossing"). Het budget kan een schatting zijn; dan zegt de zin dat.
+  const overbesteed = spendDiff > 5;
+  const jaarbudgetNaam = budgetGeschat(forecast.doelHerkomst?.adSpend) ? "het geschatte jaarbudget" : "het jaarbudget";
   if (budget.behindTarget && spendDiff < -5 && !metingOnzeker) {
     recs.push({
       priority: "high",
-      source: "Budget Opschaling",
+      source: "Budget opschalen",
       text: `Verhoog het maandbudget van ${fmt(budget.currentMonthlySpend)} naar ${fmt(budget.requiredMonthlySpend)} (+${Math.round(budget.spendIncreasePct)}%). Bij ${budgetCpaNaam(budget)} van ${fmt(budget.currentCpa)}${budget.cpaUitDoel ? " (nog geen conversies YTD)" : ""} levert dit naar verwachting ${Math.round(budget.conversionGap / remainingMonths)} extra conversies per maand op. Bespreek dit met de klant als budget-voorstel.`,
     });
   }
 
+  // "Nagenoeg op schema" alleen binnen 5%: hier stond die zin ook bij een prognose van +37% op het jaarbudget,
+  // naast Pacing "Boven geschat jaarbudget" (ronde op een echte klant, 11 december 2026).
   if (budget.behindTarget && spendDiff >= -5) {
     recs.push({
       priority: "high",
-      source: "Efficiency Verbetering",
-      text: `Budget is nagenoeg op schema maar resultaten lopen achter. Focus op efficiency: (1) Zoektermrapporten opschonen — verwijder irrelevante zoekopdrachten, (2) Biedstrategieën evalueren — overweeg switch naar tROAS of tCPA, (3) Landingspagina's testen — is de conversieratio competitief?`,
+      source: "Efficiëntie verbeteren",
+      text: `${overbesteed
+        ? `Er gaat al meer budget op dan gepland (prognose +${Math.round(spendDiff)}% op ${jaarbudgetNaam}), maar de resultaten lopen achter: meer budget is niet de oplossing.`
+        : "Budget is nagenoeg op schema maar resultaten lopen achter."} Focus op efficiëntie: (1) Zoektermrapporten opschonen — verwijder irrelevante zoekopdrachten, (2) Biedstrategieën evalueren — overweeg switch naar tROAS of tCPA, (3) Landingspagina's testen — is de conversieratio competitief?`,
     });
   }
 
@@ -90,14 +100,16 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
   if (convDiff < -20) {
     recs.push({
       priority: "high",
-      source: "Campagne Evaluatie",
+      source: "Campagnes beoordelen",
       text: `Met ${Math.round(Math.abs(convDiff))}% achterstand op conversies: identificeer de top 3 campagnes op spend en beoordeel per campagne of de ROAS/CPA acceptabel is. Pauzeer of verlaag budget op campagnes met CPA > 2× gemiddelde. Verschuif budget naar best-presterende non-brand campagnes.`,
     });
   }
 
   // ── Impression Share opportunity ──
 
-  if (convDiff < -10) {
+  // Alleen als de IS-cijfers er niet zijn: met cijfers staan de campagnes hieronder bij naam (Budget verhogen,
+  // Advertentierang verbeteren), en "check Impression Share" las als een controle die niemand had gedaan.
+  if (convDiff < -10 && !(impressionShare && impressionShare.length > 0)) {
     recs.push({
       priority: "high",
       source: "Impression Share",
@@ -118,14 +130,16 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
   } else if (cpaT.stijgt && lastCpa > 0) {
     recs.push({
       priority: "high",
-      source: "CPA Optimalisatie",
+      source: "CPA verlagen",
       text: `CPA stijgt ${Math.round(cpaTrend)}% (van ${fmt(firstCpa)} naar ${fmt(lastCpa)}). Acties: (1) Check zoektermen — filter irrelevant verkeer met negatieve zoekwoorden, (2) Evalueer biedstrategie — overweeg max CPA bid cap, (3) Test landingspagina varianten — elke 1% conversieratio verbetering verlaagt CPA significant.`,
     });
   } else if (cpaT.daalt && convDiff < 0) {
     recs.push({
       priority: "medium",
-      source: "CPA Kans",
-      text: `CPA daalt (${Math.round(Math.abs(cpaTrend))}% daling) — efficiency verbetert. Dit is het ideale moment om budget te verhogen: je krijgt meer conversies per euro. Overweeg ${Math.round(Math.abs(cpaTrend))}% budget verhoging om het volume-tekort in te halen.`,
+      source: "CPA-kans",
+      text: overbesteed
+        ? `CPA daalt (${Math.round(Math.abs(cpaTrend))}% daling) — efficiency verbetert. Er gaat al meer uit dan ${jaarbudgetNaam} (prognose +${Math.round(spendDiff)}%), dus geen budgetverhoging: verschuif budget binnen het account naar de campagnes waar de CPA daalt.`
+        : `CPA daalt (${Math.round(Math.abs(cpaTrend))}% daling) — efficiency verbetert. Dit is het ideale moment om budget te verhogen: je krijgt meer conversies per euro. Overweeg ${Math.round(Math.abs(cpaTrend))}% budget verhoging om het volume-tekort in te halen.`,
     });
   }
 
@@ -158,7 +172,7 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
     if (ctrPoints.length > 0) {
       recs.push({
         priority: convDiff < -10 ? "medium" : "low",
-        source: "Creative Analyse",
+        source: "Advertenties beoordelen",
         text: `Check advertentieteksten en assets: (1) Vergelijk CTR over de afgelopen 3 maanden — dalende CTR = creative fatigue, (2) Test nieuwe headlines met actuele USPs en aanbiedingen, (3) Bij Shopping: optimaliseer productfeed titels en afbeeldingen.`,
       });
     }
@@ -169,7 +183,7 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
   if (convDiff < -10) {
     recs.push({
       priority: "medium",
-      source: "Doelgroep Analyse",
+      source: "Doelgroepen beoordelen",
       text: `Analyseer doelgroep-performance: (1) Device breakdown — presteert mobile significant anders dan desktop?, (2) Leeftijd/geslacht — zijn er segmenten die bovengemiddeld converteren?, (3) Dagdeel-analyse — zijn er uren/dagen met lage ROAS die je kan uitsluiten?`,
     });
   }
@@ -179,7 +193,7 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
   recs.push({
     priority: convDiff < -20 ? "high" : "low",
     source: "Concurrentie",
-    text: `Check Auction Insights voor de top campagnes: (1) Is er een nieuwe concurrent bijgekomen?, (2) Stijgt de overlap rate van bestaande concurrenten?, (3) Dalen je Impression Share of Average Position? Dit kan CPC-stijgingen en dalende CTR verklaren.`,
+    text: `Check Auction Insights voor de top campagnes: (1) Is er een nieuwe concurrent bijgekomen?, (2) Stijgt de overlap rate van bestaande concurrenten?, (3) Dalen je Impression Share of je aandeel bovenaan de pagina (top-IS)? Dit kan CPC-stijgingen en dalende CTR verklaren.`,
   });
 
   // ── Client communication ──
@@ -204,12 +218,13 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
     const underutilized = impressionShare.filter((is) => is.budgetUtilization < 0.60 && is.dailyBudget > 0);
 
     // IS Lost Budget → direct budget increase
-    if (budgetLimited.length > 0 && budget.behindTarget) {
+    // Niet als er al meer budget opgaat dan gepland (spendDiff > 5): dan is meer budget niet de oplossing.
+    if (budgetLimited.length > 0 && budget.behindTarget && spendDiff <= 5) {
       const topCampaign = budgetLimited[0];
       const potentialGrowth = Math.round(topCampaign.searchBudgetLostIS * 100);
       recs.push({
         priority: "high",
-        source: "Budget Verhoging",
+        source: "Budget verhogen",
         text: `"${topCampaign.campaignName}" verliest ${potentialGrowth}% IS door budget. Verhoog het dagbudget van ${fmt(topCampaign.dailyBudget)} naar ${fmt(Math.round(topCampaign.dailyBudget * (1 + topCampaign.searchBudgetLostIS)))} (+${potentialGrowth}%). Dit is de snelste manier om meer volume te genereren.`,
       });
     }
@@ -219,17 +234,26 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
       const topRank = rankLimited[0];
       recs.push({
         priority: "high",
-        source: "Ad Rank Verbetering",
+        source: "Advertentierang verbeteren",
         text: `"${topRank.campaignName}" verliest ${Math.round(topRank.searchRankLostIS * 100)}% IS door Ad Rank. Plan: (1) Check Quality Score per keyword — focus op keywords met QS < 6, (2) Verbeter advertentierelevantie — zorg dat de headline het zoekwoord bevat, (3) Optimaliseer landingspagina snelheid en relevantie, (4) Verhoog biedingen op keywords met hoge conversieratio.`,
       });
     }
 
     // Budget underutilization → expand reach
-    if (underutilized.length > 0) {
+    // Bij overbesteding geen Broad Match en geen bredere targeting (dat is meer uitgave), maar het dagbudget
+    // dat niet opgaat inzetten waar het wel rendeert.
+    if (underutilized.length > 0 && overbesteed) {
       const topUnder = underutilized[0];
       recs.push({
         priority: "medium",
-        source: "Bereik Uitbreiden",
+        source: "Dagbudget herverdelen",
+        text: `"${topUnder.campaignName}" benut slechts ${Math.round(topUnder.budgetUtilization * 100)}% van het dagbudget, terwijl het account al boven ${jaarbudgetNaam} uitkomt (prognose +${Math.round(spendDiff)}%). Breid het bereik hier niet uit: verlaag het dagbudget naar wat de campagne werkelijk besteedt, of verschuif het naar een campagne met een lagere CPA.`,
+      });
+    } else if (underutilized.length > 0) {
+      const topUnder = underutilized[0];
+      recs.push({
+        priority: "medium",
+        source: "Bereik uitbreiden",
         text: `"${topUnder.campaignName}" benut slechts ${Math.round(topUnder.budgetUtilization * 100)}% van het dagbudget. Budget is er maar wordt niet besteed. Acties: (1) Voeg Broad Match zoekwoorden toe om meer zoekverkeer te vangen, (2) Verbreed doelgroep-targeting (geo, devices), (3) Voeg nieuwe ad groups toe voor gerelateerde zoektermen, (4) Check of biedingen hoog genoeg zijn om de veiling te winnen.`,
       });
     }
@@ -243,7 +267,7 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
     if (hasSearch && !hasShopping && !hasPmax && budget.behindTarget) {
       recs.push({
         priority: "medium",
-        source: "Account Uitbreiding",
+        source: "Account uitbreiden",
         text: `Momenteel alleen Search campagnes actief. Overweeg: (1) Shopping campagne opzetten — als er producten verkocht worden is dit vaak de beste ROAS, (2) Performance Max testen — voor incrementeel bereik buiten Search. Dit vergroot het totale bereik significant.`,
       });
     }
@@ -262,7 +286,7 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
       if (wastedBudget > 100) {
         recs.push({
           priority: "high",
-          source: "Budget Verschuiving",
+          source: "Budget verschuiven",
           text: `${fmt(wastedBudget)} gaat naar campagnes zonder conversies. Verschuif dit budget naar "${bestCampaign.campaignName}" die de beste conversieratio per euro heeft. Dit is de snelste weg naar meer resultaat zonder extra budget.`,
         });
       }
@@ -290,7 +314,7 @@ function generateRecommendations(forecast: ClientForecast, clientId: string, imp
     if (lowPerformingPmax.length > 0) {
       recs.push({
         priority: "medium",
-        source: "Feed Optimalisatie",
+        source: "Feed optimaliseren",
         text: `${lowPerformingPmax.length} Shopping/PMax campagne(s) zonder conversies. Bij feed-gebaseerde campagnes is de productfeed cruciaal: (1) Check producttitels — bevatten ze relevante zoekwoorden?, (2) Check afbeeldingen — zijn ze kwalitatief en onderscheidend?, (3) Check prijsconcurrentie — ligt de prijs in lijn met de markt?, (4) Check beschikbaarheid — worden out-of-stock producten gefilterd?`,
       });
     }

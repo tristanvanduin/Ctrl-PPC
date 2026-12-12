@@ -501,7 +501,7 @@ console.log("[10] client-dashboard en de kanaaltaal");
   check("aanpassen op een kanaal: rechten.eigen, geen viewer, en de kanaalrijen gelezen",
     /const magAanpassenKanaal = indeling\.rechten\.eigen && !kijker && indeling\.kanalenGelezen;/.test(dash));
   check("de viewer krijgt ook in de browser niets verborgens (ook bij een onbekende rol): kanaalLijstVoorPagina met kijker en gelezen",
-    /kanaalLijstVoorPagina\(k, \{ url: kanaalIndelingUitUrl\(k, k === channel \? kanaalParam : null, indelingParam\), keuze: indeling\.kanaalKeuze\[k\], bureau: indeling\.kanaalBureau\[k\], kijker, gelezen: kanalenGelezen \}\)/.test(dash)
+    /kanaalLijstVoorPagina\(k, \{\s*url: kanaalIndelingUitUrl\(k, k === channel \? kanaalParam : null, indelingParam\), keuze: indeling\.kanaalKeuze\[k\], bureau: indeling\.kanaalBureau\[k\], kijker, gelezen: kanalenGelezen,\s*sjabloon: sjabloonLagen\[k\]\.geldend, sjabloonUrl: sjabloonLagen\[k\]\.url,\s*\}\)/.test(dash)
     && /const kanalenGelezen = indeling\.kanalenGelezen;/.test(dash)
     && /\? \(kijker \? voorKijkerKanaal\(k, kanaalConcept\) : kanaalConcept\)/.test(dash)
     && /return \[k, kanaalRasterTekst\(k, lijst, indelingWeergave, ctx\)\];/.test(dash));

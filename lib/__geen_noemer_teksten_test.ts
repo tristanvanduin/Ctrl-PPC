@@ -93,6 +93,7 @@ async function main() {
   const { ForecastTable, ForecastSummaryTiles } = await import("../components/dashboard/forecast-table");
   const { ChannelForecastOverview } = await import("../components/dashboard/channel-forecast-overview");
   const { DgmView } = await import("../components/dashboard/dgm-view");
+  const { formatPercent } = await import("./forecast-format");
   const { InsightsBlock } = await import("../components/insights/insights-block");
   const { RecommendationsBlock } = await import("../components/insights/recommendations-block");
 
@@ -280,6 +281,88 @@ async function main() {
     check("met de julimaand, groeidoel: 'het jaardoel (vorig jaar +15%)' in de wacht-banner, nergens 'geschat'",
       /om het jaardoel \(vorig jaar \+15%\) te halen, is pas te berekenen/.test(gGroei.banner) && !/geschat/.test(gGroei.banner), gGroei.banner);
     const gVast = render({ ...GV, doelHerkomst: { conversions: { soort: "absoluut" }, revenue: { soort: "absoluut" } } });
+    // Ronde op een echte klant (11 december 2026): Doelen toonde het geschatte jaardoel als "Doel: …" en
+    // "… t.o.v. doel", terwijl het Overzicht het "het geschatte jaardoel" noemt.
+    check("geschat doel (geen herkomst): Doelen zegt 'Geschat doel', ook in Prognose vs jaardoel",
+      /Geschat doel: /.test(g.dgm) && /t\.o\.v\. geschat doel/.test(g.dgm) && !/Doel: /.test(g.dgm) && /Geschat budget: /.test(g.dgm), naNa(g.dgm, "oel:", 200));
+    // Het Maandoverzicht op Doelen volgt de regel van Prognose: het hele jaar is de jaarprognose tegen het doel.
+    {
+      const verwacht = formatPercent(1 + g.f.conversions.kpi.diffPct / 100, 0);
+      const heelJaar = /Heel jaar [\d.]+ [\d.]+ [\d.]+ (\S+%)/.exec(g.dgm)?.[1];
+      check("Maandoverzicht op Doelen: het hele jaar als jaarprognose tegen het doel, zoals op Prognose", heelJaar === verwacht, `${heelJaar} tegen ${verwacht}: ${naNa(g.dgm, "Heel jaar", 80)}`);
+    }
+    // Lopende acties: een taak die door een nieuwere run vervangen is, loopt niet (ronde 11 december 2026).
+    {
+      const { computeActions } = await import("../components/dashboard/dgm-view");
+      const taak = (id: string, title: string, status: string) => ({ id, title, description: "d", action_type: "audit", affected_campaign: null, priority: "high", frequency: "direct", status, due_date: null });
+      const a = computeActions(g.f, true, [], [taak("1", "Oude taak die vervangen is", "vervangen"), taak("2", "Open taak", "open"), taak("3", "Afgewezen taak", "rejected")] as never);
+      check("Lopende acties: geen vervangen of afgewezen taak", a.some((x) => x.title === "Open taak") && !a.some((x) => /vervangen|Afgewezen taak/.test(x.title) || x.status === "Vervangen"), JSON.stringify(a.map((x) => [x.title, x.status])));
+    }
+    // Belangrijkste oorzaken: een oorzaak uit een analyse noemt welke analyse en wanneer (ronde 11 december 2026).
+    {
+      const { bronVanInzicht } = await import("../components/dashboard/dgm-view");
+      const b = bronVanInzicht({ sop_type: "monthly", analysis_date: "2026-12-11" }) ?? "";
+      check("oorzaak uit een analyse: bron en datum, en dat het venster van de analyse is", b.includes("maandanalyse") && b.includes("11 dec 2026") && b.includes("venster van die analyse"), b);
+      check("zonder bron: geen regel", bronVanInzicht({}) === undefined);
+    }
+    // Aanbevelingen (ronde 11 december 2026): "Budget is nagenoeg op schema" en "Budget Verhoging" bij een
+    // prognose van +37% op het jaarbudget, Engelse titels, "Average Position" en "Check Impression Share" naast IS-cijfers.
+    {
+      const { generateRecommendations } = await import("../components/insights/recommendations-block");
+      const boven = { ...g.f, adSpend: { ...g.f.adSpend, kpi: { ...g.f.adSpend.kpi, diffPct: 37 } }, budgetRecommendation: { ...g.f.budgetRecommendation, behindTarget: true } } as typeof g.f;
+      const is = [{ campaignName: "Search A", campaignType: "SEARCH", searchBudgetLostIS: 0.4, searchRankLostIS: 0.1, budgetUtilization: 0.95, dailyBudget: 84, cost: 5000, conversions: 10 }];
+      const recs = generateRecommendations(boven, "t", is as never);
+      const eff = recs.find((r) => r.source === "Efficiëntie verbeteren");
+      check("budget boven schema: niet 'nagenoeg op schema', wel dat meer budget niet de oplossing is", !!eff && !eff.text.includes("nagenoeg op schema") && eff.text.includes("+37%") && eff.text.includes("niet de oplossing"), eff?.text);
+      check("budget boven schema: geen 'Budget verhogen' voor een campagne met IS-verlies", !recs.some((r) => /^Budget verhogen$/i.test(r.source)), recs.map((r) => r.source).join(", "));
+      check("met IS-cijfers geen 'Check Impression Share'", !recs.some((r) => r.source === "Impression Share"));
+      // Review 11 december 2026: bij overbesteding vroegen "CPA-kans" en "Bereik uitbreiden" nog om meer
+      // uitgave, naast "meer budget is niet de oplossing"; en een geschat budget heette "het jaarbudget".
+      const maand = (realized: number | null, m: number) => ({ ...(g.f.adSpend.points[m - 1] ?? {}), month: m, realized });
+      const conv = [10, 10, 10, 20, 20, 20];
+      const dalend = (diffPct: number, adSpendHerkomst?: { soort: string }) => ({
+        ...g.f,
+        adSpend: { ...g.f.adSpend, kpi: { ...g.f.adSpend.kpi, diffPct }, points: Array.from({ length: 12 }, (_, i) => maand(i < 6 ? 1000 : null, i + 1)) },
+        conversions: { ...g.f.conversions, kpi: { ...g.f.conversions.kpi, diffPct: -15 }, points: Array.from({ length: 12 }, (_, i) => ({ ...(g.f.conversions.points[i] ?? {}), month: i + 1, realized: i < 6 ? conv[i] : null })) },
+        cpa: { ...g.f.cpa, points: Array.from({ length: 12 }, (_, i) => ({ ...(g.f.cpa.points[i] ?? {}), month: i + 1, realized: i < 6 ? 1000 / conv[i] : null })) },
+        budgetRecommendation: { ...g.f.budgetRecommendation, behindTarget: true },
+        doelHerkomst: adSpendHerkomst ? { ...(g.f.doelHerkomst ?? {}), adSpend: adSpendHerkomst } : g.f.doelHerkomst,
+      }) as unknown as typeof g.f;
+      const onder = [{ campaignName: "Search B", campaignType: "SEARCH", searchBudgetLostIS: 0, searchRankLostIS: 0, budgetUtilization: 0.4, dailyBudget: 100, cost: 1000, conversions: 5 }];
+      const over = generateRecommendations(dalend(37), "t", onder as never);
+      const kans = over.find((r) => r.source === "CPA-kans");
+      check("overbesteding: CPA-kans vraagt geen budgetverhoging", !!kans && !/budget te verhogen|budget verhoging/i.test(kans.text) && kans.text.includes("geen budgetverhoging"), kans?.text ?? over.map((r) => r.source).join(", "));
+      check("overbesteding: geen 'Bereik uitbreiden' met Broad Match", !over.some((r) => r.source === "Bereik uitbreiden") && !over.some((r) => r.text.includes("Broad Match")), over.map((r) => r.source).join(", "));
+      check("overbesteding: het dagbudget dat niet opgaat wordt herverdeeld", over.some((r) => r.source === "Dagbudget herverdelen" && r.text.includes("Search B")));
+      check("overbesteding met een geschat budget: 'het geschatte jaarbudget'", !!over.find((r) => r.source === "Efficiëntie verbeteren")?.text.includes("het geschatte jaarbudget"), over.find((r) => r.source === "Efficiëntie verbeteren")?.text);
+      const ingevoerd = generateRecommendations(dalend(37, { soort: "absoluut" }), "t", onder as never);
+      const effIn = ingevoerd.find((r) => r.source === "Efficiëntie verbeteren")?.text ?? "";
+      check("overbesteding met een ingevoerd budget: 'het jaarbudget', niet 'geschatte'", effIn.includes("op het jaarbudget") && !effIn.includes("geschatte"), effIn);
+      const opSchema = generateRecommendations(dalend(-10), "t", onder as never);
+      check("zonder overbesteding: CPA-kans en Bereik uitbreiden zoals altijd",
+        !!opSchema.find((r) => r.source === "CPA-kans")?.text.includes("budget te verhogen") && opSchema.some((r) => r.source === "Bereik uitbreiden"), opSchema.map((r) => r.source).join(", "));
+      check("geen Engelse titels en geen 'Average Position'", !recs.some((r) => /Verbetering|Evaluatie|Uitbreiding|Optimalisatie|Opschaling/.test(r.source)) && !recs.some((r) => r.text.includes("Average Position")), recs.map((r) => r.source).join(", "));
+    }
+    // Doelen-kop (review 11 december 2026): "ACTIE VEREIST ... Zonder ingrijpen wordt het jaardoel niet
+    // gehaald" ook als het doel een schatting is (vorig jaar +10%), terwijl de kaarten "Geschat doel" zeiden.
+    {
+      const { computeTrajectStatus } = await import("../components/dashboard/dgm-view");
+      const gezond = { total: 85, grade: "A", assessedCount: 5, anomalies: [] } as never;
+      const achter = (herkomst?: { soort: string }) => ({
+        ...g.f,
+        conversions: { ...g.f.conversions, kpi: { ...g.f.conversions.kpi, annualTarget: 1370, diffPct: -22 } },
+        doelHerkomst: herkomst ? { ...(g.f.doelHerkomst ?? {}), conversions: herkomst } : { ...(g.f.doelHerkomst ?? {}), conversions: undefined },
+      }) as unknown as typeof g.f;
+      const schatting = computeTrajectStatus(achter(), gezond);
+      check("geschat doel: geen 'Actie vereist' (rood) op alleen een schatting", schatting.status !== "rood", schatting.status);
+      check("geschat doel: de kop zegt 'onder het geschatte jaardoel', met de herkomst, en niet 'wordt het jaardoel niet gehaald'",
+        schatting.summary.includes("onder het geschatte jaardoel") && schatting.summary.includes("vorig jaar +10%") && !schatting.summary.includes("wordt het jaardoel niet gehaald"), schatting.summary);
+      const vast = computeTrajectStatus(achter({ soort: "absoluut" }), gezond);
+      check("ingevoerd doel: rood en 'Zonder ingrijpen' zoals altijd", vast.status === "rood" && vast.summary.includes("Zonder ingrijpen wordt het jaardoel niet gehaald"), `${vast.status} ${vast.summary}`);
+      const kanaal = computeTrajectStatus(achter({ soort: "absoluut" }), gezond, [], false);
+      check("een kanaal tegen zijn eigen schatting: ook geen rood", kanaal.status !== "rood" && kanaal.summary.includes("geschatte jaardoel"), kanaal.summary);
+    }
+    check("vast doel: 'Doel', niet 'Geschat doel'", /Doel: /.test(gVast.dgm) && !/Geschat doel/.test(gVast.dgm), naNa(gVast.dgm, "oel:", 200));
     check("met de julimaand, vast doel: 'om het jaardoel te halen', zonder haakjes",
       /om het jaardoel te halen, is pas te berekenen/.test(gVast.banner) && !/geschat|vorig jaar/.test(gVast.banner), gVast.banner);
     check("met de julimaand, DGM: niet 'de CPA (€ …) ligt boven het doel' en niet 'Efficiency verbeteren vóór budget verhogen'", !met.dgmCpa, naNa(g.dgm, "Meer budget", 200));

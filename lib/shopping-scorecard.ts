@@ -87,7 +87,7 @@ export function computeShoppingScorecard(
 
   // ── 1. CONVERSION EFFICIENCY (20pt) ──
   // Ratio van sommen met een minimumvolume (cpaTrendUitMaanden), niet het gemiddelde van maand-CPA's.
-  const cpa = cpaFactorTekst(cpaTrendUitMaanden(maanden));
+  const cpa = cpaFactorTekst(cpaTrendUitMaanden(maanden), "Shopping-campagnes");
   factors.push({
     name: "Conversion Efficiency",
     score: cpa.beoordeeld ? trendScoreDalendIsGoed(cpa.pct) : 0,

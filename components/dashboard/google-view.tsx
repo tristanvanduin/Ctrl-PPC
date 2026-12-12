@@ -225,8 +225,9 @@ function GoogleViewRuw({
           uitleg="Elk blok zegt in zijn kop welk venster het gebruikt: het kalenderjaar, de lopende maand of een eigen venster."
         >
           {/* `items-start`: de twee kaarten rekken elkaar niet op. De grens van 1800 px is die van de
-              vertrouwde weergave (zie de toelichting bij de hero hieronder). */}
-          <div className="grid grid-cols-1 items-start gap-4 min-[1800px]:grid-cols-2">
+              vertrouwde weergave (zie de toelichting bij de hero hieronder). Ongelijk mag: Account
+              Health groeit met het aantal anomalieën (zie kanaal-overzicht-nieuw.tsx). */}
+          <div className="grid grid-cols-1 items-start gap-4 min-[1800px]:grid-cols-2" data-rij-ongelijk="Account Health groeit met het aantal anomalieën; rekken zette dat verschil als wit onder Pacing">
             {/* kblok-nieuw:gezondheid */}
             <HealthBadge clientId={clientId} samenvatten />
             {/* In een eigen div met automatische hoogte: de pacingkaart is `h-full`. */}

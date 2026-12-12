@@ -15,6 +15,7 @@ import {
 import { bouwIndelingAntwoord, kanaalVoorKijker, leesIndelingBronnen, leesIndelingVoorPagina } from "./indeling-server";
 import { kanaalProefrunZin, telProefrun } from "./bureaustandaard";
 import { verwerkKanaalAanvraag } from "./kanaal-aanvraag";
+import { kanaalLijstVoorPagina } from "./kanaal-indeling";
 import { GEEN_EIGEN_INDELING_TEKST } from "../chat/toegang";
 import type { IndelingGebruiker } from "./rechten";
 
@@ -295,8 +296,15 @@ async function main(): Promise<void> {
     ]);
     const viewer = { id: "v", role: "viewer" as const, scope: "all" as const, agencyIds: ["A"], isPlatform: false };
     const v = await bouwIndelingAntwoord(als(db), "k1", viewer, true, { metKanalen: true });
-    check("viewer: Meta zonder weglekken, Google de standaard van het bureau zonder zoektermen, LinkedIn een leeg raster, geen bureaustandaard",
-      gelijk(v.antwoord?.kanalen, { keuze: { google: [{ id: "pacing" }], meta: [{ id: "geo" }], linkedin: [] }, bureaustandaard: {} }), JSON.stringify(v.antwoord?.kanalen));
+    // Review 12 december 2026: een lijst van het bureau gaat als bureaustandaard, met wat verborgen is als alleen
+    // { id, voorKlant: false } (bij één kanaal gaat het sjabloon van de klant voor, en dan moet de browser weten
+    // wat het bureau verborg). Getekend wordt hetzelfde: zie de controle hieronder.
+    check("viewer: Meta zonder weglekken (eigen keuze), Google en LinkedIn van het bureau met de verborgen blokken als vlag",
+      gelijk(v.antwoord?.kanalen, { keuze: { meta: [{ id: "geo" }] }, bureaustandaard: { google: [{ id: "zoektermen", voorKlant: false }, { id: "pacing" }], linkedin: [{ id: "gezondheid", voorKlant: false }] } }), JSON.stringify(v.antwoord?.kanalen));
+    const k = v.antwoord?.kanalen;
+    const tekent = (kanaal: "google" | "linkedin" | "meta") => JSON.stringify(kanaalLijstVoorPagina(kanaal, { url: null, keuze: k?.keuze[kanaal], bureau: k?.bureaustandaard[kanaal], kijker: true, gelezen: true }));
+    check("viewer tekent wat hij altijd tekende: Google pacing, Meta geo, LinkedIn een leeg raster",
+      tekent("google") === JSON.stringify([{ id: "pacing" }]) && tekent("meta") === JSON.stringify([{ id: "geo" }]) && tekent("linkedin") === "[]", `${tekent("google")} ${tekent("meta")} ${tekent("linkedin")}`);
     const a = await bouwIndelingAntwoord(als(db), "k1", null, false, { metKanalen: true });
     check("beheerder: ongefilterd, met de bureaustandaard apart",
       gelijk(a.antwoord?.kanalen, {
@@ -304,7 +312,7 @@ async function main(): Promise<void> {
         bureaustandaard: { google: [{ id: "zoektermen" }, { id: "pacing" }], linkedin: [{ id: "gezondheid", voorKlant: false }] },
       }), JSON.stringify(a.antwoord?.kanalen));
     check("kanaalVoorKijker los", gelijk(kanaalVoorKijker({ keuze: { meta: [{ id: "geo" }, { id: "weglekken" }] }, bureaustandaard: { google: [{ id: "zoektermen" }, { id: "pacing" }] } }),
-      { keuze: { google: [{ id: "pacing" }], meta: [{ id: "geo" }] }, bureaustandaard: {} }));
+      { keuze: { meta: [{ id: "geo" }] }, bureaustandaard: { google: [{ id: "zoektermen", voorKlant: false }, { id: "pacing" }] } }));
     const pagina = await leesIndelingVoorPagina("k1", { afgedwongen: true, gebruiker: async () => viewer, database: als(db) });
     check("de pagina, als viewer: gefilterd", gelijk(pagina.antwoord?.kanalen?.keuze.meta, [{ id: "geo" }]) && pagina.kijker === true, JSON.stringify(pagina));
     // Een trage kanaallezing houdt het Overzicht niet tegen: dan ontbreekt alleen `kanalen`.

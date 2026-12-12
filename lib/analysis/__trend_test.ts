@@ -9,7 +9,9 @@
 // En de berekening zelf klopte niet: alle zes vergeleken de eerste maand met de laatste en
 // negeerden alles ertussen.
 
-import { trendOver, cpaTrendFrom, CPA_TREND, TREND_WINDOW } from "./trend";
+import { trendOver, cpaTrendFrom, cpaTrendUitMaanden, cpaFactorTekst, cpaTrendVanForecast, CPA_TREND, TREND_WINDOW } from "./trend";
+import { MONTH_LABELS } from "../forecast";
+import { readFileSync } from "node:fs";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -93,6 +95,41 @@ check("het venster is minstens 2", TREND_WINDOW >= 2);
   const t = cpaTrendFrom(punten([50, 50, 50, 56, 56, 56]));
   check("12 procent is een eenduidige uitkomst", Math.abs((t.pct ?? 0) - 12) < 0.5, String(t.pct));
   check("en valt onder de drempel", !t.stijgt, `${t.pct} tegen drempel ${CPA_TREND.stijgt}`);
+}
+
+console.log("De vensters staan erbij (ronde op een echte klant, 11 december 2026)");
+{
+  // Het Overzicht zei "CPA steeg 27%" en de scorecard "CPA-trend -23% over de laatste maanden", zonder maanden.
+  const maanden = ["2026-06-01", "2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01"]
+    .map((month, i) => ({ month, cost: 1000, conversions: i < 3 ? 10 : 8 }));
+  const t = cpaTrendUitMaanden(maanden);
+  check("de vensters voluit", t.vensters === "sep 2026–nov 2026 tegen jun 2026–aug 2026", String(t.vensters));
+  const f = cpaFactorTekst(t);
+  check("de scorecard noemt de maanden, niet 'over de laatste maanden'", f.tekst.includes("sep 2026–nov 2026 tegen jun 2026–aug 2026") && !f.tekst.includes("over de laatste maanden"), f.tekst);
+}
+
+console.log("Eén notatie en de scope (review 11 december 2026)");
+{
+  // Het Overzicht schreef "Sep–Nov tegen Jun–Aug, heel account" (forecastlabels zonder jaar), de scorecard
+  // "sep 2026–nov 2026 tegen jun 2026–aug 2026" en zei niet dat het alleen over Search ging.
+  const conv = [10, 10, 10, 8, 8, 8];
+  const punten = (waarde: (i: number) => number | null) => Array.from({ length: 12 }, (_, i) => ({ month: i + 1, monthLabel: MONTH_LABELS[i], realized: i >= 5 && i < 11 ? waarde(i - 5) : null }));
+  const forecast = {
+    jaar: 2026,
+    cpa: { points: punten((i) => 1000 / conv[i]), kpi: { annualTarget: 0 } },
+    adSpend: { points: punten(() => 1000) },
+    conversions: { points: punten((i) => conv[i]) },
+  } as never;
+  const t = cpaTrendVanForecast(forecast);
+  check("de forecast schrijft de vensters zoals de scorecard, met jaar", t.vensters === "sep 2026–nov 2026 tegen jun 2026–aug 2026", String(t.vensters));
+  check("en het label van de periode ook", t.periode === " (jun 2026 t/m nov 2026)", t.periode);
+  const zonderJaar = cpaTrendVanForecast({ ...(forecast as object), jaar: undefined } as never);
+  check("zonder jaar: de labels zoals ze zijn", zonderJaar.vensters === "Sep–Nov tegen Jun–Aug", String(zonderJaar.vensters));
+  const f = cpaFactorTekst(cpaTrendUitMaanden(["2026-06-01", "2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01"].map((month, i) => ({ month, cost: 1000, conversions: conv[i] }))), "Search-campagnes");
+  check("de scope staat in de tekst", f.tekst.includes("(sep 2026–nov 2026 tegen jun 2026–aug 2026, Search-campagnes)"), f.tekst);
+  for (const [bestand, scope] of [["lib/search-scorecard.ts", "Search-campagnes"], ["lib/shopping-scorecard.ts", "Shopping-campagnes"], ["lib/display-scorecard.ts", "Display-campagnes"]]) {
+    check(`${bestand} geeft de scope mee`, readFileSync(bestand, "utf8").includes(`cpaFactorTekst(cpaTrendUitMaanden(maanden), "${scope}")`));
+  }
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

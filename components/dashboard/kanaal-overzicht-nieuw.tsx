@@ -115,8 +115,10 @@ export function KanaalOverzichtNieuw({ clientId, kanaal, geoClone, edition, kop,
       >
         {/* `items-start`: de twee kaarten rekken elkaar niet op. Pas naast elkaar vanaf 1800 px,
             dezelfde grens als de vertrouwde weergave: daaronder staat Account Health gestapeld en is
-            hij in een halve kolom hoger dan over de volle breedte. */}
-        <div className="grid grid-cols-1 items-start gap-4 min-[1800px]:grid-cols-2">
+            hij in een halve kolom hoger dan over de volle breedte. Ongelijk mag (11 december 2026):
+            de hoogte van Account Health groeit met het aantal anomalieën (vijf gaf 502 tegen 364 px),
+            en rekken zette dat verschil als wit onder Pacing. */}
+        <div className="grid grid-cols-1 items-start gap-4 min-[1800px]:grid-cols-2" data-rij-ongelijk="Account Health groeit met het aantal anomalieën; rekken zette dat verschil als wit onder Pacing">
           {/* kblok-nieuw:gezondheid */}
           <ChannelHealthBadge clientId={clientId} channel={kanaal} samenvatten />
           {/* In een eigen div met automatische hoogte: de pacingkaart is `h-full`. */}
