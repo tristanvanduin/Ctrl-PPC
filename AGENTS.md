@@ -443,7 +443,7 @@ start geen eigen reeks. Een account dat al bij een ANDER bureau staat, wordt sin
 klant van dit bureau (gedeelde accounts, hieronder): de ontdekking en de accountlijst kijken alleen naar rijen van het
 eigen bureau, er is geen `ander_bureau` meer. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
 ruimte meer voor bestaande klanten op Explorer-toegang; met Basic sinds 11 december 2026 opgelost, `BESTAANDE_KLANTEN_BINNEN_QUOTA`
-86): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
+68; 86 vóór de PMax-plaatsingen per maand van 12 december 2026): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
 ## Auto-Apply: bijna alles uit
 
@@ -654,7 +654,7 @@ daarna per account het analysevenster 03:00-07:00 voor Google (Meta, LinkedIn en
   "vandaag" (de einddatum, `getDateRange13Months`) in die tijdzone; de eerste sync van een account nog in UTC.
 - **Quotum per quotumdag van Google** (middernacht Pacific, `quotumDagStart`): na een 429 op het dagquotum deze quotumdag
   start er tot de reset geen Google-klant (`quotumOpDezeQuotumdag`), en de cron start niet meer dan
-  `NACHTSYNC_OPERATIES_PER_QUOTUMDAG` (15.000 - overdag - ontdekking - live plafond = 12.776; geschat uit de cronruns
+  `NACHTSYNC_OPERATIES_PER_QUOTUMDAG` (15.000 - overdag - ontdekking - live plafond = 12.632, sinds 12 december 2026 met tot 25 maandvragen voor de PMax-plaatsingen op een volle nacht; geschat uit de cronruns
   sinds de reset, `begrensOpQuotumdag`). `MAX_EERSTE_SYNCS_PER_NACHT` geldt per quotumdag.
 - **De kanaalronde** (Meta, LinkedIn, Microsoft) één keer per dag, in de uurrun van 10:07 UTC (`KANAAL_UUR_UTC`). De
   niet-gekoppelden krijgen hun statusrij ook alleen dan.

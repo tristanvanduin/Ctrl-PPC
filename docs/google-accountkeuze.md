@@ -320,7 +320,7 @@ quotumreparatie van main (9 december 2026) meet de eerste sync 188 (begrensde re
 bovengrens: 219 tot 11 december 2026, +1 voor de Auto-Apply-abonnementen, migratie 141) en kost een PMax-campagne twee verzoeken in plaats van één (de zoekcategorieën, 1 + 2N per account).
 Met migratie 127 (de conversieacties, blok C6 van de maandanalyse) komen er per sync twee verzoeken bij: de
 nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk. Met marge en 20 aangenomen PMax-campagnes: `OPERATIES_PER_SYNC` 304, `OPERATIES_PER_NACHTSYNC` 100 (waren 284 en
-80). Daaruit:
+80); sinds 12 december 2026 328 en 124: de PMax-plaatsingen vragen per maand, op een volle nacht tot 25 vragen per PMax-account (`OPERATIES_PMAX_PLAATSINGEN_EXTRA` 24). Daaruit:
 
 - **De eerste sync overdag: één mechanisme.** Na automatisch toevoegen gaat de server via dezelfde
   `planEersteSync` als na handmatig toevoegen (`lib/sync/eerste-sync.ts`, sinds de merge van 8 december 2026; de
