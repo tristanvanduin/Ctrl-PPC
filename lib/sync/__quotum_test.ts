@@ -12,14 +12,15 @@ import { syncClient } from "./orchestrator";
 import { draaiGoogleRonde, type GoogleKlantUitkomst } from "./cron-google";
 import { GOOGLE_GELIJKTIJDIG } from "./cron-planning";
 import {
-  dagquotumOp, eersteDagquotum, quotumMelding, cronQuotumZin, noteerQuotumUitgesteld, NACHTSYNC_SCHEMA, QUOTUM_OP,
+  dagquotumOp, eersteDagquotum, quotumMelding, cronQuotumZin, noteerQuotumUitgesteld, NACHTSYNC_SCHEMA, QUOTUM_OP, quotumDagStart,
 } from "./quotum";
+import { sindsLokaleMiddernachtMs, NACHT_VAN_UUR, NACHT_TOT_UUR } from "./nacht-tijdzone";
 import { toegangsfout } from "./toegangsfout";
 import { badgeToestand, herrekendeFreshness } from "./badge-toestand";
 import { checkDataFreshness } from "./freshness";
 import { syncAntwoordStatus, syncKnopUitkomst, quotumStoptReeks } from "./sync-knop";
 import { googleAdsHttpFout, foutKern } from "../api/google-ads-fout";
-import { DAGSYNC_UTC } from "../tenancy/google-accountkeuze-tekst";
+import { DAGSYNC_MOMENT } from "../tenancy/google-accountkeuze-tekst";
 
 const { check, uitslag } = maakCheck();
 const bron = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
@@ -47,16 +48,18 @@ async function main() {
   {
     const vercel = JSON.parse(bron("vercel.json")) as { crons: { path: string; schedule: string }[] };
     const sync = vercel.crons.find((c) => c.path === "/api/sync/cron");
-    check("vercel.json: /api/sync/cron om 08:15 UTC (na de reset van het dagquotum, ~08:00 UTC)", sync?.schedule === "15 8 * * *", JSON.stringify(sync));
+    // Taak 33 (11 december 2026): elk uur, per accounttijdzone (lib/sync/nacht-tijdzone.ts); niet meer het vaste 08:15 UTC.
+    check("vercel.json: /api/sync/cron elk uur op minuut 7 (nachtsync per accounttijdzone)", sync?.schedule === "7 * * * *", JSON.stringify(sync));
     check("vercel.json en NACHTSYNC_SCHEMA zijn hetzelfde", sync?.schedule === NACHTSYNC_SCHEMA);
-    const [min, uur] = NACHTSYNC_SCHEMA.split(" ").map(Number);
-    check("het schema ligt na 08:00 UTC (middernacht Pacific in de winter; 07:00 UTC in de zomer)", uur * 60 + min > 8 * 60, NACHTSYNC_SCHEMA);
-    check("de tekst op het scherm noemt hetzelfde tijdstip", DAGSYNC_UTC === `${String(uur).padStart(2, "0")}:${String(min).padStart(2, "0")} UTC`, DAGSYNC_UTC);
+    check("de tekst op het scherm noemt geen vast UTC-tijdstip meer, wel de tijdzone van het account", !/UTC/.test(DAGSYNC_MOMENT) && /tijdzone van het account/.test(DAGSYNC_MOMENT), DAGSYNC_MOMENT);
     const sops = vercel.crons.find((c) => c.path === "/api/cron/trigger-sops");
     check("de analysecron staat (nog) niet gepland (besluit eigenaar)", !sops);
     const sopsRoute = bron("app/api/cron/trigger-sops/route.ts");
-    check("het voorgestelde analyseschema komt na de dagsync (45 8-11)", sopsRoute.includes('"schedule": "45 8-11 * * *"') && !sopsRoute.includes('"schedule": "20 5-8'));
-    check("AGENTS.md noemt hetzelfde voorstel", bron("AGENTS.md").includes('"schedule": "45 8-11 * * *"') && !bron("AGENTS.md").includes('"schedule": "20 5-8'));
+    // Sinds 11 december 2026 elk uur, met per account een venster van 03:00-07:00 lokaal na de nachtsync van 01:00-03:00
+    // (lib/scheduler/sop-venster.ts); daarvoor "45 8-11 * * *", tot 8 december "20 5-8 * * *".
+    const voorstel = '{ "path": "/api/cron/trigger-sops", "schedule": "45 * * * *" }';
+    check("het voorgestelde analyseschema is elk uur, per account in zijn eigen venster", sopsRoute.includes(voorstel) && !sopsRoute.includes('"schedule": "20 5-8') && !sopsRoute.includes('"schedule": "45 8-11 * * *" }'));
+    check("AGENTS.md noemt hetzelfde voorstel", bron("AGENTS.md").includes(voorstel) && !bron("AGENTS.md").includes('"schedule": "20 5-8'));
   }
 
   // ── 2. Herkennen ─────────────────────────────────────────────────────────────
@@ -237,7 +240,7 @@ async function main() {
   console.log("bedrading");
   {
     const cron = bron("app/api/sync/cron/route.ts");
-    check("cron: de Google-ronde via draaiGoogleRonde, niet meer los via draaiMetPool", /await draaiGoogleRonde\(eersteSyncs\.draaien,/.test(cron) && !/draaiMetPool\(/.test(cron));
+    check("cron: de Google-ronde via draaiGoogleRonde, niet meer los via draaiMetPool", /await draaiGoogleRonde\(clients,/.test(cron) && !/draaiMetPool\(/.test(cron));
     check("cron: syncEenKlant geeft het quotum door (ook bij een throw)", /quotum: result\.quotum/.test(cron) && /quotum: dagquotumOp\(melding\)/.test(cron));
     check("cron: statusrij voor de uitgestelde, één logregel, de zin in het antwoord", /noteerQuotumUitgesteld\(supabase, google\.uitgesteld\.map/.test(cron) && /logger\.warn\(`\[sync-cron\] \$\{melding\}`\)/.test(cron) && /quotum: quotumAntwoord/.test(cron));
     const route = bron("app/api/sync/route.ts");
@@ -246,6 +249,38 @@ async function main() {
     check("de reeks handmatige syncs stopt op een 429 en op een partial met quotum", /if \(await synchroniseer\(lijst\[i\]\.clientId\)\) break;/.test(ui) && /quotumOp = quotumStoptReeks\(res\.status, body\)/.test(ui));
     const orch = bron("lib/sync/orchestrator.ts");
     check("orchestrator: QUOTUM_OP alleen bij failed, partial blijft partial", /status === "failed" && quotum \? QUOTUM_OP : status/.test(orch));
+  }
+
+  // ── De fase per tijdzone: waar de twee nachtkansen in de quotumdag van Google vallen (kop van NACHTSYNC_OPERATIES_PER_QUOTUMDAG)
+  {
+    const UUR = 3_600_000;
+    // De twee kansen (minuut 7) van de nacht op lokale datum `dag`.
+    const kansen = (tz: string, dag: string): number[] => {
+      const [j, m, d] = dag.split("-").map(Number);
+      const uit: number[] = [];
+      for (let h = -14; h <= 14; h++) {
+        const t = Date.UTC(j, m - 1, d, 0, 7) + h * UUR;
+        const lokaleDatum = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(t));
+        const uren = sindsLokaleMiddernachtMs(t, tz) / UUR;
+        if (lokaleDatum === dag && uren >= NACHT_VAN_UUR && uren < NACHT_TOT_UUR) uit.push(t);
+      }
+      return uit;
+    };
+    // Per kans de quotumdag ten opzichte van die van de Europese nacht van dezelfde datum: 0 dezelfde, 1 de volgende.
+    const fase = (tz: string, dag: string): string => {
+      const europa = quotumDagStart(kansen("Europe/Amsterdam", dag)[0]);
+      return kansen(tz, dag).map((t) => Math.round((quotumDagStart(t) - europa) / (24 * UUR))).join(",");
+    };
+    for (const dag of ["2026-12-14", "2027-07-14"]) {
+      check(`fase ${dag}: twee kansen per tijdzone`, ["Europe/Amsterdam", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles"].every((tz) => kansen(tz, dag).length === 2));
+      check(`fase ${dag}: Europa en New York aan het eind van dezelfde quotumdag`, fase("Europe/Amsterdam", dag) === "0,0" && fase("America/New_York", dag) === "0,0", fase("America/New_York", dag));
+      check(`fase ${dag}: Chicago over de grens (eerste kans eind, tweede begin van de volgende)`, fase("America/Chicago", dag) === "0,1", fase("America/Chicago", dag));
+      check(`fase ${dag}: Denver en Los Angeles aan het begin van de volgende quotumdag`, fase("America/Denver", dag) === "1,1" && fase("America/Los_Angeles", dag) === "1,1", `${fase("America/Denver", dag)} ${fase("America/Los_Angeles", dag)}`);
+    }
+    const kop = bron("lib/sync/quotum.ts");
+    check("de kop van het budget noemt de fase per tijdzone (Europa en Oost-Amerika aan het eind, Chicago over de grens)",
+      /Oost-Amerika \(New York[\s\S]{0,200}aan het EIND van de quotumdag[\s\S]{0,300}Chicago[\s\S]{0,120}over de grens/.test(kop)
+        && !kop.includes("een Amerikaanse (~06:00-11:00 UTC) aan het begin van de volgende"));
   }
 
   await nep.wachtTotStil();

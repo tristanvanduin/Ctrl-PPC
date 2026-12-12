@@ -36,8 +36,9 @@ function opAndereDag(clientId: string): Date {
   }
   throw new Error("onmogelijk");
 }
-import { begrensEersteSyncs } from "../sync/cron-planning";
+import { begrensOpQuotumdag } from "../sync/nacht-tijdzone";
 import { NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA } from "../sync/quotum";
+import { ONTDEKKING_VENSTER, NACHT_VAN_UUR } from "../sync/nacht-tijdzone";
 import { zonderCommentaar } from "../auth/__route_bron_hulp";
 import { isCronPath } from "../auth/roles";
 import type { AuthUser } from "../auth/server";
@@ -65,6 +66,7 @@ import { MCC_UITKOMSTEN } from "./google-accountkeuze";
 import { nepDb, type Rij } from "./__nep_db_google";
 import { zetMccKeuze, type GeheugenRij } from "./google-geheugen";
 import { EERSTE_SYNC_MARGE_MS, EERSTE_SYNC_PER_DAG, EERSTE_SYNC_PER_KEER, type EersteSyncPlan } from "../sync/eerste-sync";
+import { googleKlantIdVoorNieuweKlant } from "./google-klant-id";
 
 const { check, uitslag } = maakCheck();
 const wortel = join(import.meta.dirname, "..", "..");
@@ -372,9 +374,25 @@ async function main(): Promise<void> {
     const db = nepDb({ accounts: [{ ...eigen(B, b, "Geheim bureau B klant") }, eigen(A, c)], keuzes: [gRij(A, c, "toegevoegd")] });
     const u = await ontdek(db, A, deps({ onder: [K(a), K(b), K(c)] }));
     const x = ok(u);
-    check("T-AO1 a toegevoegd, b ander bureau, c al klant", !!x && x.toegevoegd.map((t) => t.customerId).join() === a && x.anderBureau === 1 && x.alKlant === 1, JSON.stringify(u));
+    // Sinds 11 december 2026 (gedeelde accounts): b staat bij B, maar het MCC van A ziet het, dus wordt het een EIGEN
+    // klant van A, met een eigen klant-id. Geen teller "ander bureau" meer.
+    check("T-AO1 a en b toegevoegd (b ook al staat het bij B), c al klant", !!x && x.toegevoegd.map((t) => t.customerId).join() === `${a},${b}` && x.alKlant === 1 && !("anderBureau" in x), JSON.stringify(u));
+    check("T-AO1 b krijgt een eigen klant-id, niet dat van B", !!x && x.toegevoegd.find((t) => t.customerId === b)?.clientId === googleKlantIdVoorNieuweKlant(A, b) && googleKlantIdVoorNieuweKlant(A, b) !== `gads-${b}`);
     check("T-AO1 geen schrijfactie op de rij van B", !opAccounts(db).some((s) => s.payload.client_id === `gads-${b}` || s.filters.some(([, , v]) => v === B)));
+    check("T-AO1 de rij van B ongewijzigd (nooit verplaatsen)", JSON.stringify(db.tabellen.accounts.find((r) => r.client_id === `gads-${b}`)) === JSON.stringify(eigen(B, b, "Geheim bureau B klant")));
     check("T-AO1 de uitkomst noemt B niet (id noch naam)", !JSON.stringify(u).includes(B) && !JSON.stringify(u).includes("Geheim bureau B"));
+  }
+  {
+    // GEEN SIGNAAL: dezelfde ontdekking voor A, met en zonder de klant van B op account b. De uitkomst (zonder de
+    // tijdstempels), de geheugenrijen en het aantal lezingen op accounts zijn gelijk.
+    const metB = nepDb({ accounts: [{ ...eigen(B, b, "Geheim bureau B klant") }, eigen(A, c)], keuzes: [gRij(A, c, "toegevoegd")] });
+    const zonderB = nepDb({ accounts: [eigen(A, c)], keuzes: [gRij(A, c, "toegevoegd")] });
+    const uMet = await ontdek(metB, A, deps({ onder: [K(a), K(b), K(c)] }));
+    const uZonder = await ontdek(zonderB, A, deps({ onder: [K(a), K(b), K(c)] }));
+    const schoon = (v: unknown) => JSON.stringify(v, (k, w) => (/(_at|At)$/.test(k) ? "-" : w));
+    check("T-AO1b geen signaal: dezelfde uitkomst voor A, of B het account heeft of niet", schoon(uMet) === schoon(uZonder), `${schoon(uMet)} | ${schoon(uZonder)}`);
+    check("T-AO1b ... dezelfde schrijfacties buiten de rij van B", schoon(metB.schrijf) === schoon(zonderB.schrijf));
+    check("T-AO1b ... evenveel lezingen op accounts", metB.lezingen.accounts === zonderB.lezingen.accounts);
   }
   {
     const db = nepDb();
@@ -509,10 +527,13 @@ async function main(): Promise<void> {
     const ontdek = vercel.crons.find((x) => x.path === "/api/cron/google-ontdekking");
     check("T-AA12 maxDuration 300, gepland op ONTDEKKING_SCHEMA, onder isCronPath",
       /export const maxDuration = 300;/.test(routeBron) && ontdek?.schedule === ONTDEKKING_SCHEMA && isCronPath("/api/cron/google-ontdekking"), JSON.stringify(ontdek));
-    // Na de quotumreset (08:00 UTC in de winter, 07:00 in de zomer) en met de volle maxDuration klaar vóór de dagsync.
-    const minuut = (schema: string) => { const [m, u] = schema.split(" ").map(Number); return u * 60 + m; };
-    check("T-AA12c de ontdekking start na de quotumreset en is klaar vóór de dagsync",
-      minuut(ONTDEKKING_SCHEMA) > 8 * 60 && minuut(ONTDEKKING_SCHEMA) + 300 / 60 < minuut(NACHTSYNC_SCHEMA)
+    // Taak 33 (11 december 2026): beide elk uur; de ontdekking per bureau in het uur vóór de nachtsync (lokaal 00:00-01:00,
+    // ONTDEKKING_VENSTER), de nachtsync per account 01:00-03:00 (besluit eigenaar, eerst 02:00-03:00 en 03:00-05:00).
+    // Binnen het uur start de ontdekking eerst (minuut 2 tegen 7).
+    const minuut = (schema: string) => Number(schema.split(" ")[0]);
+    check("T-AA12c beide elk uur, de ontdekking op een eerdere minuut dan de nachtsync, en de ontdekking in het uur vóór het nachtvenster",
+      /^\d+ \* \* \* \*$/.test(ONTDEKKING_SCHEMA) && /^\d+ \* \* \* \*$/.test(NACHTSYNC_SCHEMA) && minuut(ONTDEKKING_SCHEMA) < minuut(NACHTSYNC_SCHEMA)
+        && ONTDEKKING_VENSTER.totUur === NACHT_VAN_UUR
         && vercel.crons.some((x) => x.path === "/api/sync/cron" && x.schedule === NACHTSYNC_SCHEMA), `${ONTDEKKING_SCHEMA} / ${NACHTSYNC_SCHEMA}`);
     check("T-AA12b de nachtroute raakt het MCC niet", !/bepaalMccNaKoppelen|zetKoppelingExternId|automatischNaKoppelen/.test(zonderCommentaar(routeBron)));
   }
@@ -751,7 +772,7 @@ async function main(): Promise<void> {
     check("T-B3 de massarem staat in de stand (verdacht_verdwenen 3), zodat Instellingen hem ook na de nacht toont", s?.verdacht_verdwenen === 3, JSON.stringify(s));
   }
   {
-    const t = { toegevoegd: 0, nietActief: 0, alKlant: 1, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 3 };
+    const t = { toegevoegd: 0, nietActief: 0, alKlant: 1, verdwenen: 0, gesloten: 0, nietGecontroleerd: 3 };
     const beperkt = automatischSamenvatting({ ...t, beperkt: "geen_geheugen" });
     check("T-B4 beperkte modus: geen belofte 'vannacht verder'", !beperkt.includes("vannacht") && beperkt.includes("pas na de database-aanpassing") && automatischSamenvatting(t).includes("vannacht verder"), beperkt);
     const db = nepDb({ accounts: [eigen(A, f)], ontbrekend: ["google_account_keuzes", "google_ontdekking_stand"], koppelingen: [koppeling(A, { last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
@@ -813,8 +834,10 @@ async function main(): Promise<void> {
     const poging = new Map<string, string | null>([["f1", "2026-12-07T05:01:00Z"], ["f2", "2026-12-07T05:02:00Z"], ["f3", "2026-12-07T05:03:00Z"]]);
     const laatste = new Map<string, string | null>([["f1", null], ["f2", null], ["f3", null], ["n1", null]]);
     const klanten = ["f1", "f2", "f3", "n1"].map((clientId) => ({ clientId }));
-    const r = begrensEersteSyncs(klanten, laatste, 3, poging);
-    check("T-B7 drie klanten die nooit slaagden (wel geprobeerd) nemen de plaatsen van een nieuwe niet in", r.draaien.map((x) => x.clientId).includes("n1") && r.uitgesteld.length === 0, JSON.stringify(r));
+    // "Eerste" is nooit geslaagd EN nooit geprobeerd (isEerste in app/api/sync/cron/route.ts).
+    const isEerste = (k: { clientId: string }) => !laatste.get(k.clientId) && !poging.get(k.clientId);
+    const r = begrensOpQuotumdag(klanten, { gebruikt: 0, plafond: 100_000, perNacht: 100, perEerste: 304, isEerste, maxEerste: 1, eersteAlGestart: 0 });
+    check("T-B7 drie klanten die nooit slaagden (wel geprobeerd) nemen de plaatsen van een nieuwe niet in", r.draaien.map((x) => x.clientId).includes("n1") && r.eersteUitgesteld.length === 0 && r.uitgesteld.length === 0, JSON.stringify(r));
   }
   {
     const ids = [1, 2, 3, 4, 5].map((i) => `0000000${i}-0000-4000-8000-00000000000${i}`);
@@ -829,7 +852,7 @@ async function main(): Promise<void> {
       JSON.stringify({ ops: u.operaties, b: u.bureaus.length, d: u.doorgeschoven.length }));
   }
   {
-    const st = { laatsteRunAt: "2026-12-09T04:40:00Z", aanleiding: "nacht" as const, toegevoegd: 3, nietActief: 2, alKlant: 0, anderBureau: 0, verdwenen: 1, gesloten: 0, nietGecontroleerd: 0, fout: null };
+    const st = { laatsteRunAt: "2026-12-09T04:40:00Z", aanleiding: "nacht" as const, toegevoegd: 3, nietActief: 2, alKlant: 0, verdwenen: 1, gesloten: 0, nietGecontroleerd: 0, fout: null };
     const t = standSamenvatting(st);
     check("T-B9 de samenvatting uit de opgeslagen stand, met datum en aanleiding",
       t.startsWith("Laatste controle 9 dec 04:40 UTC ('s nachts): 3 klanten automatisch toegevoegd, 2 niet actief") && standSamenvatting(null) === "" && standSamenvatting({ ...st, laatsteRunAt: null }) === "", t);
@@ -881,7 +904,7 @@ async function main(): Promise<void> {
     check("T-C1b de nacht erna voegt b en c gewoon toe (geen overgang)",
       !!r2 && r2.toegevoegd.map((t) => t.customerId).join() === `${b},${c}` && keuzeVan(db, A, b)?.stand === "toegevoegd", JSON.stringify(r2));
     check("T-C1c de stand na een mislukte poging zegt 'niet afgerond' met het tijdstip van de poging",
-      standSamenvatting({ laatsteRunAt: null, laatstePogingAt: "2026-12-09T04:40:00Z", aanleiding: "nacht", toegevoegd: 0, nietActief: 0, alKlant: 0, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0, fout: "Google Ads API error (500)" })
+      standSamenvatting({ laatsteRunAt: null, laatstePogingAt: "2026-12-09T04:40:00Z", aanleiding: "nacht", toegevoegd: 0, nietActief: 0, alKlant: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0, fout: "Google Ads API error (500)" })
         .startsWith("Laatste controle 9 dec 04:40 UTC ('s nachts): niet afgerond"));
   }
   {
@@ -1045,7 +1068,9 @@ async function main(): Promise<void> {
       if (bijgewerkt) {
         const gisteren = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
         sb.seed("google_dag_stand", ["ads_account_daily", "ads_country_daily", "ads_region_daily", "ads_campaign_daily", "google_ads_checkout_funnel_daily"]
-          .map((tabel) => ({ client_id: "k1", tabel, vanaf: "2025-11-01", tot: gisteren, conversie_selectie: "" })));
+          // Gevuld tot de vloer (GOOGLE_DAG_DIEPTE_MAANDEN, lib/sync/google-dagen.ts): anders haalt de dagsync terug in
+          // (nieuwste eerst, sinds 11 december 2026), en dat is een eenmalige inhaalslag, geen gewone nacht.
+          .map((tabel) => ({ client_id: "k1", tabel, vanaf: "2023-12-01", tot: gisteren, conversie_selectie: "" })));
       }
       // De wekelijkse laag (lib/sync/wekelijkse-laag.ts): een vorige run die alles volledig ophaalde, gisteren, en
       // vandaag is niet de weekdag van k1. Dan één poortvraag (change_status, leeg) in plaats van de wekelijkse vragen.
@@ -1101,7 +1126,7 @@ async function main(): Promise<void> {
   {
     let gepland = 0;
     const x = ok(await nacht(nepDb(bureauMet([f])), deps({ onder: [K(a), K(b), K(c), K(f)], extra: { planEersteSync: async () => { gepland++; return { nu: [], nacht: [], redenen: [] }; } } })));
-    check("T-AQ5 's nachts geen eerste sync (de dagsync van 08:15 UTC neemt ze mee)",
+    check("T-AQ5 's nachts geen eerste sync (de nachtsync per accounttijdzone neemt ze mee)",
       !!x && x.toegevoegd.length === 3 && x.eersteSync.nu.length === 0 && x.eersteSync.nacht.length === 0 && gepland === 0, JSON.stringify(x));
   }
   {
@@ -1124,7 +1149,7 @@ async function main(): Promise<void> {
       } }),
     });
     check("T-AQ6 na koppelen: planEersteSync met de toegevoegde klanten op kosten aflopend, het kader van de route, en het plan in het antwoord",
-      u.ok && gezien.length === 1 && gezien[0].resultaten.join() === [b, c, a].map((id) => `gads-${id}`).join() && gezien[0].startMs === 1000
+      u.ok && gezien.length === 1 && gezien[0].resultaten.join() === [b, c, a].map((id) => googleKlantIdVoorNieuweKlant(A, id)).join() && gezien[0].startMs === 1000
         && gezien[0].maxDurationMs === 300_000 && gezien[0].agencyId === A && naAfloopDoorgegeven && JSON.stringify(u.eersteSync) === JSON.stringify(plan),
       JSON.stringify([gezien, u.ok ? u.eersteSync : u]));
     const db2 = nepDb({ stand: [], koppelingen: [koppeling(A, { external_id: MCC, last_refreshed_at: new Date(NU.getTime() - 60_000).toISOString() })] });
@@ -1133,7 +1158,7 @@ async function main(): Promise<void> {
       deps: deps({ onder: [K(a)], extra: { planEersteSync: async () => { throw new Error("kapot"); } } }),
     });
     check("T-AQ6b een fout in de planning maakt de toevoeging niet ongedaan: alles naar de nacht (planning)",
-      u2.ok && u2.toegevoegd.length === 1 && u2.eersteSync.nu.length === 0 && u2.eersteSync.nacht.join() === `gads-${a}` && u2.eersteSync.redenen.join() === "planning", JSON.stringify(u2));
+      u2.ok && u2.toegevoegd.length === 1 && u2.eersteSync.nu.length === 0 && u2.eersteSync.nacht.join() === googleKlantIdVoorNieuweKlant(A, a) && u2.eersteSync.redenen.join() === "planning", JSON.stringify(u2));
   }
   {
     const route = zonderCommentaar(lees("app/api/connections/google-ads/automatisch/route.ts"));
@@ -1155,11 +1180,12 @@ async function main(): Promise<void> {
   {
     const laatste = new Map<string, string | null>([["k1", "2026-12-01"], ["n1", null], ["n2", null], ["k2", "2026-12-02"], ["n3", null]]);
     const klanten = ["n1", "n2", "n3", "k1", "k2"].map((clientId) => ({ clientId }));
-    const r = begrensEersteSyncs(klanten, laatste, 2);
-    check("T-AC1 hoogstens n nooit gesynchroniseerde klanten per nacht; bestaande altijd", r.draaien.map((x) => x.clientId).join() === "n1,n2,k1,k2" && r.uitgesteld.map((x) => x.clientId).join() === "n3", JSON.stringify(r));
+    const r = begrensOpQuotumdag(klanten, { gebruikt: 0, plafond: 100_000, perNacht: 100, perEerste: 304, isEerste: (k) => !laatste.get(k.clientId), maxEerste: 2, eersteAlGestart: 0 });
+    // Sinds de review van 11 december 2026 gaan de bestaande klanten voor, en geldt de grens per quotumdag.
+    check("T-AC1 hoogstens n nooit gesynchroniseerde klanten per quotumdag; bestaande altijd (en eerst)", r.draaien.map((x) => x.clientId).join() === "k1,k2,n1,n2" && r.eersteUitgesteld.map((x) => x.clientId).join() === "n3", JSON.stringify(r));
     const cron = zonderCommentaar(lees("app/api/sync/cron/route.ts"));
-    check("T-AC2 de nachtsync begrenst de eerste syncs vóór de pool, met de laatste poging", /begrensEersteSyncs\(clients, laatsteSync, MAX_EERSTE_SYNCS_PER_NACHT, laatstePoging\)/.test(cron)
-      && /draaiGoogleRonde\(eersteSyncs\.draaien,/.test(cron) && /last_successful_sync_at, last_sync_at/.test(cron));
+    check("T-AC2 de nachtsync begrenst de eerste syncs per quotumdag vóór de pool, met de laatste poging", /maxEerste: MAX_EERSTE_SYNCS_PER_NACHT, eersteAlGestart: cronRuns\.eerste/.test(cron)
+      && /draaiGoogleRonde\(clients,/.test(cron) && /last_successful_sync_at, last_sync_at/.test(cron) && /!laatsteSync\.get\(k\.clientId\) && !laatstePoging\.get\(k\.clientId\)/.test(cron));
   }
 
   // ── T-AB een fout maakt de koppeling niet kapot ───────────────────────────
@@ -1243,9 +1269,9 @@ async function main(): Promise<void> {
   check("T-AX2 moetAutomatischNaKoppelen", (["automatisch", "behouden", "geen", "onbekend"] as const).every(moetAutomatischNaKoppelen)
     && !(["kiezen", "vorige_onbereikbaar", "meer_bureaus"] as const).some(moetAutomatischNaKoppelen) && !moetAutomatischNaKoppelen(null));
   {
-    const t0 = { toegevoegd: 3, nietActief: 2, alKlant: 0, anderBureau: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0 };
+    const t0 = { toegevoegd: 3, nietActief: 2, alKlant: 0, verdwenen: 0, gesloten: 0, nietGecontroleerd: 0 };
     check("T-AX3 de samenvatting in gewone taal", automatischSamenvatting(t0) === "3 klanten automatisch toegevoegd, 2 niet actief (niet toegevoegd)."
-      && automatischSamenvatting({ ...t0, toegevoegd: 1 }).startsWith("1 klant automatisch") && automatischSamenvatting({ ...t0, anderBureau: 1 }).endsWith(", 1 bij een ander bureau."),
+      && automatischSamenvatting({ ...t0, toegevoegd: 1 }).startsWith("1 klant automatisch") && !automatischSamenvatting(t0).includes("ander bureau"),
       automatischSamenvatting(t0));
     check("T-AX3b alles al klant", automatischSamenvatting({ ...t0, toegevoegd: 0, nietActief: 0, alKlant: 4 }, "Hoofd (111-111-1111)") === "Alle actieve accounts onder MCC Hoofd (111-111-1111) zijn al klant.");
   }

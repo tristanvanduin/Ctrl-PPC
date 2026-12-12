@@ -72,16 +72,21 @@ op (`klantGegevens`, FROM customer): alleen een manager wordt geaccepteerd. Zond
   `docs/google-bureautoken.md`), nooit het platformtoken. Geen rij of ingetrokken: 409 "geen bureaukoppeling";
   kapot: 409 "opnieuw verbinden"; rij niet leesbaar: 503 (`koppeling_onleesbaar`); productsleutels weg: 503,
   niet "opnieuw verbinden".
-- Eén klant is één Google Ads-account (`accounts.client_id` is uniek). Een Google-klant heet altijd
-  `gads-<klantnummer>`; de browser stuurt geen klant-id mee.
+- Eén klant is één Google Ads-account per bureau (`accounts.client_id` is uniek). Een nieuwe Google-klant heet
+  `gads-<klantnummer>-<bureausleutel>` (klanten van vóór 11 december 2026: `gads-<klantnummer>`); de browser stuurt geen
+  klant-id mee, en niemand leidt het klantnummer uit het klant-id af (het staat in `accounts.external_id`).
 - De server vertrouwt alleen zijn eigen verse lijst (`niet_onder_mcc` anders); zonder MCC is dat de volledige
   lijst van Google, niet alleen de eerste 100.
 - Een gesloten account (CANCELED, CLOSED) staat in de lijst maar wordt nooit toegevoegd of gekoppeld
   (`gesloten`): Google geeft op elke query `CUSTOMER_NOT_ENABLED`, de klant zou elke nacht falen (en vooraan in
   de nachtcron staan) en het account bleef voorgoed vastgelegd. "Alle nieuwe accounts toevoegen" slaat ze over,
   het kaartje toont de reden in plaats van een keuze. SUSPENDED kan wel: lezen werkt daar.
-- Een account bij een ander bureau: `ander_bureau`, geen schrijfactie, geen naam of id van dat bureau.
-  Botsen twee bureaus tegelijk op de unieke sleutel (23505), dan leest de server opnieuw.
+- Een account bij een ander bureau: sinds 11 december 2026 (gedeelde accounts, `docs/gedeelde-accounts.md`) is dat
+  voor dit bureau gewoon `nieuw`, en toevoegen maakt een EIGEN klant met een eigen klant-id
+  (`gads-<nummer>-<bureausleutel>`). Er wordt alleen naar rijen van het eigen bureau gekeken (`rijenVoorIds` filtert op
+  `agency_id` in de database); de stand `ander_bureau`, de uitkomst en de teller bestaan niet meer. Niets wordt
+  verplaatst. Een 23505 kan alleen nog binnen het eigen bureau ontstaan (`al_gekoppeld`), of bij een botsing van de
+  bureausleutel met een ander bureau (dan een langere sleutel).
 - Elke nieuwe rij: `sops_enabled: false` (letterlijk; T2h). Geen maximum aantal accounts: dat bestaat niet.
 - Geen antwoord bevat een token of een ruwe Google-fout (`veiligeGoogleFout`, witte lijst).
 
@@ -148,16 +153,10 @@ De specificatie verwees naar vier open vragen die er niet in stonden. Per vraag 
    gegarandeerd, `sops_enabled` blijft uit). **Besluit nodig:** mag `it` klanten aanmaken? Zo niet: in
    `toegangGoogleAccountkeuze` voor de schrijfhandelingen (POST accounts, PUT mcc) daarnaast `user:manage` of de
    rol admin eisen, met een test "it -> 403 op POST".
-5. **Wie het eerst komt, legt het account vast.** Ook een login met alleen leestoegang kan dat (een freelancer
-   die ook voor een ander bureau werkt). Het bureau dat het account echt beheert, krijgt daarna `ander_bureau`
-   en kan niet synchroniseren. Vrijgeven is een platformhandeling: de rij van het verkeerde bureau verwijderen
-   met SQL (met zijn klantdata); er is geen knop, en in de UI is het niet terug te draaien. Geaccepteerd risico
-   in deze bouw; de UI vraagt een bevestiging vóór "Alle nieuwe accounts toevoegen". **Besluit nodig**, twee
-   richtingen: (a) een vrijgeef- of verplaatsroute alleen voor de platformbeheerder (`vereisPlatform`), of
-   (b) vóór het toevoegen de toegang van de login tot het account controleren (`customer_user_access` of
-   `access_role`) en alleen beheertoegang laten vastleggen.
-   Sinds 8 december 2026 gebeurt dit zonder klik voor elk actief account (automatisch toevoegen); zie open
-   vraag A1 onder "Automatisch toevoegen".
+5. ~~**Wie het eerst komt, legt het account vast.**~~ GESLOTEN door het besluit van 11 december 2026 (gedeelde
+   accounts, `docs/gedeelde-accounts.md`): niemand legt een account meer vast. Elk bureau dat het account in zijn MCC
+   ziet, krijgt een eigen klant ("Ongeacht of er iets dubbel staat"), en er wordt nooit verplaatst. Een login met
+   alleen leestoegang geeft dat bureau alleen wat die login bij Google ziet, nooit iets van een ander bureau.
 6. **De nachtcron is platformbreed** (`maxDuration` 600, 3 tegelijk). Honderden nieuwe accounts van één
    bureau duren meerdere nachten en kunnen klanten van andere bureaus uit het venster duwen (nooit
    gesynchroniseerde klanten sorteren vooraan). Sinds 8 december 2026 hoogstens `MAX_EERSTE_SYNCS_PER_NACHT` (nu twee)
@@ -207,15 +206,19 @@ migratie 124 (GEDRAAID op 9 december 2026). Tests: `lib/tenancy/__google_automat
 ### De keten
 
 ```
-OAuth-callback (ongewijzigd)        Instellingen (direct erna)                        Dagelijks
-  bewaarKoppeling                     POST /api/connections/google-ads/automatisch      08:05 UTC /api/cron/google-ontdekking
-  bepaalMccNaKoppelen (8 s)  ──▶      MCC nog leeg? opnieuw beslissen; ontdekking;      per bureau met actieve koppeling:
+OAuth-callback (ongewijzigd)        Instellingen (direct erna)                        Elk uur (per tijdzone)
+  bewaarKoppeling                     POST /api/connections/google-ads/automatisch      :02 /api/cron/google-ontdekking
+  bepaalMccNaKoppelen (8 s)  ──▶      MCC nog leeg? opnieuw beslissen; ontdekking;      per bureau, 00:00-01:00 lokaal:
   redirect google_mcc=<uitkomst>      eerste sync: planEersteSync, in after()            ontdekking (aanleiding nacht)
-                                                                                       08:15 UTC /api/sync/cron
+                                                                                       :07 /api/sync/cron, per account
+                                                                                       01:00-03:00 lokaal
 ```
 
-Het tijdstip van de ontdekking (`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`, met de reden): na de reset van het
-Google-dagquotum (08:00 UTC in de winter, 07:00 in de zomer) en ermee klaar vóór de dagsync (maxDuration 300 s).
+Het tijdstip van de ontdekking (`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`, met de reden): sinds 11 december 2026
+(taak 33, nachtsync per accounttijdzone) elk uur gepland, per bureau één keer per lokale dag in het uur vóór zijn
+nachtsync (00:00-01:00 in de tijdzone van het bureau, sinds het besluit van de eigenaar later die dag om de nachtsync
+op 01:00-03:00 te zetten; eerst 02:00-03:00; `ontdekkingKeuze` in `lib/sync/nacht-tijdzone.ts`). Van 9 tot 11
+december om 08:05 UTC, na de reset van het Google-dagquotum en klaar vóór de toenmalige dagsync van 08:15 UTC.
 Tot de merge met de quotumreparatie van main (9 december 2026) stond hij op 04:40, vóór de toenmalige nachtsync van
 05:00; dat lag vóór de reset.
 
@@ -251,7 +254,6 @@ Per account onder het MCC (zonder MCC: van de login), op id, met de stand tegen 
 
 | Stand | Geheugen | Google | Wat er gebeurt |
 |---|---|---|---|
-| ander_bureau | | | niets (nooit claimen, niets van dat bureau noemen) |
 | conflict, klant_zonder_account | | | niets automatisch (handwerk) |
 | gekoppeld | uitgezet | elke | niets |
 | gekoppeld | geen, toegevoegd, verdwenen, niet_actief, overgeslagen | CANCELED/CLOSED | geheugen gesloten |
@@ -273,8 +275,8 @@ achteraan, maar de volgende run probeert hem wel weer.
 **Bestaande bureaus.** Er is geen overgang (besluit eigenaar 8 december 2026: "Dit moet automatisch gaan").
 Een bureau dat al vóór deze bouw zelf klanten koos, houdt die klanten; de eerste run na migratie 124 en elke run
 daarna voegen de actieve accounts met kosten toe die nog geen klant zijn, net als bij een nieuw bureau. Alleen
-wat een mens oversloeg of uitzette (bron `gebruiker`) blijft eruit, en een account bij een ander bureau wordt
-nooit geclaimd. Voor Tristan Performance betekent dat: de actieve accounts onder het MCC die vandaag geen klant
+wat een mens oversloeg of uitzette (bron `gebruiker`) blijft eruit. Een account dat bij een ander bureau staat, wordt
+sinds 11 december 2026 ook hier een eigen klant (gedeelde accounts); de ontdekking ziet de andere bureaus niet. Voor Tristan Performance betekent dat: de actieve accounts onder het MCC die vandaag geen klant
 zijn, worden bij de eerste run na migratie 124 klant. Wie dat vooraf wil zien: de droge run
 (`/api/cron/google-ontdekking?agency_id=<id>&dry_run=true`, lokaal, kost Google-operaties, schrijft niets).
 (Na drie reviews is de eerdere overgangsregel weggehaald: elke ronde vond een nieuw gat, zoals een geheugenrij
@@ -329,7 +331,7 @@ nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk.
   minstens 120 s over om na de marge van 130 s nog een sync te starten: met 300 s ging de derde klant na twee
   syncs van een paar minuten stil naar de nacht, terwijl het scherm al "loopt" had gezegd). Wat niet past, gaat met de reden naar de nacht; het
   blok Automatisch zegt het met `eersteSyncTekst`. 's Nachts en bij een droge run plant de ontdekking geen eerste
-  sync: de dagsync van 08:15 UTC neemt ze mee.
+  sync: de nachtsync per accounttijdzone neemt ze mee (tot 11 december 2026 de dagsync van 08:15 UTC).
 - `MAX_EERSTE_SYNCS_PER_NACHT` = 2 (30% van 2.880 gedeeld door 304; was 3 met 284): de dagsync neemt platformbreed
   hoogstens twee NOOIT GEPROBEERDE
   klanten mee (`begrensEersteSyncs`, geen `last_successful_sync_at` en geen `last_sync_at`); de rest staat de
@@ -366,17 +368,10 @@ nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk.
 
 ### Open vragen voor de eigenaar (met de standaard die nu geldt)
 
-- **A1. Wie het eerst komt, legt het account vast (open vraag 5 hierboven) wordt groter.** Tot nu toe vroeg dat
-  een klik met bevestiging; nu legt elke koppeling en elke nacht elk actief account vast, ook bij een login met
-  alleen leestoegang (een freelancer, een vorig bureau). Standaard: zo gebouwd, omdat het besluit "automatisch"
-  en "losse accounts: die accounts zelf" zegt. Richtingen: alleen automatisch met beheertoegang
-  (`customer_user_access`), of eerst "gevonden, nog niet vastgelegd" tonen. **Vóór een tweede echt bureau
-  beslissen.** Een verwijderde rij (vrijgeven door het platform) wordt niet opnieuw geclaimd (reden `verwijderd`).
-  Regel bij open vraag 5: de automatische stap maakt "wie het eerst komt" groter. De dagelijkse ontdekking (08:05 UTC) legt elk
-  actief account onder het MCC vast voor het bureau dat het eerst aan de beurt is (nooit gedraaid eerst); een
-  tweede bureau dat dezelfde klant echt beheert, krijgt daarna `ander_bureau` en kan alleen via de
-  platformbeheerder (SQL) verder. Het antwoord van de ontdekking telt `anderBureau`; een signaal in het beheer
-  bij `anderBureau` > 0 is nog niet gebouwd (voorstel, zodat een verkeerde claim opvalt).
+- **A1. Wie het eerst komt** (open vraag 5 hierboven): GESLOTEN op 11 december 2026 (gedeelde accounts). Er wordt
+  niets meer vastgelegd tegen andere bureaus: elk bureau krijgt een eigen klant op wat zijn MCC ziet. De teller
+  `anderBureau` en de kolom `google_ontdekking_stand.ander_bureau` (124) worden niet meer geschreven of gelezen. Een
+  verwijderde rij wordt nog steeds niet automatisch opnieuw toegevoegd (reden `verwijderd`).
 - **A2. De overgang**: besloten (8 december 2026), er is er geen. Zie "Bestaande bureaus" hierboven.
 - **A3. Demobureaus** (slug `demo` of `demo-...`, zoals het bureau met slug `demo-portfolio` dat live een actieve
   koppeling zonder MCC heeft): daar gebeurt niets automatisch, na koppelen niet en 's nachts niet.
@@ -409,6 +404,7 @@ nachtsync meet dan 46; met de afronding blijft `OPERATIES_PER_NACHTSYNC` gelijk.
 5. De eerste sync na automatisch toevoegen: in de Vercel-logs `[eerste-sync] bureau ...` na de POST automatisch,
    en `sync_runs` met `triggered_by = 'eerste_sync'` voor hoogstens 3 klanten (de duurste), binnen de 400 s van
    de route.
-6. De cron in de Vercel-logs om 08:05 UTC, daarna de dagsync van 08:15 met de uitgestelde eerste syncs.
+6. De ontdekking in de Vercel-logs in het uur vóór de nacht van het bureau (00:xx lokaal), daarna de nachtsync van
+   01:07 lokaal met de uitgestelde eerste syncs (`nachtplanning` in het antwoord van de cron).
 7. 390 px op `/settings` met de lijsten "Niet actief", "Overgeslagen" en "Gemarkeerd"; `check-kaartoverloop.mjs` en de lint-ratel. Stap 2 (de handmatige keuze) toont geen accounts die
    al in "Niet actief" of "Overgeslagen" staan; het MCC staat alleen in het blok Automatisch.

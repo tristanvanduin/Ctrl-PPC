@@ -63,6 +63,7 @@
 
 import { leesCijfers, leesGetal } from "../analysis/brondata-toets";
 import { safeDiv } from "../util/math";
+import { GOOGLE_KLANT_ID_BRON } from "@/lib/tenancy/google-klant-id";
 
 export type GetalSoort = "bedrag" | "percentage" | "aantal" | "ratio";
 
@@ -573,7 +574,7 @@ function periodesIn(venster: string, focus: string): string[] | null {
   return uit.size ? [...uit] : null;
 }
 
-const ACCOUNT_RE = /\baccount\w*|\bgads-\d+|Account:\s*Account/i;
+const ACCOUNT_RE = new RegExp(`\\baccount\\w*|\\b${GOOGLE_KLANT_ID_BRON}|Account:\\s*Account`, "i");
 // Hoe een segment in Nederlandse tekst heet, naast zijn naam in de data.
 const ALIASSEN: Array<[RegExp, string]> = [
   [/\bmobiel\w*|\bmobile\b/i, "MOBILE"],

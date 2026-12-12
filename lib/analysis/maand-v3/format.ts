@@ -56,6 +56,7 @@ import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
 import { diagnoseVoorLaag, legLangsEigenRegels } from "./actieregels";
 import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
+import { GOOGLE_KLANT_ID_BRON } from "@/lib/tenancy/google-klant-id";
 
 export const ACTIES_KOP = "## Acties";
 export const VRAGEN_KOP = "## Vragen aan de klant";
@@ -434,9 +435,10 @@ export function actieTabel(rijen: readonly Actierij[]): string {
 export function klantTekst(t: string): string {
   return zonderRegelcodes(t)
     // "account gads-123: x" is "het account: x", niet "account Account: x" (review ronde 3, klein 4).
-    .replace(/\baccount\s+gads-\d+\b/gi, "het account")
-    .replace(/\bgads-\d+\s*:\s*/g, "Account: ")
-    .replace(/\bgads-\d+\b/g, "het account")
+    // Ook het formaat van een nieuwe klant, gads-<nummer>-<sleutel> (lib/tenancy/google-klant-id.ts).
+    .replace(new RegExp(`\\baccount\\s+${GOOGLE_KLANT_ID_BRON}\\b`, "gi"), "het account")
+    .replace(new RegExp(`\\b${GOOGLE_KLANT_ID_BRON}\\s*:\\s*`, "g"), "Account: ")
+    .replace(new RegExp(`\\b${GOOGLE_KLANT_ID_BRON}\\b`, "g"), "het account")
     .replace(/^\s*(?:primary\s+)?thread\s*:.*$/gim, "")
     // Interne voorvoegsels van de stappen (review ronde 3, K4).
     .replace(/\b(?:primaire\s+thread|werkwijze\s+[A-Z])\s*:\s*/gi, "")

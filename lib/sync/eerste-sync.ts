@@ -1,7 +1,7 @@
 // De eerste synchronisatie van een net toegevoegd Google Ads-account, op de achtergrond.
 //
 // WAAROM (8 december 2026). Een account dat een bureau toevoegde, kreeg pas in de nachtsync (toen 05:00 UTC,
-// sinds 8 december 08:15 UTC na de quotumreset; vercel.json /api/sync/cron) zijn eerste cijfers, of als iemand per klant op "Nu synchroniseren" klikte.
+// daarna 08:15 UTC na de quotumreset, sinds 11 december per accounttijdzone 01:00-03:00 lokaal; vercel.json /api/sync/cron) zijn eerste cijfers, of als iemand per klant op "Nu synchroniseren" klikte.
 // Besluit eigenaar: "Ik ga niet alles met de hand aanklikken." Zodra een account als klant is vastgelegd,
 // start de eerste sync dus vanzelf, zonder dat de aanvraag van de gebruiker op de sync wacht.
 //
@@ -33,9 +33,10 @@
 //     handmatige sync (POST /api/sync, triggered_by 'api') haalt OOK 13 maanden op en kost dus hetzelfde.
 //     Daarom telt het dagplafond (EERSTE_SYNC_PER_DAG per QUOTUMDAG, platformbreed) BEIDE: de automatische
 //     eerste syncs en de handmatige syncs. De quotumdag begint bij de reset van Google (middernacht
-//     Pacific, 08:00 UTC in de winter; quotumDagStart in lib/sync/quotum.ts), niet om 00:00 UTC. Sinds 8
-//     december 2026 is de dagsync (08:15 UTC) het EERSTE grote verbruik van een quotumdag; overdag krijgt
-//     wat hij laat liggen. Het plafond houdt dat overdag-deel begrensd over de HELE quotumdag. Telde het
+//     Pacific, 08:00 UTC in de winter; quotumDagStart in lib/sync/quotum.ts), niet om 00:00 UTC. Van 8 tot
+//     11 december 2026 was de dagsync (08:15 UTC) het EERSTE grote verbruik van een quotumdag; sinds de nachtsync
+//     per accounttijdzone (lib/sync/nacht-tijdzone.ts) liggen de syncs over de quotumdag verspreid en bewaakt de
+//     cron zijn eigen budget per quotumdag (NACHTSYNC_OPERATIES_PER_QUOTUMDAG in lib/sync/quotum.ts). Het plafond houdt dat overdag-deel begrensd over de HELE quotumdag. Telde het
 //     per UTC-dag, dan mochten er binnen één quotumdag twee keer zes draaien (tot 24:00 UTC en nog eens
 //     tussen 00:00 en 08:00 UTC): ruim 2.600 van de 2.880 operaties bovenop de dagsync, en zo raakte het
 //     quotum op 8 december om 21:33 UTC op. Is het venster toch glijdend (zoals de documentatie zegt), dan

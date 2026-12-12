@@ -31,7 +31,7 @@
 // seed heeft voor GRN geen impressieaandeel. Die regel is weg; __analyses_demo_test.ts legt elke
 // genoemde campagne en elk verliespercentage naast de seed.
 
-import { DEMO_GREENTECH_ID } from "./greentech-mock";
+import { isDemoClientValue } from "./mock-supabase";
 
 type Row = Record<string, unknown>;
 
@@ -170,7 +170,7 @@ export function demoAnalyseMaand(nu: Date = new Date()): string {
  * GreenTech zelf, met of zonder gads-.
  */
 export function demoAnalyseRuns(clientId: string | null | undefined, nu: Date = new Date()): Array<{ section: string; analysis_date: string }> {
-  if (typeof clientId !== "string" || clientId.replace(/^gads-/, "") !== DEMO_GREENTECH_ID) return [];
+  if (typeof clientId !== "string" || !isDemoClientValue(clientId)) return [];
   return analyseOutputRows(clientId, demoAnalyseMaand(nu), nu.toISOString())
     .map((r) => ({ section: String(r.section), analysis_date: String(r.analysis_date) }));
 }

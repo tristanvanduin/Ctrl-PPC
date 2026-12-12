@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { type ClientHistoricalData } from "./types";
-import { googleDataUitAntwoord, googleKlantnummer, type GoogleAntwoord } from "./api/adapter";
+import { googleDataUitAntwoord, type GoogleAntwoord } from "./api/adapter";
 import { maakZaadbak, type Zaad } from "./overzicht/zaadbak";
 import { RUSTIGE_MELDING } from "./google-db/rustige-fout";
 
@@ -204,7 +204,7 @@ export function invalidateClientCache(clientId: string): void {
 
 /**
  * Hook that returns ClientHistoricalData for a given clientId.
- * - If the client is a Google Ads account (id starts with "gads-"), fetches live data from the API.
+ * - If the client is a Google Ads client, reads its numbers via /api/google-ads/client-data?client_id= (from the database).
  * - Otherwise, returns mock data.
  * - Listens for "client-data-refresh" events to refetch after settings changes.
  */
@@ -248,9 +248,9 @@ export function useClientData(clientId: string): ClientDataState {
       }
     }
 
-    const googleAdsCustomerId = googleKlantnummer(clientId);
-
-    setState({ data: null, loading: true, error: null, source: "api", googleAdsCustomerId });
+    // Het klantnummer komt uit het antwoord (accounts.external_id van DEZE klant), nooit uit het klant-id: sinds de
+    // gedeelde accounts (docs/gedeelde-accounts.md) heet een nieuwe klant gads-<nummer>-<sleutel>.
+    setState({ data: null, loading: true, error: null, source: "api" });
 
     // Welke conversieacties meetellen bepaalt de route zelf, uit client_settings. Hier werd eerst
     // een localStorage-kopie meegestuurd, en die is pas gevuld nadat het dashboard één keer geladen
@@ -260,13 +260,14 @@ export function useClientData(clientId: string): ClientDataState {
     // Stuurde de server het antwoord al mee, dan dat; anders (of als het zaad niets bruikbaars
     // draagt) de route. Een geforceerde ververs (refetchCount) neemt nooit het zaad: dat is oud.
     const vanRoute = (): Promise<GoogleAntwoord> =>
-      fetch(`/api/google-ads/client-data?customerId=${googleAdsCustomerId}`).then((res) => res.json());
+      fetch(`/api/google-ads/client-data?client_id=${encodeURIComponent(clientId)}`).then((res) => res.json());
     const zaad = refetchCount === 0 ? zaadbak.neem(clientId) : null;
     // Ongetypeerd, zoals res.json() het hier altijd gaf: de velden gaan ongezien door naar de staat.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const antwoord: Promise<any> = zaad ? zaad.then((a) => a ?? vanRoute()) : vanRoute();
     antwoord
       .then((apiData) => {
+        const googleAdsCustomerId = typeof apiData?.customerId === "string" && apiData.customerId ? apiData.customerId : undefined;
         if (apiData.error) {
           // De route geeft een rustige zin (lib/google-db/rustige-fout.ts), nooit de ruwe Google- of databasetekst;
           // een platformbeheerder krijgt er een korte technische regel bij (`technisch`).
@@ -314,7 +315,6 @@ export function useClientData(clientId: string): ClientDataState {
           // Een netwerkfout: dezelfde rustige zin, geen technische tekst in beeld.
           error: RUSTIGE_MELDING,
           source: "api",
-          googleAdsCustomerId,
         });
       });
   }, [clientId, refetchCount]);

@@ -22,6 +22,7 @@ import { checkDataFreshness } from "@/lib/sync/freshness";
 import { weekstandVoorKlant, weekstandBlokkade } from "@/lib/sync/datastand";
 import { kanaalDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
 import { extractStructuredData } from "@/lib/analysis/extract-structured";
+import { poortVoorAnalyse, bewaakUitvoer } from "@/lib/sync/volledigheid-lezen";
 import { berekenWeekFeiten, feitenBlok, FEITEN_DAGEN_TERUG, type CampagneDagRij, type WeekFeitenSet } from "@/lib/analysis/advies-cijferpoort";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { rondExtractieAf } from "@/lib/analysis/run-afronding";
@@ -38,6 +39,7 @@ const amsterdamseMaand = () => Number(today().slice(5, 7));
 import {
   createProgressJob,
   markProgressFailed,
+  markProgressUitgesteld,
   updateProgressPhase,
 } from "@/lib/progress/server";
 import { gestartDoorUitVerzoek } from "@/lib/progress/gestart-door";
@@ -218,6 +220,13 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
     analysisDate: periodEnd,
     channel: "google_ads",
   });
+  // De volledigheid (lib/sync/volledigheid.ts, besluit eigenaar 11 december 2026): een automatische run wacht op een gat
+  // dat de sync dicht; het Databasis-blok staat al in enrichment.dimensionAvailability.
+  const volPoort = poortVoorAnalyse(enrichment.volledigheid, triggeredBy);
+  if (volPoort.weiger) {
+    await markProgressUitgesteld(supabase, { jobId, reden: volPoort.weiger });
+    return Response.json({ error: volPoort.weiger, uitgesteld: true }, { status: 409 });
+  }
 
   // Format monthly targets from forecast engine
   const now = analyseNu();
@@ -408,6 +417,9 @@ ${step3.output}`),
     latencyMs: step1.latencyMs + step2.latencyMs + step3.latencyMs,
     retries: step1.retries + step2.retries + step3.retries,
   };
+
+  // De tekstpoort: nooit "data ontbreekt" voor wat er staat (lib/sync/volledigheid.ts, poortOntbreekt).
+  result.output = bewaakUitvoer(result.output, enrichment.volledigheid, "weekly").tekst;
 
   // ── Structured extraction (findings + recommendations + tasks) ──
   const extraction = await extractStructuredData({

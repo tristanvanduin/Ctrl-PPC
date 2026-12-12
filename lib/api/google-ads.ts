@@ -69,6 +69,12 @@ export interface GoogleAdsMetrics {
    * customer, dus op elke rij hetzelfde, uit dezelfde vraag (0 operaties). Null als de rij ze niet had.
    */
   accountInstellingen?: AccountInstellingen | null;
+  /**
+   * customer.time_zone (IANA, bv. "Europe/Amsterdam"), alleen op de accountrijen per maand en de gefilterde accountrijen:
+   * een attribuut van customer, dus op elke rij hetzelfde, uit dezelfde vraag (0 operaties). De nachtsync per
+   * accounttijdzone (lib/sync/nacht-tijdzone.ts) leest hem uit sync_runs (`laag.tijdzone` op de rij van de maandlaag).
+   */
+  tijdzone?: string | null;
 }
 
 /**
@@ -932,6 +938,18 @@ export function isQuotaFout(e: unknown): boolean {
   return e instanceof Error && (/RESOURCE_EXHAUSTED/.test(e.message) || /\(429\)/.test(e.message));
 }
 
+/** customer.time_zone van een rij uit een vraag FROM customer, of null. */
+function tijdzoneVanRij(row: Record<string, unknown>): string | null {
+  const c = row.customer as Record<string, unknown> | undefined;
+  const tz = c?.timeZone ?? c?.time_zone;
+  return typeof tz === "string" && tz.trim() ? tz.trim() : null;
+}
+
+/** De tijdzone van het account uit de accountrijen per maand (op elke rij hetzelfde), of null. */
+export function tijdzoneUitRijen(rijen: readonly GoogleAdsMetrics[]): string | null {
+  return rijen.find((r) => r.tijdzone)?.tijdzone ?? null;
+}
+
 /** customer.currency_code van een rij uit een vraag FROM customer, of null. */
 function valutaVanRij(row: Record<string, unknown>): string | null {
   const c = row.customer as Record<string, unknown> | undefined;
@@ -962,6 +980,7 @@ export async function getAccountMetricsByMonth(
   const rows = await queryGoogleAds(credentials, customerId, `
     SELECT
       customer.currency_code,
+      customer.time_zone,
       ${ACCOUNT_INSTELLING_VELDEN}
       segments.month,
       metrics.impressions,
@@ -982,6 +1001,7 @@ export async function getAccountMetricsByMonth(
     const s = row.segments as Record<string, string>;
     return {
       currencyCode: valutaVanRij(row),
+      tijdzone: tijdzoneVanRij(row),
       accountInstellingen: accountInstellingenUitRij(row),
       date: s.month,
       impressions: m.impressions || 0,
@@ -1020,6 +1040,7 @@ async function getFilteredMetricsByPeriod(
   const baseRows = await queryGoogleAds(credentials, customerId, `
     SELECT
       customer.currency_code,
+      customer.time_zone,
       ${segment === "month" ? ACCOUNT_INSTELLING_VELDEN : ""}
       segments.${segment},
       metrics.impressions,
@@ -1071,6 +1092,7 @@ async function getFilteredMetricsByPeriod(
 
     return {
       currencyCode: valutaVanRij(row),
+      tijdzone: tijdzoneVanRij(row),
       accountInstellingen: segment === "month" ? accountInstellingenUitRij(row) : null,
       date: month,
       impressions: m.impressions || 0,
@@ -2284,6 +2306,9 @@ export interface AdGroupMonthlyPerformance extends AdGroupPerformance {
 /**
  * Fetch ad group performance segmented by month for a date range.
  */
+// GEEN STATUSFILTER op advertentiegroep (review 11 december 2026): de maandcijfers over 24 maanden horen ook de nu gepauzeerde of
+// verwijderde advertentiegroepen te tellen; Google geeft historische metrics ook voor REMOVED. Met het filter telden de zoekwoorden
+// van de testklant in okt 2025 81% en in mrt 2026 77% van de Search-kosten.
 export async function getAdGroupPerformanceByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
@@ -2303,8 +2328,6 @@ export async function getAdGroupPerformanceByMonth(
       metrics.conversions_value
     FROM ad_group
     WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-      AND campaign.status IN ('ENABLED', 'PAUSED')
-      AND ad_group.status IN ('ENABLED', 'PAUSED')
       AND metrics.cost_micros > 0
     ORDER BY metrics.cost_micros DESC
   `);
@@ -2380,7 +2403,6 @@ export async function getCampaignImpressionShareByMonth(
       metrics.search_absolute_top_impression_share
     FROM campaign
     WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-      AND campaign.status = 'ENABLED'
     ORDER BY metrics.cost_micros DESC
   `);
 
@@ -2801,6 +2823,9 @@ export function kwaliteitVanMaand(
   return { qualityScore: null, qualityScoreBron: null, creativeQuality: null, postClickQuality: null, searchPredictedCtr: null };
 }
 
+// GEEN STATUSFILTER op zoekwoord en advertentiegroep (review 11 december 2026): de maandcijfers over 24 maanden horen ook de nu gepauzeerde of
+// verwijderde zoekwoorden te tellen; Google geeft historische metrics ook voor REMOVED. Met het filter telden de zoekwoorden
+// van de testklant in okt 2025 81% en in mrt 2026 77% van de Search-kosten.
 export async function getKeywordPerformanceByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
@@ -2837,9 +2862,6 @@ export async function getKeywordPerformanceByMonth(
         metrics.historical_search_predicted_ctr
       FROM keyword_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
-        AND ad_group.status IN ('ENABLED', 'PAUSED')
-        AND ad_group_criterion.status = 'ENABLED'
         AND metrics.impressions > 0
       ORDER BY metrics.cost_micros DESC
     `);
@@ -2931,7 +2953,6 @@ export async function getSearchTermsByMonth(
         metrics.conversions_value
       FROM search_term_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
         AND metrics.clicks > 0
       ORDER BY metrics.cost_micros DESC
     `);
@@ -3460,7 +3481,6 @@ async function getCheckoutFunnel(
         metrics.conversions_value
       FROM campaign
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
         AND segments.conversion_action_name IN (${[...perActie.keys()].map(gaqlTekst).join(", ")})
     `);
     return checkoutRijenUit(rows as Record<string, unknown>[], perActie, segment);
@@ -3565,7 +3585,6 @@ export async function getDevicePerformanceByMonth(
         metrics.conversions_value
       FROM campaign
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
         AND metrics.cost_micros > 0
     `);
 
@@ -3651,7 +3670,6 @@ async function geoPerformance(
         metrics.conversions_value
       FROM geographic_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
         AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'
         AND metrics.impressions > 0
       ORDER BY metrics.cost_micros DESC
@@ -3827,7 +3845,6 @@ async function regionPerformance(
         metrics.conversions_value
       FROM geographic_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
         AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'
         AND metrics.impressions > 0
     `);
@@ -3936,7 +3953,6 @@ export async function getNetworkPerformanceByMonth(
         metrics.conversions_value
       FROM campaign
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
         AND metrics.impressions > 0
     `);
 
@@ -3980,6 +3996,9 @@ export interface CreativePerformanceRow {
   conversionsValue: number;
 }
 
+// GEEN STATUSFILTER op advertentie (review 11 december 2026): de maandcijfers over 24 maanden horen ook de nu gepauzeerde of
+// verwijderde advertenties te tellen; Google geeft historische metrics ook voor REMOVED. Met het filter telden de zoekwoorden
+// van de testklant in okt 2025 81% en in mrt 2026 77% van de Search-kosten.
 export async function getCreativePerformanceByMonth(
   credentials: GoogleAdsCredentials,
   customerId: string,
@@ -4006,8 +4025,6 @@ export async function getCreativePerformanceByMonth(
         metrics.conversions_value
       FROM ad_group_ad
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
-        AND ad_group_ad.status = 'ENABLED'
         AND metrics.impressions > 0
       ORDER BY metrics.cost_micros DESC
     `);
@@ -4108,7 +4125,6 @@ export async function getAssetGroupPerformanceByMonth(
         metrics.conversions_value
       FROM asset_group
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status = 'ENABLED'
         AND metrics.impressions > 0
       ORDER BY metrics.cost_micros DESC
     `);
@@ -4217,7 +4233,6 @@ export async function getAudiencePerformanceByMonth(
         metrics.conversions_value
       FROM ad_group_audience_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
         AND metrics.impressions > 0
       ORDER BY metrics.cost_micros DESC
     `);
@@ -4485,7 +4500,6 @@ export async function getAdSchedulePerformance(
         metrics.conversions_value
       FROM campaign
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
-        AND campaign.status IN ('ENABLED', 'PAUSED')
         AND metrics.impressions > 0
     `);
 
@@ -4584,7 +4598,6 @@ export async function getPmaxAssetPerformanceByMonth(
         metrics.conversions_value
       FROM asset_group_asset
       WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
-        AND campaign.status = 'ENABLED'
         AND asset_group.status != 'REMOVED'
         AND asset_group_asset.status != 'REMOVED'
         AND segments.date BETWEEN '${startDate}' AND '${endDate}'
@@ -4676,7 +4689,6 @@ export async function getPmaxNetworkBreakdownByMonth(
       FROM asset_group
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
         AND campaign.advertising_channel_type = 'PERFORMANCE_MAX'
-        AND campaign.status = 'ENABLED'
         AND metrics.impressions > 0
     `);
 
@@ -4704,6 +4716,8 @@ export async function getPmaxNetworkBreakdownByMonth(
 }
 
 export interface VideoPlacementRow {
+  /** De maand van de rij ("YYYY-MM-01", segments.month); de sync schrijft hem in ads_video_placements.month. */
+  month?: string;
   campaignId: string;
   campaignName: string;
   /** De uitsluitbare identifier: kanaal-ID, video-ID, app-ID of domein. */
@@ -4727,6 +4741,22 @@ export interface VideoPlacementRow {
   metricsComplete: boolean;
   /** Welke campagnesoort deze placement voedde; bepaalt ook hoe je 'm uitsluit. */
   source: "video" | "pmax";
+}
+
+/**
+ * De plaatsingsvragen (video en PMax) per MAAND (11 december 2026). Tot die dag vroegen ze één totaal over het hele
+ * venster zonder segments.month, LIMIT 1000, en schreef de sync dat onder de eerste maand van het venster: de testklant
+ * had 993 videorijen allemaal onder 2025-10-01, en elke lezer die op een recente maand filterde zag niets. Nu één rij per
+ * plaatsing per maand. Het plafond is ruimer omdat er nu een rij per maand is; het blijft één verzoek (één operatie,
+ * ongeacht het aantal rijen; kop van lib/sync/quotum.ts).
+ */
+export const PLAATSINGEN_LIMIET = 10_000;
+
+/** De maand van een rij met segments.month ("YYYY-MM-01"); zonder segment de maand van `terugval`. */
+function maandVanSegment(row: Record<string, unknown>, terugval: string): string {
+  const seg = row.segments as Record<string, string> | undefined;
+  const m = String(seg?.month ?? "").slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(m) ? `${m}-01` : `${terugval.slice(0, 7)}-01`;
 }
 
 /**
@@ -4759,6 +4789,7 @@ export async function getVideoPlacementsByMonth(
         detail_placement_view.display_name,
         detail_placement_view.placement_type,
         detail_placement_view.target_url,
+        segments.month,
         metrics.impressions,
         metrics.clicks,
         metrics.cost_micros,
@@ -4770,7 +4801,7 @@ export async function getVideoPlacementsByMonth(
         AND campaign.advertising_channel_type IN ('VIDEO', 'DEMAND_GEN')
         AND metrics.cost_micros > 0
       ORDER BY metrics.cost_micros DESC
-      LIMIT 1000
+      LIMIT ${PLAATSINGEN_LIMIET}
     `);
 
     return rows.map((row) => {
@@ -4778,6 +4809,7 @@ export async function getVideoPlacementsByMonth(
       const dp = (row.detailPlacementView || row.detail_placement_view) as Record<string, string>;
       const m = row.metrics as Record<string, number>;
       return {
+        month: maandVanSegment(row, startDate),
         campaignId: c.id || "",
         campaignName: c.name || "",
         placement: dp?.placement || "",
@@ -4824,12 +4856,13 @@ export async function getPmaxPlacementViewByMonth(
         performance_max_placement_view.display_name,
         performance_max_placement_view.placement_type,
         performance_max_placement_view.target_url,
+        segments.month,
         metrics.impressions
       FROM performance_max_placement_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
         AND metrics.impressions > 0
       ORDER BY metrics.impressions DESC
-      LIMIT 1000
+      LIMIT ${PLAATSINGEN_LIMIET}
     `);
 
     return rows.map((row) => {
@@ -4837,6 +4870,7 @@ export async function getPmaxPlacementViewByMonth(
       const pv = (row.performanceMaxPlacementView || row.performance_max_placement_view) as Record<string, string>;
       const m = row.metrics as Record<string, number>;
       return {
+        month: maandVanSegment(row, startDate),
         campaignId: c?.id || "",
         campaignName: c?.name || "",
         placement: pv?.placement || "",
@@ -4891,7 +4925,6 @@ export async function getPmaxPlacementsByMonth(
       FROM group_placement_view
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
         AND campaign.advertising_channel_type = 'PERFORMANCE_MAX'
-        AND campaign.status = 'ENABLED'
         AND metrics.cost_micros > 0
       ORDER BY metrics.cost_micros DESC
       LIMIT 500
@@ -4983,8 +5016,8 @@ export async function getPmaxSearchCategoriesByMonth(
   //      (developers.google.com/google-ads/api/docs/reporting/segmentation). Zonder datum in de SELECT
   //      telt Google het venster op; daarom één query per MAAND, met dat maandvenster in de WHERE.
   //
-  // QUOTUM. Dit is 1 + (PMax-campagnes x maanden) verzoeken, tegen een dagquotum van 2.880 voor het hele
-  // platform (lib/sync/quotum.ts). Dertien maanden per campagne per nacht kan dat niet dragen; daarom
+  // QUOTUM. Dit is 1 + (PMax-campagnes x maanden) verzoeken, tegen een dagquotum van 15.000 (Basic, sinds
+  // 11 december 2026; was 2.880) voor het hele platform (lib/sync/quotum.ts). Dertien maanden per campagne per nacht kan dat niet dragen; daarom
   // alleen de laatste VOLLE maand en de lopende (pmaxCategorieMaanden): 1 + 2 x N per sync. Oudere
   // maanden blijven in de tabel staan (de orchestrator vervangt alleen de opgehaalde maanden); de
   // historie groeit zo vanzelf, één maand per maand. Google zelf waarschuwt ook: "You may get a
@@ -5001,8 +5034,13 @@ export async function getPmaxSearchCategoriesByMonth(
       SELECT campaign.id, campaign.name
       FROM campaign
       WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
-        AND campaign.status = 'ENABLED'
+        AND segments.date BETWEEN '${maanden[0].van}' AND '${maanden[maanden.length - 1].tot}'
+        AND metrics.impressions > 0
     `);
+    // Alle PMax-campagnes met vertoningen in de opgehaalde maanden, in welke status ook (11 december 2026). Met
+    // campaign.status = 'ENABLED' kreeg een account waarvan de PMax-campagnes inmiddels gestopt waren 0 rijen, en las
+    // de analyse dat als "geen PMax-data" terwijl ze in het venster kostten. Een actieve campagne zonder vertoningen
+    // heeft ook geen zoekcategorieën: die kost nu geen verzoek meer.
 
     const uit: PmaxSearchCategoryRow[] = [];
     for (const c of campagnes) {

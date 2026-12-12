@@ -76,7 +76,7 @@ async function main() {
   const { NextRequest } = await import("next/server");
   const { RUSTIGE_MELDING } = await import("../google-db/rustige-fout");
   const overview = await import("../../app/api/google-ads/overview/route");
-  const vraag = () => new NextRequest("http://x/api/google-ads/overview?customerIds=123,456&start=2026-01&end=2026-03");
+  const vraag = () => new NextRequest("http://x/api/google-ads/overview?clientIds=gads-123,gads-456&start=2026-01&end=2026-03");
 
   console.log("De conversieselectie in het portfolio-overzicht (uit de database)");
   const r = await overview.GET(vraag());

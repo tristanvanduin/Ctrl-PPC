@@ -181,15 +181,61 @@ async function main() {
     check("H9 een afgewezen voorstel komt niet terug", na.beschikbaar && na.matrix.rijen.find((r) => r.clientId === "gads-2")!.cellen.meta.accountId !== "act_1002", JSON.stringify(na.beschikbaar && na.matrix.rijen.find((r) => r.clientId === "gads-2")));
   }
 
-  // ── Buiten het scherm gekoppeld ────────────────────────────────────────────
+  // ── Gedeeld met een ander bureau (gedeelde accounts, 11 december 2026) ────────
+  // Tot 11 december 2026 was een account dat bij een klant van een ANDER bureau hing voor dit bureau "bezet": geen
+  // voorstel en niet in de lijst. Dat vertelde A dat het account elders stond. Besluit eigenaar: elk bureau leest wat
+  // zijn eigen koppeling ziet, ongeacht of het dubbel staat, en B mag niet weten dat het gedeeld is.
   {
     const start = basis();
     start.meta_connections = [{ client_id: "gads-9", ad_account_id: "act_1001", status: "active" }];
     const nep = maakNepDb(start);
     const uit = await leesMatrix(sb(nep.db), gA);
-    check("X1 een account dat al bij een klant van een ander bureau hangt: geen voorstel, niet in de lijst",
-      uit.beschikbaar && uit.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.accountId !== "act_1001" && uit.matrix.vrij.meta.every((a) => a.accountId !== "act_1001"));
+    const zonderAnder = await leesMatrix(sb(maakNepDb(basis()).db), gA);
+    check("X1 een account dat bij een klant van een ander bureau hangt: voor A precies zoals een account dat nergens hangt",
+      JSON.stringify(uit) === JSON.stringify(zonderAnder), `${JSON.stringify(uit).slice(0, 300)} | ${JSON.stringify(zonderAnder).slice(0, 300)}`);
+    check("X1 ... dus ook gewoon voorgesteld en in de lijst vrij",
+      uit.beschikbaar && (uit.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.accountId === "act_1001" || uit.matrix.vrij.meta.some((a) => a.accountId === "act_1001")));
     check("X2 en de naam van die klant staat nergens in het antwoord", !JSON.stringify(uit).includes("gads-9") && !JSON.stringify(uit).includes("Ander Bureau"));
+    check("X3 de koppeltabellen worden alleen voor de eigen klanten gelezen", JSON.stringify(nep.schrijf).indexOf("gads-9") === -1);
+
+    // X7 (review 11 december 2026): ZONDER 142 houdt de index van 137 een tweede bureau op hetzelfde account tegen. Dan
+    // mag het scherm het account niet eerst aanbieden (vrij, voorstel) en daarna weigeren met "al aan een andere klant
+    // gekoppeld": dat zei B duidelijker dan de afwezigheid van vóór deze bouw dat het account elders hangt. Zonder 142
+    // dus de oude lezing over alle bureaus: het account staat er voor A niet, zoals vroeger.
+    const zonder = await leesMatrix(sb(maakNepDb(start, { zonder142: true }).db), gA);
+    const cel = zonder.beschikbaar ? zonder.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta : null;
+    check("X7 zonder 142: een account bij een klant van een ander bureau wordt niet voorgesteld",
+      zonder.beschikbaar && cel?.accountId !== "act_1001", JSON.stringify(cel));
+    check("X7 ... en staat niet in de lijst vrij", zonder.beschikbaar && !zonder.matrix.vrij.meta.some((a) => a.accountId === "act_1001"));
+    check("X7 ... en de naam van die klant staat ook dan nergens in het antwoord", !JSON.stringify(zonder).includes("gads-9") && !JSON.stringify(zonder).includes("Ander Bureau"));
+    const zonderAnderZonder142 = await leesMatrix(sb(maakNepDb(basis(), { zonder142: true }).db), gA);
+    const vrijZonderAnder = zonderAnderZonder142.beschikbaar ? zonderAnderZonder142.matrix.rijen.find((r) => r.clientId === "gads-1")!.cellen.meta.accountId : null;
+    check("X7 (controle) zonder dat andere bureau wordt het account zonder 142 wel voorgesteld", vrijZonderAnder === "act_1001"
+      || (zonderAnderZonder142.beschikbaar && zonderAnderZonder142.matrix.vrij.meta.some((a) => a.accountId === "act_1001")));
+  }
+  {
+    // Vastleggen: A koppelt act_1001, daarna B hetzelfde account bij zijn eigen klant. Met 142 mag dat; zonder 142 (de
+    // beperkte modus) houdt de index van 137 het tegen en ziet B "bezet".
+    const metB = () => {
+      const st = basis();
+      st.kanaal_accountcatalogus = [...st.kanaal_accountcatalogus, catalogusRij(B, "meta", "act_1001", "Acme via B", ["acme.nl"])];
+      return st;
+    };
+    const gB: Gebruiker = { agencyId: B, userId: "user-b", isPlatform: false };
+    const nep = maakNepDb(metB());
+    const a = await koppelHandmatig(sb(nep.db), gA, { clientId: "gads-1", platform: "meta", accountId: "act_1001" });
+    const b = await koppelHandmatig(sb(nep.db), gB, { clientId: "gads-9", platform: "meta", accountId: "act_1001" });
+    check("X4 met 142: B koppelt hetzelfde account bij zijn eigen klant", a.ok && b.ok, JSON.stringify({ a, b }));
+    check("X4 ... en de koppeling van A blijft staan", nep.tabellen.meta_connections.find((r) => r.client_id === "gads-1")?.status === "active"
+      && nep.tabellen.meta_connections.find((r) => r.client_id === "gads-9")?.status === "active");
+    const nep2 = maakNepDb(metB(), { zonder142: true });
+    await koppelHandmatig(sb(nep2.db), gA, { clientId: "gads-1", platform: "meta", accountId: "act_1001" });
+    const b2 = await koppelHandmatig(sb(nep2.db), gB, { clientId: "gads-9", platform: "meta", accountId: "act_1001" });
+    // Zonder 142 leest de code de koppelingen weer over alle bureaus (X7), dus weigert al de code ("bezet"), zoals vóór
+    // deze bouw; anders de index van 137 ("account_bezet"). Hoe dan ook: geen tweede bureau op het account zonder 142.
+    check("X5 zonder 142 (beperkte modus): een tweede bureau op hetzelfde account wordt geweigerd", !b2.ok && (b2.reden === "bezet" || b2.reden === "account_bezet"), JSON.stringify(b2));
+    const dubbel = await koppelHandmatig(sb(nep.db), gA, { clientId: "gads-2", platform: "meta", accountId: "act_1001" });
+    check("X6 binnen één bureau blijft het één klant per account", !dubbel.ok && dubbel.reden === "bezet", JSON.stringify(dubbel));
   }
 
   // ── Signalen van de klant (punt 9): merkzoekwoorden en hoofddomein ─────────
@@ -347,6 +393,10 @@ async function main() {
     check("OW2 en geen account uit het grootboek bij een andere klant zetten", (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1001"))?.includes("andere klant") === true
       && (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1001"))?.includes("beheerder van het bureau") === true);
     check("OW3 een klant en account buiten het grootboek: vrij", (await oudeWegGeblokkeerd(sb(nep.db), "gads-2", "meta", "act_1002")) === null);
+    // Gedeelde accounts: een account uit het grootboek van een ANDER bureau blokkeert de oude weg niet (en verraadt dus
+    // ook niet dat het daar hangt).
+    const metAnder = maakNepDb({ ...start, kanaal_koppelingen: [{ ...start.kanaal_koppelingen[0], agency_id: B, client_id: "gads-9" }] });
+    check("OW3b hetzelfde account in het grootboek van een ander bureau: vrij", (await oudeWegGeblokkeerd(sb(metAnder.db), "gads-2", "meta", "act_1001")) === null);
     const zonder = maakNepDb(start, { ontbrekend: ["kanaal_koppelingen"] });
     check("OW4 zonder migratie 137: de oude weg werkt zoals vandaag", (await oudeWegGeblokkeerd(sb(zonder.db), "gads-1", "meta", null)) === null);
 

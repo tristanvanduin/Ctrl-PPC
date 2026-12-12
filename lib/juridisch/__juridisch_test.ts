@@ -783,10 +783,10 @@ async function main(): Promise<void> {
         JSON.stringify([d.overgebleven, d.ongeldig, d.ontbrekend, d.tekstwijzigingNodig]));
     }
     const nlT = tekst(html(nl.markdown, "nl")), enT = tekst(html(en.markdown, "en"));
-    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "11 december 2026", "Versie 1.4"]) {
+    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "11 december 2026", "Versie 1.5"]) {
       check(`T39b nl: bevat ${s}`, nlT.includes(s));
     }
-    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "11 December 2026", "Version 1.4"]) {
+    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "11 December 2026", "Version 1.5"]) {
       check(`T39b en: bevat ${s}`, enT.includes(s));
     }
     check("T39b: geen KvK-nummer op de pagina (er is geen)", !nlT.includes("KvK-nummer 1") && !enT.includes("(KvK) number"));

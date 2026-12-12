@@ -107,7 +107,9 @@ export function useTodayFeed(): TodayFeed {
   // demo-modus: de demoklant komt er pas bij als vaststaat dat er geen sessie is (lib/clients.ts, DE
   // DEMOKLANT), en zonder wachten laadde de feed eerst zonder en dan met de demoklant.
   const { stand: klantenStand, zichtbaar } = useKlanten();
-  const klantenSleutel = JSON.stringify(zichtbaar.map((c) => [c.id, c.name]));
+  // Het derde veld: heeft de klant een Google-account (googleAdsCustomerId uit accounts.external_id)? Daarop kiest de
+  // feed de klanten voor de overview, niet op het voorvoegsel van het klant-id (docs/gedeelde-accounts.md).
+  const klantenSleutel = JSON.stringify(zichtbaar.map((c) => [c.id, c.name, c.googleAdsCustomerId ? 1 : 0]));
   const wacht = klantenStand.status === "laden";
   const klantenFout = klantenStand.status === "fout" ? klantenStand.fout ?? "onbekende fout" : null;
 
@@ -120,7 +122,7 @@ export function useTodayFeed(): TodayFeed {
     // werken (review/presentatie zonder koppelingen). Zonder Supabase én zonder demo valt de feed
     // netjes terug op de "geen live data"-state via hasRealData = false.
 
-    const clients = (JSON.parse(klantenSleutel) as [string, string][]).map(([id, name]) => ({ id, name }));
+    const clients = (JSON.parse(klantenSleutel) as [string, string, number][]).map(([id, name, google]) => ({ id, name, google: google === 1 }));
     if (!demoMode && klantenFout && clients.length === 0) {
       setError(`Klantenlijst niet geladen: ${klantenFout}`);
       setRawItems([]);
@@ -182,15 +184,15 @@ export function useTodayFeed(): TodayFeed {
         ];
 
         // Operationele signalen uit de overview-endpoint (echt, 1 call voor alle Google-klanten).
-        const gads = clients.filter((c) => c.id.startsWith("gads-"));
+        const gads = clients.filter((c) => c.google);
         if (gads.length > 0) {
           try {
-            const customerIds = gads.map((c) => c.id.replace("gads-", "")).join(",");
-            const res = await fetch(`/api/google-ads/overview?customerIds=${customerIds}`);
+            const clientIds = gads.map((c) => c.id).join(",");
+            const res = await fetch(`/api/google-ads/overview?clientIds=${encodeURIComponent(clientIds)}`);
             const data = await res.json();
-            for (const acc of (data.accounts ?? []) as Array<OverviewLike & { customerId: string }>) {
-              const cid = `gads-${acc.customerId}`;
-              if (!ids.includes(cid)) continue;
+            for (const acc of (data.accounts ?? []) as Array<OverviewLike & { clientId: string }>) {
+              const cid = acc.clientId;
+              if (!cid || !ids.includes(cid)) continue;
               items.push(...overviewToFeedItems(cid, nm(cid), acc));
             }
           } catch { /* overview optioneel; feed werkt zonder */ }

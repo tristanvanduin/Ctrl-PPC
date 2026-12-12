@@ -47,7 +47,8 @@ async function findBestGodViewCell(supabase: SupabaseClient, clientId: string, c
   const niche = s?.niche ?? null;
   if (!bedrijfsmodel && !niche) return null;
 
-  const rijen = await fetchGodViewInvoerRijen(supabase);
+  // De pool volgt het bureau van deze klant: voor zijn eigen accounts alleen zijn eigen exemplaren (gedeelde accounts).
+  const rijen = await fetchGodViewInvoerRijen(supabase, { voorBureauVanKlant: clientId });
   const cellen = bouwGodViewCellen(rijen, isDemoClientId(clientId) ? TEST_DREMPELS : undefined);
 
   const kandidaten: { model: Bedrijfsmodel | null; niche: string | null }[] = [

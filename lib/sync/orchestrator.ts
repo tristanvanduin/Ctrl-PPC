@@ -104,6 +104,7 @@ import {
   getPmaxZoektermenByMonth,
   getAutoApplyAbonnementen,
   accountInstellingenUitRijen,
+  tijdzoneUitRijen,
   getDevicePerformanceByMonth,
   getGeoPerformanceByMonth,
   getRegionPerformanceByMonth,
@@ -172,9 +173,10 @@ import { maandagVanWeek } from "../api/google-weekvensters";
 import {
   leesLaagStand, planVooraf, poortVanaf, planNaPoort, planMaandvenster, overslaanTekst, conversieVensterDagen, maandSelectie,
   gebeurtenissenUit, MAANDLAAG, WEKELIJKSE_EENHEID_NAMEN, STANDAARD_CONVERSIEVENSTER_DAGEN,
-  planHistorie, historieStart, HISTORIE_DATASETS, vanafMaand, historieBeschikbaarheid,
+  planHistorie, historieStart, HISTORIE_DATASETS, DETAIL_GETTERS, vanafMaand, historieBeschikbaarheid,
   type LaagInfo, type HistorieBesluit, type LaagPlan, type WekelijkseEenheid, type PoortUitkomst, type ConversieactieVenster,
 } from "./wekelijkse-laag";
+import { lokaal } from "./nacht-tijdzone";
 import { zoektermenBovenCampagne, beschrijfZoektermOverschrijding } from "./invarianten";
 import { budgetVoorMaand } from "./budget-stand";
 import { buildRegionRows, overslaanSamenvatting } from "@/lib/geo/region-rows";
@@ -278,11 +280,20 @@ function fmt(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export function getDateRange13Months(now: Date = new Date()): { startDate: string; endDate: string } {
-  const endDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+/**
+ * Het venster van een sync: van de 1e van de maand 14 maanden terug tot en met VANDAAG. Met `tijdzone` (de tijdzone van
+ * het account, taak 33) is "vandaag" de datum in die tijdzone, niet die van de server (UTC op Vercel): een account in
+ * Sydney dat om 01:07 lokaal synct (14:07 UTC de dag ervoor) vraagt dan tot en met zijn eigen vandaag, en "gisteren" is
+ * daar afgesloten. Zonder tijdzone (een eerste sync, of een stand zonder tijdzone): de datum van de server, zoals voorheen.
+ */
+export function getDateRange13Months(now: Date = new Date(), tijdzone?: string | null): { startDate: string; endDate: string } {
+  const [jaar, maand, dag] = tijdzone
+    ? lokaal(now.getTime(), tijdzone).datum.split("-").map(Number)
+    : [now.getFullYear(), now.getMonth() + 1, now.getDate()];
+  const endDate = `${jaar}-${String(maand).padStart(2, "0")}-${String(dag).padStart(2, "0")}`;
   // Go 14 months back to ensure we have 13 complete months + current partial
-  const startMonth = now.getMonth() + 1 - 14; // can be negative
-  const startYear = now.getFullYear() + Math.floor((startMonth - 1) / 12);
+  const startMonth = maand - 14; // can be negative
+  const startYear = jaar + Math.floor((startMonth - 1) / 12);
   const startMon = ((startMonth - 1 + 120) % 12) + 1; // normalize to 1-12
   const startDate = `${startYear}-${String(startMon).padStart(2, "0")}-01`;
   return { startDate, endDate };
@@ -666,9 +677,22 @@ export const MAANDVENSTER_GETTERS: readonly string[] = [
   "getProductPerformanceByMonth", "getDevicePerformanceByMonth", "getGeoPerformanceByMonth", "getRegionPerformanceByMonth",
   "getNetworkPerformanceByMonth", "getCreativePerformanceByMonth", "getAssetGroupPerformanceByMonth", "getAudiencePerformanceByMonth",
   "getCheckoutFunnelByMonth", "getPmaxNetworkBreakdownByMonth", "getRsaAssetMetricsByMonth",
+  // Sinds 11 december 2026 per maand en in het detailvenster (detailVan), dus ook kort op een gewone nacht.
+  "getVideoPlacementsByMonth", "getPmaxPlacementViewByMonth",
 ];
 export const MAANDVENSTER_DATASETS: readonly string[] = Object.keys(FETCH_SOURCE_BY_DATASET)
   .filter((d) => FETCH_SOURCE_BY_DATASET[d].some((g) => MAANDVENSTER_GETTERS.includes(g)));
+/** De datasets van het detail (24 maanden, DETAIL_GETTERS in lib/sync/wekelijkse-laag.ts): alles wat alleen uit die
+ *  getters komt. detailVan wordt pas genoteerd als ELK hiervan slaagde (detailNa). */
+export const DETAIL_DATASETS: readonly string[] = Object.keys(FETCH_SOURCE_BY_DATASET)
+  .filter((d) => FETCH_SOURCE_BY_DATASET[d].every((g) => DETAIL_GETTERS.includes(g)));
+/**
+ * Wat er moet slagen voordat detailVan genoteerd wordt: het detail plus de maandreeks van de conversieacties, die op een
+ * detailnacht ook 24 maanden inhaalt (lib/sync/conversieacties.ts). Zonder die regel noteerde een nacht waarin alleen de
+ * conversievraag mislukte toch detailVan, en vroeg alleen de volle maandnacht (eens per week) hem opnieuw (review
+ * 11 december 2026). Zonder migratie 127 heeft de run geen rij voor die tabel, en dan blokkeert hij niet (historieNa).
+ */
+export const DETAIL_STAND_DATASETS: readonly string[] = [...DETAIL_DATASETS, "ads_conversion_action_monthly"];
 
 /** Het tijdbudget van de dagsync per run. De route heeft maxDuration 120 en de maandsync gaat voor;
  *  wat in dit budget niet past, haalt de volgende run op (lib/sync/google-dagen.ts). */
@@ -708,6 +732,7 @@ export function noteerLaag(
   nu: string,
   eind: string,
   historie?: { besluit: HistorieBesluit; doel: string; vorige: string | null },
+  detail?: { besluit: HistorieBesluit; doel: string; vorige: string | null },
 ): void {
   for (const e of WEKELIJKSE_EENHEID_NAMEN) {
     const b = plan[e];
@@ -734,6 +759,7 @@ export function noteerLaag(
       venster: { van: maand.start, tot: eind, volledig: maand.volledig },
       ...(mislukt.length > 0 ? { mislukt } : {}),
       ...(historie ? { historieVan: historieNa(resultaten, historie) } : {}),
+      ...(detail ? { detailVan: historieNa(resultaten, detail, DETAIL_STAND_DATASETS) } : {}),
     };
   }
 }
@@ -743,8 +769,16 @@ export function noteerLaag(
  * doel terugging en ELK van de HISTORIE_DATASETS slaagde; anders de vorige waarde (een mislukte inhaalvraag wordt dus
  * de volgende nacht opnieuw gevraagd). Puur.
  */
-export function historieNa(resultaten: readonly DatasetResult[], historie: { besluit: HistorieBesluit; doel: string; vorige: string | null }): string | null {
-  const allesGeslaagd = HISTORIE_DATASETS.every((naam) => resultaten.find((x) => x.name === naam)?.success === true);
+export function historieNa(
+  resultaten: readonly DatasetResult[], historie: { besluit: HistorieBesluit; doel: string; vorige: string | null },
+  datasets: readonly string[] = HISTORIE_DATASETS,
+): string | null {
+  // Een dataset zonder rij in deze run (niet gevraagd, bv. een tabel van een migratie die niet gedraaid is) blokkeert
+  // niet; een dataset die WEL een rij heeft, moet geslaagd zijn. De historie-datasets zijn er altijd.
+  const allesGeslaagd = datasets.every((naam) => {
+    const r = resultaten.find((x) => x.name === naam);
+    return r ? r.success === true : datasets !== HISTORIE_DATASETS;
+  });
   if (historie.besluit.historie && historie.besluit.start <= historie.doel && allesGeslaagd) {
     return historie.vorige && historie.vorige < historie.besluit.start ? historie.vorige : historie.besluit.start;
   }
@@ -769,9 +803,13 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const { supabase, credentials, clientId, customerId, syncType, triggeredBy } = opts;
   const vasteVenster = !!(opts.startDate && opts.endDate);
   const nuDatum = opts.nu ?? new Date();
+  // De stand van de wekelijkse laag en de maandlaag (hieronder uitgelegd) eerst: de tijdzone van het account staat erin
+  // (`laag.tijdzone` op de rij van de maandlaag, taak 33), en die bepaalt welke datum "vandaag" is.
+  const laagStand = await leesLaagStand(supabase, clientId);
+  const bekendeTijdzone = laagStand.stand.get(MAANDLAAG)?.tijdzone ?? null;
   const { startDate, endDate } = opts.startDate && opts.endDate
     ? { startDate: opts.startDate, endDate: opts.endDate }
-    : getDateRange13Months(nuDatum);
+    : getDateRange13Months(nuDatum, bekendeTijdzone);
 
   const now = nuDatum.toISOString();
   const datasetResults: DatasetResult[] = [];
@@ -796,7 +834,6 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // per week per account, op een vaste weekdag, plus direct na een wijziging die change_status of change_event meldt;
   // de afgesloten maanden ook wekelijks, de lopende en vorige maand elke nacht. De campagne-instellingen elke nacht.
   // De stand staat in sync_runs.dataset_results (geen eigen tabel); een niet te lezen stand betekent: alles ophalen.
-  const laagStand = await leesLaagStand(supabase, clientId);
   // Pakket 1 (lib/sync/pakket1.ts): welke tabellen van migratie 135 er zijn. Een SELECT per tabel, geen Google-verzoek;
   // zonder tabel vraagt de sync Google er niets voor (beperkte modus).
   const p1Tabellen = await bestaandeTabellen(supabase);
@@ -832,6 +869,12 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     : planHistorie({ maand: maandPlan, eind: endDate, stand: maandStand });
   const historieVan = historiePlan.start;
   if (historiePlan.inhalen) logger.info(`[sync] ${clientId}: ${historiePlan.reden} (account- en campagnemaanden en -weken vanaf ${historieVan}, 0 operaties extra)`);
+  // Het detail (24 maanden, kop van wekelijkse-laag.ts bij DETAIL_GETTERS): dezelfde regel met een eigen stand.
+  const detailPlan: HistorieBesluit = vasteVenster
+    ? { start: maandStart, historie: false, inhalen: false, reden: "venster opgegeven" }
+    : planHistorie({ maand: maandPlan, eind: endDate, stand: maandStand }, "detailVan");
+  const detailVan = detailPlan.start;
+  if (detailPlan.inhalen) logger.info(`[sync] ${clientId}: detail ${detailPlan.reden} (detailtabellen vanaf ${detailVan}, 0 operaties extra)`);
 
   // Create sync run record. Een run die niet geregistreerd kan worden is een mislukte stap:
   // zonder rij in sync_runs is de sync later niet van "nooit gedraaid" te onderscheiden.
@@ -947,7 +990,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       adGroupNegRaw, campaignNegRaw, sharedNegRaw,
     ] = await Promise.all([
       // De maandvragen vragen `maandStart` (de maandlaag); de vragen die een TOTAAL over het venster bewaren
-      // (uurschema, PMax-assets en -plaatsingen, videoplaatsingen) houden startDate, anders verandert hun betekenis.
+      // (uurschema, PMax-assets en -plaatsingen) houden startDate, anders verandert hun betekenis. Het detail
+      // (DETAIL_GETTERS, ook de videoplaatsingen, sinds 11 december 2026 per maand) vraagt `detailVan`: 24 maanden op de
+      // volle maandlaag en bij het eenmalig inhalen, anders het korte venster.
       // De drie historievragen (HISTORIE_GETTERS) vragen `historieVan`: 24 maanden op de volle maandlaag en bij het
       // inhalen, anders het korte venster (planHistorie).
       getAccountMetricsByMonth(credentials, customerId, historieVan, endDate, convActionIds),
@@ -958,34 +1003,34 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
       // de aangevinkte telde, en lazen de weekroutes en de forecast meer conversies dan de maand.
       getAccountMetricsByWeek(credentials, customerId, maandagVanWeek(historieVan), endDate, convActionIds),
       getCampaignMetricsByMonth(credentials, customerId, historieVan, endDate, convActionIds),
-      getCampaignImpressionShareByMonth(credentials, customerId, maandStart, endDate),
-      getAdGroupPerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getCampaignImpressionShareByMonth(credentials, customerId, detailVan, endDate),
+      getAdGroupPerformanceByMonth(credentials, customerId, detailVan, endDate),
       getWastefulSearchTermsByMonth(credentials, customerId, maandStart, endDate),
       Promise.resolve(chVooraf),
       // Elke nacht, niet in de wekelijkse laag (kop van lib/sync/wekelijkse-laag.ts).
       getCampaignMetadata(credentials, customerId),
-      getKeywordPerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getKeywordPerformanceByMonth(credentials, customerId, detailVan, endDate),
       getSearchTermsByMonth(credentials, customerId, maandStart, endDate),
-      getProductPerformanceByMonth(credentials, customerId, maandStart, endDate),
-      getDevicePerformanceByMonth(credentials, customerId, maandStart, endDate),
-      getGeoPerformanceByMonth(credentials, customerId, maandStart, endDate),
-      getRegionPerformanceByMonth(credentials, customerId, maandStart, endDate, staatLabels),
-      getNetworkPerformanceByMonth(credentials, customerId, maandStart, endDate),
-      getCreativePerformanceByMonth(credentials, customerId, maandStart, endDate),
-      getAssetGroupPerformanceByMonth(credentials, customerId, maandStart, endDate),
-      getAudiencePerformanceByMonth(credentials, customerId, maandStart, endDate),
+      getProductPerformanceByMonth(credentials, customerId, detailVan, endDate),
+      getDevicePerformanceByMonth(credentials, customerId, detailVan, endDate),
+      getGeoPerformanceByMonth(credentials, customerId, detailVan, endDate),
+      getRegionPerformanceByMonth(credentials, customerId, detailVan, endDate, staatLabels),
+      getNetworkPerformanceByMonth(credentials, customerId, detailVan, endDate),
+      getCreativePerformanceByMonth(credentials, customerId, detailVan, endDate),
+      getAssetGroupPerformanceByMonth(credentials, customerId, detailVan, endDate),
+      getAudiencePerformanceByMonth(credentials, customerId, detailVan, endDate),
       getAdSchedulePerformance(credentials, customerId, startDate, endDate),
-      getCheckoutFunnelByMonth(credentials, customerId, maandStart, endDate, checkoutActionMap),
+      getCheckoutFunnelByMonth(credentials, customerId, detailVan, endDate, checkoutActionMap),
       // PMAX intelligence
       getPmaxAssetPerformanceByMonth(credentials, customerId, startDate, endDate),
-      getPmaxNetworkBreakdownByMonth(credentials, customerId, maandStart, endDate),
+      getPmaxNetworkBreakdownByMonth(credentials, customerId, detailVan, endDate),
       getPmaxPlacementsByMonth(credentials, customerId, startDate, endDate),
       getPmaxSearchCategoriesByMonth(credentials, customerId, startDate, endDate),
       // YouTube-placements (video/Demand Gen) — de basis voor uitsluitingsvoorstellen.
-      getVideoPlacementsByMonth(credentials, customerId, startDate, endDate),
-      getPmaxPlacementViewByMonth(credentials, customerId, startDate, endDate),
+      getVideoPlacementsByMonth(credentials, customerId, detailVan, endDate),
+      getPmaxPlacementViewByMonth(credentials, customerId, detailVan, endDate),
       // RSA-assets plus ad-meta (migratie 020, het RSA/W1-duo)
-      getRsaAssetMetricsByMonth(credentials, customerId, maandStart, endDate),
+      getRsaAssetMetricsByMonth(credentials, customerId, detailVan, endDate),
       haalt("google_ads_ad_meta") ? getAdMeta(credentials, customerId) : Promise.resolve([]),
       // Display-afbeeldingen (migratie 102) -- eigen try/catch in getDisplayImageAssets zelf,
       // dus een verkeerd GAQL-veld breekt hoogstens deze ene dataset.
@@ -1075,10 +1120,10 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // De campagnemaanden in het venster van de productvraag (maandStart). campaignsRaw gaat op een historienacht 24
   // maanden terug (planHistorie), de productvraag niet: een ENABLED Shopping-campagne met alleen kosten 15 tot 24
   // maanden terug gaf anders elke historienacht "ophalen mislukt" plus een peilvraag (review historie, punt 1).
-  const campagnesProductvenster = vanafMaand(campaignsRaw, maandStart);
+  const campagnesProductvenster = vanafMaand(campaignsRaw, detailVan);
   const productLeeg = hasFetchFailure("getProductPerformanceByMonth") ? null : shoppingZonderProductrijen(prodRaw, campagnesProductvenster);
   if (productLeeg) {
-    const melding = productLeegMelding(productLeeg, await peilShoppingView(credentials, customerId, maandStart, endDate));
+    const melding = productLeegMelding(productLeeg, await peilShoppingView(credentials, customerId, detailVan, endDate));
     naSchrijvenFout.ads_product_performance_monthly = melding;
     naSchrijvenFout.google_ads_product_performance = melding;
     logger.warn(`[sync] productdata van ${clientId}: ${melding}`);
@@ -1381,10 +1426,10 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     // YouTube-placements: waar de videoadvertenties landden. Voedt de uitsluitingsvoorstellen.
     // Dezelfde placement kan in een maand meerdere rijen geven (live 9 december 2026: "duplicate key ...
     // ads_video_placements_client_id_campaign_id_placement_month_key"). Per sleutel optellen.
-    syncDataset("ads_video_placements", () => replaceBatch(supabase, "ads_video_placements",
-      somOpSleutel([...videoPlacementsRaw, ...pmaxPlacementViewRaw].map((p) => ({ client_id: clientId, month: startDate, campaign_id: p.campaignId, campaign_name: p.campaignName, placement: p.placement, display_name: p.displayName, placement_type: p.placementType, target_url: p.targetUrl, impressions: p.impressions, clicks: p.clicks, cost: p.cost, conversions: p.conversions, conversions_value: p.conversionsValue, video_views: p.videoViews, metrics_complete: p.metricsComplete, source: p.source, synced_at: now })),
-        ["client_id", "campaign_id", "placement", "month"], ["impressions", "clicks", "cost", "conversions", "conversions_value", "video_views"]),
-      clientId)),
+    // Per maand (segments.month, sinds 11 december 2026): tot die dag één totaal over het venster onder startDate.
+    syncDataset("ads_video_placements", () => vervangVenster("ads_video_placements",
+      somOpSleutel([...videoPlacementsRaw, ...pmaxPlacementViewRaw].map((p) => ({ client_id: clientId, month: p.month ?? inventarisMaand(endDate), campaign_id: p.campaignId, campaign_name: p.campaignName, placement: p.placement, display_name: p.displayName, placement_type: p.placementType, target_url: p.targetUrl, impressions: p.impressions, clicks: p.clicks, cost: p.cost, conversions: p.conversions, conversions_value: p.conversionsValue, video_views: p.videoViews, metrics_complete: p.metricsComplete, source: p.source, synced_at: now })),
+        ["client_id", "campaign_id", "placement", "month"], ["impressions", "clicks", "cost", "conversions", "conversions_value", "video_views"]))),
     // Alleen de opgehaalde maanden (laatste volle + lopende, zie getPmaxSearchCategoriesByMonth), en
     // daarin alleen de opgehaalde campagnes (gepauzeerde campagnes houden hun rijen).
     syncDataset("ads_pmax_search_categories", () => vervangMaanden(supabase, "ads_pmax_search_categories",
@@ -1655,7 +1700,8 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // Na de rest: twee operaties per account, alleen als de tabellen er zijn. Zonder 127 geen Google-vraag en
   // geen mislukte dataset (de beperkte modus van 124), alleen een logregel.
   const conversie = await syncConversieacties({
-    clientId, startDate, endDate, nu: now,
+    // Het detailvenster (24 maanden) op een detailnacht: dan haalt ook deze tabel de historie in.
+    clientId, startDate: detailPlan.historie && detailVan < startDate ? detailVan : startDate, endDate, nu: now, inhalen: detailPlan.historie,
     leesStand: () => leesConversieStand(supabase, clientId),
     google: {
       acties: () => getConversionActions(credentials, customerId),
@@ -1707,7 +1753,13 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   // Per eenheid: opgehaald en geslaagd = volledig op `now`; overgeslagen of mislukt = de oude datum blijft. Een
   // overgeslagen eenheid krijgt een eigen rij (geslaagd, 0 rijen, `overgeslagen`): de volgende run en de lezers
   // zien dan in de nieuwste run de datum, zonder ver terug te zoeken.
-  noteerLaag(datasetResults, plan, maandPlan, maandStand, selectie, now, endDate, { besluit: historiePlan, doel: historieStart(endDate), vorige: maandStand?.historieVan ?? null });
+  noteerLaag(datasetResults, plan, maandPlan, maandStand, selectie, now, endDate, { besluit: historiePlan, doel: historieStart(endDate), vorige: maandStand?.historieVan ?? null },
+    { besluit: detailPlan, doel: historieStart(endDate), vorige: maandStand?.detailVan ?? null });
+  // De tijdzone van het account op de rij van de maandlaag (taak 33): uit de maandvraag van deze run, anders de vorige
+  // (een mislukte maandvraag wist hem niet). De volgende run en de nachtcron lezen hem (lib/sync/nacht-stand-lezen.ts).
+  const tijdzoneNu = tijdzoneUitRijen(monthlyRaw) ?? bekendeTijdzone;
+  const maandRij = datasetResults.find((x) => x.name === MAANDLAAG);
+  if (maandRij?.laag && tijdzoneNu) maandRij.laag = { ...maandRij.laag, tijdzone: tijdzoneNu };
 
   // ── Update dimension availability ──
 
@@ -1724,6 +1776,45 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     ads_account_weekly: weeklyRaw.map((m) => m.date),
     ads_campaign_monthly: campaignsRaw.map((c) => c.date),
   };
+  // De maanden die ELKE dataset met een maandreeks deze run echt kreeg (11 december 2026). Tot die dag schreef de sync op
+  // elke volle nacht `earliest_month = startDate, months_available = 13` voor elke dataset met rijen, ongeacht wat er
+  // kwam: de wijzigingsgeschiedenis stond zo op "13 maanden vanaf 2025-10" (rijen pas vanaf 2026-11-15) en de
+  // campagne-instellingen (een momentopname) op 13 maanden. De analyses lezen dit (lib/analysis/dimension-availability.ts).
+  const maandDatums: Record<string, string[]> = {
+    ...historieDatums,
+    ads_campaign_impression_share: isRaw.map((x) => x.date),
+    ads_adgroup_monthly: agRaw.map((x) => x.date),
+    ads_keyword_performance_monthly: kwRaw.map((x) => x.date),
+    ads_device_performance_monthly: deviceRaw.map((x) => x.date),
+    ads_network_performance_monthly: networkRaw.map((x) => x.date),
+    ads_creative_performance: creativeRaw.map((x) => x.date),
+    ads_asset_group_performance_monthly: assetRaw.map((x) => x.date),
+    ads_product_performance_monthly: prodRaw.map((x) => x.date),
+    google_ads_product_performance: prodRaw.map((x) => x.date),
+    ads_geo_performance_monthly: geoRaw.map((x) => x.date),
+    ads_campaign_country_monthly: geoRaw.map((x) => x.date),
+    ads_country_monthly: geoRaw.map((x) => x.date),
+    ads_country_impression_share: geoRaw.map((x) => x.date),
+    ads_region_monthly: regioRaw.rows.map((x) => String((x as { month?: unknown }).month ?? "")),
+    ads_audience_performance_monthly: audienceRaw.map((x) => x.date),
+    google_ads_checkout_funnel: checkoutRaw.map((x) => x.date),
+    ads_pmax_network_breakdown: pmaxNetworkRaw.map((x) => x.date),
+    google_ads_rsa_assets: rsaAssetsRaw.map((x) => String(rsaAssetToDbRow(x, clientId).month ?? "")),
+    ads_video_placements: [...videoPlacementsRaw, ...pmaxPlacementViewRaw].map((x) => x.month ?? ""),
+  };
+  // De zoektermen worden na de schrijfstap gesnoeid tot de bewaarregel (prune_zoekterm_historie): wat binnenkwam is niet
+  // wat er staat, dus geen maanden. De volledigheidscontrole (lib/sync/volledigheid.ts) leest de tabel zelf.
+  const ZONDER_MAANDREEKS_UIT_RUN = new Set(["ads_search_terms_monthly", "ads_search_terms_wasteful", "ads_change_history"]);
+  const beschikbaarheid = (d: DatasetResult): Record<string, unknown> => {
+    if (historiePlan.historie && HISTORIE_DATASETS.includes(d.name)) return d.success ? historieBeschikbaarheid(historieDatums[d.name] ?? [], endDate) : {};
+    if (detailPlan.historie && DETAIL_DATASETS.includes(d.name)) return d.success ? historieBeschikbaarheid(maandDatums[d.name] ?? [], endDate) : {};
+    if (!maandPlan.volledig || !d.success) return {};
+    if (maandDatums[d.name] && !ZONDER_MAANDREEKS_UIT_RUN.has(d.name)) return historieBeschikbaarheid(maandDatums[d.name], endDate);
+    // Een momentopname of een totaal over het venster (instellingen, uitsluitingen, advertenties, uurschema, PMax-assets):
+    // geen maandreeks, dus geen "maanden beschikbaar".
+    return { earliest_month: null, months_available: null };
+  };
+  const beschikbaarheidVan = beschikbaarheid;
   const dimRows = datasetResults.filter((d) => !d.overgeslagen && (maandPlan.volledig || !d.success || d.rows > 0)).map((d) => ({
     client_id: clientId,
     dimension: dimensionNameForDataset(d.name),
@@ -1736,9 +1827,7 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     // De HISTORIE_DATASETS met een historievraag in deze run: alleen als hij SLAAGDE (anders blijven de kolommen van de
     // vorige ophaal staan, zoals op een korte nacht), vanaf de oudste maand die echt kwam (historieBeschikbaarheid;
     // review historie, punt 3).
-    ...(historiePlan.historie && HISTORIE_DATASETS.includes(d.name)
-      ? (d.success ? historieBeschikbaarheid(historieDatums[d.name] ?? [], endDate) : {})
-      : maandPlan.volledig ? { earliest_month: startDate, months_available: d.rows > 0 ? 13 : 0 } : {}),
+    ...beschikbaarheidVan(d),
     is_partial: false,
     data_source: d.name === "google_ads_checkout_funnel" ? "calculated" : "google_ads",
     notes: d.error ?? null,

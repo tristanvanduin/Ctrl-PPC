@@ -31,7 +31,8 @@ export function TopBar() {
   // De klantenlijst uit GET /api/klanten (lib/clients.ts). De meldingen hangen aan de sleutel van de
   // Google-klanten: zodra de lijst geladen is (of verandert) worden ze opnieuw opgehaald.
   const { klanten } = useKlanten();
-  const gadsKlanten = klanten.filter((c) => c.id.startsWith("gads-"));
+  // De Google-klanten: wie een Google-account heeft (accounts.external_id), niet wie gads- heet (docs/gedeelde-accounts.md).
+  const gadsKlanten = klanten.filter((c) => !!c.googleAdsCustomerId);
   // JSON: een klantnaam kan een komma of dubbele punt bevatten.
   const gadsSleutel = gadsKlanten.length ? JSON.stringify(gadsKlanten.map((c) => [c.id, c.name])) : "";
   const [showNotifications, setShowNotifications] = useState(false);
@@ -56,14 +57,15 @@ export function TopBar() {
     async function loadNotifications() {
       try {
 
-        const customerIds = clients.map((c) => c.id.replace("gads-", "")).join(",");
-        const res = await fetch(`/api/google-ads/overview?customerIds=${customerIds}`);
+        const clientIds = clients.map((c) => c.id).join(",");
+        const res = await fetch(`/api/google-ads/overview?clientIds=${encodeURIComponent(clientIds)}`);
         const data = await res.json();
 
         const notifs: Notification[] = [];
         for (const account of data.accounts || []) {
-          const client = clients.find((c) => c.id === `gads-${account.customerId}`);
-          const name = client?.name ?? account.customerId;
+          const client = clients.find((c) => c.id === account.clientId);
+          if (!client) continue;
+          const name = client.name;
           const clientId = client?.id ?? "";
 
           if (account.ytd) {

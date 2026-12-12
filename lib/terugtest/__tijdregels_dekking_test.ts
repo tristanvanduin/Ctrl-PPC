@@ -88,7 +88,14 @@ for (const [rel, reden] of Object.entries({
   "lib/microsoft/analysis-data.ts": ANDER_KANAAL,
   "app/api/analysis/weekly/route.ts": "fetchLinkedinNameMap en de Meta-namen, alleen in de andere kanalen",
   "app/api/analysis/biweekly/route.ts": "fetchLinkedinNameMap en de Meta-namen, alleen in de andere kanalen",
+  "lib/sync/volledigheid-lezen.ts": "bereikVan leest de tabellen uit VERWACHT (lib/sync/volledigheid.ts); in een terugtest leest hij niets (actieveTerugtest)",
 })) DYNAMISCH[rel] = { reden, waarden: () => tabelAchtig(rel) };
+// De lezer van de volledigheid leest de tabellen uit VERWACHT, die in volledigheid.ts staan.
+// (Alleen de tabellen met een datumkolom: de dagtabellen leest hij via google_dag_stand.)
+DYNAMISCH["lib/sync/volledigheid-lezen.ts"].waarden = () => [
+  ...tabelAchtig("lib/sync/volledigheid-lezen.ts"),
+  ...[...readFileSync("lib/sync/volledigheid.ts", "utf8").matchAll(/tabel: "([a-z_0-9]+)", label: "[^"]*", korrel: "(?:maand|week|gebeurtenis)"/g)].map((m) => m[1]),
+];
 // Niet op het analysepad en geen lezing van klantdata: met reden, zonder waarden.
 const ZONDER_WAARDEN: Record<string, string> = {
   "lib/terugtest/client.ts": "de terugtestclient zelf (de proxy om from)",

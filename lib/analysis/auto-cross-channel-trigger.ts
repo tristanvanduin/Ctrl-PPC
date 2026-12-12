@@ -20,6 +20,7 @@
 // ontbrekende data) krijgt zijn eigen logregel met de bron erbij, zodat een maandenlang falende
 // synthese in de logs te onderscheiden is van "er was gewoon nog maar één kanaal klaar".
 
+import { googleTekstPoort } from "@/lib/sync/volledigheid-lezen";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getOpenRouterKey } from "./helpers";
 import { runCrossChannelSynthesis } from "./cross-channel-synthesis";
@@ -53,6 +54,8 @@ export async function triggerCrossChannelSynthesisIfReady(supabase: SupabaseClie
     const result = await runCrossChannelSynthesis({
       supabase, apiKey, clientId, beschikbareKanalen,
       analysisDate: today(), periodStart: start, periodEnd: eind,
+      // Het Databasis-blok en de tekstpoort voor het Google-deel (review 11 december 2026), zoals de route.
+      tekstPoort: await googleTekstPoort(supabase, clientId, "cross_channel_synthesis"),
     });
 
     if (!result.skipped) {

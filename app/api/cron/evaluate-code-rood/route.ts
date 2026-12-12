@@ -13,12 +13,21 @@
 // route.ts voor de volledige toelichting -- zelfde reden, zelfde moment. Handmatig testen:
 //   curl -H "Authorization: Bearer $CRON_SECRET" \
 //     "https://www.ctrlppc.com/api/cron/evaluate-code-rood?dry_run=true"
+//
+// NA DE NACHTSYNC PER ACCOUNTTIJDZONE (11 december 2026, taak 33). De nachtsync draait elk uur voor de accounts waarvoor
+// het lokaal 01:00-03:00 is; er is dus geen vast moment meer "na de nachtsync". Wie deze job ooit plant, plant hem elk
+// uur NA de nachtsync (bijvoorbeeld "50 * * * *", de nachtsync is "7 * * * *") met ?na_nachtsync=true: dan beoordeelt hij
+// alleen de klanten waarvan de laatste geslaagde sync in het afgelopen uur startte (naNachtsync in
+// lib/sync/nacht-tijdzone.ts), elk één keer per nacht en altijd op een afgesloten gisteren in de eigen tijdzone. Zonder
+// die parameter: alle klanten, zoals voorheen.
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { synckandidaten } from "@/lib/tenancy/klanten";
 import { beoordeelKlant } from "@/lib/adoptie/detecteer-code-rood";
 import type { CodeRoodOordeel } from "@/lib/adoptie/code-rood";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { leesNachtStand } from "@/lib/sync/nacht-stand-lezen";
+import { naNachtsync } from "@/lib/sync/nacht-tijdzone";
 
 export const maxDuration = 300;
 
@@ -73,9 +82,16 @@ export async function GET(request: Request) {
   const clientFilter = url.searchParams.get("client_id");
   const agencyFilter = url.searchParams.get("agency_id");
 
-  const klanten = clientFilter
+  const alleKlanten = clientFilter
     ? [{ clientId: clientFilter }]
     : await synckandidaten(admin, { bron: "google-ads", agencyId: agencyFilter, alleenActief: true });
+  let klanten = alleKlanten;
+  if (!clientFilter && url.searchParams.get("na_nachtsync") === "true") {
+    const stand = await leesNachtStand(admin, alleKlanten.map((k) => k.clientId));
+    if (stand.fout) return Response.json({ error: "stand van de nachtsync niet te lezen" }, { status: 500 });
+    const net = naNachtsync(stand.standen, Date.now());
+    klanten = alleKlanten.filter((k) => net.has(k.clientId));
+  }
 
   const resultaten: { clientId: string; status: string; licht?: string; error?: string }[] = [];
 

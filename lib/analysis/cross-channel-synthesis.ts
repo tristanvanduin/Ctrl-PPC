@@ -591,8 +591,13 @@ export async function runCrossChannelSynthesis(opts: {
   /** Injectiepunt voor tests — zelfde patroon als callNiveau's eigen callFn-parameter.
    *  Standaard de echte OpenRouter-call. */
   callFn?: (req: OpenRouterRequest) => Promise<OpenRouterResponse>;
+  /**
+   * Het Databasis-blok en de tekstpoort voor het Google-deel (googleTekstPoort in lib/sync/volledigheid-lezen.ts, review
+   * 11 december 2026). Ontbreekt: geen blok en geen poort (tests, de proefbank).
+   */
+  tekstPoort?: { metBlok(prompt: string): string; bewaakDiep<T>(waarde: T): T };
 }): Promise<RunSynthesisResult | SkippedSynthesisResult> {
-  const { supabase, apiKey, clientId, beschikbareKanalen, analysisDate, periodStart, periodEnd, callFn } = opts;
+  const { supabase, apiKey, clientId, beschikbareKanalen, analysisDate, periodStart, periodEnd, callFn, tekstPoort } = opts;
 
   if (beschikbareKanalen.length < 2) {
     return { skipped: true, reason: `Synthese is pas relevant vanaf 2 gekoppelde kanalen (nu ${beschikbareKanalen.length}).` };
@@ -632,11 +637,13 @@ export async function runCrossChannelSynthesis(opts: {
   );
   const signalsText = signalsRow?.output ? String(signalsRow.output) : null;
 
-  const { systemPrompt, userMessage } = buildSynthesisPrompt(
+  const opgebouwd = buildSynthesisPrompt(
     ophaling.summaries,
     signalsText,
     signalsRow?.analysis_date ? String(signalsRow.analysis_date) : null,
   );
+  const systemPrompt = tekstPoort ? tekstPoort.metBlok(opgebouwd.systemPrompt) : opgebouwd.systemPrompt;
+  const { userMessage } = opgebouwd;
 
   const validChannels = [...ophaling.summaries.keys()];
   // De cijferpoort-grond hangt alleen af van wat het model KREEG, dus staat hij vast vóór de call;
@@ -681,7 +688,9 @@ export async function runCrossChannelSynthesis(opts: {
   const parsed = parseSynthesisOutput(response.output, validChannels);
   if (!parsed.parseOk) throw syntheseOnleesbaar(response.output);
 
-  const result = pasCijferpoortToe(parsed.result, toegestaan);
+  const gepoort = pasCijferpoortToe(parsed.result, toegestaan);
+  // De tekstpoort: nooit "data ontbreekt" voor Google-data die er staat.
+  const result = tekstPoort ? tekstPoort.bewaakDiep(gepoort) : gepoort;
 
   // Race-rem: drie aanroepers (after() in de maandroutes, de UI-knop, de cron) kunnen kort na
   // elkaar vuren en allemaal de eerste check passeren. De LLM-call is dan al gedaan, maar een

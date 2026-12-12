@@ -12,6 +12,8 @@
 //   vastgelopen  status running zonder update sinds de verloopgrens (dezelfde grens als
 //                isStaleRunning in lib/scheduler/core.ts; de aanroeper geeft hem mee)
 //   bezig        status running binnen die grens, of queued: nog geen uitkomst, telt niet mee
+//   uitgesteld   status uitgesteld: een automatische run die op ontbrekende data wacht (de volledigheidspoort); geen
+//                mislukking en geen poging, telt niet mee (review 11 december 2026)
 // Het percentage is afgerond / (afgerond + mislukt + vastgelopen). Een vastgelopen run is een
 // mislukte run die het niet zegt; hem weglaten zou het percentage juist mooier maken naarmate er
 // meer stil wegvalt.
@@ -35,6 +37,8 @@ export interface CadansUitslag {
   mislukt: number;
   vastgelopen: number;
   bezig: number;
+  /** Automatische runs die op data wachten (status uitgesteld): geen mislukking, niet in het percentage. */
+  uitgesteld: number;
   /** Alle rijen van deze cadans naar wie ze startte (soortGestartDoor). Alleen weergave: de
    *  beslisregels hieronder kijken er niet naar. */
   gepland: number;
@@ -62,12 +66,13 @@ export function vatSlagingenSamen(rijen: readonly GenerationJobRij[], opties: Sl
     const cadans = rij.job_type ?? "onbekend";
     let u = perCadans.get(cadans);
     if (!u) {
-      u = { cadans, afgerond: 0, mislukt: 0, vastgelopen: 0, bezig: 0, gepland: 0, handmatig: 0, onbekend: 0, slagingspercentage: null, waarschuwing: false };
+      u = { cadans, afgerond: 0, mislukt: 0, vastgelopen: 0, bezig: 0, uitgesteld: 0, gepland: 0, handmatig: 0, onbekend: 0, slagingspercentage: null, waarschuwing: false };
       perCadans.set(cadans, u);
     }
     u[soortGestartDoor(rij.triggered_by)] += 1;
     if (rij.status === "completed") u.afgerond += 1;
     else if (rij.status === "failed") u.mislukt += 1;
+    else if (rij.status === "uitgesteld") u.uitgesteld += 1;
     else if (rij.status === "running") {
       const laatst = Date.parse(rij.updated_at ?? rij.started_at ?? "");
       // Een running-job zonder enige tijd is niet "bezig": er is niets dat zegt dat hij leeft.
@@ -105,7 +110,7 @@ export function slagingsRegel(u: CadansUitslag): string {
   // Wie ze startte, achteraan: een daling na het aanzetten van de cron moet je kunnen toeschrijven
   // aan de nacht of aan het testen. "onbekend" alleen als die er zijn: na een paar maanden niet meer.
   const bron = `gepland ${u.gepland}, handmatig ${u.handmatig}${u.onbekend ? `, onbekend ${u.onbekend}` : ""}`;
-  return `  ${label}  ${u.cadans.padEnd(18)} ${pct}  afgerond ${u.afgerond}, mislukt ${u.mislukt}, vastgelopen ${u.vastgelopen}${u.bezig ? `, bezig ${u.bezig}` : ""}  (${bron})`;
+  return `  ${label}  ${u.cadans.padEnd(18)} ${pct}  afgerond ${u.afgerond}, mislukt ${u.mislukt}, vastgelopen ${u.vastgelopen}${u.bezig ? `, bezig ${u.bezig}` : ""}${u.uitgesteld ? `, uitgesteld (wacht op data) ${u.uitgesteld}` : ""}  (${bron})`;
 }
 
 // ---------------------------------------------------------------------------------------------

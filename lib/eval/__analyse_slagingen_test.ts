@@ -5,6 +5,7 @@
 // 14 mislukt, 15 op "running" met een updated_at gelijk aan de startdag. Dat is 11 van 40, en het
 // script moet daarop waarschuwen. Telde het de vastgelopen runs niet mee, dan stond er 11 van 25.
 
+import { readFileSync } from "node:fs";
 import { vatSlagingenSamen, slagingsRegel, beslisSlagingsPoort, analysesGepland, type GenerationJobRij } from "./analyse-slagingen";
 import { STALE_RUNNING_MINUTES } from "../scheduler/core";
 
@@ -146,6 +147,21 @@ check("bron verandert percentage en waarschuwing niet",
 // En de uitslag zonder triggered_by (oude aanroepers) telt alles als onbekend.
 check("rijen zonder het veld: alles onbekend", maand.onbekend === 40 && maand.gepland === 0 && maand.handmatig === 0,
   `${maand.gepland}/${maand.handmatig}/${maand.onbekend}`);
+
+// Review 11 december 2026: een automatische run die op data wacht (status uitgesteld) is geen mislukking.
+{
+  const metUitstel = vatSlagingenSamen([
+    ...herhaal(5, { job_type: "weekly_sop", status: "completed", started_at: "2026-12-01T09:00:00Z", updated_at: "2026-12-01T09:05:00Z" }),
+    ...herhaal(4, { job_type: "weekly_sop", status: "uitgesteld", started_at: "2026-12-02T09:00:00Z", updated_at: "2026-12-02T09:00:01Z" }),
+  ], { nu: NU, vastgelopenNaMinuten: STALE_RUNNING_MINUTES, grens: 0.8, minimumPogingen: 5 });
+  const w = metUitstel.find((u) => u.cadans === "weekly_sop")!;
+  check("uitgesteld (wacht op data) telt niet als mislukt en niet in het percentage", w.mislukt === 0 && w.uitgesteld === 4 && w.slagingspercentage === 1 && !w.waarschuwing, JSON.stringify(w));
+  check("de regel noemt de uitgestelde runs", /uitgesteld \(wacht op data\) 4/.test(slagingsRegel(w)), slagingsRegel(w));
+}
+for (const r of ["weekly", "biweekly", "monthly"]) {
+  const bron = readFileSync(`app/api/analysis/${r}/route.ts`, "utf8");
+  check(`${r}: de volledigheidspoort boekt de job als uitgesteld, niet als mislukt`, /markProgressUitgesteld\(supabase, \{ jobId, reden: volPoort\.weiger \}\)/.test(bron) && !/markProgressFailed\(supabase, \{ jobId, errorMessage: volPoort\.weiger/.test(bron));
+}
 
 console.log(`analyse-slagingen: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

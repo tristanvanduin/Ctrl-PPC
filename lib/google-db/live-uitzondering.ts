@@ -5,7 +5,7 @@
 // Hier: de vier instellingen van de Second Opinion die niet in de database staan (locatietargeting, URL-uitbreiding
 // van PMax, geoptimaliseerde targeting per advertentiegroep, frequentielimiet). Samen 5 operaties (de locatie kost er
 // 2: criteria en namen). Ze gaan:
-//   - onder het dagplafond van lib/sync/quotum.ts (LIVE_PLAFOND_PER_QUOTUMDAG), nooit in het venster van de nachtsync;
+//   - onder het dagplafond van lib/sync/quotum.ts (LIVE_PLAFOND_PER_QUOTUMDAG) (sinds 11 december 2026 geen venster van de nachtsync meer: die draait per accounttijdzone);
 //   - hooguit één keer per klant per quotumdag (eensPerDag). Een tweede audit dezelfde dag leest de stand van de
 //     eerste uit second_opinion_runs.context.liveInstellingen (de "cache": vastgelegd in de run zelf, geen nieuwe tabel);
 //   - zonder stand: de audit zet die punten op "Niet beoordeeld" met één vaste zin (INSTELLING_NIET_OPGEHAALD), nooit
@@ -52,8 +52,8 @@ export interface AuditInstellingenGetters {
 const ECHTE_GETTERS: AuditInstellingenGetters = { getCampaignLocationTargets, getPMaxUrlExpansionSettings, getAdGroupTargetingSettings, getCampaignFrequencyCaps };
 
 /**
- * Wat de gebruiker ziet als een instelling vandaag niet live is opgehaald, welke reden het ook is (de nachtsync gaat
- * voor, het dagplafond, de teller, een fout van Google). Eén vaste zin, geen quotum- of syncstatus en geen ruwe
+ * Wat de gebruiker ziet als een instelling vandaag niet live is opgehaald, welke reden het ook is (het dagplafond,
+ * de teller, een fout van Google). Eén vaste zin, geen quotum- of syncstatus en geen ruwe
  * Google-tekst (besluit eigenaar; review 444566d, punt 3): hij staat bij "Niet beoordeeld", in de audit en in de PDF,
  * en in second_opinion_runs.context.liveInstellingen. De echte reden gaat naar de serverlog (logger), en een
  * platformbeheerder ziet hem daar.
@@ -123,11 +123,11 @@ export async function leesAuditInstellingen(
     },
   );
   if (uit.ok) return { stand: uit.waarde, bron: "live" };
-  if (uit.reden === "vandaag_al" || uit.reden === "plafond" || uit.reden === "nachtsync") {
+  if (uit.reden === "vandaag_al" || uit.reden === "plafond") {
     const eerder = await eerdereAuditStand(sb, clientId, nuMs);
     if (eerder) return { stand: eerder, bron: "eerdere_audit" };
   }
-  // De reden (nachtsync, plafond, teller, google) staat al in de log van metLivePlafond; hier alleen voor de log de klant.
+  // De reden (plafond, teller, google) staat al in de log van metLivePlafond; hier alleen voor de log de klant.
   logger.warn(`[second-opinion-instellingen] ${clientId}: geen stand (${uit.reden})`);
   return { stand: null, reden: INSTELLING_NIET_OPGEHAALD };
 }

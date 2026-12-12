@@ -35,6 +35,10 @@ import {
 } from "./google-accountkeuze-tekst";
 import { zonderCommentaar } from "../auth/__route_bron_hulp";
 import { nepDb, type Rij as NepRij } from "./__nep_db_google";
+import { googleKlantIdVoorNieuweKlant } from "./google-klant-id";
+
+/** Het klant-id dat een nieuwe klant van dit bureau krijgt (gedeelde accounts, 11 december 2026). */
+const nieuwId = (agencyId: string, customerId: string, lengte: 8 | 12 | 32 = 8) => googleKlantIdVoorNieuweKlant(agencyId, customerId, lengte);
 
 const { check, uitslag } = maakCheck();
 const wortel = join(import.meta.dirname, "..", "..");
@@ -304,16 +308,36 @@ async function main(): Promise<void> {
     const r = await leesAccountsVoorKeuze(db as never, A, { credentials: credOk(null), lijst: lijstVan([klant(X, "x"), klant(Y, "y"), klant(Z, "z"), klant(W, "w"), manager(V)]) });
     const stand = (id: string) => r.ok ? r.accounts.find((a) => a.customerId === id) : undefined;
     check("T-L3 X bij A -> gekoppeld met klant", stand(X)?.stand === "gekoppeld" && stand(X)?.klant?.clientId === `gads-${X}` && stand(X)?.klant?.naam === "Klant X");
-    check("T-L3 Y bij B -> ander_bureau, klant null", stand(Y)?.stand === "ander_bureau" && stand(Y)?.klant === null);
+    check("T-L3 Y bij B -> voor A gewoon nieuw, klant null (geen ander_bureau meer)", stand(Y)?.stand === "nieuw" && stand(Y)?.klant === null);
     check("T-L3 het antwoord noemt bureau B niet (id noch naam)", !JSON.stringify(r).includes(B) && !JSON.stringify(r).includes("Geheim bureau B"));
     check("T-L3 Z: eigen gads-Z zonder account -> klant_zonder_account", stand(Z)?.stand === "klant_zonder_account");
     check("T-L3 W -> nieuw", stand(W)?.stand === "nieuw");
     check("T-L3 een manager staat niet in de lijst", !stand(V));
-    check("T-L3 volgorde: nieuw, klant_zonder_account, gekoppeld, ander_bureau",
-      r.ok && r.accounts.map((a) => a.stand).join(",") === "nieuw,klant_zonder_account,gekoppeld,ander_bureau", r.ok ? r.accounts.map((a) => a.stand).join(",") : "");
+    check("T-L3 volgorde: nieuw (w, y), klant_zonder_account, gekoppeld",
+      r.ok && r.accounts.map((a) => `${a.stand}:${a.customerId}`).join(",") === `nieuw:${W},nieuw:${Y},klant_zonder_account:${Z},gekoppeld:${X}`, r.ok ? r.accounts.map((a) => a.stand).join(",") : "");
     const db2 = nepDb({ accounts: [{ agency_id: B, client_id: "iets-anders", name: "n", source: "google-ads", external_id: X }] });
     const r2 = await leesAccountsVoorKeuze(db2 as never, A, { credentials: credOk(null), lijst: lijstVan([klant(X, "x")]) });
-    check("T-L3b een rij bij B met alleen dit external_id telt ook als ander_bureau", r2.ok && r2.accounts[0].stand === "ander_bureau");
+    check("T-L3b een rij bij B met alleen dit external_id: voor A nieuw", r2.ok && r2.accounts[0].stand === "nieuw");
+    const db3 = nepDb({ accounts: [{ agency_id: B, client_id: nieuwId(A, X), name: "n", source: null, external_id: null }] });
+    const r3 = await leesAccountsVoorKeuze(db3 as never, A, { credentials: credOk(null), lijst: lijstVan([klant(X, "x")]) });
+    check("T-L3c een rij van B die toevallig het id van A draagt, telt voor A niet (geen klant_zonder_account)", r3.ok && r3.accounts[0].stand === "nieuw");
+  }
+  {
+    // GEEN SIGNAAL (besluit eigenaar 11 december 2026: "Mag B weten dat het gedeeld is? Nee zeker niet."). Bureau A
+    // kijkt naar dezelfde lijst, één keer terwijl B de accounts Y en W al als klant heeft (oud en nieuw formaat), één
+    // keer terwijl ze nergens staan. Het antwoord, de volgorde en het aantal lezingen zijn gelijk.
+    const lijst = lijstVan([klant(X, "x"), klant(Y, "y"), klant(W, "w")]);
+    const eigen = { agency_id: A, client_id: `gads-${X}`, name: "Klant X", source: "google-ads", external_id: X };
+    const metB = nepDb({ koppelingen: [koppelingRij(A)], kluis: kluisA, accounts: [eigen,
+      { agency_id: B, client_id: `gads-${Y}`, name: "Klant Y van B", source: "google-ads", external_id: Y },
+      { agency_id: B, client_id: nieuwId(B, W), name: "Klant W van B", source: "google-ads", external_id: W }] });
+    const zonderB = nepDb({ koppelingen: [koppelingRij(A)], kluis: kluisA, accounts: [eigen] });
+    const rMet = await leesAccountsVoorKeuze(metB as never, A, { credentials: credOk(null), lijst });
+    const rZonder = await leesAccountsVoorKeuze(zonderB as never, A, { credentials: credOk(null), lijst });
+    check("T-L4 geen signaal: het antwoord voor A is gelijk, of B de accounts heeft of niet", JSON.stringify(rMet) === JSON.stringify(rZonder), `${JSON.stringify(rMet)} | ${JSON.stringify(rZonder)}`);
+    check("T-L4 ... ook het aantal lezingen op accounts", metB.lezingen.accounts === zonderB.lezingen.accounts, `${metB.lezingen.accounts} | ${zonderB.lezingen.accounts}`);
+    check("T-L4 ... en de lezing filtert op het eigen bureau in de database",
+      metB.schrijf.length === 0 && JSON.stringify(rMet).indexOf(B) === -1);
   }
   {
     nep.zet([tokenRegel, { naam: "403", past: (v) => v.url.includes("searchStream"), antwoord: { status: 403, tekst: '{"error":{"code":403,"status":"PERMISSION_DENIED","message":"token GEHEIM-AT-1 klant@example.com"}}' } }]);
@@ -400,16 +424,19 @@ async function main(): Promise<void> {
     const db = nepDb({ accounts: basisRijen() });
     const r = await verwerkAccountKeuzes(db as never, ctxA, [{ customerId: W, actie: "nieuw" }], lijstK);
     const ins = db.schrijf.filter((s) => s.soort === "insert");
-    check("T-K1 nieuw W -> toegevoegd", r.ok && r.resultaten[0].uitkomst === "toegevoegd" && r.resultaten[0].clientId === `gads-${W}`, JSON.stringify(r));
+    check("T-K1 nieuw W -> toegevoegd met het nieuwe formaat gads-<nummer>-<bureausleutel>", r.ok && r.resultaten[0].uitkomst === "toegevoegd" && r.resultaten[0].clientId === nieuwId(A, W) && nieuwId(A, W) === `gads-${W}-aaaaaaaa`, JSON.stringify(r));
     check("T-K1 precies één insert met precies deze velden",
-      ins.length === 1 && JSON.stringify(ins[0].payload) === JSON.stringify({ agency_id: A, client_id: `gads-${W}`, name: "W bv", source: "google-ads", external_id: W, sops_enabled: false }),
+      ins.length === 1 && JSON.stringify(ins[0].payload) === JSON.stringify({ agency_id: A, client_id: nieuwId(A, W), name: "W bv", source: "google-ads", external_id: W, sops_enabled: false }),
       JSON.stringify(ins));
   }
   {
     const db = nepDb({ accounts: basisRijen() });
     const r = await verwerkAccountKeuzes(db as never, ctxA, [{ customerId: Y, actie: "nieuw" }], lijstK);
-    check("T-K2 Y bij B -> ander_bureau, geen schrijfactie", r.ok && r.resultaten[0].uitkomst === "ander_bureau" && db.schrijf.length === 0);
-    check("T-K2 rij van B ongewijzigd", db.tabellen.accounts.find((x) => x.client_id === `gads-${Y}`)?.agency_id === B);
+    check("T-K2 Y bij B -> voor A een EIGEN klant met een eigen klant-id", r.ok && r.resultaten[0].uitkomst === "toegevoegd" && r.resultaten[0].clientId === nieuwId(A, Y) && nieuwId(A, Y) !== `gads-${Y}`, JSON.stringify(r));
+    check("T-K2 rij van B ongewijzigd (nooit verplaatsen)", JSON.stringify(db.tabellen.accounts.find((x) => x.client_id === `gads-${Y}`)) === JSON.stringify(basisRijen().find((x) => x.client_id === `gads-${Y}`)));
+    check("T-K2 twee klanten op één account, elk bij een eigen bureau", db.tabellen.accounts.filter((x) => x.external_id === Y).map((x) => `${x.agency_id}|${x.client_id}`).sort().join() === [`${A}|${nieuwId(A, Y)}`, `${B}|gads-${Y}`].sort().join());
+    const opAccounts = db.schrijf.filter((x) => x.tabel === "accounts");
+    check("T-K2 op accounts precies één insert (de nieuwe klant van A)", opAccounts.length === 1 && opAccounts[0].soort === "insert" && opAccounts[0].payload.agency_id === A);
     check("T-K2 het antwoord noemt B niet", !JSON.stringify(r).includes(B) && !JSON.stringify(r).includes("van B"));
   }
   {
@@ -423,13 +450,18 @@ async function main(): Promise<void> {
     check("T-K4 V niet in de serverlijst -> niet_onder_mcc, geen schrijfactie", r.ok && r.resultaten[0].uitkomst === "niet_onder_mcc" && db.schrijf.length === 0);
   }
   {
-    // Bureau B voegt W in tussen onze lezing en onze insert: de insert botst op de unieke sleutel.
+    // Een klant van een ANDER bureau draagt al precies ons nieuwe id (de eerste 8 tekens van de bureau-id's botsen): de
+    // insert botst op accounts_client_id_key, er is niets van ons, dus opnieuw met een langere sleutel.
+    let eersteKeer = true;
     const db = nepDb({ accounts: basisRijen(), insertFout: (rij) => {
-      db.tabellen.accounts.push({ agency_id: B, client_id: rij.client_id, name: "B", source: "google-ads", external_id: rij.external_id });
+      if (!eersteKeer) return null;
+      eersteKeer = false;
+      db.tabellen.accounts.push({ agency_id: B, client_id: rij.client_id, name: "B", source: "google-ads", external_id: "1212121212" });
       return { code: "23505", message: "duplicate key" };
     } });
     const r = await verwerkAccountKeuzes(db as never, ctxA, [{ customerId: W, actie: "nieuw" }], lijstK);
-    check("T-K5a 23505 en herlezing bij B -> ander_bureau", r.ok && r.resultaten[0].uitkomst === "ander_bureau", JSON.stringify(r));
+    check("T-K5a botsing van de sleutel met een ander bureau -> toegevoegd met 12 tekens", r.ok && r.resultaten[0].uitkomst === "toegevoegd" && r.resultaten[0].clientId === nieuwId(A, W, 12), JSON.stringify(r));
+    check("T-K5a ... de rij van het andere bureau ongemoeid", db.tabellen.accounts.filter((x) => x.agency_id === B && x.client_id === nieuwId(A, W)).length === 1 && JSON.stringify(r).indexOf(B) === -1);
     const db2 = nepDb({ accounts: basisRijen(), insertFout: (rij) => {
       db2.tabellen.accounts.push({ agency_id: A, client_id: rij.client_id, name: "Ander tabblad", source: "google-ads", external_id: rij.external_id });
       return { code: "23505", message: "duplicate key" };
@@ -465,7 +497,8 @@ async function main(): Promise<void> {
     ], lijstK);
     // Alleen `accounts` geteld: sinds 8 december 2026 komt er na toevoegen/koppelen ook een geheugenrij bij.
     const opAccounts = db.schrijf.filter((s) => s.tabel === "accounts");
-    check("T-K9 er is geschreven", opAccounts.length === 2, JSON.stringify(db.schrijf.map((s) => s.tabel)));
+    // W nieuw, Z bestaand en Y (bij B) nu ook nieuw voor A: drie schrijfacties op accounts, alle van A.
+    check("T-K9 er is geschreven", opAccounts.length === 3, JSON.stringify(db.schrijf.map((s) => s.tabel)));
     check("T-K9 elke schrijfactie draagt bureau A in payload of filter, nooit een ander",
       db.schrijf.every((s) => (s.payload.agency_id === A || s.filters.some(([k, , v]) => k === "agency_id" && v === A))
         && s.payload.agency_id !== B && !s.filters.some(([k, , v]) => k === "agency_id" && v !== A)), JSON.stringify(db.schrijf));
@@ -489,13 +522,19 @@ async function main(): Promise<void> {
     check("T-K13 zonder bureaukoppeling -> 409, niets geschreven", !r.ok && r.status === 409);
   }
   {
-    // Twee bureaus met dezelfde Google-login: A legt W vast, daarna probeert B het.
+    // Twee bureaus die elk het account in hun MCC zien: A voegt W toe, daarna B.
     const db = nepDb({ accounts: basisRijen() });
-    await verwerkAccountKeuzes(db as never, ctxA, [{ customerId: W, actie: "nieuw" }], lijstK);
+    const rA = await verwerkAccountKeuzes(db as never, ctxA, [{ customerId: W, actie: "nieuw" }], lijstK);
+    const rijA = JSON.stringify(db.tabellen.accounts.find((x) => x.client_id === nieuwId(A, W)));
     const rB = await verwerkAccountKeuzes(db as never, { agencyId: B, scope: "all" }, [{ customerId: W, actie: "nieuw" }], lijstK);
-    check("T-K14 hetzelfde account bij een tweede bureau -> ander_bureau, één rij, van A",
-      rB.ok && rB.resultaten[0].uitkomst === "ander_bureau" && db.tabellen.accounts.filter((x) => x.external_id === W).length === 1
-        && db.tabellen.accounts.find((x) => x.external_id === W)?.agency_id === A, JSON.stringify(rB));
+    check("T-K14 hetzelfde account bij een tweede bureau -> een eigen klant met een ander klant-id",
+      rA.ok && rB.ok && rB.resultaten[0].uitkomst === "toegevoegd" && rB.resultaten[0].clientId === nieuwId(B, W)
+        && rA.resultaten[0].clientId !== rB.resultaten[0].clientId, JSON.stringify(rB));
+    check("T-K14 twee rijen, één per bureau; de rij van A ongewijzigd (nooit verplaatsen)",
+      db.tabellen.accounts.filter((x) => x.external_id === W).length === 2
+        && JSON.stringify(db.tabellen.accounts.find((x) => x.client_id === nieuwId(A, W))) === rijA);
+    check("T-K14 voor B was het account gewoon nieuw: hetzelfde antwoord als bij een account dat nergens staat",
+      JSON.stringify(rB) === JSON.stringify(await verwerkAccountKeuzes(nepDb({ accounts: basisRijen() }) as never, { agencyId: B, scope: "all" }, [{ customerId: W, actie: "nieuw" }], lijstK)));
   }
 
   // ── T-K15 gesloten accounts ───────────────────────────────────────────────
@@ -678,7 +717,7 @@ async function main(): Promise<void> {
   check("T-X3 vorige_onbereikbaar en kiezen zijn amber, automatisch niet", mccBanner("vorige_onbereikbaar").let_op && mccBanner("kiezen").let_op && !mccBanner("automatisch").let_op);
   check("T-X4 keuze open bij kiezen, onbekend, vorige_onbereikbaar; dicht bij automatisch",
     mccKeuzeOpenNaKoppelen("kiezen") && mccKeuzeOpenNaKoppelen("onbekend") && mccKeuzeOpenNaKoppelen("vorige_onbereikbaar") && !mccKeuzeOpenNaKoppelen("automatisch") && !mccKeuzeOpenNaKoppelen(null));
-  check("T-X5 sync-belofte: 1 klant 'bij de volgende dagelijkse synchronisatie (08:15 UTC)'", syncBelofte(1).startsWith("Deze klant wordt bij de volgende dagelijkse synchronisatie (08:15 UTC)"), syncBelofte(1));
+  check("T-X5 sync-belofte: 1 klant 'bij de volgende dagelijkse synchronisatie (tussen 01:00 en 03:00 in de tijdzone van het account)'", syncBelofte(1).startsWith("Deze klant wordt bij de volgende dagelijkse synchronisatie ('s nachts tussen 01:00 en 03:00 in de tijdzone van het account)"), syncBelofte(1));
   check("T-X6 sync-belofte: veel klanten 'de komende dagen', geen 'volgende'", syncBelofte(200).includes("komende dagen") && !syncBelofte(200).includes("volgende dagelijkse"));
   check("T-X7 sync-belofte boven de grens van alle-tegelijk noemt de grens", syncBelofte(MAX_SYNC_ALLE + 1).includes(`tot ${MAX_SYNC_ALLE}`));
   check("T-X8 id met streepjes", googleIdMetStreepjes("1234567890") === "123-456-7890" && googleIdMetStreepjes("abc") === "abc");

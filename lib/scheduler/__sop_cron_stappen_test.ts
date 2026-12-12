@@ -13,7 +13,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { verwerkDueItem, voerSopUit, triggerCrossChannelSynthesis, type DueItem, type Vervolgstap } from "./sop-cron-stappen";
+import { verwerkDueItem, voerSopUit, triggerCrossChannelSynthesis, DataNietCompleet, type DueItem, type Vervolgstap } from "./sop-cron-stappen";
 import { maakTijdbudget, analyseTimeoutMs, EINDMARGE_S } from "./sop-tijdbudget";
 import { verlaagFetchHeadersTimeout } from "./__fetch_drempel";
 
@@ -157,6 +157,10 @@ const server = http.createServer((req, res) => {
       setTimeout(() => res.end(JSON.stringify({
         analysisDate: "2026-11-14", periodStart: "2026-10-31", periodEnd: "2026-11-13", model: "test", output: "# Bevindingen",
       })), TRAAG_MS);
+    } else if (req.url === "/api/analysis/weekly") {
+      // De volledigheidspoort weigert een automatische run (lib/sync/volledigheid-lezen.ts, poortVoorAnalyse).
+      res.statusCode = 409;
+      res.end(JSON.stringify({ error: "Automatische analyse uitgesteld tot de data compleet is. Nog niet compleet: campagnes per dag.", uitgesteld: true }));
     } else if (req.url === "/api/analysis/cross-channel-synthesis") {
       res.statusCode = body.includes("overslaan") ? 409 : 500;
       res.end(JSON.stringify({ error: "synthese kapot" }));
@@ -208,6 +212,16 @@ async function trageRoute(): Promise<void> {
   const verzoek = ontvangen.find((o) => o.pad === "/api/analysis/biweekly" && o.body.client_id === "demo-greentech");
   check("met het CRON_SECRET en automatisch: true (dan telt de run als gepland)",
     verzoek?.auth === "Bearer geheim" && verzoek.body.automatisch === true, JSON.stringify(verzoek));
+
+  // Review 11 december 2026: een 409 met `uitgesteld` (wacht op data) is uitgesteld, geen mislukking.
+  const wacht = await voerSopUit(supabase, origin, "demo-greentech", "google_ads", "weekly", 10_000).then(() => null, (e: Error) => e);
+  check("voerSopUit: 409 met uitgesteld gooit DataNietCompleet met de reden", wacht instanceof DataNietCompleet && /Nog niet compleet/.test(wacht.message), String(wacht));
+  const r = await verwerkDueItem({
+    item: { ...item, cadence: "weekly" }, getriggerd: 0, limit: 1, budget: maakTijdbudget(800, Date.now()), nu: Date.now,
+    voerUit: (ms) => voerSopUit(supabase, origin, "demo-greentech", "google_ads", "weekly", ms), vervolgstappen: () => [],
+  });
+  check("verwerkDueItem: wachten op data is due_deferred met uitstelreden data, niet failed",
+    r.uitkomst.status === "due_deferred" && r.uitkomst.uitstelreden === "data" && /Nog niet compleet/.test(r.uitkomst.error ?? ""), JSON.stringify(r.uitkomst));
 
   // Cross-channel-synthese: 409 (nog niet alle kanalen klaar) is geen fout, 500 wel.
   const fout500 = await triggerCrossChannelSynthesis(origin, "kapot", 5000).then(() => null, (e: Error) => e.message);

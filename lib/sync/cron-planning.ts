@@ -31,6 +31,14 @@ export const GOOGLE_GELIJKTIJDIG = 3;
 
 /** Marge aan het eind voor de klant/het paar dat nog loopt als het budget op is. */
 const EINDMARGE_MS = 90_000;
+/**
+ * De duur van een lange Google-run (gemeten 9 december 2026: de langste cronrun 234 s; inhaalnachten met 24 maanden detail
+ * en de dagopslag zijn zwaarder). Een Google-klant start alleen als deze duur nog binnen maxDuration past (review
+ * 11 december 2026: met alleen de eindmarge van 90 s startte een klant tot 510 s, en een run van 234 s eindigde dan op
+ * ~744 s: Vercel brak hem af, met de twee andere lopende klanten en de kanaalronde erbij). Wat niet meer start, staat de
+ * volgende uurrun vooraan (in het nachtvenster de tweede kans om 02:07, daarna de inhaalregel).
+ */
+export const GOOGLE_RUN_P95_MS = 240_000;
 
 /**
  * Stalest-first: nooit gesynct vooraan, dan oplopend op laatste geslaagde sync; gelijke
@@ -55,12 +63,13 @@ export interface Tijdbudget {
   kanaalStopMs: number;
 }
 
-/** Zonder kanaalparen krijgt Google alles minus de eindmarge; anders 55% voor Google en het
- *  restant tot de eindmarge voor de kanalen. */
+/** Zonder kanaalparen start Google tot maxDuration min een lange run (GOOGLE_RUN_P95_MS); anders hoogstens 55% voor
+ *  Google en het restant tot de eindmarge voor de kanalen. */
 export function verdeelTijdbudget(inp: { maxDurationMs: number; kanaalParen: number }): Tijdbudget {
   const einde = Math.max(0, inp.maxDurationMs - EINDMARGE_MS);
-  if (inp.kanaalParen <= 0) return { googleStopMs: einde, kanaalStopMs: einde };
-  return { googleStopMs: Math.floor(inp.maxDurationMs * 0.55), kanaalStopMs: einde };
+  const googleUiterst = Math.max(0, inp.maxDurationMs - GOOGLE_RUN_P95_MS);
+  if (inp.kanaalParen <= 0) return { googleStopMs: Math.min(einde, googleUiterst), kanaalStopMs: einde };
+  return { googleStopMs: Math.min(Math.floor(inp.maxDurationMs * 0.55), googleUiterst), kanaalStopMs: einde };
 }
 
 /**
@@ -93,37 +102,4 @@ export async function draaiMetPool<T, R>(
   await Promise.all(workers);
   const doorgeschoven = items.slice(volgende);
   return { uitkomsten: uitkomsten.slice(0, volgende), doorgeschoven };
-}
-
-/**
- * Hoogstens `max` NOOIT GEPROBEERDE klanten per nacht (8 december 2026, Google-accounts automatisch
- * toevoegen). Een eerste sync haalt 13 maanden historie op en kost ruim 200 Google-operaties; de Explorer-quota
- * is 2.880 per dag voor het hele platform (MAX_EERSTE_SYNCS_PER_NACHT in
- * lib/tenancy/google-accountkeuze-tekst.ts). Zonder grens zouden tientallen automatisch toegevoegde accounts
- * vooraan (stalest-first) de quota opmaken, en vallen daarna de bestaande klanten van alle bureaus om. Wat
- * uitgesteld is, blijft nooit gesynct en staat dus de volgende nacht weer vooraan: zo gaan er elke nacht
- * `max` bij. De volgorde van `klanten` blijft.
- *
- * "Eerste" is: geen geslaagde sync (`laatsteSync`, last_successful_sync_at) EN geen enkele eerdere poging
- * (`pogingen`, last_sync_at). Een klant die al eens geprobeerd is maar nooit slaagde (of alleen deels: partial
- * zet last_successful_sync_at niet) telt niet mee: anders nemen dezelfde falende klanten elke nacht alle
- * plaatsen in (gelijke stand, dus op clientId vooraan) en synchroniseert een nieuwe klant nooit. Die klanten
- * draaien zoals vóór deze grens.
- */
-export function begrensEersteSyncs<T extends { clientId: string }>(
-  klanten: readonly T[],
-  laatsteSync: ReadonlyMap<string, string | null>,
-  max: number,
-  pogingen: ReadonlyMap<string, string | null> = new Map(),
-): { draaien: T[]; uitgesteld: T[] } {
-  const draaien: T[] = [];
-  const uitgesteld: T[] = [];
-  let eerste = 0;
-  for (const k of klanten) {
-    const nooit = !laatsteSync.get(k.clientId) && !pogingen.get(k.clientId);
-    if (nooit && eerste >= max) { uitgesteld.push(k); continue; }
-    if (nooit) eerste++;
-    draaien.push(k);
-  }
-  return { draaien, uitgesteld };
 }

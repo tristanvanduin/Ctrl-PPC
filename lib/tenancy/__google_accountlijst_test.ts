@@ -126,11 +126,13 @@ async function main() {
   check("T-L10: boven het plafond geen Google-verzoek, wel 'koppeling in orde'", uit.status === 200 && uit.body.connected === true && uit.body.customers === null && uit.body.melding === accountlijstNietNu("plafond") && s.gezien.length === 0, JSON.stringify(uit));
   // Review 444566d, punt 7: hier stond "~09:30" en bij de lijsten "~10:30"; het venster sluit om 09:30 UTC (10:30 NL winter).
   const winterOchtend = Date.UTC(2026, 11, 10, 8, 30); // 09:30 NL, in het venster van de nachtsync
-  check("T-L10: in het venster van de nachtsync: na 10:30 (winter), geen quotumstatus", nietNuWanneer("nachtsync", winterOchtend) === "na 10:30 (Nederlandse tijd)" && !/opvragingen|quotum|bereikt/.test(accountlijstNietNu("nachtsync", winterOchtend)), accountlijstNietNu("nachtsync", winterOchtend));
-  check("T-L10: boven het plafond 's middags: morgen na 10:30", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 14, 0)) === "morgen na 10:30 (Nederlandse tijd)", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 14, 0)));
-  check("T-L10: boven het plafond vóór de reset (08:00 NL): vandaag na 10:30", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 7, 0)) === "vandaag na 10:30 (Nederlandse tijd)", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 7, 0)));
+  // Taak 33 (11 december 2026): geen venster van de nachtsync meer; alleen het plafond, tot de volgende quotumdag van
+  // Google (09:00 Nederlandse tijd, winter en zomer).
+  check("T-L10: een oude reden 'nachtsync' geeft geen vast tijdstip meer, geen quotumstatus", nietNuWanneer("nachtsync", winterOchtend) === "over een paar minuten" && !/opvragingen|quotum|bereikt/.test(accountlijstNietNu("nachtsync", winterOchtend)), accountlijstNietNu("nachtsync", winterOchtend));
+  check("T-L10: boven het plafond 's middags: morgen na 09:00", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 14, 0)) === "morgen na 09:00 (Nederlandse tijd)", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 14, 0)));
+  check("T-L10: boven het plafond vóór de reset (08:00 NL): vandaag na 09:00", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 7, 0)) === "vandaag na 09:00 (Nederlandse tijd)", nietNuWanneer("plafond", Date.UTC(2026, 11, 10, 7, 0)));
   check("T-L10: de teller niet leesbaar: geen 'quotum op', wel over een paar minuten", nietNuWanneer("teller") === "over een paar minuten");
-  check("T-L10: zomer: het venster sluit om 11:30 NL", nietNuWanneer("nachtsync", Date.UTC(2026, 6, 10, 8, 30)) === "na 11:30 (Nederlandse tijd)", nietNuWanneer("nachtsync", Date.UTC(2026, 6, 10, 8, 30)));
+  check("T-L10: zomer: de volgende quotumdag begint ook om 09:00 NL", nietNuWanneer("plafond", Date.UTC(2026, 6, 10, 12, 0)) === "morgen na 09:00 (Nederlandse tijd)", nietNuWanneer("plafond", Date.UTC(2026, 6, 10, 12, 0)));
   check("T-L10: het plafond vroeg 1 operatie (listAccessibleCustomers)", gevraagd.length === 1 && gevraagd[0].operaties === 1 && gevraagd[0].soort === "verbinding_testen", JSON.stringify(gevraagd));
   const laatDoor = (async (_db: unknown, _l: unknown, lees: () => Promise<unknown>) => ({ ok: true, waarde: await lees() })) as never;
   uit = await accountlijstVoorGebruiker({ agencyIds: ["B"] }, { supabase: nepDb([A, B]) as never, lijst: s.lijst, plafond: laatDoor });

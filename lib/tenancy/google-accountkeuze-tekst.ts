@@ -62,9 +62,15 @@ export function googleStatusLabel(status: string): string {
   }
 }
 
-// ── De quota van Google (Explorer-toegang) ──────────────────────────────────
+// ── De quota van Google (Basic-toegang sinds 11 december 2026) ──────────────────────────────────
 //
-// Google Ads API met Explorer-toegang: 2.880 operaties per dag, per Google Cloud-project (niet per developer token:
+// BASIC (11 december 2026, melding van de eigenaar: de aanvraag voor Basic Access is goedgekeurd): 15.000 operaties per
+// dag, per Google Cloud-project ("Basic Access: 15,000 operations per day", developers.google.com/google-ads/api/docs/
+// api-policy/access-levels, gelezen 11 december 2026). Daarmee is open vraag A6 opgelost: zie BESTAANDE_KLANTEN_BINNEN_QUOTA.
+// Wat hieronder over Explorer staat, is de geschiedenis van de meting; de rekenregel (één verzoek is één operatie) en de
+// metingen blijven gelden.
+//
+// Tot 11 december 2026, Explorer-toegang: 2.880 operaties per dag, per Google Cloud-project (niet per developer token:
 // "API access levels are now managed per Google Cloud project", developers.google.com/google-ads/api/docs/api-policy/
 // access-levels; zie ook de kop van lib/sync/quotum.ts), dus voor het hele platform samen (docs open vraag A6).
 // Een operatie is één searchStream-verzoek (of één listAccessibleCustomers).
@@ -85,7 +91,8 @@ export function googleStatusLabel(status: string): string {
 // Naar boven afgerond op een tiental, plus 20%, plus een aangenomen 20 PMax-campagnes. Een echt account met
 // meer PMax-campagnes kost meer; dat staat als open vraag in de docs (live meten in de Cloud Console).
 
-export const GOOGLE_DAGQUOTA = 2880;
+/** Basic-toegang, sinds 11 december 2026 (was 2880 met Explorer-toegang). */
+export const GOOGLE_DAGQUOTA = 15_000;
 /**
  * T-AQ1 eist dat de meting hier niet boven komt. 219 tot 11 december 2026; de Auto-Apply-abonnementen (1 verzoek,
  * migratie 141) maken de bovengrens 220 (review K3). metMarge geeft voor 219 en 220 allebei 264: de som verandert niet.
@@ -128,7 +135,8 @@ export const OPERATIES_PER_NACHTSYNC = metMarge(OPERATIES_NACHTSYNC_GEMETEN) + O
 export const OVERDAG_SYNCS_PER_DAG = 6;
 /** Het deel van de dagquota voor eerste syncs in de dagsync (/api/sync/cron, platformbreed, lib/sync/cron-planning.ts). */
 export const EERSTE_SYNC_NACHT_AANDEEL = 0.3;
-/** Hoogstens zoveel nooit gesynchroniseerde klanten per dagsync, platformbreed (app/api/sync/cron). */
+/** Hoogstens zoveel nooit gesynchroniseerde klanten per QUOTUMDAG in de nachtsync, platformbreed (app/api/sync/cron,
+ *  begrensOpQuotumdag in lib/sync/nacht-tijdzone.ts; tot de review van 11 december 2026 per uurrun). */
 export const MAX_EERSTE_SYNCS_PER_NACHT = Math.max(1, Math.floor((GOOGLE_DAGQUOTA * EERSTE_SYNC_NACHT_AANDEEL) / OPERATIES_PER_SYNC));
 /** Hoogstens zoveel kostenchecks per ontdekkingsrun, platformbreed (app/api/cron/google-ontdekking); één per account. */
 export const MAX_KOSTENCHECKS_PER_NACHT = 150;
@@ -141,7 +149,15 @@ export const LIJST_MAX_OPERATIES = 101;
  */
 export const MAX_ONTDEK_OPERATIES_PER_NACHT = 300;
 /**
- * Wat er na de syncs overdag (het dagplafond), de eerste syncs van de nacht en de ontdekking (lijsten plus
+ * Met Basic (15.000, 11 december 2026): 6 x 304 overdag + 14 x 304 eerste syncs PER QUOTUMDAG (begrensOpQuotumdag telt
+ * de eerste syncs die de cron die quotumdag al startte; tot de review van 11 december 2026 gold de 14 per uurrun en klopte
+ * deze som niet) + 300 ontdekking = 6.380, en
+ * (15.000 - 6.380) / 100 = 86 bestaande klanten. Open vraag A6 is daarmee opgelost (er staan er 29). De eenmalige
+ * inhaalslag van de dagopslag (nieuwste eerst, lib/sync/google-dagen.ts) kost ~160 maandstukken voor de dagtabellen
+ * plus ~530 voor de regio's (gemeten 11 december 2026 over 29 klanten), verdeeld over enkele nachten door het
+ * tijdbudget per klant; detail en historie kosten 0 (zelfde verzoeken, eerder begin).
+ *
+ * De geschiedenis (Explorer): wat er na de syncs overdag (het dagplafond), de eerste syncs van de nacht en de ontdekking (lijsten plus
  * kostenchecks) over is, gedeeld door een gewone nachtsync: zoveel bestaande Google-klanten passen er
  * platformbreed in de Explorer-quota. Met de conservatieve schatting (OPERATIES_PER_SYNC, 20 PMax-campagnes
  * aangenomen) is dat 1: het dagplafond van 6 (lib/sync/eerste-sync.ts) en 2 eerste syncs per dagsync nemen samen
@@ -165,12 +181,12 @@ export const MAX_SYNC_ALLE = OVERDAG_SYNCS_PER_DAG;
 export const MAX_EEN_NACHT = MAX_EERSTE_SYNCS_PER_NACHT;
 
 /**
- * Wanneer de dagelijkse Google-sync draait (/api/sync/cron, "15 8 * * *" in vercel.json; lib/sync/quotum.ts
- * NACHTSYNC_SCHEMA, een test legt ze naast elkaar). Tot 8 december 2026 was dat 05:00 UTC; nu ná de reset
- * van het dagquotum van Google (~08:00 UTC), zie de kop van lib/sync/quotum.ts. 09:15 in de Nederlandse
- * winter, 10:15 in de zomer: geen nacht meer, dus de tekst zegt "dagelijks".
+ * Wanneer de dagelijkse Google-sync draait, voor de tekst op het scherm. Sinds 11 december 2026 (taak 33) per
+ * ACCOUNTtijdzone: de cron draait elk uur (NACHTSYNC_SCHEMA in lib/sync/quotum.ts) en neemt een account mee als het
+ * daar 01:00-03:00 is (lib/sync/nacht-tijdzone.ts; tot het besluit van de eigenaar later op 11 december 03:00-05:00,
+ * "rond 03:00"). Tot 11 december stond hier "08:15 UTC" (één vast tijdstip na de quotumreset), tot 8 december 05:00 UTC.
  */
-export const DAGSYNC_UTC = "08:15 UTC";
+export const DAGSYNC_MOMENT = "'s nachts tussen 01:00 en 03:00 in de tijdzone van het account";
 
 /**
  * Wat er na het vastleggen over de eerste synchronisatie gezegd wordt, voor de `n` klanten waarvoor de
@@ -180,8 +196,8 @@ export const DAGSYNC_UTC = "08:15 UTC";
 export function syncBelofte(n: number, metKnop: boolean = n <= MAX_SYNC_ALLE): string {
   const ww = n === 1 ? "wordt" : "worden";
   const wanneer = n <= MAX_EEN_NACHT
-    ? `${ww} bij de volgende dagelijkse synchronisatie (${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne`
-    : `${ww} de komende dagen (vanaf ${DAGSYNC_UTC}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne; de dagelijkse synchronisatie heeft een vaste tijd en neemt ze dus niet allemaal in één keer mee`;
+    ? `${ww} bij de volgende dagelijkse synchronisatie (${DAGSYNC_MOMENT}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne`
+    : `${ww} de komende dagen (${DAGSYNC_MOMENT}) voor het eerst gesynchroniseerd, met 24 maanden maandcijfers per account en campagne; de dagelijkse synchronisatie neemt er per nacht een beperkt aantal mee`;
   const nu = metKnop
     ? " Wil je niet wachten, start dan hieronder een synchronisatie."
     : n > MAX_SYNC_ALLE
@@ -259,7 +275,7 @@ export function mccKeuzeTekst(bron: "automatisch" | "gebruiker" | null | undefin
 }
 
 export interface AutomatischTelling {
-  toegevoegd: number; nietActief: number; alKlant: number; anderBureau: number;
+  toegevoegd: number; nietActief: number; alKlant: number;
   verdwenen: number; gesloten: number; nietGecontroleerd: number;
   /** De beperkte modus (zonder migratie 124 of met een leesfout): de nacht gaat dan niet verder. */
   beperkt?: "geen_geheugen" | "database_fout" | null;
@@ -271,12 +287,11 @@ export interface AutomatischTelling {
  */
 export function automatischSamenvatting(t: AutomatischTelling, mccNaam: string | null = null): string {
   const n = t.toegevoegd;
-  if (n === 0 && t.nietActief === 0 && t.alKlant > 0 && t.anderBureau === 0 && t.verdwenen + t.gesloten === 0 && t.nietGecontroleerd === 0) {
+  if (n === 0 && t.nietActief === 0 && t.alKlant > 0 && t.verdwenen + t.gesloten === 0 && t.nietGecontroleerd === 0) {
     return `Alle actieve accounts onder ${mccNaam ? `MCC ${mccNaam}` : "je login"} zijn al klant.`;
   }
   let s = `${n} klant${n === 1 ? "" : "en"} automatisch toegevoegd, ${t.nietActief} niet actief (niet toegevoegd)`;
   if (t.alKlant > 0) s += `, ${t.alKlant} stond${t.alKlant === 1 ? "" : "en"} er al`;
-  if (t.anderBureau > 0) s += `, ${t.anderBureau} bij een ander bureau`;
   if (t.verdwenen + t.gesloten > 0) s += `, ${t.verdwenen + t.gesloten} gesloten of verdwenen (synchronisatie gestopt, historie blijft)`;
   if (t.nietGecontroleerd > 0) {
     s += `, ${t.nietGecontroleerd} nog niet gecontroleerd ${t.beperkt ? "(pas na de database-aanpassing)" : "(vannacht verder)"}`;
@@ -301,7 +316,7 @@ const AANLEIDING_TEKST: Record<Aanleiding, string> = {
  * De samenvatting uit de opgeslagen stand (migratie 124), voor als er geen vers antwoord is: na een herlading
  * of na een nachtrun. Leeg als er nog nooit een run was.
  */
-export function standSamenvatting(stand: (Pick<OntdekStand, "laatsteRunAt" | "aanleiding" | "toegevoegd" | "nietActief" | "alKlant" | "anderBureau" | "verdwenen" | "gesloten" | "nietGecontroleerd" | "fout"> & Partial<Pick<OntdekStand, "laatstePogingAt">>) | null, mccNaam: string | null = null): string {
+export function standSamenvatting(stand: (Pick<OntdekStand, "laatsteRunAt" | "aanleiding" | "toegevoegd" | "nietActief" | "alKlant" | "verdwenen" | "gesloten" | "nietGecontroleerd" | "fout"> & Partial<Pick<OntdekStand, "laatstePogingAt">>) | null, mccNaam: string | null = null): string {
   // Een fout hoort bij de laatste poging (die zet geen laatste_run_at); de tellers bij de laatste geslaagde run.
   const tijd = stand?.fout ? stand.laatstePogingAt ?? stand.laatsteRunAt : stand?.laatsteRunAt;
   if (!stand || !tijd) return "";

@@ -1,4 +1,5 @@
 import { NextRequest, after } from "next/server";
+import { poortVoorAnalyse, bewaakUitvoer } from "@/lib/sync/volledigheid-lezen";
 import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
 import { buildBiWeeklyStep1Prompt, buildBiWeeklyStep2Prompt, buildBiWeeklyStep3Prompt, buildBiWeeklyStep4Prompt, BIWEEKLY_FINDINGS_SYSTEM, BIWEEKLY_RECS_SYSTEM, bepaalNormBron } from "@/lib/prompts/sop-prompts";
 import {
@@ -44,6 +45,7 @@ import { fetchMicrosoftDaily, fetchMicrosoftNameMap } from "@/lib/microsoft/anal
 import {
   createProgressJob,
   markProgressFailed,
+  markProgressUitgesteld,
   updateProgressPhase,
 } from "@/lib/progress/server";
 import { gestartDoorUitVerzoek } from "@/lib/progress/gestart-door";
@@ -232,6 +234,12 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
     analysisDate: periodEnd,
     channel: "google_ads",
   });
+  // De volledigheid (lib/sync/volledigheid.ts): een automatische run wacht op een gat dat de sync dicht.
+  const volPoort = poortVoorAnalyse(enrichment.volledigheid, triggeredBy);
+  if (volPoort.weiger) {
+    await markProgressUitgesteld(supabase, { jobId, reden: volPoort.weiger });
+    return Response.json({ error: volPoort.weiger, uitgesteld: true }, { status: 409 });
+  }
 
   // De overdracht uit de maandanalyse. Ging voorheen als het volledige narratieve document
   // ongetruncateerd de system prompt van alle VIER de stappen in; nu de gestructureerde vorm, met
@@ -496,6 +504,8 @@ ${step4.output}`),
     latencyMs: step1.latencyMs + step2.latencyMs + step3.latencyMs + step4.latencyMs,
     retries: step1.retries + step2.retries + step3.retries + step4.retries,
   };
+  // De tekstpoort: nooit "data ontbreekt" voor wat er staat (lib/sync/volledigheid.ts, poortOntbreekt).
+  result.output = bewaakUitvoer(result.output, enrichment.volledigheid, "biweekly").tekst;
 
   const extraction = await extractStructuredData({
     supabase,

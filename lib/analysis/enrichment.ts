@@ -23,6 +23,7 @@ import {
   type ClientDimensionProfile,
 } from "./dimension-availability";
 import { logger } from "@/lib/logger";
+import { volledigheidVoorAnalyse, type VolledigheidVoorAnalyse } from "@/lib/sync/volledigheid-lezen";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -68,6 +69,13 @@ export interface EnrichmentContext {
   dimensionAvailability: string;
   /** Full dimension profile for programmatic use */
   dimensionProfile: ClientDimensionProfile | null;
+  /**
+   * De volledigheid van de Google-data (lib/sync/volledigheid.ts, besluit eigenaar 11 december 2026): per dataset wat er
+   * staat en wat Google niet levert. Het Databasis-blok staat al in dimensionAvailability; de route gebruikt dit voor de
+   * poort (een automatische run wacht op een gat) en de tekstpoort (poortOntbreekt). undefined: geen Google-sync
+   * (demo, toets), een ander kanaal, een terugtest of een leesfout.
+   */
+  volledigheid?: VolledigheidVoorAnalyse;
   /** PMAX intelligence context */
   pmaxContext: string;
   /** Full PMAX insights for programmatic use */
@@ -256,6 +264,13 @@ export async function buildEnrichmentContext(opts: EnrichmentOpts): Promise<Enri
       .catch((e) => { logger.error("[enrichment] dimensionAvailability failed:", e); result.failedLayers.push("dimensionAvailability"); })
   );
 
+  // De volledigheid van de Google-data: wat er echt staat, uit de tabellen zelf (niet uit ads_dimension_availability).
+  if (channel === "google_ads") tasks.push(
+    volledigheidVoorAnalyse(supabase, clientId, sopType)
+      .then((v) => { result.volledigheid = v; })
+      .catch((e) => { logger.error("[enrichment] volledigheid niet te lezen:", e); result.failedLayers.push("volledigheid"); })
+  );
+
   for (const laag of ALLEEN_GOOGLE) {
     // Alleen melden wat voor deze cadans überhaupt aan zou hebben gestaan; een laag die de matrix
     // sowieso uitzet is geen kanaalbeperking en hoort de melding niet te vervuilen.
@@ -265,6 +280,13 @@ export async function buildEnrichmentContext(opts: EnrichmentOpts): Promise<Enri
   }
 
   await Promise.all(tasks);
+
+  // Het Databasis-blok vóór alles wat ads_dimension_availability zegt: het is de waarheid uit de tabellen.
+  if (result.volledigheid) {
+    result.dimensionAvailability = result.dimensionAvailability
+      ? `${result.volledigheid.blok}\n\n${result.dimensionAvailability}`
+      : result.volledigheid.blok;
+  }
 
   // Mislukte lagen horen in de prompt te staan, niet alleen in de logs.
   //

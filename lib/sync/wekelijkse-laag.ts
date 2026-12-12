@@ -225,6 +225,17 @@ export interface LaagInfo {
    * run die hem niet vroeg (dan de oude waarde). null: nooit; de volgende run haalt de historie in (planHistorie).
    */
   historieVan?: string | null;
+  /**
+   * Alleen de maandlaag: het begin van de laatste GESLAAGDE detailvraag (DETAIL_DATASETS, 24 maanden; besluit eigenaar
+   * 11 december 2026). Zelfde regel als historieVan, met een eigen stand: een klant met de historie al compleet, haalt
+   * het detail dan toch één keer in.
+   */
+  detailVan?: string | null;
+  /**
+   * Alleen de maandlaag: customer.time_zone van het account (uit de maandvraag, 0 operaties; taak 33). De nachtsync per
+   * accounttijdzone (lib/sync/nacht-tijdzone.ts) en de einddatum van de sync (getDateRange13Months) lezen hem.
+   */
+  tijdzone?: string | null;
 }
 
 export interface EenheidStand {
@@ -234,6 +245,10 @@ export interface EenheidStand {
   selectie?: string | null;
   /** Alleen de maandlaag: het vroegste begin van een geslaagde historievraag in de gelezen runs (planHistorie). */
   historieVan?: string | null;
+  /** Alleen de maandlaag: het vroegste begin van een geslaagde detailvraag (planHistorie met "detailVan"). */
+  detailVan?: string | null;
+  /** Alleen de maandlaag: de tijdzone van het account uit de NIEUWSTE run die hem draagt. */
+  tijdzone?: string | null;
 }
 
 export type LaagStand = Map<string, EenheidStand>;
@@ -264,13 +279,19 @@ export function laagStandUitRuns(runs: ReadonlyArray<{ dataset_results?: unknown
       // een kort venster: het is de selectie van de laatste volledige ophaal). volledigOp: de nieuwste over alle runs.
       // De historie: het VROEGSTE begin over de gelezen runs (elke run draagt hem mee, dus de nieuwste volstaat meestal;
       // een run die hem niet meedroeg, mag hem niet wissen).
-      const historieVan = typeof laag?.historieVan === "string" && /^\d{4}-\d{2}-\d{2}$/.test(laag.historieVan) ? laag.historieVan : null;
+      const datumVan = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+      const historieVan = datumVan(laag?.historieVan);
+      const detailVan = datumVan(laag?.detailVan);
+      const tijdzone = typeof laag?.tijdzone === "string" && laag.tijdzone.trim() ? laag.tijdzone.trim() : null;
       if (!bestaand) {
         const deelMislukt = Array.isArray(laag?.mislukt) && laag.mislukt.length > 0;
-        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null, ...(historieVan ? { historieVan } : {}) });
+        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null, ...(historieVan ? { historieVan } : {}), ...(detailVan ? { detailVan } : {}), ...(tijdzone ? { tijdzone } : {}) });
       } else {
         if (volledigOp && (!bestaand.volledigOp || volledigOp > bestaand.volledigOp)) bestaand.volledigOp = volledigOp;
         if (historieVan && (!bestaand.historieVan || historieVan < bestaand.historieVan)) bestaand.historieVan = historieVan;
+        if (detailVan && (!bestaand.detailVan || detailVan < bestaand.detailVan)) bestaand.detailVan = detailVan;
+        // De runs komen nieuwste eerst: een oudere run vult de tijdzone alleen aan als de nieuwere hem niet droeg.
+        if (tijdzone && !bestaand.tijdzone) bestaand.tijdzone = tijdzone;
       }
     }
   }
@@ -528,6 +549,8 @@ export function planMaandvenster(inp: {
 // Ook jaar-op-jaar bij een tweejaarlijkse beurs vraagt meer dan 13 maanden. Dus: de maandreeksen per account en per
 // campagne (HISTORIE_DATASETS) gaan 24 volle maanden plus de lopende maand terug; de rest (zoektermen, zoekwoorden,
 // producten, assets, doelgroepen, land, apparaat, uur, de dagtabellen) blijft op het venster van de maandlaag.
+// SINDS 11 DECEMBER 2026 gaat ook het detail 24 maanden terug, met een eigen stand (DETAIL_GETTERS, hieronder); de
+// zoektermen en het uur niet. Wat hieronder over "NIET" staat, is de afweging van 10 december.
 //
 // WELKE EN WAAROM. ads_account_monthly (het jaardoel, de prognose, compute-targets, blended via fact_core),
 // ads_campaign_monthly (jaar-op-jaar per campagne, beurzen) en ads_account_weekly (compute-targets bouwt de weken van
@@ -577,6 +600,37 @@ export const HISTORIE_DATASETS: readonly string[] = ["ads_account_monthly", "ads
 /** De getters erachter (de toets legt ze naast de aanroepen in de orchestrator). */
 export const HISTORIE_GETTERS: readonly string[] = ["getAccountMetricsByMonth", "getAccountMetricsByWeek", "getCampaignMetricsByMonth"];
 
+// ── Het detail: ook 24 maanden (besluit eigenaar 11 december 2026) ─────────────────────────────────────────────────
+//
+// WAAROM. "Geen excuses in de analyse dat er data ontbreekt voor een volledig beeld." Gemeten op 11 december 2026 (alleen
+// SELECT, de testklant): account en campagne per maand 25 maanden, maar advertentiegroep, zoekwoord, product, apparaat,
+// land, regio, netwerk, conversieactie, advertentie en vertoningsaandeel per maand alleen 15 (vanaf 2025-10): de
+// historie-inhaal hierboven deed alleen account en campagne. Een jaar-op-jaar per zoekwoord of apparaat kon dus niet,
+// en de analyse zei "niet beschikbaar" terwijl Google het gewoon levert.
+//
+// WELKE. De maandvragen van het detail (DETAIL_GETTERS). NIET de zoektermen (ads_search_terms_monthly, de verspillende
+// termen, de PMax-zoektermen): die hebben een bewaarregel van twee maanden (migratie 077/135, privacyverklaring 2.3 en
+// 7); langer bewaren is een besluit over een bewaartermijn, geen inhaalslag. NIET wat een totaal over het venster
+// bewaart (uurschema, PMax-assets, PMax-plaatsingen via group_placement_view, PMax-zoekcategorieën).
+//
+// HOE. Precies zoals de historie (planHistorie met sleutel "detailVan"): op de volle maandlaag 24 maanden, op een gewone
+// nacht het korte venster tenzij de stand nog geen geslaagde detailvraag tot historieStart kent; dan die ene nacht 24
+// maanden. Pas als ELK van de DETAIL_DATASETS slaagde, wordt detailVan genoteerd (detailNa in de orchestrator). De
+// schrijfstappen vervangen op een korte nacht alleen de opgehaalde maanden (vervangVenster, kort()), dus een inhaalnacht
+// wist niets.
+//
+// QUOTUM: 0 operaties extra. Dezelfde vragen, een eerder begin; één verzoek is één operatie, ongeacht het datumbereik
+// of het aantal rijen (kop van lib/sync/quotum.ts). Wel grotere antwoorden en meer schrijfwerk, één keer per klant en
+// daarna op de weekdag van het account.
+
+/** De getters van het detail (de toets legt ze naast de aanroepen in de orchestrator). */
+export const DETAIL_GETTERS: readonly string[] = [
+  "getCampaignImpressionShareByMonth", "getAdGroupPerformanceByMonth", "getKeywordPerformanceByMonth", "getProductPerformanceByMonth",
+  "getDevicePerformanceByMonth", "getGeoPerformanceByMonth", "getRegionPerformanceByMonth", "getNetworkPerformanceByMonth",
+  "getCreativePerformanceByMonth", "getAssetGroupPerformanceByMonth", "getAudiencePerformanceByMonth", "getCheckoutFunnelByMonth",
+  "getPmaxNetworkBreakdownByMonth", "getRsaAssetMetricsByMonth", "getVideoPlacementsByMonth", "getPmaxPlacementViewByMonth",
+];
+
 /**
  * De rijen vanaf de MAAND van `van` (`date` is "YYYY-MM-DD"; op maand, zodat een venster dat midden in een maand
  * begint die maand meeneemt). Voor alles wat de orchestrator AFLEIDT uit de campagnemaanden: die komen op een
@@ -622,13 +676,16 @@ export interface HistorieBesluit {
  * venster, tenzij de stand nog geen geslaagde historievraag tot `historieStart(eind)` kent; dan 24 maanden (inhalen).
  * Puur.
  */
-export function planHistorie(inp: { maand: MaandBesluit; eind: string; stand: EenheidStand | null }): HistorieBesluit {
+export function planHistorie(
+  inp: { maand: MaandBesluit; eind: string; stand: EenheidStand | null },
+  sleutel: "historieVan" | "detailVan" = "historieVan",
+): HistorieBesluit {
   const doel = historieStart(inp.eind);
   if (inp.maand.volledig) {
     const start = inp.maand.start < doel ? inp.maand.start : doel;
     return { start, historie: true, inhalen: false, reden: `${inp.maand.reden}; ${HISTORIE_MAANDEN} maanden` };
   }
-  const van = inp.stand?.historieVan ?? null;
+  const van = inp.stand?.[sleutel] ?? null;
   if (van && van <= doel) return { start: inp.maand.start, historie: false, inhalen: false, reden: `historie compleet sinds ${van}` };
   return {
     start: doel, historie: true, inhalen: true,

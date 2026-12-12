@@ -114,6 +114,16 @@ export function ontbrekendeDimensies(
   return uit;
 }
 
+/**
+ * De gaten uit de volledigheidscontrole (lib/sync/volledigheid.ts): alleen wat de sync nog dicht (inhalen loopt), wat
+ * mislukte of wat verdacht leeg is. Wat Google niet levert, wat niet van toepassing is en de bewaarregel zijn geen gat: die staan met hun reden
+ * in het Databasis-blok. Zuiver.
+ */
+export function ontbrekendUitVolledigheid(oordelen: ReadonlyArray<{ label: string; uitkomst: string; zin: string }>): Array<{ naam: string; reden: string }> {
+  return oordelen.filter((o) => o.uitkomst === "inhaal_loopt" || o.uitkomst === "mislukt" || o.uitkomst === "verdacht_leeg")
+    .map((o) => ({ naam: o.label, reden: o.uitkomst === "mislukt" ? "ophalen mislukt" : o.uitkomst === "verdacht_leeg" ? "verdacht leeg" : "inhalen loopt" }));
+}
+
 export function productOphalenMislukt(profiel: Map<string, { isAvailable?: boolean; notes?: string | null }> | null | undefined): boolean {
   const notes = [profiel?.get("product_performance")?.notes, profiel?.get("product")?.notes].filter(Boolean).join(" ");
   return /ophalen mislukt|getProductPerformanceByMonth/i.test(notes);

@@ -89,6 +89,9 @@ export async function voerSopUit(
     analysisDate?: string; period?: { start?: string; end?: string }; periodStart?: string; periodEnd?: string;
     model?: string; fullOutput?: string; output?: string;
   };
+  // 409 met `uitgesteld`: de data is nog niet compleet (poortVoorAnalyse in lib/sync/volledigheid-lezen.ts). Geen
+  // mislukking: verwerkDueItem boekt hem als due_deferred met de reden (review 11 december 2026).
+  if (res.status === 409 && data?.uitgesteld === true) throw new DataNietCompleet(foutUit(data, "de data is nog niet compleet"));
   if (!res.ok) throw new Error(foutUit(data, `${endpoint} gaf ${res.status}`));
 
   const analysisDate: string = data.analysisDate || today();
@@ -139,6 +142,14 @@ export async function voerSopUit(
   return analysisDate;
 }
 
+/** Een automatische analyse die wacht op data (409 met `uitgesteld` van de route): uitgesteld, niet mislukt. */
+export class DataNietCompleet extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DataNietCompleet";
+  }
+}
+
 // ── De stap per due item ─────────────────────────────────────────────────────
 
 export interface DueItem {
@@ -150,8 +161,9 @@ export interface DueItem {
 
 export interface ItemUitkomst extends DueItem {
   status: "triggered" | "failed" | "due_deferred";
-  /** Bij due_deferred: de batch was vol (limit) of de tijd dekte geen volledige analyse meer. */
-  uitstelreden?: "limiet" | "tijd";
+  /** Bij due_deferred: de batch was vol (limit), de tijd dekte geen volledige analyse meer, of de data is nog niet
+   *  compleet (dan staat de regel uit de volledigheidscontrole in `error`). */
+  uitstelreden?: "limiet" | "tijd" | "data";
   analysisDate?: string;
   error?: string;
 }
@@ -189,6 +201,9 @@ export async function verwerkDueItem(inp: {
   try {
     analysisDate = await inp.voerUit(beslissing.timeoutMs);
   } catch (err) {
+    if (err instanceof DataNietCompleet) {
+      return { uitkomst: { ...item, status: "due_deferred", uitstelreden: "data", error: err.message }, vervolgUitgesteld };
+    }
     return {
       uitkomst: { ...item, status: "failed", error: err instanceof Error ? err.message : String(err) },
       vervolgUitgesteld,

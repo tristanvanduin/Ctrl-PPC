@@ -16,6 +16,7 @@
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
 import { callNiveau } from "@/lib/analysis/llm-router";
+import { googleTekstPoort } from "@/lib/sync/volledigheid-lezen";
 import { recordUsage, usageUitRespons, resolveTargets, type TargetRow } from "@/lib/analysis/o2-targets-cost";
 import { analyzeBudgetAllocation, type CampaignBudgetInput, type BudgetTarget } from "@/lib/analysis/budget-allocation-facts";
 import { buildBudgetAllocationPrompt } from "@/lib/prompts/budget-allocation-prompt";
@@ -180,9 +181,12 @@ export async function POST(request: NextRequest) {
     const { campaigns: facts, scaleUp, scaleDown, summary } = analyzeBudgetAllocation(campaigns, target);
     const systemPrompt = buildBudgetAllocationPrompt({ summary, scaleUp, scaleDown, target, dekking, goalsSection: clientCtx.goalsSection });
 
+    // De volledigheid (lib/sync/volledigheid-lezen.ts, review 11 december 2026): het Databasis-blok in de prompt en
+    // de tekstpoort op de uitvoer, zodat "data ontbreekt" alleen staat waar het waar is.
+    const poort = await googleTekstPoort(supabase, clientId, "budget_allocation");
     const response = await callNiveau("zwaar", {
       apiKey,
-      systemPrompt,
+      systemPrompt: poort.metBlok(systemPrompt),
       userMessage: "Lever de budgetallocatie-analyse met een concreet herallocatie-voorstel.",
       maxTokens: 8192,
       label: "budget-allocation",
@@ -208,7 +212,7 @@ export async function POST(request: NextRequest) {
         period_start: maandStart(peilmaandStart),
         period_end: maandStart(peilmaandStart),
         section: SECTION,
-        output: response.output,
+        output: poort.bewaak(response.output),
         model_used: response.model,
         tokens_used: response.tokensUsed,
         step_number: 1,
@@ -222,7 +226,7 @@ export async function POST(request: NextRequest) {
     await verbruikCredit(supabase, { clientId, label: SOP_TYPE, runKey: `budget-allocation-${clientId}-${analysisDate}` });
 
     return Response.json({
-      analysis: response.output,
+      analysis: poort.bewaak(response.output),
       summary,
       scaleUp,
       scaleDown,

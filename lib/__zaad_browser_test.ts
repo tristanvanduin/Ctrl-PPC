@@ -74,7 +74,8 @@ const ANTWOORD = {
 };
 globalThis.fetch = (async (url: string) => {
   const u = String(url);
-  const nr = u.split("customerId=")[1] ?? "";
+  // Het klant-id uit de vraag (client_id=gads-111); de sleutel van de telling is het nummer, alleen in deze test.
+  const nr = decodeURIComponent(u.split("client_id=")[1] ?? "").replace(/^gads-/, "");
   verzoeken[nr] = (verzoeken[nr] ?? 0) + 1;
   return { ok: true, status: 200, json: async () => ({ ...ANTWOORD, bron: "route" }) } as unknown as Response;
 }) as typeof fetch;

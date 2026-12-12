@@ -8,6 +8,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alleRijen, DataLaagFout, eis } from "@/lib/analysis/db-veilig";
 import { isOntbrekendeTabel } from "@/lib/meta/sync";
+import { isOntbrekendeKolom } from "@/lib/analysis/o2-targets-cost";
 import { domeinProfiel } from "./domein";
 import { isMerkCampagne } from "@/lib/second-opinion/zoektermen";
 import { naamWoorden } from "./naam";
@@ -178,23 +179,74 @@ export async function leesGrootboek(db: SupabaseClient, agencyId: string): Promi
   }));
 }
 
-/** Elke koppeling in de drie koppeltabellen die niet uitgezet is, van ALLE bureaus: wie een account heeft, heeft het. */
-export async function leesKoppelRijen(db: SupabaseClient): Promise<KoppelRij[]> {
+/** De kolom die migratie 142 aan de koppeltabellen toevoegt (in een constante: check-datagrond toetst tegen het live schema). */
+const KOLOM_VAN_142 = "agency_id";
+
+/**
+ * Staat migratie 142 (gedeelde accounts) erin? Alleen dan geldt "een account bij een klant" per bureau in de database.
+ * Herkend aan de kolom agency_id in meta_connections; een andere fout is een fout.
+ */
+export async function perBureauKoppelen(db: SupabaseClient): Promise<boolean> {
+  const r = await db.from("meta_connections").select(KOLOM_VAN_142).limit(1);
+  if (!r.error) return true;
+  if (isOntbrekendeKolom(r.error as { code?: string; message?: string })) return false;
+  throw new DataLaagFout("meta_connections (migratie 142?)", r.error.message);
+}
+
+/**
+ * Elke koppeling in de drie koppeltabellen die niet uitgezet is. MET migratie 142: van de klanten VAN DIT BUREAU.
+ * ZONDER 142: van ALLE bureaus, zoals vóór 11 december 2026.
+ *
+ * Waarom per bureau (besluit eigenaar 11 december 2026, docs/gedeelde-accounts.md): elk bureau leest wat zijn eigen
+ * koppeling ziet, "ongeacht of er iets dubbel staat", en B mag niet weten dat het gedeeld is. Over alle bureaus gelezen
+ * ontbrak een account dat bij een klant van A hing in de lijst "vrij" en in de voorstellen van B: een signaal door
+ * afwezigheid.
+ *
+ * Waarom zonder 142 tóch over alle bureaus (review 11 december 2026): zonder 142 houdt de unieke index van 137 in de
+ * database een tweede bureau op hetzelfde account tegen. Per bureau gelezen bood het scherm B het account van A eerst
+ * aan (vrij, voorstel), en weigerde het daarna met "Dit account is al aan een andere klant gekoppeld", terwijl geen klant
+ * van B het had: een sterker signaal dan de afwezigheid van vóór deze bouw. Dus pas per bureau als de database het ook is.
+ *
+ * Per bureau op de klant-id's van het bureau (uit accounts), niet op de kolom agency_id: zo hangt de lezing niet aan de
+ * trigger van 142.
+ */
+export async function leesKoppelRijen(db: SupabaseClient, agencyId: string): Promise<KoppelRij[]> {
+  let delen: (string[] | null)[] = [null];
+  if (await perBureauKoppelen(db)) {
+    const eigen = (eis(await db.from("accounts").select("client_id").eq("agency_id", agencyId), "accounts (eigen klanten)") as { client_id: string }[])
+      .map((r) => String(r.client_id)).filter(Boolean);
+    if (eigen.length === 0) return [];
+    delen = [];
+    for (let i = 0; i < eigen.length; i += 100) delen.push(eigen.slice(i, i + 100));
+  }
   // Drie letterlijke query's (geen tabel in een variabele): zo legt check-datagrond.mjs elke kolom tegen het schema.
-  const lezers: Record<Platform, (van: number, tot: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>> = {
-    meta: (van, tot) => db.from("meta_connections").select("client_id, ad_account_id, status").order("client_id").range(van, tot),
-    linkedin: (van, tot) => db.from("linkedin_connections").select("client_id, ad_account_urn, status").order("client_id").range(van, tot),
-    microsoft: (van, tot) => db.from("microsoft_connections").select("client_id, account_id, status").order("client_id").range(van, tot),
+  // `deel` null: alle bureaus (zonder 142).
+  type Lezing = PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>;
+  const lezers: Record<Platform, (deel: string[] | null, van: number, tot: number) => Lezing> = {
+    meta: (deel, van, tot) => {
+      const q = db.from("meta_connections").select("client_id, ad_account_id, status");
+      return (deel ? q.in("client_id", deel) : q).order("client_id").range(van, tot);
+    },
+    linkedin: (deel, van, tot) => {
+      const q = db.from("linkedin_connections").select("client_id, ad_account_urn, status");
+      return (deel ? q.in("client_id", deel) : q).order("client_id").range(van, tot);
+    },
+    microsoft: (deel, van, tot) => {
+      const q = db.from("microsoft_connections").select("client_id, account_id, status");
+      return (deel ? q.in("client_id", deel) : q).order("client_id").range(van, tot);
+    },
   };
   const uit: KoppelRij[] = [];
   for (const platform of ["meta", "linkedin", "microsoft"] as const) {
     const { tabel, kolom } = KOPPELTABEL[platform];
-    const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
-      (van, tot) => lezers[platform](van, tot) as PromiseLike<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>, tabel, { max: 50_000 });
-    if (afgekapt) throw new DataLaagFout(tabel, "meer dan 50.000 koppelingen");
-    for (const r of rijen) {
-      if (r.status === "disabled" || r[kolom] == null) continue;
-      uit.push({ platform, clientId: String(r.client_id), accountId: String(r[kolom]) });
+    for (const deel of delen) {
+      const { rijen, afgekapt } = await alleRijen<Record<string, unknown>>(
+        (van, tot) => lezers[platform](deel, van, tot) as PromiseLike<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>, tabel, { max: 50_000 });
+      if (afgekapt) throw new DataLaagFout(tabel, "meer dan 50.000 koppelingen");
+      for (const r of rijen) {
+        if (r.status === "disabled" || r[kolom] == null) continue;
+        uit.push({ platform, clientId: String(r.client_id), accountId: String(r[kolom]) });
+      }
     }
   }
   return uit;
@@ -349,7 +401,7 @@ export async function zetControle(db: SupabaseClient, id: string, afwijking: str
  * koppelen of ontkoppelen? Niet als het grootboek (migratie 137) er een koppeling voor heeft: dan loopt het via het
  * scherm Koppelingen, anders raakt het grootboek uit de pas met de koppeltabel (review 10 december 2026: DELETE zette
  * de koppeltabel op disabled terwijl het grootboek "gekoppeld" bleef). Ook niet als het gekozen account in het
- * grootboek bij een andere klant hangt. Zonder 137: altijd toegestaan (null). Geeft de reden voor de gebruiker, of null.
+ * grootboek bij een andere klant VAN HETZELFDE BUREAU hangt. Zonder 137: altijd toegestaan (null). Geeft de reden voor de gebruiker, of null.
  */
 export async function oudeWegGeblokkeerd(
   db: SupabaseClient, clientId: string, platform: Platform, accountId: string | null,
@@ -365,7 +417,13 @@ export async function oudeWegGeblokkeerd(
     return "Deze koppeling is vastgelegd in het overzicht Koppelingen van het bureau. Vraag een beheerder van het bureau (iemand die alle klanten ziet) om hem daar ongedaan te maken of te wijzigen, zodat de vastlegging klopt.";
   }
   if (accountId) {
-    const a = await db.from("kanaal_koppelingen").select("client_id").eq("stand", "gekoppeld").eq("platform", platform).eq("account_id", accountId).limit(1);
+    // Alleen binnen het bureau van deze klant (gedeelde accounts, 11 december 2026): hetzelfde account bij een klant van
+    // een ANDER bureau is geen reden om te weigeren, en de 409 zou B anders vertellen dat het account elders hangt.
+    const klant = await db.from("accounts").select("agency_id").eq("client_id", clientId).maybeSingle();
+    if (klant.error) throw new DataLaagFout("accounts (oude weg)", klant.error.message);
+    const agencyId = (klant.data as { agency_id?: string | null } | null)?.agency_id ?? null;
+    if (!agencyId) return null;
+    const a = await db.from("kanaal_koppelingen").select("client_id").eq("stand", "gekoppeld").eq("agency_id", agencyId).eq("platform", platform).eq("account_id", accountId).limit(1);
     if (a.error) throw new DataLaagFout("kanaal_koppelingen (oude weg, account)", a.error.message);
     if ((a.data ?? []).length > 0) return "Dit account is al aan een andere klant gekoppeld. Een beheerder van het bureau (iemand die alle klanten ziet) kan dat wijzigen in het overzicht Koppelingen.";
   }

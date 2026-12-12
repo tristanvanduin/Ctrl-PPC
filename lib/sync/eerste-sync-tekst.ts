@@ -1,7 +1,7 @@
 // Wat het accountscherm zegt over de automatische eerste synchronisatie (lib/sync/eerste-sync.ts).
 // Zonder serverimports, zodat de pagina hem kan laden.
 
-import { DAGSYNC_UTC, MAX_EEN_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
+import { DAGSYNC_MOMENT, MAX_EEN_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
 import type { NachtReden } from "./eerste-sync";
 
 /** De vorm die POST /api/connections/google-ads/accounts teruggeeft als `eersteSync`. */
@@ -44,8 +44,8 @@ export function eersteSyncTekst(nu: number, nacht: number, redenen: readonly Nac
       : (nacht === 1 ? "De nieuwe klant volgt" : `De ${nacht} nieuwe klanten volgen`);
     // Dezelfde grens als syncBelofte: boven MAX_EEN_NACHT belooft de tekst geen enkele nacht.
     const wanneer = nacht <= MAX_EEN_NACHT
-      ? `in de volgende dagelijkse synchronisatie (${DAGSYNC_UTC})`
-      : `in de dagelijkse synchronisaties van de komende dagen (vanaf ${DAGSYNC_UTC})`;
+      ? `in de volgende dagelijkse synchronisatie (${DAGSYNC_MOMENT})`
+      : `in de dagelijkse synchronisaties van de komende dagen (${DAGSYNC_MOMENT})`;
     const waarom = redenen.map((r) => REDEN_TEKST[r]).filter(Boolean);
     delen.push(`${wie} ${wanneer}${waarom.length > 0 ? `: ${waarom.join("; ")}` : ""}.`);
   }

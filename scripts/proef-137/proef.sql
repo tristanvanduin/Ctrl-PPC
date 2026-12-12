@@ -34,6 +34,8 @@ insert into kanaal_accountcatalogus (agency_id, platform, account_id, naam, valu
 -- ── Vastleggen en de grenzen ────────────────────────────────────────────────
 select pg_temp.eis(kanaal_koppeling_vastleggen('aaaaaaaa-0000-4000-8000-000000000001','a1','meta','act_1001','automatisch',0.97,'{"regels":[],"alternatieven":[{"accountId":"act_1002","kans":0.4}]}',null) is not null, '1 vastleggen: grootboek');
 select pg_temp.eis((select status from meta_connections where client_id='a1' and ad_account_id='act_1001') = 'active', '1 en de koppeltabel in dezelfde transactie');
+-- Eis 2 en 9 gelden voor 137 alleen. Migratie 142 (gedeelde accounts) maakt dit per bureau: daar MAG een ander bureau
+-- hetzelfde account koppelen; dat toetst scripts/proef-142/proef.sh.
 select pg_temp.faalt($$select kanaal_koppeling_vastleggen('bbbbbbbb-0000-4000-8000-000000000002','b1','meta','act_1001','handmatig',null,'{}',null)$$, '23505', '2 hetzelfde account bij een klant van een ander bureau');
 select pg_temp.faalt($$select kanaal_koppeling_vastleggen('aaaaaaaa-0000-4000-8000-000000000001','b1','meta','act_1002','handmatig',null,'{}',null)$$, 'ander_bureau', '3 klant van een ander bureau');
 select pg_temp.faalt($$select kanaal_koppeling_vastleggen('aaaaaaaa-0000-4000-8000-000000000001','a2','meta','act_9009','handmatig',null,'{}',null)$$, 'niet_in_catalogus', '4 account uit de catalogus van een ander bureau');

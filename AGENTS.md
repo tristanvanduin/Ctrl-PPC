@@ -427,8 +427,9 @@ Sinds 8 december 2026 (besluit eigenaar) kiest de app na het koppelen van Google
 (`besluitMccAutomatisch`: de enige manager, anders de hoogste, anders die met de meeste actieve accounts; nooit
 over een vorig MCC heen) en voegt hij elk actief account (ENABLED, geen manager of test, kosten in de laatste 90
 dagen) toe als klant van het eigen bureau: direct na de callback via `POST /api/connections/google-ads/automatisch`
-(de callback zelf is ongewijzigd) en elke dag om 08:05 UTC via `/api/cron/google-ontdekking` (na de quotumreset, vóór de dagsync van 08:15;
-`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`). Alles in
+(de callback zelf is ongewijzigd) en één keer per dag per bureau via `/api/cron/google-ontdekking` (elk uur gepland,
+`ONTDEKKING_SCHEMA` in `lib/sync/quotum.ts`; per bureau in het uur vóór zijn nachtsync, 00:00-01:00 in de tijdzone van
+het bureau, zie "Nachtsync per accounttijdzone"; tot 11 december 2026 om 08:05 UTC). Alles in
 `lib/tenancy/google-automatisch.ts`; de enige insert blijft `voegGoogleKlantToe` (`sops_enabled: false`).
 Gesloten of verdwenen klanten worden gemarkeerd, nooit verwijderd; overgeslagen of uitgezet door een mens blijft
 zo. Het geheugen staat in migratie 124 (GEDRAAID op 9 december 2026); zonder die tabellen draait de code in de beperkte modus
@@ -438,8 +439,11 @@ hoogstens `MAX_EERSTE_SYNCS_PER_NACHT` nooit geprobeerde klanten mee (Google-quo
 bureaus van vóór deze bouw (besluit eigenaar 8 december 2026): bestaande klanten blijven, en elke run voegt de
 actieve accounts toe die nog geen klant zijn, behalve wat een mens oversloeg of uitzette. De eerste sync overdag
 heeft één ingang, `planEersteSync` (`lib/sync/eerste-sync.ts`), na handmatig én automatisch toevoegen; de browser
-start geen eigen reeks. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
-ruimte meer voor bestaande klanten op Explorer-toegang): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
+start geen eigen reeks. Een account dat al bij een ANDER bureau staat, wordt sinds 11 december 2026 gewoon een eigen
+klant van dit bureau (gedeelde accounts, hieronder): de ontdekking en de accountlijst kijken alleen naar rijen van het
+eigen bureau, er is geen `ander_bureau` meer. Uitleg, beslistabellen en de open vragen (A6: de quota laat conservatief gerekend geen
+ruimte meer voor bestaande klanten op Explorer-toegang; met Basic sinds 11 december 2026 opgelost, `BESTAANDE_KLANTEN_BINNEN_QUOTA`
+86): `docs/google-accountkeuze.md`, "Automatisch toevoegen".
 
 ## Auto-Apply: bijna alles uit
 
@@ -474,17 +478,45 @@ op 11 december 2026 (nagekeken: de tabellen en de drie indexen `*_een_klant_per_
 modus, scherm met voorbeeld, 503 op schrijven); de proef ertegen: `bash scripts/proef-137/proef.sh`
 (wegwerp-Postgres, met zelftest; niet in de poorten). Het grootboek is via de API alleen voor het platform leesbaar; de
 domeincontrole ziet het platform in de bel en in Beheer, "Datastand per klant". Met 137 weigert de oude weg per klant
-(`/api/kanaal-koppeling`) een koppeling uit het grootboek (409). De wekelijkse domeincontrole
+(`/api/kanaal-koppeling`) een koppeling uit het grootboek van het EIGEN bureau (409). "Bezet" geldt sinds 11 december
+2026 alleen binnen het bureau (gedeelde accounts, hieronder): `leesKoppelRijen` leest alleen de eigen klanten; de
+database doet dat pas met migratie 142 (NIET GEDRAAID), tot dan houdt de index van 137 een tweede bureau op hetzelfde
+account tegen. De wekelijkse domeincontrole
 (`/api/cron/kanaal-domeincontrole`) staat niet in `vercel.json`. Een nieuw gelezen veld bij een platform: eerst
 paragraaf 2.2 in beide talen, dan G16 in `lib/juridisch/__juridisch_test.ts` (op gedrag: wat bewaard wordt). Regels,
 drempels en open punten: `docs/kanalen-koppelen.md`.
 
 ## Gedeelde accounts tussen bureaus
 
-Besluit eigenaar (11 december 2026): deelt bureau B een account met bureau A, dan ziet B die klant alleen met wat in B
-is opgehaald; de historie en analyses van A nooit. Nu krijgt B het account niet (`ander_bureau`, of "bezet" bij de
-andere kanalen): geen lek, wel een blokkade. Ontwerp (nog niet gebouwd): een eigen `client_id` per bureau per gedeeld
-account.
+Besluit eigenaar (11 december 2026), letterlijk: "als het account in je mcc zit mag je de google data ophalen, maar je
+mag niet de inzichten die ctrl ppc heeft voor dat specifieke account bij bureau a zien." "Mag B weten dat het gedeeld
+is? Nee zeker niet." "Elk bureau betaalt voor zijn eigen klanten." "nooit verplaatsen, alleen de API uitlezen waar dat
+MCC toegang tot heeft. Ongeacht of er iets dubbel staat." Learnings zijn privé, per bureau.
+
+GEBOUWD (11 december 2026). Bureau B krijgt voor een Google-account dat al bij A staat een EIGEN klant: eigen
+`client_id`, eigen rij in `accounts`, eigen syncdata met B's eigen token, eigen analyses vanaf dag 1. De scheiding zit
+in de sleutel: alles hangt aan `client_id`, en onder B's id is nooit iets van A geschreven.
+
+- **Het klant-id**: elke NIEUWE Google-klant (elk bureau, gedeeld of niet) heet `gads-<nummer>-<bureausleutel>`
+  (`lib/tenancy/google-klant-id.ts`; de sleutel is het begin van het bureau-id). Bestaande klanten houden
+  `gads-<nummer>` (geen datamigratie). Een achtervoegsel alleen bij het tweede bureau zou zelf het signaal zijn: het
+  id staat in elke URL.
+- **Nooit afleiden**: het klantnummer staat in `accounts.external_id` (`externAccountId`, `klantVanId`; in de browser
+  `googleAdsCustomerId`). `client-data` neemt `client_id`, de overview `clientIds`, de zoektermanalyse alleen
+  `client_id`. `lib/__geen_klantid_afleiding_test.ts` faalt op `` `gads-${ ``, `replace("gads-")`, `startsWith("gads-")`
+  buiten de lijst met reden.
+- **Geen signaal**: de accountlijst en de ontdekking lezen alleen rijen van het eigen bureau (in de database), dus
+  hetzelfde antwoord, dezelfde volgorde en evenveel lezingen of A het account heeft of niet. Bij Meta, LinkedIn en
+  Microsoft is "bezet" alleen binnen het bureau (`leesKoppelRijen`, `oudeWegGeblokkeerd`). Toetsen: T-L4 en T-K14 in
+  `__google_accountkeuze_test.ts`, T-AO1b in `__google_automatisch_test.ts`, X1-X6 in `__kanalen_route_test.ts`, en
+  `lib/tenancy/__gedeelde_accounts_test.ts` (eigen klant, geen lezing van A, sync per bureautoken).
+- **Platformbreed tellen**: God View, de churn per segment en de benchmarkdekking tellen een account één keer
+  (`lib/benchmark/gedeeld.ts`: het oudste exemplaar; voor de analyse van een klant zijn eigen exemplaar). Per bureau
+  (Code Rood, kosten, quotum, macrotrends, datastand) bewust dubbel: elk bureau synct en betaalt zijn eigen klant.
+- **Migratie 142** (NIET GEDRAAID, `scripts/migrations/142_gedeelde_accounts.sql`): uniek (agency_id, source,
+  external_id) op accounts, `agency_id` in de drie koppeltabellen (trigger uit accounts), de indexen "een account bij
+  een klant" van 137 per bureau. Zonder 142 werkt alles, behalve dat de database bij Meta, LinkedIn en Microsoft een
+  tweede bureau op hetzelfde account nog tegenhoudt ("bezet"). Proef: `bash scripts/proef-142/proef.sh`.
 
 **Geen terugval op het token van het platform, ook niet voor Meta, LinkedIn en Microsoft** (11 december 2026, review
 C1). `*CredentialsVoorKlant` geeft zonder bruikbare bureaukoppeling null, de nachtsync slaat zo'n klant over
@@ -525,7 +557,9 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
 
 - Wat nog live gaat (Verbinding testen, de accountlijsten van Instellingen bij openen, vier audit-instellingen van de
   Second Opinion) valt onder één dagplafond (`LIVE_PLAFOND_PER_QUOTUMDAG` in `lib/sync/quotum.ts`, teller in
-  `alerts_log` via `lib/sync/live-plafond.ts`), nooit in het venster van de nachtsync. Koppelen, MCC kiezen,
+  `alerts_log` via `lib/sync/live-plafond.ts`). Sinds 11 december 2026 is er geen voorrangsvenster van de nachtsync meer
+  (de nachtsync draait per accounttijdzone, verspreid over de dag); `nietNuWanneer` noemt alleen nog de volgende
+  quotumdag (09:00 Nederlandse tijd). Koppelen, MCC kiezen,
   accounts toevoegen en de syncs hebben hun eigen rem.
 - **Het plafond is geen harde grens.** Reserveren gebeurt vooraf met een schatting; de accountlijst zonder MCC
   reserveert 1 + het aantal accounts dat het geheugen van de ontdekking kent (hoogstens 100) en zet na afloop het
@@ -533,8 +567,7 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
   de som achteraf boven het plafond uitkomen, en bij gelijktijdige bureaus is dat verschil per bureau. Klein naast de
   2.880, maar wie het plafond verlaagt of de lijst duurder maakt, rekent dit mee. "Eens per dag" (de audit-
   instellingen) telt NA de eigen reservering: twee gelijktijdige lezingen kunnen elkaar allebei weigeren, nooit
-  allebei lezen. Het venster van de nachtsync hangt aan één vast tijdstip (`NACHTSYNC_SCHEMA`); taak 33 (nachtsync
-  per tijdzone) moet `nachtsyncVenster` en `nietNuWanneer` meenemen.
+  allebei lezen.
 - De Second Opinion zet een onderdeel dat vandaag niet live gelezen kon worden op "Niet beoordeeld" met één vaste
   zin (`INSTELLING_NIET_OPGEHAALD`): geen Google-tekst en geen quotumstatus, ook niet in de audit, de PDF of
   `second_opinion_runs.context`. De echte reden staat in de log.
@@ -554,6 +587,90 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
   tabel); afgekapt staat in de log.
 - Een gewijzigde conversieselectie (Instellingen) staat pas na de volgende sync in de cijfers: de sync schrijft de
   tabellen met de selectie. Het paneel zegt dat na het opslaan in één rustige regel; er wordt geen sync gepland.
+
+## Datavolledigheid van Google: geen "data ontbreekt" voor wat er staat
+
+Besluit eigenaar (11 december 2026): de hertest van de analyses komt pas "als de fix gemaakt is waardoor we geen excuses in
+de analyse kunnen hebben dat er data ontbreekt voor een volledig beeld". Google Ads API-toegang is sinds die dag **Basic**
+(15.000 operaties per dag, `GOOGLE_DAGQUOTA`; was Explorer 2.880). Gemeten die dag (alleen SELECT): de dagopslag liep voor
+20 van de 26 klanten maanden achter, het detail per maand stond op 15 maanden tegen 25 voor account en campagne, de
+videoplaatsingen stonden allemaal onder één maand, en `ads_dimension_availability` zei voor elke dataset "13 maanden".
+
+- **Dagopslag nieuwste eerst** (`lib/sync/google-dagen.ts`): eerst vooruit tot gisteren (per tabel, account en campagne
+  eerst), daarna terug tot 24 maanden (`GOOGLE_DAG_DIEPTE_MAANDEN`). Invariant: `[vanaf, tot]` in `google_dag_stand` is
+  doorlopend gevuld. Een andere conversieselectie begint opnieuw bij de lopende maand. Regio: 24 stukken per run. De
+  inhaalslag loopt binnen het tijdbudget per klant over enkele nachten (eenmalig ~160 + ~530 maandstukken over 29 klanten).
+- **Detail 24 maanden** (`DETAIL_GETTERS` in `lib/sync/wekelijkse-laag.ts`): dezelfde regel als de historie, met een eigen
+  stand `detailVan` (eenmalig inhalen op een gewone nacht, 0 operaties extra). De zoektermen NIET: hun bewaarregel (2
+  maanden, migratie 077/135, privacy 2.3 en 7) verlengen is een besluit over een bewaartermijn; dan eerst de migratie (als
+  bestand), dan privacy in beide talen, dan G7.
+- **Geen statusfilter** meer in de maandvragen over een venster (`campaign.status = 'ENABLED'` of `IN ('ENABLED','PAUSED')`):
+  gestopte en verwijderde campagnes hoorden in het detail; een gestopte PMax gaf lege PMax-tabellen. Momentopnamen
+  (instellingen, uitsluitingen, structuur) houden hun filter. Videoplaatsingen per maand (`segments.month`), de
+  PMax-zoekcategorieën voor elke PMax-campagne met vertoningen. `ads_dimension_availability` schrijft de maanden die echt
+  kwamen (geen "13 maanden" voor een momentopname). Toets: `lib/sync/__datavolledig_sync_test.ts`.
+- **De volledigheidscontrole** (`lib/sync/volledigheid.ts`, zuiver; lezer `lib/sync/volledigheid-lezen.ts`): per klant en
+  dataset verwacht tegen aanwezig, met als uitkomst volledig, account jonger, niet van toepassing, Google levert het niet
+  (met de vaste zin), bewaarregel, inhalen loopt of ophalen mislukt. Bron: de tabellen zelf en `google_dag_stand`, niet
+  `ads_dimension_availability`. Geen Google-sync (demo, toets) of een terugtest: niets (geen blok, geen poort).
+- **In de analyses** (weekly, biweekly en monthly van Google via `buildEnrichmentContext`, de Second Opinion): een blok
+  "Databasis" in de prompt; een AUTOMATISCHE run (`triggeredBy` cron) met een gat in een benodigde dataset (`BENODIGD`)
+  krijgt 409 en wacht; een handmatige run krijgt de regel "Nog niet compleet: ..." bovenaan; de tekstpoort
+  (`poortOntbreekt`) vervangt elke "data ontbreekt"-zin over iets dat er staat (of zonder dataset) door de regel uit de
+  Databasis; de Second Opinion zet bij "Niet beoordeeld" de reden erbij. Tegenvoorbeelden: `lib/sync/__volledigheid_test.ts`,
+  voeg er een toe als je een nieuwe vindt.
+
+**De controle draaien** (alleen lezen, NIET in `scripts/gates.sh`: hij zegt iets over de stand van de sync, niet over de code):
+
+```
+node scripts/check-datavolledig.mjs                  # alle Google-klanten met een sync
+node scripts/check-datavolledig.mjs --klant <id> --alles
+node scripts/check-datavolledig.mjs --json pad.json
+```
+
+Exit 0 volledig, 1 een gat (met klant en dataset), 3 niet gemeten. Draai hem na een nacht met de nieuwe sync en vóór de
+hertest van de analyses: pas bij 0 is er geen excuus meer.
+
+## Nachtsync per accounttijdzone
+
+Besluit eigenaar (11 december 2026, taak 33, met Basic-toegang): elk Google-account synct 's nachts in zijn EIGEN
+tijdzone (`customer.time_zone`), zodat gisteren daar afgesloten is. Automatisch, geen keuze voor de gebruiker. Eerst
+03:00-05:00; dezelfde dag (besluit eigenaar: "Kunnen we 01:00 tot 03:00 doen? Dan is er ook nog tijd om later in de nacht
+de cron op alle accounts te hebben voor de analyses zodat die al klaar staan voor de dag begint.") **01:00-03:00**, met
+daarna per account het analysevenster 03:00-07:00 voor Google (Meta, LinkedIn en Microsoft na de kanaalronde; zie "De cron aanzetten"). Regels en voorbeelden in de kop van
+`lib/sync/nacht-tijdzone.ts` (zuiver); de lezer `lib/sync/nacht-stand-lezen.ts` (alleen SELECTs).
+
+- **Elk uur.** `/api/sync/cron` staat op `"7 * * * *"` (`NACHTSYNC_SCHEMA`, vercel.json; was `"15 8 * * *"`). Per uurrun
+  doet een klant mee als het lokaal 01:00-03:00 is (`NACHT_VAN_UUR`/`NACHT_TOT_UUR`) en hij voor de lokale datum van
+  vandaag nog geen geslaagde (of deels geslaagde) run heeft (twee kansen per nacht, 01:07 en 02:07), daarna dezelfde dag
+  via de INHAAL, of via het VANGNET: meer dan 27 uur geen geslaagde run en de laatste poging minstens 6 uur geleden.
+- **Zomertijd.** De wissel valt om 02:00 of 03:00 lokaal, midden in het venster. Daarom telt het venster UREN SINDS DE
+  LOKALE MIDDERNACHT (`sindsLokaleMiddernachtMs`), niet het uur op de klok: elke nacht precies twee kansen (vooruit:
+  01:07 en 03:07 zomertijd; terug: twee keer 01:07 in Los Angeles, eerst PDT en dan PST, of 01:07 en 02:07 zomertijd in
+  Amsterdam, waar de tweede 02:07, wintertijd, erbuiten valt) en per lokale datum precies één geslaagde run. N7 in de toets speelt de wisselnachten van Amsterdam en Los Angeles uur voor uur af. Een onleesbare stand: geen Google-klant (anders viel iedereen onder het vangnet).
+  Handmatig iedereen tegelijk: `?alle=true`.
+- **De tijdzone** komt uit de maandvraag FROM customer (0 operaties) en staat op de rij van de maandlaag in
+  `sync_runs.dataset_results` (`laag.tijdzone`): geen migratie. Zonder bekende tijdzone `Europe/Amsterdam`. De sync rekent
+  "vandaag" (de einddatum, `getDateRange13Months`) in die tijdzone; de eerste sync van een account nog in UTC.
+- **Quotum per quotumdag van Google** (middernacht Pacific, `quotumDagStart`): na een 429 op het dagquotum deze quotumdag
+  start er tot de reset geen Google-klant (`quotumOpDezeQuotumdag`), en de cron start niet meer dan
+  `NACHTSYNC_OPERATIES_PER_QUOTUMDAG` (15.000 - overdag - ontdekking - live plafond = 12.776; geschat uit de cronruns
+  sinds de reset, `begrensOpQuotumdag`). `MAX_EERSTE_SYNCS_PER_NACHT` geldt per quotumdag.
+- **De kanaalronde** (Meta, LinkedIn, Microsoft) één keer per dag, in de uurrun van 10:07 UTC (`KANAAL_UUR_UTC`). De
+  niet-gekoppelden krijgen hun statusrij ook alleen dan.
+- **De ontdekking** elk uur gepland (`"2 * * * *"`), per bureau één keer per lokale dag in het uur vóór de nachtsync
+  (00:00-01:00 in de bureautijdzone: de meest voorkomende accounttijdzone van zijn klanten), zelfde vangnet.
+- **Code Rood** staat nog steeds niet in vercel.json. Wie hem plant: elk uur na de nachtsync (bijvoorbeeld `"50 * * * *"`)
+  met `?na_nachtsync=true` (alleen de klanten die het afgelopen uur synchroniseerden).
+- **Live lezingen**: geen voorrangsvenster meer (`nachtsyncVenster` is weg); alleen het dagplafond.
+- **Overgang** zonder dubbele of gemiste dag: de sleutel is de lokale datum (Amsterdam ~16 uur na de laatste run van
+  08:15 UTC; vanaf de TWEEDE nacht Los Angeles ~25 uur en Tokio 8 uur: de eerste nacht kent nog geen run een tijdzone en
+  draait iedereen in het Amsterdamse venster); de vensters van de sync zijn zelfherstellend (30 dagen naloop).
+- **Datum van de sync in UTC.** `dataTotVanMaandbron` (`lib/sync/datastand.ts`) leest de sync op zijn UTC-datum. Een
+  Nederlands account synct in de zomer om 01:07 CEST = 23:07 UTC, de UTC-datum van gisteren: de maandbron zegt dan een dag
+  te vroeg "t/m" (de veilige kant). Met de tijdzone van het account erbij is dat op te lossen; nog niet gedaan.
+- Toets: `lib/sync/__nacht_tijdzone_test.ts` (ook syncClient tegen de nep-API). Na de eerste nacht na te kijken met een
+  SELECT: `nachtplanning` in het antwoord van de cron (Vercel-logs), en per klant een run om 01:07 of 02:07 lokaal.
 
 ## De browser-rookproef
 
@@ -789,19 +906,35 @@ handmatige aanroepen, zoals `score-evaluatieset.mjs --vers`. Een handmatige curl
 zonder `dry_run` telt wel als gepland, want die draait het geplande pad. `createProgressJob` eist
 `triggeredBy`.
 
-**De cron aanzetten.** Klaar, maar nog niet gepland. Besluit eigenaar (6 december 2026): pas aanzetten als er echte klanten in zitten; op alleen demo- en mockdata is elke geplande analyse weggegooid geld. Zet hem dus niet aan zonder dat akkoord. Het is deze ene regel in
+**De cron aanzetten.** Klaar, maar nog niet gepland. Besluit eigenaar (6 december 2026): pas aanzetten als er echte klanten in zitten; op alleen demo- en mockdata is elke geplande analyse weggegooid geld; en (11 december 2026) pas na betaling en voor de klanten die hij noemt. Zet hem dus niet aan zonder dat akkoord. Het is deze ene regel in
 `crons` van `vercel.json`:
 
 ```
-{ "path": "/api/cron/trigger-sops", "schedule": "45 8-11 * * *" }
+{ "path": "/api/cron/trigger-sops", "schedule": "45 * * * *" }
 ```
 
-Vier invocaties, om 08:45, 09:45, 10:45 en 11:45 UTC: na de dagsync van 08:15 (`/api/sync/cron`, klaar
-om 08:25), elk een analyse (`limit` 1). Tot 8 december 2026 stond hier `20 5-8`, na de dagsync van toen
-(05:00); die draait nu na de reset van het Google Ads-dagquotum (kop van `lib/sync/quotum.ts`). Twee dingen zijn daarvoor veranderd. De route heeft
+Elk uur op minuut 45 (`ANALYSE_CRON_SCHEMA` in `lib/scheduler/sop-venster.ts`), elk een analyse (`limit` 1). Sinds 11
+december 2026 volgt het analysevenster per account zijn tijdzone (besluit eigenaar, zie "Nachtsync per accounttijdzone"):
+het venster geldt PER KANAAL van een klant. Een Google-analyse start alleen lokaal tussen 03:00 en 07:00
+(`ANALYSE_VAN_UUR`/`ANALYSE_TOT_UUR`) en pas na een VOLLEDIG geslaagde nachtsync van die nacht (`analyseVensterBesluit`:
+een run met status success op de lokale datum; na twee deels geslaagde runs stopt de nachtsync wel, maar wacht de analyse
+als `nachtsync_onvolledig` op de volgende nacht). Per tijdzone zijn dat vier invocaties (03:45-06:45 lokaal; in een zone
+die om 03:00 wisselt, zoals Helsinki, in de wisselnachten drie of vijf); de laatste is na hoogstens 800 s om 06:58:20
+klaar. Meta, LinkedIn en Microsoft hebben geen nachtsync per tijdzone (de kanaalronde draait om 10:07 UTC,
+`KANAAL_UUR_UTC`); hun analyses starten tussen 11:00 en 15:00 UTC (`KANAAL_ANALYSE_VAN_UUR_UTC`/`_TOT_`) en pas na een
+geslaagde run van dat kanaal (status completed) met een UTC-startdatum na de laatste dag die de cadans nodig heeft
+(`kanaalVensterBesluit`, anders `wacht_op_kanaalsync`; review 11 december 2026: in het nachtvenster las elke
+kanaalanalyse een half gisteren, en die kanalen hebben geen volledigheidspoort). Die zijn dus niet vóór de werkdag klaar.
+Het overzicht noemt per kanaal `buiten_venster`, `wacht_op_nachtsync`, `nachtsync_onvolledig` of `wacht_op_kanaalsync`
+(met tijdzone en lokaal uur); een onleesbare stand start niets van dat kanaal (`nachtstand_onleesbaar`). De datum van de
+analyse blijft Amsterdam (`isSopDue` op de UTC-datum, de routes op "vandaag" in Amsterdam): vanaf ~UTC+4 wordt de
+maandanalyse een dag later due (kop van `lib/scheduler/sop-venster.ts`). Daarna eist de analyse-route nog de volledigheidspoort (`afsluitOordeel`, 409 met `uitgesteld`,
+hier `due_deferred` met uitstelreden `data`). Handmatig testen buiten het venster: `?negeer_venster=true` (ook met
+`dry_run`). Van 8 tot 11 december 2026 stond hier `45 8-11` (vier vaste invocaties na de nachtsync van 08:15 UTC), tot 8
+december `20 5-8`, na de dagsync van toen (05:00). De route heeft
 `maxDuration` 800 (het maximum van Vercel Pro met Fluid Compute; het plan staat niet in de repo, maar
 `/api/sync/cron` draait al met 600 en dat deployt niet op Hobby), omdat hij wacht op analyse-routes met
-600. En hij wacht niet meer met `fetch`: undici geeft het na 300 s zonder headers op, wat de
+600; een invocatie duurt dus korter dan het uur tot de volgende, en twee overlappen nooit. En hij wacht niet meer met `fetch`: undici geeft het na 300 s zonder headers op, wat de
 `maxDuration` ook is, en de analyse-routes sturen pas aan het eind headers. Alle aanroepen uit de cron
 gaan via `interneAanroep` (`lib/scheduler/interne-aanroep.ts`, node:http met een eigen deadline). Van de
 51 afgeronde knop- en testruns sinds augustus duurden er 7 langer dan 300 s (biweekly tot 508 s); dat
@@ -810,10 +943,18 @@ als zijn volle 600 s plus upload nog in de invocatie past (`lib/scheduler/sop-ti
 past komt terug als `due_deferred` met een `uitstelreden`.
 
 Reken op twee pieken. Bij het aanzetten is alles due (de laatste runs zijn van augustus en september):
-ongeveer 33 items, 9 nachten achterstand. En op de 1e van elke maand worden alle maandanalyses tegelijk
-due; de laatste komt dan op de 7e tot 9e. Eerder nodig: verbreed het venster, niet `limit`. Kosten,
+ongeveer 33 items (~24 Google in de vier nachtinvocaties, ~9 kanaal in de vier middaginvocaties: ~6 nachten
+achterstand). En op de 1e van elke maand worden alle maandanalyses tegelijk due; de laatste komt dan uiterlijk op de 7e
+tot 9e. Capaciteit: hoogstens één analyse per uur-invocatie (`limit` 1) voor ALLE tijdzones en kanalen samen; tijdzones
+met overlappende vensters delen die (Amsterdam en Londen delen er drie, Parijs, Berlijn en Amsterdam alle vier; vier
+due maandanalyses in Amsterdam en vier in Londen zijn samen vijf invocaties, niet acht), de laagste klant-id gaat voor.
+Met alle klanten in Nederland: vier Google-analyses per nacht, zoals voorheen, plus vier kanaalanalyses na de
+kanaalronde. Eerder nodig: verbreed het venster (`ANALYSE_TOT_UUR`), niet `limit`. Kosten,
 geschat uit `llm_usage.cost_eur`: ~0,12 euro per run, ~19 runs per week voor de 8 klanten met
-`sops_enabled`, dus ~0,33 euro per nacht en hooguit ~0,90 (vier runs, zo in de pieken). De steekproef
+`sops_enabled`, dus ~0,33 euro per dag en hooguit ~0,90 per nacht voor Google en ~1,80 per dag met de kanalen (zo in de
+pieken). Het volume volgt de due klanten, niet het aantal invocaties: een uur zonder klant in zijn venster kost niets. De
+harde bovengrens is 24 analyses per dag (~2,90 euro gemiddeld, ~5,30 tegen de duurste run), alleen met due klanten in
+zoveel tijdzones dat hun vensters samen elk uur dekken. De steekproef
 voor weekly en biweekly is klein en onvolledig (niet elke run logt in `llm_usage`), en de synthese zit
 er niet in. De volledige onderbouwing staat in de kop van `app/api/cron/trigger-sops/route.ts`.
 
