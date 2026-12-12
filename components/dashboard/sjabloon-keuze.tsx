@@ -6,9 +6,10 @@
 
 import { SJABLOON_IDS, SJABLOON_LABEL, isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import { SJABLOON_UITLEG } from "@/lib/indeling/sjablonen";
-import { sjabloonEffectZin, sjabloonKiesbaar, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
+import { kanaalVariantOmschrijving, sjabloonEffectZin, sjabloonKiesbaar, sjabloonToontVariant, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
+import type { Kanaal } from "@/lib/kanalen/beschikbaar";
 
-export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-woorden", heeftOmzet = null }: {
+export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-woorden", heeftOmzet = null, kanaal }: {
   /** Het sjabloon dat nu voor de klant geldt. */
   huidig: SjabloonId;
   /** Wat in deze editor gekozen is (nog niet opgeslagen); null = niets gekozen. */
@@ -18,8 +19,12 @@ export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-
   effect?: SjabloonEffect;
   /** Of de klant omzet heeft: zonder omzet noemt de zin ook de woorden. */
   heeftOmzet?: boolean | null;
+  /** Het kanaaltabblad: zet het sjabloon daar de blokken (sjabloonToontVariant), dan beschrijft elk kaartje
+   *  de kanaalvariant en niet het Overzicht (review 12 december 2026). */
+  kanaal?: Kanaal;
 }) {
   const actief = gekozen ?? huidig;
+  const omschrijving = (s: SjabloonId) => (kanaal && sjabloonToontVariant(effect) ? kanaalVariantOmschrijving(s, kanaal) : SJABLOON_UITLEG[s]);
   const zin = (
     <p data-sjabloon-hele-klant data-sjabloon-effect={effect} className="text-micro text-muted-foreground">
       {sjabloonEffectZin(effect, gekozen !== null && gekozen !== huidig ? SJABLOON_LABEL[gekozen] : null, heeftOmzet)}
@@ -39,7 +44,7 @@ export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-
               <span className="text-[14px] font-semibold text-brand-gray">{SJABLOON_LABEL[s]}</span>
               {huidig === s && <span className="rounded-full bg-primary px-1.5 py-px text-micro font-medium text-white">Huidig</span>}
             </span>
-            <span className="mt-0.5 block text-micro text-muted-foreground">{SJABLOON_UITLEG[s]}</span>
+            <span className="mt-0.5 block text-micro text-muted-foreground">{omschrijving(s)}</span>
           </button>
         ))}
       </div>
@@ -50,7 +55,7 @@ export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-
           className="min-h-11 w-full rounded-lg border border-border bg-card px-3 text-[15px] text-brand-gray">
           {SJABLOON_IDS.map((s) => <option key={s} value={s}>{SJABLOON_LABEL[s]}</option>)}
         </select>
-        <p className="rounded-[10px] bg-brand-blue/10 px-3 py-2 text-micro text-brand-gray">{SJABLOON_UITLEG[actief]}</p>
+        <p className="rounded-[10px] bg-brand-blue/10 px-3 py-2 text-micro text-brand-gray">{omschrijving(actief)}</p>
       </div>
       {zin}
     </>

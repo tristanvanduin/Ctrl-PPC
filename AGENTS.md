@@ -560,10 +560,14 @@ paginaweergaven; de gebruiker zag daarna de ruwe 429.
 Besluit eigenaar (12 december 2026): bij een klant met maar één kanaal (geen tabblad Alle kanalen) is het kanaaltabblad
 het Overzicht, en het sjabloon (opgeslagen, of `?indeling=sjabloon:`) bepaalt daar de blokken: een kanaalvariant per
 sjabloon uit de bestaande kanaalcatalogus (`KANAAL_SJABLOON_BLOKKEN` in `lib/indeling/kanaal-sjabloon.ts`). Een eigen
-kanaalindeling van de klant wint; klanten met meer kanalen (en de demo) veranderen niet. De woorden blijven de
-kanaaltaal (met omzet omzet en ROAS, ook in de PDF); wat een sjabloon vraagt en de klant niet heeft (beurs,
-landcijfers, leads, omzet) staat als rustige uitleg boven de blokken. De PDF volgt het sjabloon al los van het aantal
-kanalen. `?demokanaal=<kanaal>` maakt alleen van een demo-klant een klant met één kanaal (de rookproef,
+kanaalindeling van de klant wint; klanten met meer kanalen (en de demo) veranderen niet. De woorden in de band blijven de
+kanaaltaal (met conversiewaarde omzet en ROAS); wat een sjabloon vraagt en de klant niet heeft (beurs of beurseditie,
+regio's, leads, omzet) staat als rustige uitleg boven de blokken (zonder verwijzing naar Instellingen voor een
+meekijker). "Niet voor klant" van het bureau en van het Overzicht gaat mee naar de variant; de server geeft een viewer
+een bureaulijst daarom als `bureaustandaard` met de verborgen blokken als alleen `{ id, voorKlant: false }`. De PDF
+volgt met zijn opbouw het sjabloon al los van het aantal kanalen (zijn taal komt uit het voorstel). Open voor de
+eigenaar (review 12 december 2026): Leadgen B2B met een conversiewaarde per lead (nu omzettaal), omzet en ROAS in het
+verloop en de campagnetabel bij E-commerce, en een blok voor regio's en locaties bij Lokaal. `?demokanaal=<kanaal>` maakt alleen van een demo-klant een klant met één kanaal (de rookproef,
 `EEN_KANAAL_PROEFPAGINAS`). Toets: `lib/indeling/__kanaal_sjabloon_variant_test.ts`; uitleg en tabel:
 `docs/fase7-kanaaltabs-indeling.md`, "Een klant met één kanaal".
 

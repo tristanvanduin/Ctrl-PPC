@@ -165,18 +165,26 @@ export async function leesKanaalIndelingen(db: SupabaseClient, clientId: string)
 }
 
 /**
- * Wat een viewer van de kanaalindelingen krijgt: per kanaal de GELDENDE lijst (klant, anders bureau)
- * zonder de blokken "niet voor klant", als keuze (mag leeg zijn); geen bureaustandaard. Een kanaal zonder
- * keuze en zonder bureaustandaard heeft geen sleutel: de productstandaard, die niets verborgens bevat.
+ * Wat een viewer van de kanaalindelingen krijgt: per kanaal de GELDENDE lijst zonder de blokken "niet voor
+ * klant" (mag leeg zijn). Een eigen lijst van de klant als keuze. Een lijst van het BUREAU als
+ * bureaustandaard, met de verborgen blokken als alleen `{ id, voorKlant: false }` (review 12 december 2026):
+ * bij een klant met één kanaal gaat het sjabloon van de klant voor de kanaalindeling van het bureau
+ * (kanaal-sjabloon.ts), en de browser moet dan weten welke blokken van die variant het bureau voor de klant
+ * verborg (kiesKanaalIndeling neemt de vlag over). Het id zegt alleen dat het blok verborgen is; zijn data
+ * gaat niet mee, en voorKijkerKanaal laat het weg voor het getekend wordt. Een kanaal zonder keuze en zonder
+ * bureaustandaard heeft geen sleutel: de productstandaard, die niets verborgens bevat.
  */
 export function kanaalVoorKijker(a: KanaalIndelingenAntwoord): KanaalIndelingenAntwoord {
   const keuze: Partial<Record<Kanaal, KanaalBlokInstelling[]>> = {};
+  const bureaustandaard: Partial<Record<Kanaal, KanaalBlokInstelling[]>> = {};
   for (const k of KANAAL_TABS) {
-    const geldt = kiesKanaalIndeling({ url: null, keuze: a.keuze[k], bureau: a.bureaustandaard[k] }).blokken;
-    const zichtbaar = voorKijkerKanaal(k, geldt);
-    if (zichtbaar !== null) keuze[k] = zichtbaar;
+    const geldt = kiesKanaalIndeling({ url: null, keuze: a.keuze[k], bureau: a.bureaustandaard[k] });
+    const zichtbaar = voorKijkerKanaal(k, geldt.blokken);
+    if (zichtbaar === null) continue;
+    if (geldt.bron !== "bureau") { keuze[k] = zichtbaar; continue; }
+    bureaustandaard[k] = (geldt.blokken ?? []).map((b) => (zichtbaar.some((z) => z.id === b.id) ? { ...zichtbaar.find((z) => z.id === b.id)! } : { id: b.id, voorKlant: false }));
   }
-  return { keuze, bureaustandaard: {} };
+  return { keuze, bureaustandaard };
 }
 
 /** Het antwoord voor één klant. De toegang tot de klant is vooraf getoetst door de aanroeper. */

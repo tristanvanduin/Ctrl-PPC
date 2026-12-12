@@ -54,7 +54,8 @@ export const KANAAL_EDITOR_PROEFPAGINA = ["kanaal editor open", "editor=open", "
 // en zet het sjabloon de blokken (lib/indeling/kanaal-sjabloon.ts). De demo heeft vier kanalen; met
 // ?demokanaal=<kanaal> doet een demo-klant (en alleen die) alsof hij er één heeft. Per sjabloon eist de
 // proef het merkteken data-kanaal-sjabloon op het tabblad (Standaard: zonder merkteken, het tabblad van
-// altijd), en op Microsoft met Lokaal de rustige uitleg (Microsoft heeft geen landcijfers).
+// altijd, ook ?indeling=sjabloon:standaard), en op Microsoft met Lokaal de rustige uitleg (regio's en
+// locaties toont Ctrl PPC nog niet). De test legt elke selector naast het merkteken dat de pagina afleidt.
 // lib/indeling/__indeling_poorten_test.ts eist elk sjabloon in deze lijst.
 /** [kanaal, sjabloon, selector die er moet staan] */
 export const EEN_KANAAL_PROEFPAGINAS = [

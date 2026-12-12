@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { loadClientSettingsRij } from "@/lib/client-settings";
 import { today } from "@/lib/reporting-date";
 import { NASLEEP_WEKEN, selectActiveEdition, type FairEventCfg, type UpcomingEdition } from "./fair-weeks";
+import { beursStandUit, type BeursStand } from "@/lib/indeling/kanaal-sjabloon";
 
 // Leest de beurzen van de klant (client_settings.rai_events, migratie 024) en bepaalt over welke
 // editie de pagina gaat: de aankomende, of de vorige zolang die in zijn nasleep zit. Eén plek,
@@ -21,29 +22,40 @@ import { NASLEEP_WEKEN, selectActiveEdition, type FairEventCfg, type UpcomingEdi
 // event met die afkorting, of een cadans waaruit geen volgende datum te bepalen valt. De
 // kalenderweergave blijft dan gewoon staan.
 
-export function useUpcomingEdition(clientId: string, selectedGeo: string | null = null): UpcomingEdition | null {
+function useBeurzen(clientId: string, selectedGeo: string | null): { editie: UpcomingEdition | null; stand: BeursStand } {
   // Met de klant erbij opgeslagen: bij een klantwissel tellen de events van de vorige klant niet
   // meer, ook niet in de render vóór het nieuwe antwoord binnen is.
-  const [geladen, setGeladen] = useState<{ clientId: string; events: FairEventCfg[] | null } | null>(null);
+  const [geladen, setGeladen] = useState<{ clientId: string; events: FairEventCfg[] | null; fout: boolean } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     loadClientSettingsRij(clientId)
-      .then(({ data }) => {
+      .then(({ data, error }) => {
         if (cancelled) return;
         const ev = (data?.rai_events as { events?: FairEventCfg[] } | null)?.events;
-        setGeladen({ clientId, events: Array.isArray(ev) && ev.length > 0 ? ev : null });
+        setGeladen({ clientId, events: Array.isArray(ev) && ev.length > 0 ? ev : null, fout: !!error });
       });
     return () => { cancelled = true; };
   }, [clientId]);
 
-  const events = geladen?.clientId === clientId ? geladen.events : null;
+  const vanKlant = geladen?.clientId === clientId ? geladen : undefined;
+  const events = vanKlant ? vanKlant.events : null;
 
   // De datum als string in de afhankelijkheden: na middernacht (Amsterdam) kiest de volgende
   // render opnieuw, zonder dat het object elke render nieuw is.
   const vandaag = today();
-  return useMemo(
+  const editie = useMemo(
     () => (events ? selectActiveEdition(events, vandaag, { selectedGeo, nasleepWeken: NASLEEP_WEKEN }) : null),
     [events, vandaag, selectedGeo],
   );
+  return { editie, stand: beursStandUit(vanKlant, editie) };
+}
+
+export function useUpcomingEdition(clientId: string, selectedGeo: string | null = null): UpcomingEdition | null {
+  return useBeurzen(clientId, selectedGeo).editie;
+}
+
+/** De stand van de beurzen (BeursStand). Leest dezelfde gedeelde client_settings-rij: geen extra verzoek. */
+export function useBeursStand(clientId: string, selectedGeo: string | null = null): BeursStand {
+  return useBeurzen(clientId, selectedGeo).stand;
 }

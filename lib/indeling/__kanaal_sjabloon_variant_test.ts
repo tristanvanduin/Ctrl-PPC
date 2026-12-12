@@ -10,6 +10,8 @@
 //   B  Het oude gat: een opgeslagen sjabloon verandert nu wat het enige kanaaltabblad tekent; meer kanalen niet.
 //   P  Een viewer: niets verborgens terug via het sjabloon of de adresbalk.
 //   U  De rustige uitleg als het sjabloon iets vraagt wat de klant niet heeft.
+//   M  Het merkteken data-kanaal-sjabloon (Standaard: geen).
+//   O  De omschrijving op de kaartjes bij één kanaal: de blokken van de variant.
 //   D  ?demokanaal= alleen voor een demo-klant.
 //   S  Het dashboard: lagen, merkteken, uitleg, editor.
 //   R  De PDF volgt bij één kanaal het sjabloon (fase 6).
@@ -21,11 +23,15 @@ import type { Kanaal } from "../kanalen/beschikbaar";
 import { KANAAL_STANDAARD, KANAAL_TABS, MAX_BLOKKEN, isKanaalBlokId, kanaalDefinitie, type KanaalBlokContext, type KanaalBlokId } from "./kanaal-catalogus";
 import { kanaalLijstVoorPagina, kanaalRasterTekst, kiesKanaalIndeling, valideerKanaalIndeling, type KanaalBlokInstelling } from "./kanaal-indeling";
 import {
-  KANAAL_SJABLOON_BLOKKEN, isEnigKanaal, kanaalSjabloonLagen, kanaalSjabloonVariant, kanalenMetDemoKanaal, sjabloonUitlegOpKanaal,
+  KANAAL_SJABLOON_BLOKKEN, isEnigKanaal, kanaalSjabloonLagen, kanaalSjabloonMerkteken, kanaalSjabloonVariant, kanaalVariantOmschrijving, kanalenMetDemoKanaal,
+  beursStandUit, sjabloonToontVariant, sjabloonUitlegOpKanaal, type BeursStand,
 } from "./kanaal-sjabloon";
 import { indelingUitUrl } from "./indeling-url";
 import type { DashboardIndeling } from "./sjablonen";
 import { STANDAARD_TAKKEN, bouwOpbouw, kiesRapportIndeling, type RapportInhoud } from "../client-reports/rapport-opbouw";
+import { kanaalVoorKijker } from "./indeling-server";
+import { heeftOmzetIn, type Kanaaltaal } from "./kanaaltaal";
+import { selectActiveEdition, type FairEventCfg, type UpcomingEdition } from "../fair/fair-weeks";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -57,12 +63,21 @@ console.log("V de kanaalvariant");
     KANAAL_TABS.every((k) => { const v = kanaalSjabloonVariant("management", k)!; return v.length <= 5 && v.every((b) => !tabel.has(b.id)); }));
   check("V6 Leadgen B2B: op elk kanaal waar budget weglekt (zoektermen op Google, campagnes elders)",
     KANAAL_TABS.every((k) => kanaalSjabloonVariant("leadgen_b2b", k)!.some((b) => b.id === (k === "google" ? "zoektermen" : "weglekken"))));
-  check("V7 Lokaal: de markten en landen voorop waar het kanaal ze heeft",
-    KANAAL_TABS.every((k) => (isKanaalBlokId(k, "geo") ? kanaalSjabloonVariant("lokaal", k)![0].id === "geo" : !kanaalSjabloonVariant("lokaal", k)!.some((b) => b.id === "geo"))));
+  // Review 12 december 2026: "Markten en landen" is een wereldkaart per land; bij een lokale klant in één land
+  // een kaart met één land. Lokaal toont wat het op Alle kanalen toont (SJABLOON_BLOKKEN.lokaal: pacing,
+  // maandtrend, campagnes), en de uitleg zegt dat regio's en locaties er nog niet zijn.
+  check("V7 Lokaal: geen wereldkaart, wel het tempo, het verloop en de campagnes, op elk kanaal",
+    KANAAL_TABS.every((k) => ids(kanaalSjabloonVariant("lokaal", k)) === "pacing,verloop,campagnes"));
   check("V8 Beurs: eerst het tempo, dan de beurs (Google: de beursweergave van maandprestaties)",
     KANAAL_TABS.every((k) => { const v = ids(kanaalSjabloonVariant("beurs", k)).split(","); return v[0] === "pacing" && v[1] === (k === "google" ? "maandprestaties" : "beursweken"); }));
-  check("V9 E-commerce: het jaar tegen het doel en het verloop voorop, de advertenties erbij waar die bestaan",
-    KANAAL_TABS.every((k) => { const v = ids(kanaalSjabloonVariant("ecommerce", k)).split(","); return v[0] === "jaaroverzicht" && v[1] === "verloop" && v.includes("creatives") === isKanaalBlokId(k, "creatives"); }));
+  // Review 12 december 2026: op Google is het verloop de CPA-trend en heeft de campagnetabel geen omzet;
+  // maandprestaties heeft omzet en ROAS. Dus maandprestaties direct na het jaar, de verdeling erbij, geen verloop.
+  check("V9 E-commerce: het jaar, dan maandprestaties (omzet en ROAS), de verdeling waar die bestaat, geen CPA-trend",
+    KANAAL_TABS.every((k) => {
+      const v = ids(kanaalSjabloonVariant("ecommerce", k)).split(",");
+      return v[0] === "jaaroverzicht" && v[1] === "maandprestaties" && !v.includes("verloop")
+        && v.includes("verdeling") === isKanaalBlokId(k, "verdeling") && v.includes("creatives") === isKanaalBlokId(k, "creatives");
+    }));
   check("V10 elk id in de varianten bestaat op minstens één kanaal",
     ANDERE.every((s) => KANAAL_SJABLOON_BLOKKEN[s].every((id) => KANAAL_TABS.some((k) => isKanaalBlokId(k, id)))));
 }
@@ -148,22 +163,110 @@ console.log("P een viewer");
   check("P3 nog niet gelezen: dicht (een leeg raster)", p3 !== null && p3.length === 0);
   const geenViewer = kanaalLijstVoorPagina("google", { url: null, keuze: null, bureau: null, kijker: false, gelezen: true, sjabloon: lagen.geldend });
   check("P4 geen viewer: de hele variant, met zoektermen", ids(geenViewer) === ids(kanaalSjabloonVariant("leadgen_b2b", "google")));
+  // Review 12 december 2026 (het tegenvoorbeeld): een OPGESLAGEN sjabloon van de klant gaat voor de
+  // kanaalindeling van het bureau, en de variant had geen vlaggen: pacing kwam terug voor de viewer.
+  const ecom = kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: null, keuze: { sjabloon: "ecommerce", blokken: null }, bureau: null });
+  const p5 = kanaalLijstVoorPagina("google", { url: null, keuze: null, bureau: [{ id: "pacing", voorKlant: false }, { id: "gezondheid" }], kijker: true, gelezen: true, sjabloon: ecom.geldend });
+  check("P5 opgeslagen sjabloon en een bureaulijst met pacing niet voor klant: pacing blijft weg voor de viewer",
+    p5 !== null && !p5.some((b) => b.id === "pacing") && p5.some((b) => b.id === "maandprestaties"), ids(p5));
+  const p5b = kanaalLijstVoorPagina("google", { url: null, keuze: null, bureau: [{ id: "pacing", voorKlant: false }], kijker: false, gelezen: true, sjabloon: ecom.geldend });
+  check("P5b ... en voor de beheerder staat pacing er met het oogje dicht (de vlag gaat mee)",
+    p5b?.find((b) => b.id === "pacing")?.voorKlant === false, JSON.stringify(p5b));
+  // Wat de klant op zijn Overzicht als "niet voor klant" markeerde, gaat mee naar de variant.
+  const overzicht: DashboardIndeling = { sjabloon: "ecommerce", blokken: [{ id: "kerncijfers" }, { id: "pacing", voorKlant: false }, { id: "campagnes" }] };
+  const beheer = kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: null, keuze: overzicht, bureau: null });
+  check("P6 de vlag van het Overzicht gaat mee naar de variant", beheer.geldend!.blokken!.find((b) => b.id === "pacing")?.voorKlant === false);
+  const p6 = kanaalLijstVoorPagina("google", { url: null, keuze: null, bureau: null, kijker: true, gelezen: true, sjabloon: beheer.geldend });
+  check("P6b ... en dus niet voor de viewer", p6 !== null && !p6.some((b) => b.id === "pacing"), ids(p6));
+  // Een viewer kreeg het Overzicht al zonder de verborgen blokken (voorKijker): wat er niet meer in staat,
+  // komt via de variant niet terug. Blokken die het Overzicht niet kent (maandprestaties) blijven.
+  const kijkerLagen = kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: null, keuze: { sjabloon: "ecommerce", blokken: [{ id: "kerncijfers" }, { id: "campagnes" }] }, bureau: null, kijker: true });
+  check("P7 viewer: een gedeeld blok dat niet in zijn Overzicht staat (pacing, verdeling, creatives) komt niet terug",
+    ids(kijkerLagen.geldend!.blokken) === "jaaroverzicht,maandprestaties,campagnes", ids(kijkerLagen.geldend!.blokken));
+  const kijkerUrl = kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: indelingUitUrl("sjabloon:beurs"), keuze: { sjabloon: "ecommerce", blokken: [{ id: "campagnes" }] }, bureau: null, kijker: true });
+  check("P7b ... ook niet via een sjabloon in de adresbalk", !kijkerUrl.url!.blokken!.some((b) => b.id === "pacing" || b.id === "geo"), ids(kijkerUrl.url!.blokken));
+  check("P7c een viewer met een Overzicht zonder verborgen blokken (blokken null): de hele variant",
+    ids(kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: null, keuze: sjabloon("ecommerce"), bureau: null, kijker: true }).geldend!.blokken) === ids(kanaalSjabloonVariant("ecommerce", "google")));
+  // De server: een bureaulijst gaat als bureaustandaard naar de viewer, met de verborgen blokken als alleen
+  // { id, voorKlant: false }; dan gaat het sjabloon van de klant voor, zonder het verborgen blok.
+  const vanServer = kanaalVoorKijker({ keuze: {}, bureaustandaard: { google: [{ id: "pacing", voorKlant: false }, { id: "verloop" }] } });
+  check("P8 de server: de bureaulijst als bureaustandaard, verborgen als vlag", JSON.stringify(vanServer.bureaustandaard.google) === JSON.stringify([{ id: "pacing", voorKlant: false }, { id: "verloop" }])
+    && vanServer.keuze.google === undefined, JSON.stringify(vanServer));
+  const p8 = kanaalLijstVoorPagina("google", { url: null, keuze: vanServer.keuze.google, bureau: vanServer.bureaustandaard.google, kijker: true, gelezen: true, sjabloon: ecom.geldend });
+  const p8beheer = kanaalLijstVoorPagina("google", { url: null, keuze: null, bureau: [{ id: "pacing", voorKlant: false }, { id: "verloop" }], kijker: false, gelezen: true, sjabloon: ecom.geldend });
+  check("P8b de viewer ziet dezelfde variant als de beheerder, zonder pacing", p8 !== null && !p8.some((b) => b.id === "pacing")
+    && ids(p8) === ids((p8beheer ?? []).filter((b) => b.id !== "pacing")), `${ids(p8)} / ${ids(p8beheer)}`);
+  const zonderSjabloon = kanaalLijstVoorPagina("google", { url: null, keuze: vanServer.keuze.google, bureau: vanServer.bureaustandaard.google, kijker: true, gelezen: true });
+  check("P8c meer kanalen (geen laag): de viewer ziet de bureaulijst zonder het verborgen blok, zoals altijd", ids(zonderSjabloon) === "verloop");
 }
 
 // ── U: de rustige uitleg ─────────────────────────────────────────────────────────────────────────
 console.log("U de uitleg");
 {
-  const u = (s: SjabloonId, k: Kanaal, beurs: boolean, heeftOmzet: boolean | null) => sjabloonUitlegOpKanaal({ sjabloon: s, k, beurs, heeftOmzet });
-  check("U1 Beurs zonder beurseditie: uitleg met waar je hem invoert; met een beurs geen", (u("beurs", "google", false, true) ?? "").includes("geen beurs ingevoerd")
-    && (u("beurs", "google", false, true) ?? "").includes("Beurzen & momenten") && u("beurs", "google", true, true) === null);
-  check("U2 Lokaal op Microsoft (geen landcijfers): uitleg; op Google niet", (u("lokaal", "microsoft", false, true) ?? "").includes("geen cijfers per land of regio") && u("lokaal", "google", false, true) === null);
-  check("U3 Leadgen bij een klant met omzet: de woorden blijven omzet, en dat staat er", (u("leadgen_b2b", "google", false, true) ?? "").includes("omzet en ROAS")
-    && u("leadgen_b2b", "google", false, false) === null && u("leadgen_b2b", "google", false, null) === null);
-  check("U4 E-commerce zonder omzet: uitleg; met omzet of nog onbekend niet", (u("ecommerce", "google", false, false) ?? "").includes("nog geen omzet gemeten")
-    && u("ecommerce", "google", false, true) === null && u("ecommerce", "google", false, null) === null);
-  check("U5 Standaard en Management: niets te zeggen", u("standaard", "google", false, false) === null && u("management", "microsoft", false, false) === null);
-  const alle = SJABLOON_IDS.flatMap((s) => KANAAL_TABS.flatMap((k) => [false, true].flatMap((b) => [true, false, null].map((o) => u(s, k, b, o))))).filter((x): x is string => x !== null);
+  const u = (s: SjabloonId, k: Kanaal, beurs: BeursStand, heeftOmzet: boolean | null, taal: Kanaaltaal = "omzet", metInstellingen = true) =>
+    sjabloonUitlegOpKanaal({ sjabloon: s, k, beurs, heeftOmzet, taal, metInstellingen });
+  check("U1 Beurs zonder ingevoerde beurs: uitleg met waar je hem invoert; met een editie geen", (u("beurs", "google", "geen-events", true) ?? "").includes("geen beurs ingevoerd")
+    && (u("beurs", "google", "geen-events", true) ?? "").includes("Beurzen & momenten") && u("beurs", "google", "editie", true) === null);
+  // Review 12 december 2026: de zin flitste tijdens het laden, en loog bij beurzen zonder aankomende editie.
+  check("U1b nog aan het laden of niet te lezen: geen uitleg", u("beurs", "google", "laadt", true) === null && u("beurs", "google", "onbekend", true) === null);
+  const geenEditie = u("beurs", "google", "geen-editie", true) ?? "";
+  check("U1c wel beurzen, geen aankomende of lopende editie: een eigen zin, niet 'nog geen beurs ingevoerd'",
+    geenEditie.includes("geen aankomende of lopende beurseditie") && !geenEditie.includes("ingevoerd"), geenEditie);
+  check("U1d beursStandUit: laden, fout, geen events, events zonder editie, editie",
+    beursStandUit(undefined, null) === "laadt" && beursStandUit({ events: null, fout: true }, null) === "onbekend"
+    && beursStandUit({ events: null, fout: false }, null) === "geen-events"
+    && beursStandUit({ events: [{ name: "Verzonnen beurs", editions: [{ date: "2025-03-01" }] } as unknown as FairEventCfg], fout: false }, null) === "geen-editie"
+    && beursStandUit({ events: [{ name: "Verzonnen beurs", editions: [{ date: "2027-03-01" }] } as unknown as FairEventCfg], fout: false }, { fairDate: "2027-03-01" } as unknown as UpcomingEdition) === "editie");
+  // Een Google-only klant met één editie van vorig voorjaar zonder cadans: selectActiveEdition geeft null, en
+  // dan is de stand geen-editie, niet geen-events.
+  const vorigVoorjaar = [{ name: "Verzonnen beurs", abbrev: "VB", editions: [{ date: "2025-04-10" }] }] as unknown as FairEventCfg[];
+  check("U1e het tegenvoorbeeld: een voorbije editie zonder cadans geeft geen-editie",
+    beursStandUit({ events: vorigVoorjaar, fout: false }, selectActiveEdition(vorigVoorjaar, "2026-12-12")) === "geen-editie");
+  check("U2 Lokaal: op elk kanaal de uitleg dat Ctrl PPC regio's en locaties nog niet toont, zonder bewering over het platform",
+    KANAAL_TABS.every((k) => { const t = u("lokaal", k, "geen-events", true) ?? ""; return t.includes("toont Ctrl PPC nog niet") && !t.includes("levert geen"); }));
+  check("U3 Leadgen met conversiewaarde: zegt 'conversiewaarde', niet 'meet omzet'", (u("leadgen_b2b", "google", "geen-events", true) ?? "").includes("conversiewaarde")
+    && !(u("leadgen_b2b", "google", "geen-events", true) ?? "").includes("meet omzet")
+    && u("leadgen_b2b", "google", "geen-events", false, "leads") === null && u("leadgen_b2b", "google", "geen-events", null) === null);
+  // Het tegenvoorbeeld van de review: waarde 1 per lead (de standaardwaarde) telt als conversiewaarde.
+  const perLead = heeftOmzetIn([[{ revenue: 120 }, { revenue: 120 }]]);
+  check("U3b een leadklant met waarde 1 per lead heeft volgens de regel 'omzet': de uitleg noemt het een conversiewaarde",
+    perLead === true && (u("leadgen_b2b", "google", "geen-events", perLead) ?? "").startsWith("Deze klant stuurt een conversiewaarde mee"));
+  check("U4 E-commerce zonder omzet en met de omzettaal: uitleg; met omzet, onbekend of een andere taal niet", (u("ecommerce", "google", "geen-events", false) ?? "").includes("nog geen omzet gemeten")
+    && u("ecommerce", "google", "geen-events", true) === null && u("ecommerce", "google", "geen-events", null) === null
+    && u("ecommerce", "google", "geen-events", false, "conversies") === null);
+  check("U5 Standaard en Management: niets te zeggen", u("standaard", "google", "geen-events", false) === null && u("management", "microsoft", "geen-events", false) === null);
+  check("U7 een meekijker (geen Instellingen): geen verwijzing naar Instellingen",
+    (["beurs", "ecommerce"] as const).every((s) => { const t = u(s, "google", s === "beurs" ? "geen-events" : "geen-events", false, "omzet", false); return t !== null && !t.includes("Instellingen"); }));
+  const standen: BeursStand[] = ["laadt", "onbekend", "geen-events", "geen-editie", "editie"];
+  const alle = SJABLOON_IDS.flatMap((s) => KANAAL_TABS.flatMap((k) => standen.flatMap((b) => [true, false, null].flatMap((o) => (["omzet", "leads", "conversies"] as const).map((t) => u(s, k, b, o, t))))))
+    .filter((x): x is string => x !== null);
   check("U6 geen cijfers en geen plaatshouders in de uitleg", alle.every((t) => !/\d/.test(t.replace("B2B", "")) && !/TBD|te bevestigen|\{|\}/.test(t)));
+}
+
+// ── M: het merkteken ─────────────────────────────────────────────────────────────────────────────
+console.log("M het merkteken");
+{
+  for (const s of SJABLOON_IDS) {
+    const lagen = kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: indelingUitUrl(`sjabloon:${s}`), keuze: null, bureau: null });
+    const bron = kiesKanaalIndeling({ url: null, keuze: null, bureau: null, sjabloon: lagen.url }).bron;
+    check(`M1 ?indeling=sjabloon:${s}: merkteken ${s === "standaard" ? "geen" : s}`, kanaalSjabloonMerkteken(lagen, bron) === (s === "standaard" ? null : s));
+  }
+  const lagen = kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: null, keuze: sjabloon("beurs"), bureau: null });
+  check("M2 een eigen kanaalindeling wint: geen merkteken", kanaalSjabloonMerkteken(lagen, "keuze") === null && kanaalSjabloonMerkteken(lagen, "bureau") === null);
+}
+
+// ── O: de omschrijving op de kaartjes ────────────────────────────────────────────────────────────
+console.log("O de kaartjes");
+{
+  for (const s of ANDERE) for (const k of KANAAL_TABS) {
+    const o = kanaalVariantOmschrijving(s, k).toLowerCase();
+    check(`O1 ${s}/${k}: het kaartje noemt de blokken van de variant, in volgorde`, (() => {
+      let vanaf = 0;
+      return kanaalSjabloonVariant(s, k)!.every((b) => { const i = o.indexOf(kanaalDefinitie(k, b.id).naam.toLowerCase(), vanaf); vanaf = i + 1; return i >= 0; });
+    })(), o);
+  }
+  check("O2 Management belooft op het tabblad geen verloop (dat de variant niet heeft)", !kanaalVariantOmschrijving("management", "google").toLowerCase().includes("verloop"));
+  check("O3 Standaard: het tabblad van altijd", kanaalVariantOmschrijving("standaard", "google").includes("zoals het altijd was"));
 }
 
 // ── D: ?demokanaal= ──────────────────────────────────────────────────────────────────────────────
@@ -182,12 +285,18 @@ console.log("S het dashboard");
 {
   const dash = lees("components/dashboard/client-dashboard.tsx");
   check("S1 de lagen per kanaal uit het aantal kanalen, de adresbalk, de keuze en de bureaustandaard",
-    /kanaalSjabloonLagen\(\{ kanalen, k, url, keuze: indeling\.klantIndeling, bureau: indeling\.bureauIndeling \}\)/.test(dash));
+    /kanaalSjabloonLagen\(\{ kanalen, k, url, keuze: indeling\.klantIndeling, bureau: indeling\.bureauIndeling, kijker \}\)/.test(dash));
   check("S2 de geldende kanaalindeling (de editor) kent de opgeslagen laag",
     /kiesKanaalIndeling\(\{ url: null, keuze: indeling\.kanaalKeuze\[k\], bureau: indeling\.kanaalBureau\[k\], sjabloon: sjabloonLagen\[k\]\.geldend \}\)/.test(dash));
   check("S3 het merkteken data-kanaal-sjabloon en de uitleg data-sjabloon-uitleg", dash.includes("data-kanaal-sjabloon={tabbladSjabloon ?? undefined}") && dash.includes("data-sjabloon-uitleg="));
   check("S4 ?demokanaal= alleen voor een demo-klant", /kanalenMetDemoKanaal\(\{ demo: isDemoClientId\(client\.id\), ruw: demoKanaalParam, kanalen: kanalenGeladen \}\)/.test(dash));
-  check("S5 de editor krijgt de variant alleen bij effect tabblad", dash.includes(`variant: kanaalSjabloonEffect === "tabblad" ? (s) => kanaalSjabloonVariant(s, channel) : undefined`));
+  check("S5 de editor krijgt de variant alleen als hij na Opslaan blijft staan (tabblad, bureau-gaat-voor)",
+    dash.includes(`variant: sjabloonToontVariant(kanaalSjabloonEffect) ? (s) => kanaalSjabloonVariant(s, channel) ?? indeling.kanaalBureau[channel] ?? null : undefined`)
+    && sjabloonToontVariant("tabblad") && sjabloonToontVariant("bureau-gaat-voor") && !sjabloonToontVariant("eigen-gaat-voor") && !sjabloonToontVariant("overzicht-en-woorden"));
+  check("S7 het merkteken komt uit kanaalSjabloonMerkteken (Standaard: geen)", dash.includes("kanaalSjabloonMerkteken(sjabloonLagen[kanaalOnder], kanaalGetoond[kanaalOnder].bron)"));
+  check("S8 de uitleg krijgt de beursstand, de getoonde taal en of Instellingen bereikbaar is",
+    dash.includes("beurs: beursStand, heeftOmzet: indeling.heeftOmzet, taal: indeling.taal, metInstellingen") && dash.includes("const metInstellingen = !kijker && !toegang.loading && toegang.can(\"settings:write\")"));
+  check("S9 de viewer krijgt zijn lagen met kijker", dash.includes("bureau: indeling.bureauIndeling, kijker })"));
   check("S6 de standaard van elk kanaal is ongewijzigd (meer kanalen en de demo houden hun tabblad)",
     JSON.stringify(KANAAL_STANDAARD.google.nieuw) === JSON.stringify(["geo", "gezondheid", "pacing", "maandprestaties", "jaaroverzicht", "verdeling", "verloop", "video", "over"]));
 }

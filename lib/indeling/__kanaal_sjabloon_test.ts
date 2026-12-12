@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SJABLOON_IDS, SJABLOON_LABEL } from "../benchmark/sjabloon-voorstel";
 import { conceptAlsIndeling, kiesSjabloonVoor, lijstDoel, opslagActie } from "./editor-staat";
 import { valideerIndeling } from "./valideer";
-import { moetSjabloonOpslaan, sjabloonEffectOpKanaal, sjabloonKiesbaar, sjabloonOpslag, type SjabloonEffect } from "./kanaal-sjabloon";
+import { kanaalVariantOmschrijving, moetSjabloonOpslaan, sjabloonEffectOpKanaal, sjabloonEffectZin, sjabloonKiesbaar, sjabloonOpslag, type SjabloonEffect } from "./kanaal-sjabloon";
 import type { DashboardIndeling } from "./sjablonen";
 import { KanaalIndelingEditor } from "../../components/dashboard/kanaal-indeling-editor";
 
@@ -128,17 +128,41 @@ console.log("E het effect bij één kanaal");
   check("E6 een eigen kanaalindeling: de zin zegt dat die voorgaat en hoe je het sjabloon weer volgt",
     eigen.includes("eigen indeling") && eigen.includes("gaat voor het sjabloon") && eigen.includes("Terug naar standaard") && !eigen.includes("de blokken van dit tabblad"), eigen);
   check("E7 zonder effect: de zin van altijd", editor(undefined).includes("geldt voor de hele klant, niet alleen voor dit tabblad"));
-  check("E8 elk effect laat kiezen (kaartjes en keuzelijst)", (["overzicht-en-woorden", "tabblad", "eigen-gaat-voor"] as const).every((e) => sjabloonKiesbaar(e) && editor(e).includes("data-sjabloon-kaart") && editor(e).includes("Kies een sjabloon")));
+  check("E8 elk effect laat kiezen (kaartjes en keuzelijst)", (["overzicht-en-woorden", "tabblad", "bureau-gaat-voor", "eigen-gaat-voor"] as const).every((e) => sjabloonKiesbaar(e) && editor(e).includes("data-sjabloon-kaart") && editor(e).includes("Kies een sjabloon")));
   const dash = lees("components/dashboard/client-dashboard.tsx");
   check("E9 het dashboard geeft het effect mee, uit één kanaal en een eigen kanaalkeuze",
-    /kanaalSjabloonEffect = sjabloonEffectOpKanaal\(\{ eenKanaal, eigenKanaalIndeling: channel !== "blended" && indeling\.kanaalKeuze\[channel\] != null \}\)/.test(dash)
+/kanaalSjabloonEffect = sjabloonEffectOpKanaal\(\{\s*eenKanaal, eigenKanaalIndeling: channel !== "blended" && indeling\.kanaalKeuze\[channel\] != null, bron: channel !== "blended" \? kanaalGeldend\[channel\]\.bron : undefined,\s*\}\)/.test(dash)
     && dash.includes("effect: kanaalSjabloonEffect, heeftOmzet: indeling.heeftOmzet"));
   check("E10 de weergaveregel noemt het sjabloon van het enige kanaal, met zijn bron",
     dash.includes("sjabloon: eenKanaal ? sjabloonLagen[channel].sjabloon : null") && dash.includes("sjabloonBron: eenKanaal ? sjabloonLagen[channel].bron : null"));
   const editorBron = lees("components/dashboard/kanaal-indeling-editor.tsx");
   check("E11 de kanaalvariant van het sjabloon is volgen (geen eigen keuze)", editorBron.includes(`const volgt = bron === "bureau" || bron === "product" || bron === "sjabloon";`));
-  check("E12 een klik op een kaartje toont de variant als voorbeeld, en het concept blijft een volger",
-    /if \(sjabloon\?\.variant && concept\.volgt\) wijzig\(beginKanaalConcept\(kanaal, sjabloon\.variant\(nieuw \?\? sjabloon\.huidig\), weergave, true\)\);/.test(editorBron));
+  // Review 12 december 2026: terug naar het huidige kaartje zet het begin terug (wat na Opslaan blijft staan),
+  // niet de variant van het huidige (die kon wijken voor een kanaalindeling van het bureau).
+  check("E12 een klik op een kaartje toont de variant als voorbeeld, terug naar het huidige het begin; het concept blijft een volger",
+    editorBron.includes("if (sjabloon?.variant && concept.volgt) wijzig(nieuw === null ? beginKanaalConcept(kanaal, begin, weergave, volgt) : beginKanaalConcept(kanaal, sjabloon.variant(nieuw), weergave, true));"));
+  check("E13 met ?indeling=sjabloon: begint de editor bij dat sjabloon (gekozen en als concept)",
+    editorBron.includes("const beginSjabloon = sjabloon?.beginGekozen && sjabloon.beginGekozen !== sjabloon.huidig ? sjabloon.beginGekozen : null;")
+    && editorBron.includes("useState<SjabloonId | null>(beginSjabloon)") && editorBron.includes("beginKanaalConcept(kanaal, sjabloon.variant(beginSjabloon), weergave, true)")
+    && dash.includes(`beginGekozen: eenKanaal && sjabloonLagen[channel].bron === "url" ? sjabloonLagen[channel].sjabloon : null`));
+  // Review 12 december 2026: het sjabloon uit de bureaustandaard wijkt voor een kanaalindeling van het bureau.
+  check("E14 één kanaal, de lijst komt van het bureau: bureau-gaat-voor, met een eigen zin",
+    sjabloonEffectOpKanaal({ eenKanaal: true, eigenKanaalIndeling: false, bron: "bureau" }) === "bureau-gaat-voor"
+    && sjabloonEffectOpKanaal({ eenKanaal: true, eigenKanaalIndeling: false, bron: "sjabloon" }) === "tabblad"
+    && sjabloonEffectOpKanaal({ eenKanaal: false, eigenKanaalIndeling: false, bron: "bureau" }) === "overzicht-en-woorden");
+  const bureauZin = zinVan(editor("bureau-gaat-voor"));
+  check("E15 de zin zegt dat de kanaalindeling van het bureau er nu staat, niet dat het sjabloon de blokken bepaalt",
+    bureauZin.includes("kanaalindeling van het bureau") && !bureauZin.includes("het sjabloon bepaalt"), bureauZin);
+  check("E16 met een ander sjabloon gekozen zegt de zin dat dat na opslaan de blokken bepaalt; Standaard volgt het bureau",
+    sjabloonEffectZin("bureau-gaat-voor", "E-commerce").includes("Na opslaan bepaalt E-commerce de blokken") && sjabloonEffectZin("bureau-gaat-voor", "Standaard").includes("volgt dit tabblad de kanaalindeling van het bureau"));
+  const kaart = html(h(KanaalIndelingEditor, {
+    clientId: "k1", klantNaam: "Klant", kanaal: "microsoft", weergave: "nieuw", begin: null, bron: "sjabloon",
+    context: { beurs: false, geoClone: false }, rechten: { schrijven: true, eigen: true, bureau: false }, bureaustandaardStaat: false,
+    onConcept: () => {}, onSluit: () => {}, slaOp: leeg, volg: leeg, onBureauOpgeslagen: () => {},
+    sjabloon: { huidig: "ecommerce", bureau: null, slaOp: leeg, effect: "tabblad", heeftOmzet: true, kanaal: "microsoft" },
+  }));
+  check("E17 bij één kanaal beschrijven de kaartjes de kanaalvariant, niet het Overzicht (Management: geen 'verdeling over kanalen')",
+    kaart.includes(kanaalVariantOmschrijving("management", "microsoft")) && !kaart.includes("verdeling over kanalen"));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

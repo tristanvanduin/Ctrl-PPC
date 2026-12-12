@@ -132,7 +132,10 @@ export function kiesKanaalIndeling(p: {
   bureau: readonly KanaalBlokInstelling[] | null | undefined;
   sjabloon?: KanaalSjabloonLaag | null;
 }): { blokken: KanaalBlokInstelling[] | null; bron: KanaalIndelingBron } {
-  const laag = (s: KanaalSjabloonLaag) => ({ blokken: s.blokken ? s.blokken.map((b) => ({ ...b })) : null, bron: "sjabloon" as const });
+  // "Niet voor klant" van de kanaalindeling van het bureau gaat mee naar de variant (review 12 december 2026):
+  // wat het bureau op dit kanaal voor de klant verborg, blijft verborgen als het sjabloon de blokken zet.
+  // Een vlag die de variant zelf al draagt (false, van het Overzicht van de klant) gaat voor.
+  const laag = (s: KanaalSjabloonLaag) => ({ blokken: s.blokken ? s.blokken.map((b) => metVlagVan(b, p.bureau)) : null, bron: "sjabloon" as const });
   if (p.url === "standaard") return { blokken: null, bron: "url" };
   if (p.url) return { blokken: p.url.map((b) => ({ ...b })), bron: "url" };
   if (p.keuze !== null && p.keuze !== undefined) return { blokken: p.keuze.map((b) => ({ ...b })), bron: "keuze" };
@@ -140,6 +143,13 @@ export function kiesKanaalIndeling(p: {
   if (p.bureau !== null && p.bureau !== undefined) return { blokken: p.bureau.map((b) => ({ ...b })), bron: "bureau" };
   if (p.sjabloon) return laag(p.sjabloon);
   return { blokken: null, bron: "product" };
+}
+
+/** Het blok met de voorKlant-vlag uit `bron` (de kanaalindeling van het bureau), tenzij het blok al verborgen is. */
+function metVlagVan(b: KanaalBlokInstelling, bron: readonly KanaalBlokInstelling[] | null | undefined): KanaalBlokInstelling {
+  if (b.voorKlant === false) return { ...b };
+  const daar = bron?.find((x) => x.id === b.id);
+  return typeof daar?.voorKlant === "boolean" ? { ...b, voorKlant: daar.voorKlant } : { ...b };
 }
 
 /**

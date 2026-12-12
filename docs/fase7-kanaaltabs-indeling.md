@@ -112,35 +112,69 @@ standaard" in de kanaaleditor haalt hem weg en dan volgt het tabblad het sjabloo
 bij zijn geldende lijst; een sjabloon in de adresbalk mag die alleen inperken, en de blokken "niet voor klant" vallen
 weg (Weglekken, Zoektermen).
 
+**"Niet voor klant" gaat mee** (review 12 december 2026). De variant is een lijst kale ids; zonder meer kreeg een
+meekijker een blok terug dat het bureau op dit kanaal, of de klant op zijn Overzicht, voor hem verborg. Nu:
+`kiesKanaalIndeling` neemt de `voorKlant`-vlaggen van de kanaalindeling van het bureau over op de variant;
+`kanaalSjabloonLagen` die van het Overzicht (een gedeeld blok als pacing of campagnes). De server geeft een viewer
+een lijst van het BUREAU als `bureaustandaard`, met de verborgen blokken als alleen `{ id, voorKlant: false }`
+(`kanaalVoorKijker`): het id, geen data, en `voorKijkerKanaal` laat het weg vóór het tekenen. Zo ziet de viewer
+dezelfde variant als de beheerder, zonder wat verborgen is. Het Overzicht kreeg de viewer al zonder de verborgen
+blokken: een gedeeld blok dat daar niet meer in staat, komt via de variant niet terug (liever een blok te weinig).
+
 **Wat per sjabloon** (`KANAAL_SJABLOON_BLOKKEN`; per kanaal valt weg wat dat kanaal niet heeft):
 
 | sjabloon | blokken | Google | Microsoft |
 |---|---|---|---|
 | Standaard | het tabblad van altijd (geen laag) | | |
-| E-commerce | jaaroverzicht, verloop, campagnes, pacing, creatives, maandprestaties | alles | zonder creatives |
+| E-commerce | jaaroverzicht, maandprestaties, verdeling, campagnes, pacing, creatives | alles | zonder verdeling en creatives |
 | Leadgen B2B | jaaroverzicht, pacing, verloop, campagnes, weglekken, zoektermen | zoektermen | weglekken |
-| Lokaal | geo, pacing, verloop, campagnes | met geo | zonder geo, met uitleg |
+| Lokaal | pacing, verloop, campagnes (met uitleg) | alles | alles |
 | Beurs | pacing, beursweken, maandprestaties, geo, campagnes | maandprestaties (beursweergave) | zonder geo |
 | Management | gezondheid, jaaroverzicht, pacing, verdeling (geen tabellen) | alles | zonder verdeling |
 
-**De woorden** blijven de kanaaltaal (`kanaaltaal.ts`), dezelfde regel als op Alle kanalen en in de PDF: met omzet
-omzet en ROAS, wat het sjabloon ook zegt; zonder omzet Leadgen leads en CPL, E-commerce (als besluit) omzet.
+Waarom zo (review 12 december 2026). **E-commerce**: op Google is "verloop" de CPA-trend en heeft de campagnetabel
+geen omzetkolom; jaaroverzicht toont omzet en ROAS alleen met een doel. Maandprestaties heeft omzet en ROAS, dus die
+direct na het jaar, en de verdeling over campagnetypes (Shopping, PMax, Search) in plaats van de CPA-trend. Omzet en
+ROAS in het verloop en de campagnetabel zelf is een nieuw onderdeel: **voor te leggen aan de eigenaar**. **Lokaal**:
+"Markten en landen" is een wereldkaart per land, bij een lokale klant in één land een kaart met één land; regio's en
+locaties bestaan nog niet als blok (geen `geo_target_region`/`city` in de sync, **een nieuw blok, voor te leggen**).
+Dus wat Lokaal op Alle kanalen toont, met een uitleg dat Ctrl PPC regio's en locaties nog niet toont.
 
-**De rustige uitleg** (`sjabloonUitlegOpKanaal`, `data-sjabloon-uitleg` boven de blokken): Beurs zonder beurseditie,
-Lokaal op een kanaal zonder landcijfers (Microsoft), Leadgen bij een klant met omzet (de woorden blijven omzet),
-E-commerce zonder gemeten omzet. Nooit een lege of misleidende kaart.
+**De woorden** in de KPI-band blijven de kanaaltaal (`kanaaltaal.ts`), dezelfde regel als op Alle kanalen: met een
+conversiewaarde omzet en ROAS, wat het sjabloon ook zegt; zonder Leadgen leads en CPL, E-commerce (als besluit) omzet.
+Bekende grenzen: de taal volgt het OPGESLAGEN sjabloon, niet `?indeling=sjabloon:`; de blokken zelf (Jaaroverzicht,
+de staven, de campagnetabel) houden Conversies en CPA, ook onder een band met Leads en CPL; en de PDF haalt zijn taal
+uit het voorstel (`rapportTaal`), niet uit het gekozen sjabloon. **Leadgen B2B met conversiewaarde**: een leadklant
+stuurt vaak een vaste of geschatte waarde per lead mee (bijvoorbeeld 1), en `heeftOmzetIn` telt dat als omzet; de band
+toont dan omzet en ROAS. Het besluit zei "leads en CPL (zonder omzet)": of een bewust gekozen Leadgen B2B ook met
+conversiewaarde de leadtaal krijgt, is **een besluit voor de eigenaar**. Tot dan zegt de uitleg "conversiewaarde",
+niet "omzet".
+
+**De rustige uitleg** (`sjabloonUitlegOpKanaal`, `data-sjabloon-uitleg` boven de blokken): Beurs zonder ingevoerde beurs,
+of met beurzen maar zonder aankomende of lopende editie (een eigen zin; tijdens het laden niets, `BeursStand` uit
+`useBeursStand`); Lokaal (regio's en locaties toont Ctrl PPC nog niet; geen bewering over het platform); Leadgen bij
+een band die omzet toont (de klant stuurt een conversiewaarde mee); E-commerce zonder gemeten omzet terwijl de band
+omzet toont. De verwijzing naar Instellingen alleen voor wie daar mag komen (niet voor een meekijker). Nooit een lege of
+misleidende kaart.
 
 **De editor en "Weergave:".** `sjabloonEffectOpKanaal` kent nu `tabblad` (het sjabloon zet de blokken; een klik op
-een kaartje toont ze meteen, het concept blijft een volger zodat Opslaan alleen het sjabloon schrijft) en
-`eigen-gaat-voor` (een eigen kanaalindeling blijft staan). De regel heet naar het sjabloon ("Weergave: E-commerce",
+een kaartje toont ze meteen, het concept blijft een volger zodat Opslaan alleen het sjabloon schrijft), `bureau-gaat-voor`
+(het sjabloon komt uit de bureaustandaard en de kanaalindeling van het bureau staat er; een ander sjabloon voor de klant
+gaat daar na opslaan voor) en `eigen-gaat-voor` (een eigen kanaalindeling blijft staan). Terug naar het huidige kaartje
+zet het begin terug, wat na Opslaan blijft staan. Met `?indeling=sjabloon:<id>` begint de editor bij dat sjabloon (het
+tabblad toont het al; Opslaan schrijft het). De kaartjes beschrijven dan de blokken van de kanaalvariant
+(`kanaalVariantOmschrijving`), niet die van het Overzicht. De regel heet naar het sjabloon ("Weergave: E-commerce",
 met bureaustandaard of adresbalk), of zegt "gaat voor sjabloon ..." als een eigen indeling wint.
 
-**De PDF** volgt het sjabloon van de klant al, los van het aantal kanalen (`kiesRapportIndeling`, fase 6); bij één
-kanaal volgen tabblad en rapport dus hetzelfde sjabloon (toets R).
+**De PDF** volgt met zijn OPBOUW het sjabloon van de klant al, los van het aantal kanalen (`kiesRapportIndeling`, fase
+6; toets R). Twee verschillen met het tabblad: een eigen kanaalindeling wint op het tabblad maar niet in de PDF (de editor
+zegt dat bij `eigen-gaat-voor`), en de taal van de PDF komt uit het voorstel (`rapportTaal`), niet uit het gekozen
+sjabloon.
 
 **De browserpoort.** `?demokanaal=<kanaal>` laat alleen een demo-klant doen alsof hij één kanaal heeft; de rookproef
 opent zo elk sjabloon (`EEN_KANAAL_PROEFPAGINAS` in `scripts/indeling-proefpaginas.mjs`) en eist het merkteken
-`data-kanaal-sjabloon`, op Microsoft met Lokaal de uitleg. Staat er op de demo een eigen Google-indeling van de klant,
+`data-kanaal-sjabloon` (Standaard, ook `?indeling=sjabloon:standaard`: zonder merkteken, `kanaalSjabloonMerkteken`;
+`__indeling_poorten_test.ts` legt elke selector naast de afleiding van de pagina), op Microsoft met Lokaal de uitleg. Staat er op de demo een eigen Google-indeling van de klant,
 dan wint die terecht en faalt die pagina: eerst "Terug naar standaard".
 
 ## Wat alleen in de browser of met een server te zien is
