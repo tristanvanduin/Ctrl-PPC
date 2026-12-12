@@ -9,6 +9,7 @@ import { Laadvlak } from "@/components/ui/laadvlak";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { usePeriod } from "@/lib/period/period-context";
 import { formatRange } from "@/lib/period/period-range";
+import { GEEN_OMZET_IN_PERIODE, heeftGemetenOmzet } from "@/lib/indeling/omzet-beeld";
 
 // Het maandverloop van een kanaal als eigen kaart.
 //
@@ -32,7 +33,10 @@ import { formatRange } from "@/lib/period/period-range";
 // de wissel kost geen verzoek. Dezelfde maanden als de band: de periode eindigt op de laatste
 // volle maand met data, dus de lopende maand zit er nooit in.
 
-export function ChannelMonthlyChart() {
+// OMZET (besluit eigenaar 12 december 2026): met `omzet` (het sjabloon E-commerce bij één kanaal,
+// lib/indeling/omzet-beeld.ts) spend en omzet per maand, met de ROAS over de maanden bij de kerncijfers.
+// Zonder omzet in de periode geen lijn van nullen maar één rustige zin.
+export function ChannelMonthlyChart({ omzet = false }: { omzet?: boolean } = {}) {
   const { maanden, convLabel } = useKanaalData();
   const periode = usePeriod();
   const periodeStart = periode.range.start;
@@ -48,8 +52,9 @@ export function ChannelMonthlyChart() {
     return [...maanden]
       .filter((m) => m.month < dezeMaand && m.month.slice(0, 7) >= periodeStart && m.month.slice(0, 7) <= periodeEind)
       .sort((a, b) => a.month.localeCompare(b.month))
-      .map((m) => ({ maand: m.month, spend: Math.round(m.adSpend), lijn: Math.round(m.conversions) }));
-  }, [maanden, periodeStart, periodeEind]);
+      .map((m) => ({ maand: m.month, spend: Math.round(m.adSpend), lijn: Math.round(omzet ? m.revenue : m.conversions), revenue: m.revenue }));
+  }, [maanden, periodeStart, periodeEind, omzet]);
+  const geenOmzet = omzet && !heeftGemetenOmzet(reeks);
 
   if (maanden === null) return <Laadvlak vorm="grafiek" hoogte={240} titel="Maandverloop" />;
   // Het kanaal heeft helemaal geen twee volle maanden: geen kaart, zoals voorheen. Een verloop van
@@ -59,7 +64,7 @@ export function ChannelMonthlyChart() {
   // Wel genoeg maanden, maar minder dan twee in DEZE periode: de kaart blijft staan en zegt
   // waarom hij leeg is. MonthlyTrendChart geeft onder twee punten null terug, en een kaart die
   // verdwijnt als je de periode verzet leest als een fout.
-  if (reeks.length < 2) {
+  if (reeks.length < 2 || geenOmzet) {
     return (
       <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
         <div className="px-5 py-3 border-b border-border flex flex-wrap items-center gap-2">
@@ -68,12 +73,12 @@ export function ChannelMonthlyChart() {
           <Vensterlabel soort="periode" className="ml-auto" />
         </div>
         <p className="px-5 py-8 text-center text-body text-muted-foreground">
-          {reeks.length === 0
+          {reeks.length >= 2 ? GEEN_OMZET_IN_PERIODE : reeks.length === 0
             ? `In ${formatRange(periode.range)} heeft dit kanaal geen volle maand met cijfers.`
             : `In ${formatRange(periode.range)} heeft dit kanaal één volle maand met cijfers; een verloop begint bij twee.`}
         </p>
       </div>
     );
   }
-  return <MonthlyTrendChart title="Maandverloop" lineLabel={convLabel} data={reeks} venster={<Vensterlabel soort="periode" />} />;
+  return <MonthlyTrendChart title="Maandverloop" lineLabel={omzet ? "Omzet" : convLabel} data={reeks} lijnIsOmzet={omzet} venster={<Vensterlabel soort="periode" />} />;
 }

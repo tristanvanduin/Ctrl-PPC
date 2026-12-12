@@ -18,6 +18,8 @@ import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { CampagneStatusCel, heeftVerandering, redenGeenVerandering } from "./campagne-verandering";
 import { StilleRijenKnop, splitsStil, useStilleRijen } from "./stille-rijen";
 import { formatConversies } from "@/lib/format/conversies";
+import { formatRoas } from "@/lib/forecast-format";
+import { omzetKolommen, roasVan } from "@/lib/indeling/omzet-beeld";
 
 // De campagnetabel voor Meta/LinkedIn op de Campagnes-tab -- verhuisd uit channel-performance.tsx
 // (22 augustus 2026, "unify de Overzicht-hero... structuur exact hetzelfde"). Google's campagnetabel
@@ -28,21 +30,28 @@ import { formatConversies } from "@/lib/format/conversies";
 // alleen code -- en de venstergrootte hier (28 dagen) is toch al smaller dan Overzicht's 200-dagen
 // fetch voor de maandtrends.
 
-interface Agg { impressions: number; clicks: number; spend: number; conv: number }
-const emptyAgg = (): Agg => ({ impressions: 0, clicks: 0, spend: 0, conv: 0 });
+interface Agg { impressions: number; clicks: number; spend: number; conv: number; waarde: number }
+const emptyAgg = (): Agg => ({ impressions: 0, clicks: 0, spend: 0, conv: 0, waarde: 0 });
+
+/** De ROAS-cel: een streep zonder kosten (niet te berekenen is geen nul). */
+const roasTekst = (waarde: number, kosten: number): string => { const r = roasVan(waarde, kosten); return r === null ? "—" : formatRoas(r); };
 
 /**
  * Met de schakelaar uit (`nieuw` false) precies de tabel van altijd, over de laatste 28 dagen
  * (ChannelCampaignTableVast, ongewijzigd). In de nieuwe weergave over de gekozen periode per dag, met
  * de verandering per campagne (ChannelCampaignTablePeriode).
  */
-export function ChannelCampaignTable({ clientId, channel, geoClone, nieuw = false }: { clientId: string; channel: ChannelKind; geoClone?: string | null; nieuw?: boolean }) {
+export function ChannelCampaignTable({ clientId, channel, geoClone, nieuw = false, omzet = false }: {
+  clientId: string; channel: ChannelKind; geoClone?: string | null; nieuw?: boolean;
+  /** Kolommen Omzet en ROAS (het sjabloon E-commerce bij één kanaal), alleen met ergens gemeten omzet (omzetKolommen). */
+  omzet?: boolean;
+}) {
   return nieuw
-    ? <ChannelCampaignTablePeriode clientId={clientId} channel={channel} geoClone={geoClone} />
-    : <ChannelCampaignTableVast clientId={clientId} channel={channel} geoClone={geoClone} />;
+    ? <ChannelCampaignTablePeriode clientId={clientId} channel={channel} geoClone={geoClone} omzet={omzet} />
+    : <ChannelCampaignTableVast clientId={clientId} channel={channel} geoClone={geoClone} omzet={omzet} />;
 }
 
-function ChannelCampaignTableVast({ clientId, channel, geoClone }: { clientId: string; channel: ChannelKind; geoClone?: string | null }) {
+function ChannelCampaignTableVast({ clientId, channel, geoClone, omzet = false }: { clientId: string; channel: ChannelKind; geoClone?: string | null; omzet?: boolean }) {
   const cfg = CONFIG[channel];
   const [campaign, setCampaign] = useState<DailyRow[] | null>(null);
   const [names, setNames] = useState<Map<string, string>>(new Map());
@@ -88,7 +97,7 @@ function ChannelCampaignTableVast({ clientId, channel, geoClone }: { clientId: s
     const byCampaign = new Map<string, Agg>();
     for (const r of source) {
       const a = byCampaign.get(r.entity) ?? emptyAgg();
-      a.impressions += r.impressions; a.clicks += r.clicks; a.spend += r.spend; a.conv += convOf(r);
+      a.impressions += r.impressions; a.clicks += r.clicks; a.spend += r.spend; a.conv += convOf(r); a.waarde += r.revenue;
       byCampaign.set(r.entity, a);
     }
     return [...byCampaign.entries()].map(([entity, a]) => ({ entity, ...a })).sort((a, b) => b.spend - a.spend);
@@ -104,8 +113,9 @@ function ChannelCampaignTableVast({ clientId, channel, geoClone }: { clientId: s
 
   const som = campaigns.reduce((t, c) => ({
     spend: t.spend + c.spend, impressions: t.impressions + c.impressions,
-    clicks: t.clicks + c.clicks, conv: t.conv + c.conv,
-  }), { spend: 0, impressions: 0, clicks: 0, conv: 0 });
+    clicks: t.clicks + c.clicks, conv: t.conv + c.conv, waarde: t.waarde + c.waarde,
+  }), { spend: 0, impressions: 0, clicks: 0, conv: 0, waarde: 0 });
+  const metOmzet = omzetKolommen(omzet, campaigns);
   const grootste = campaigns.reduce((t, c) => ({
     spend: Math.max(t.spend, c.spend), impressions: Math.max(t.impressions, c.impressions),
     clicks: Math.max(t.clicks, c.clicks), conv: Math.max(t.conv, c.conv),
@@ -123,6 +133,8 @@ function ChannelCampaignTableVast({ clientId, channel, geoClone }: { clientId: s
           <KolomKop getal>CTR</KolomKop>
           <KolomKop getal>{convLabel}</KolomKop>
           <KolomKop getal>{useLeadsLabel ? "CPL" : "CPA"}</KolomKop>
+          {metOmzet && <KolomKop getal>Omzet</KolomKop>}
+          {metOmzet && <KolomKop getal>ROAS</KolomKop>}
         </Kop>
         <Body>
           {campaigns.map((c) => (
@@ -134,6 +146,8 @@ function ChannelCampaignTableVast({ clientId, channel, geoClone }: { clientId: s
               <GetalCel>{pctS(ctr(c))}</GetalCel>
               <AandeelCel waarde={fmt(c.conv, 1)} aandeel={deel(c.conv, grootste.conv)} />
               <GetalCel>{eur(cpa(c))}</GetalCel>
+              {metOmzet && <GetalCel>{eur(c.waarde)}</GetalCel>}
+              {metOmzet && <GetalCel>{roasTekst(c.waarde, c.spend)}</GetalCel>}
             </Rij>
           ))}
         </Body>
@@ -145,6 +159,8 @@ function ChannelCampaignTableVast({ clientId, channel, geoClone }: { clientId: s
           <TotaalCel getal>{pctS(ctr(som))}</TotaalCel>
           <TotaalCel getal>{fmt(som.conv, 1)}</TotaalCel>
           <TotaalCel getal>{eur(cpa(som))}</TotaalCel>
+          {metOmzet && <TotaalCel getal>{eur(som.waarde)}</TotaalCel>}
+          {metOmzet && <TotaalCel getal>{roasTekst(som.waarde, som.spend)}</TotaalCel>}
         </TotaalRij>
       </Tabel>
     </div>
@@ -158,7 +174,7 @@ function ChannelCampaignTableVast({ clientId, channel, geoClone }: { clientId: s
 // de klant, en een verandering alleen waar hij eerlijk is. De rijen van Alle kanalen en van deze tab
 // delen de cache, dus een wissel tussen de twee kost geen verzoek.
 
-function ChannelCampaignTablePeriode({ clientId, channel, geoClone }: { clientId: string; channel: ChannelKind; geoClone?: string | null }) {
+function ChannelCampaignTablePeriode({ clientId, channel, geoClone, omzet = false }: { clientId: string; channel: ChannelKind; geoClone?: string | null; omzet?: boolean }) {
   const cfg = CONFIG[channel];
   const periode = usePeriod();
   const p: DagPeriode = periode.dag?.periode ?? uitMaandPeriode(periode.range);
@@ -198,6 +214,7 @@ function ChannelCampaignTablePeriode({ clientId, channel, geoClone }: { clientId
   // B2: stille campagnes dicht (een "gestopte" blijft staan); B3: een lege kolom Verandering weg.
   const getoond = splitsStil(regels, stille.open, (r) => r.status === "gestopt");
   const toonVerandering = metVergelijking && heeftVerandering(regels);
+  const metOmzet = omzetKolommen(omzet, regels);
 
   return (
     <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden">
@@ -214,6 +231,8 @@ function ChannelCampaignTablePeriode({ clientId, channel, geoClone }: { clientId
           <KolomKop getal>CTR</KolomKop>
           <KolomKop getal>{convLabel}</KolomKop>
           <KolomKop getal>{useLeadsLabel ? "CPL" : "CPA"}</KolomKop>
+          {metOmzet && <KolomKop getal>Omzet</KolomKop>}
+          {metOmzet && <KolomKop getal>ROAS</KolomKop>}
           {toonVerandering && <KolomKop getal bijschrift={`t.o.v. ${vergelijkLabel.toLowerCase()}`}>Verandering</KolomKop>}
         </Kop>
         <Body>
@@ -226,6 +245,8 @@ function ChannelCampaignTablePeriode({ clientId, channel, geoClone }: { clientId
               <GetalCel>{pctS(ctr(r))}</GetalCel>
               <AandeelCel waarde={formatConversies(r.conversions)} aandeel={deel(r.conversions, max.conv)} />
               <GetalCel>{eur(cpa(r))}</GetalCel>
+              {metOmzet && <GetalCel>{eur(r.waarde ?? 0)}</GetalCel>}
+              {metOmzet && <GetalCel>{roasTekst(r.waarde ?? 0, r.spend)}</GetalCel>}
               {toonVerandering && <CampagneStatusCel r={r} />}
             </Rij>
           ))}
@@ -239,6 +260,8 @@ function ChannelCampaignTablePeriode({ clientId, channel, geoClone }: { clientId
           <TotaalCel getal>{pctS(ctr(som))}</TotaalCel>
           <TotaalCel getal>{geoClone ? formatConversies(som.conversions) : <span data-cijfer="campagnes-totaal-conversies" data-kanaal={channel}>{formatConversies(som.conversions)}</span>}</TotaalCel>
           <TotaalCel getal>{eur(cpa(som))}</TotaalCel>
+          {metOmzet && <TotaalCel getal>{eur(som.waarde ?? 0)}</TotaalCel>}
+          {metOmzet && <TotaalCel getal>{roasTekst(som.waarde ?? 0, som.spend)}</TotaalCel>}
           {toonVerandering && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
         </TotaalRij>
       </Tabel>

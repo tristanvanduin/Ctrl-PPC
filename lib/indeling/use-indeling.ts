@@ -30,7 +30,8 @@ import {
   isSjabloonId, type SjabloonId, type Voorstel,
 } from "@/lib/benchmark/sjabloon-voorstel";
 import { aankomendeBeurs } from "./beurs-editie";
-import { heeftOmzetIn, kiesKanaaltaal, type Kanaaltaal } from "./kanaaltaal";
+import { heeftOmzetIn, kiesKanaaltaal, waardeSignaalNodig, type Kanaaltaal } from "./kanaaltaal";
+import { waardeSignaalUit } from "@/lib/api/adapter";
 import type { BlokInstelling, DashboardIndeling } from "./sjablonen";
 import { leesIndeling } from "./valideer";
 import { GEEN_RECHTEN, type IndelingAntwoord, type IndelingRechten } from "./antwoord";
@@ -45,6 +46,11 @@ export interface Indeling {
   taal: Kanaaltaal;
   /** Of de klant omzet heeft (omzetVanKlant); null zolang dat niet vaststaat. */
   heeftOmzet: boolean | null;
+  /**
+   * De reden van het waardeoordeel (waarde-betekenisvol.ts) als het gelezen is (alleen bij een leadklant met
+   * omzet); null anders. Kiest de zin van de uitleg bij Leadgen B2B (sjabloonUitlegOpKanaal).
+   */
+  waardeReden: string | null;
   /** Het voorstel uit de regels, alsof er niets gekozen is. Null zolang de invoer laadt. */
   voorstel: Voorstel | null;
   /** De opgeslagen keuze; undefined zolang die laadt, en ook als hij niet te lezen was. */
@@ -389,6 +395,10 @@ export function kijkerVoorPagina(indeling: { kijker: boolean; kijkerBekend: bool
   return !indeling.kijkerBekend && (toegang.loading || toegang.role === null);
 }
 
+/** De invoer van de kanaaltaal naast heeftOmzet en het waardesignaal. */
+type TaalInvoer = { sjabloon: SjabloonId | null; leadSignaal: boolean; bewust: boolean };
+
+
 /** Eén vast leeg object: een nieuw object per render zou de useMemo's van het dashboard steeds opnieuw laten rekenen. */
 const GEEN_KANAALINDELING: Partial<Record<Kanaal, KanaalBlokInstelling[]>> = Object.freeze({});
 
@@ -491,9 +501,9 @@ export function useIndeling(p: {
   // Pas na de blended route (bronnenKlaar wacht erop): perKanaal is dan gevuld, of null na een fout.
   const heeftLinkedIn = useMemo(() => linkedinUitgavenTwaalfMaanden(p.perKanaal, today()), [p.perKanaal]);
 
-  const { voorstel, taal } = useMemo(() => {
+  const { voorstel, taalInvoer } = useMemo((): { voorstel: Voorstel | null; taalInvoer: TaalInvoer } => {
     if (instellingen === undefined || !bronnenKlaar) {
-      return { voorstel: null, taal: kiesKanaaltaal({ heeftOmzet, sjabloon: gekozen ?? null, leadSignaal: false, bewust: !!gekozen }) };
+      return { voorstel: null, taalInvoer: { sjabloon: gekozen ?? null, leadSignaal: false, bewust: !!gekozen } };
     }
     const invoer = voorstelInvoerUitBronnen({
       instellingen,
@@ -507,9 +517,28 @@ export function useIndeling(p: {
     const geldt = stelSjabloonVoor(invoer);
     return {
       voorstel: voorstelUitRegels(invoer),
-      taal: kiesKanaaltaal({ heeftOmzet, sjabloon: geldt.sjabloon, leadSignaal: heeftLeadSignaal(invoer), bewust: geldt.bron !== "regel" }),
+      taalInvoer: { sjabloon: geldt.sjabloon, leadSignaal: heeftLeadSignaal(invoer), bewust: geldt.bron !== "regel" },
     };
-  }, [instellingen, bronnenKlaar, twaalf?.omzet, twaalf?.kosten, heeftLinkedIn, gekozen, bureaustandaard, heeftOmzet]);
+  }, [instellingen, bronnenKlaar, twaalf?.omzet, twaalf?.kosten, heeftLinkedIn, gekozen, bureaustandaard]);
+
+  // Is de conversiewaarde betekenisvol (lib/indeling/waarde-betekenisvol.ts, uit de tabellen van de sync)? Alleen
+  // gevraagd als het iets beslist: een leadklant met omzet (zonder signaal "leads"). Dan staan ROAS en
+  // conversiewaarde naast leads en CPL bij een betekenisvolle waarde. Eén keer per klant; mislukt is null (geen ROAS).
+  const zonderWaarde = kiesKanaaltaal({ heeftOmzet, ...taalInvoer, waardeBetekenisvol: null });
+  const waardeNodig = waardeSignaalNodig(heeftOmzet, zonderWaarde);
+  const [waarde, setWaarde] = useState<{ clientId: string; signaal: { betekenisvol: boolean; reden: string } | null } | null>(null);
+  const waardeGelezen = waarde?.clientId === clientId;
+  useEffect(() => {
+    if (!waardeNodig || waardeGelezen) return;
+    let levend = true;
+    fetch(`/api/google-ads/client-data?client_id=${encodeURIComponent(clientId)}&alleen=waarde`)
+      .then(async (res) => (res.ok ? waardeSignaalUit(((await res.json().catch(() => null)) as { waardeSignaal?: unknown } | null)?.waardeSignaal) : null))
+      .catch(() => null)
+      .then((signaal) => { if (levend) setWaarde({ clientId, signaal }); });
+    return () => { levend = false; };
+  }, [clientId, waardeNodig, waardeGelezen]);
+  const waardeSignaal = waardeGelezen ? waarde.signaal : null;
+  const taal = kiesKanaaltaal({ heeftOmzet, ...taalInvoer, waardeBetekenisvol: waardeSignaal?.betekenisvol ?? null });
 
   const kies = useCallback(async (sjabloon: SjabloonId): Promise<string | null> => {
     const res = await fetch("/api/indeling/sjabloon", {
@@ -598,7 +627,7 @@ export function useIndeling(p: {
   const kanalenMislukt = kanalenMisluktUit(bijKlant);
 
   return {
-    taal, heeftOmzet, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend,
+    taal, heeftOmzet, waardeReden: waardeSignaal?.reden ?? null, voorstel, keuze: gekozen, klantIndeling, bureauIndeling, kies, slaOp, volg, herlees, rechten, kijker, kijkerBekend,
     kanaalKeuze, kanaalBureau, kanalenGelezen, kanalenMislukt, slaKanaalOp, volgKanaal,
     overzichtLaadt: laadStaat.overzicht, kanalenLaden: laadStaat.kanalen,
     overzichtGelezen: !!bijKlant && overzichtGelezen(bijKlant),

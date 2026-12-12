@@ -100,7 +100,7 @@
 
 import { BLOK_CATALOGUS, type AlleenKopBlokId, type BlokContext, type BlokId } from "@/lib/indeling/catalogus";
 import { instellingenVanIndeling, isStandaardOpmaak, kiesIndeling, voorKlantVan, type BlokInstelling, type DashboardIndeling, type IndelingBron } from "@/lib/indeling/sjablonen";
-import { conversieWoorden, kiesKanaaltaal, tegelsInTaal, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
+import { WAARDE_LABEL, conversieWoorden, kiesKanaaltaal, tegelsInTaal, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 import { heeftLeadSignaal, stelSjabloonVoor, type VoorstelInvoer } from "@/lib/benchmark/sjabloon-voorstel";
 import { magEigenIndeling } from "@/lib/chat/toegang";
 import { ALLE_KANALEN, type Kanaal } from "@/lib/kanalen/beschikbaar";
@@ -233,6 +233,15 @@ export function rapportHeeftOmzet(r: RapportInhoud): boolean {
     || d.metricSections.some((s) => isOmzetSectie(s.id) && s.chartData.some((p) => p.value > 0)));
 }
 
+/** Een omzetpagina van een leadklant met betekenisvolle waarde: dezelfde cijfers, "Conversiewaarde" i.p.v. "Omzet". */
+function sectieInWaarde(s: MetricSection): MetricSection {
+  return {
+    ...s,
+    label: s.label.replace(/\| Omzet & ROAS$/, `| ${WAARDE_LABEL} & ROAS`),
+    chartLabel: s.chartLabel === "Omzet" ? WAARDE_LABEL : s.chartLabel,
+  };
+}
+
 function sectieInLeads(s: MetricSection): MetricSection {
   const grafiek = (l: string): string => (l === "Conversies" ? "Leads" : l.replace(/^Conversies \((.+)\)$/, "Leads ($1)"));
   const ratio = (l: string): string => l.replace(/^Conversieratio \((.+)\)$/, "Leadratio ($1)");
@@ -254,8 +263,10 @@ function sectieInLeads(s: MetricSection): MetricSection {
  */
 export function rapportInTaal<T extends RapportInhoud>(props: T, taal: Kanaaltaal): T {
   if (taal === "omzet") return props;
-  const secties = (lijst: readonly MetricSection[]): MetricSection[] =>
-    lijst.filter((s) => !isOmzetSectie(s.id)).map((s) => (taal === "leads" ? sectieInLeads(s) : s));
+  // Leads met waarde (besluit eigenaar 12 december 2026): de omzetpagina's blijven, als conversiewaarde.
+  const secties = (lijst: readonly MetricSection[]): MetricSection[] => (taal === "leads_waarde"
+    ? lijst.map((s) => (isOmzetSectie(s.id) ? sectieInWaarde(s) : sectieInLeads(s)))
+    : lijst.filter((s) => !isOmzetSectie(s.id)).map((s) => (taal === "leads" ? sectieInLeads(s) : s)));
   const deel = <D extends { kpiCards: KpiCard[]; metricSections: MetricSection[] }>(d: D): D =>
     ({ ...d, kpiCards: tegelsInTaal(d.kpiCards, taal), metricSections: secties(d.metricSections) });
   return {
@@ -432,10 +443,10 @@ export function kiesRapportIndeling(p: {
  * De kanaaltaal van het rapport. Bij de productstandaard altijd omzet (het rapport van altijd, eis 2);
  * zonder leesbare invoer ook. Anders precies de regel van het dashboard (use-indeling.ts).
  */
-export function rapportTaal(p: { bron: IndelingBron; heeftOmzet: boolean; invoer: VoorstelInvoer | null }): Kanaaltaal {
+export function rapportTaal(p: { bron: IndelingBron; heeftOmzet: boolean; invoer: VoorstelInvoer | null; waardeBetekenisvol?: boolean | null }): Kanaaltaal {
   if (p.bron === "product" || p.invoer === null) return "omzet";
   const s = stelSjabloonVoor(p.invoer);
-  return kiesKanaaltaal({ heeftOmzet: p.heeftOmzet, sjabloon: s.sjabloon, leadSignaal: heeftLeadSignaal(p.invoer), bewust: s.bron !== "regel" });
+  return kiesKanaaltaal({ heeftOmzet: p.heeftOmzet, sjabloon: s.sjabloon, leadSignaal: heeftLeadSignaal(p.invoer), bewust: s.bron !== "regel", waardeBetekenisvol: p.waardeBetekenisvol ?? null });
 }
 
 // ── Het paginaplan ──

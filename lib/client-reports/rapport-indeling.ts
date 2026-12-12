@@ -37,6 +37,8 @@ import { aankomendeBeurs } from "@/lib/indeling/beurs-editie";
 import { beginTwaalfMaanden, voorstelInvoerUitBronnen, type VoorstelInstellingen, type VoorstelInvoer } from "@/lib/benchmark/sjabloon-voorstel";
 import type { DashboardIndeling } from "@/lib/indeling/sjablonen";
 import { alleRijen } from "@/lib/analysis/db-veilig";
+import { leesWaardeSignaal } from "@/lib/google-db/waarde-signaal";
+import { waardeSignaalNodig } from "@/lib/indeling/kanaaltaal";
 import {
   bouwOpbouw, kiesRapportIndeling, rapportHeeftOmzet, rapportInTaal, rapportTaal,
   type RapportInhoud, type RapportOpbouw, type RapportVerslag,
@@ -94,7 +96,15 @@ async function bouw(db: SupabaseClient, clientId: string, rapport: RapportInhoud
   if (gekozen.bron !== "product") {
     try {
       const { invoer, omzetOoit } = await leesTaalInvoer(db, clientId, vandaag, keuze, bureaustandaard);
-      taal = rapportTaal({ bron: gekozen.bron, heeftOmzet: rapportHeeftOmzet(rapport) || omzetOoit, invoer });
+      const heeftOmzet = rapportHeeftOmzet(rapport) || omzetOoit;
+      taal = rapportTaal({ bron: gekozen.bron, heeftOmzet, invoer, waardeBetekenisvol: null });
+      // Of de conversiewaarde betekenisvol is: dezelfde regel en dezelfde rijen als het dashboard, en net als daar
+      // alleen gelezen als het de taal kan veranderen (waardeSignaalNodig). Gooit nooit; niet te lezen is null, en
+      // dan krijgt een leadklant geen ROAS (niet bewezen).
+      if (waardeSignaalNodig(heeftOmzet, taal)) {
+        const waarde = await leesWaardeSignaal(db, clientId, vandaag);
+        taal = rapportTaal({ bron: gekozen.bron, heeftOmzet, invoer, waardeBetekenisvol: waarde?.betekenisvol ?? null });
+      }
     } catch (e) {
       taalFout = e instanceof Error ? e.message : String(e);
       taal = rapportTaal({ bron: gekozen.bron, heeftOmzet: true, invoer: null });

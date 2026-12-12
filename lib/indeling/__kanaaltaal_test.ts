@@ -7,6 +7,8 @@ import { kiesKanaaltaal, tegelsInTaal, heeftOmzetIn, conversieWoorden } from "./
 import { keuzeUitAntwoord, laatsteTwaalf, omzetVanKlant } from "./use-indeling";
 import { naToepassen } from "../../components/dashboard/indelingen-bulk";
 import type { ClientHistoricalData, MonthlyRecord } from "../types";
+import { rapportTaal } from "../client-reports/rapport-opbouw";
+import { heeftLeadSignaal, stelSjabloonVoor, voorstelInvoerUitBronnen } from "../benchmark/sjabloon-voorstel";
 
 let passed = 0;
 let failed = 0;
@@ -16,9 +18,42 @@ function check(name: string, ok: boolean, detail = "") {
 }
 
 console.log("de keuze van de taal");
-check("met omzet: altijd de omzettaal, wat het sjabloon ook zegt",
-  (["standaard", "leadgen_b2b", "lokaal", "beurs", "management", "ecommerce", null] as const)
-    .every((sjabloon) => kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false }) === "omzet"));
+// Besluit eigenaar 12 december 2026: een LEADtaal (Leadgen B2B, Beurs en Management met leadsignaal) met omzet
+// houdt leads en CPL voorop, met conversiewaarde en ROAS alleen bij betekenisvolle waarde (__waarde_betekenisvol_test).
+check("met omzet: de omzettaal, behalve een leadtaal",
+  (["standaard", "lokaal", "ecommerce", null] as const)
+    .every((sjabloon) => kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false }) === "omzet")
+  && (["beurs", "management"] as const).every((sjabloon) => kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: false, bewust: false }) === "omzet"));
+check("met omzet en Leadgen B2B (regel of keuze): leads zonder bewezen waarde, leads met waarde als hij betekenisvol is",
+  [true, false].every((bewust) =>
+    kiesKanaaltaal({ heeftOmzet: true, sjabloon: "leadgen_b2b", leadSignaal: false, bewust }) === "leads"
+    && kiesKanaaltaal({ heeftOmzet: true, sjabloon: "leadgen_b2b", leadSignaal: false, bewust, waardeBetekenisvol: true }) === "leads_waarde"));
+check("met omzet en een BEWUST gekozen Beurs of Management met leadsignaal: de leadtaal",
+  (["beurs", "management"] as const).every((sjabloon) =>
+    kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: true }) === "leads"
+    && kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: true, waardeBetekenisvol: true }) === "leads_waarde"));
+// Review 12 december 2026 (blokkerend): een Beurs of Management die alleen uit de regels komt, met omzet, blijft
+// omzet. Het leadsignaal staat bij elke klant met LinkedIn-data aan; de demo (komende beurseditie, LinkedIn met
+// de standaardselectie, Google-omzet) verloor anders Omzet en ROAS.
+check("met omzet en Beurs of Management uit de regels met leadsignaal: de omzettaal (de demo-invoer)",
+  (["beurs", "management"] as const).every((sjabloon) =>
+    kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false }) === "omzet"
+    && kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false, waardeBetekenisvol: false }) === "omzet"
+    && kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false, waardeBetekenisvol: true }) === "omzet"));
+{
+  // De demo-invoer, door de echte keten (verzonnen cijfers): een komende beurseditie, LinkedIn-data met de
+  // standaardselectie (lead-formulieren tellen mee), omzet, geen opgeslagen keuze. Beurs uit de regels.
+  const invoer = voorstelInvoerUitBronnen({
+    instellingen: { channel_conversion_config: null }, omzet12m: 90_000, kosten12m: 30_000, heeftLinkedIn: true,
+    aankomendeBeurs: { naam: "Verzonnen beurs", datum: "2027-03-01" },
+  });
+  const geldt = stelSjabloonVoor(invoer);
+  check("de demo-invoer: Beurs uit de regels met leadsignaal en omzet houdt Omzet en ROAS (band en PDF)",
+    geldt.sjabloon === "beurs" && geldt.bron === "regel" && heeftLeadSignaal(invoer)
+    && kiesKanaaltaal({ heeftOmzet: true, sjabloon: geldt.sjabloon, leadSignaal: heeftLeadSignaal(invoer), bewust: false, waardeBetekenisvol: null }) === "omzet"
+    && rapportTaal({ bron: "keuze", heeftOmzet: true, invoer, waardeBetekenisvol: null }) === "omzet",
+    `${geldt.sjabloon}/${geldt.bron}/${heeftLeadSignaal(invoer)}`);
+}
 check("nog onbekend: de omzettaal (wat er altijd stond)", kiesKanaaltaal({ heeftOmzet: null, sjabloon: "leadgen_b2b", leadSignaal: true, bewust: false }) === "omzet");
 check("zonder omzet, Leadgen B2B: leads", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "leadgen_b2b", leadSignaal: false, bewust: false }) === "leads");
 check("zonder omzet, Lokaal: conversies", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "lokaal", leadSignaal: true, bewust: false }) === "conversies");
@@ -30,7 +65,7 @@ check("Management ook", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "managemen
 check("een bewust gekozen E-commerce zonder omzet houdt de omzet in beeld", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "ecommerce", leadSignaal: false, bewust: true }) === "omzet");
 check("E-commerce uit de regels zonder omzet: geen Omzet € 0", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "ecommerce", leadSignaal: false, bewust: false }) === "conversies");
 check("met omzet maakt bewust niets uit", kiesKanaaltaal({ heeftOmzet: true, sjabloon: "ecommerce", leadSignaal: false, bewust: false }) === "omzet");
-check("de woorden", conversieWoorden("leads").prijs === "CPL" && conversieWoorden("conversies").prijs === "CPA");
+check("de woorden", conversieWoorden("leads").prijs === "CPL" && conversieWoorden("conversies").prijs === "CPA" && conversieWoorden("leads_waarde").conversie === "Leads");
 
 console.log("de tegels");
 const vijf = ["Conversies", "Omzet", "Advertentiekosten", "ROAS", "CPA"].map((label, i) => ({ label, waarde: String(i) }));

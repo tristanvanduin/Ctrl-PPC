@@ -402,7 +402,7 @@ async function main() {
       && /const tabbladWacht = kanaalOnder === "blended"\s*\?\s*overzichtWacht/.test(dash));
     const begin = dash.indexOf("<SectieKopBijeen.Provider value={nieuweWeergave}>");
     const blok = dash.slice(begin, dash.indexOf("</SectieKopBijeen.Provider>", begin));
-    const m = /\{tabbladWacht \? \(\s*<div data-indeling-laadt aria-busy="true">\s*<PaginaLaadvlak metBand=\{false\} \/>\s*<\/div>\s*\) : \(\s*<>([\s\S]*?)<\/>\s*\)\}/.exec(blok);
+    const m = /\{tabbladWacht \? \(\s*<div data-indeling-laadt aria-busy="true">\s*<PaginaLaadvlak metBand=\{false\} \/>\s*<\/div>\s*\) : \(\s*<OmzetInBlokken\.Provider value=\{omzetInBlokken\(tabbladSjabloon\)\}>([\s\S]*?)<\/OmzetInBlokken\.Provider>\s*\)\}/.exec(blok);
     check("B9 de views staan in de ternary met het laadvlak", !!m, blok.slice(0, 300));
     if (m) {
       for (const k of ["meta", "linkedin", "microsoft", "blended", "google"]) {

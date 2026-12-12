@@ -57,12 +57,14 @@ export function moetSjabloonOpslaan(gekozen: SjabloonId | null, huidig: Sjabloon
 // (opgeslagen), of de productstandaard (in de adresbalk, zoals ?indeling=standaard).
 //
 // DE WOORDEN in de KPI-band blijven die van de kanaaltaal (kanaaltaal.ts), dezelfde regel als op Alle
-// kanalen: een klant MET conversiewaarde houdt omzet en ROAS, wat het sjabloon ook zegt (een getoond
-// omzetcijfer wordt nooit verborgen); zonder spreekt Leadgen B2B van leads en CPL. Bekende grenzen (review
-// 12 december 2026): de taal volgt het OPGESLAGEN sjabloon, niet ?indeling=sjabloon:; en de blokken zelf
-// (Jaaroverzicht, de staven, de campagnetabel) houden hun eigen woorden (Conversies, CPA). Het klantrapport
-// haalt zijn taal uit het voorstel (rapportTaal), niet uit het gekozen sjabloon; alleen zijn opbouw volgt
-// het sjabloon. Wat een sjabloon vraagt en de klant niet heeft (een beurs, leads, regio's, omzet), zegt een
+// kanalen: een klant MET conversiewaarde houdt omzet en ROAS, behalve een leadklant (Leadgen B2B, of Beurs
+// en Management met leadsignaal): die houdt leads en CPL voorop, met conversiewaarde en ROAS ernaast alleen
+// als de waarde betekenisvol is (besluit eigenaar 12 december 2026, waarde-betekenisvol.ts). Bekende grenzen
+// (review 12 december 2026): de taal volgt het OPGESLAGEN sjabloon, niet ?indeling=sjabloon:; en de blokken
+// zelf (Jaaroverzicht, de staven, de campagnetabel) houden hun eigen woorden (Conversies, CPA). Het
+// klantrapport haalt zijn taal uit het voorstel (rapportTaal), niet uit het gekozen sjabloon; alleen zijn
+// opbouw volgt het sjabloon. Bij E-commerce tonen het verloop en de campagnetabel van de variant ook omzet
+// en ROAS (besluit eigenaar 12 december 2026, components/dashboard/omzet-in-blokken.tsx). Wat een sjabloon vraagt en de klant niet heeft (een beurs, leads, regio's, omzet), zegt een
 // rustige uitleg boven de blokken (sjabloonUitlegOpKanaal), nooit een lege of misleidende kaart.
 
 /**
@@ -72,10 +74,11 @@ export function moetSjabloonOpslaan(gekozen: SjabloonId | null, huidig: Sjabloon
  */
 export const KANAAL_SJABLOON_BLOKKEN: Readonly<Record<Exclude<SjabloonId, "standaard">, readonly KanaalBlokId[]>> = {
   // Omzet en ROAS staan in de band en in maandprestaties (de maandtabel heeft omzet en ROAS); jaaroverzicht
-  // toont ze alleen als die KPI een doel heeft, en de campagnetabel heeft geen omzetkolom. Daarom
-  // maandprestaties direct na het jaar, de verdeling over campagnetypes (Shopping, PMax, Search) erbij, en
-  // niet het verloop: dat is op Google de CPA-trend, de verkeerde stuurgrootheid voor een webshop.
-  ecommerce: ["jaaroverzicht", "maandprestaties", "verdeling", "campagnes", "pacing", "creatives"],
+  // toont ze alleen als die KPI een doel heeft. Sinds het besluit van 12 december 2026 tonen het verloop
+  // (omzet per maand en ROAS per maand, in plaats van conversies en CPA) en de campagnetabel (kolommen omzet
+  // en ROAS) ze ook, binnen deze variant (OmzetInBlokken): dus maandprestaties direct na het jaar, dan het
+  // verloop, de verdeling over campagnetypes (Shopping, PMax, Search) en de campagnes.
+  ecommerce: ["jaaroverzicht", "maandprestaties", "verloop", "verdeling", "campagnes", "pacing", "creatives"],
   // Leads en CPL: doel, pacing, campagnes en waar budget weglekt (zoektermen op Google, campagnes elders).
   leadgen_b2b: ["jaaroverzicht", "pacing", "verloop", "campagnes", "weglekken", "zoektermen"],
   // Regio's en locaties bestaan nog niet als blok (geen geo_target_region/city in de sync), en "Markten en
@@ -202,6 +205,15 @@ export function beursStandUit(geladen: { events: FairEventCfg[] | null; fout: bo
 
 const INSTELLINGEN_BEURS = " (Instellingen, Beurzen & momenten)";
 
+const NAAST_LEADS = "Daarom tonen de kerncijfers naast leads en CPL ook de conversiewaarde en de ROAS.";
+const WAARDE_ZIN_ALGEMEEN = "De conversiewaarde van deze klant is meer dan een vaste telwaarde.";
+/** Per reden van waardeBetekenisvol de zin bij leads met waarde. */
+const WAARDE_ZIN: Partial<Record<string, string>> = {
+  waardesturing: "Deze klant biedt in Google Ads op conversiewaarde.",
+  offline_waarde: "Deze klant importeert waarde uit offline conversies.",
+  waarde_varieert: "De conversiewaarde van deze klant verschilt per conversie en is geen vaste telwaarde.",
+};
+
 /**
  * De rustige uitleg boven de blokken als het sjabloon iets vraagt wat de klant op dit kanaal niet heeft;
  * null als er niets te zeggen is. Alleen tekst uit code, geen cijfers.
@@ -212,9 +224,14 @@ const INSTELLINGEN_BEURS = " (Instellingen, Beurzen & momenten)";
  *                    alleen aan heeftOmzet (met ?indeling=sjabloon: volgt de band het opgeslagen sjabloon).
  * @param metInstellingen  mag deze gebruiker Instellingen openen (settings:write)? Een meekijker niet: dan
  *                    geen verwijzing naar een plek waar hij niet kan komen.
+ * @param waardeReden de reden van het waardeoordeel: bij Leadgen B2B met omzet kiest die de zin. Alleen
+ *                    "telwaarde" zegt dat de waarde een vaste waarde is; niet te lezen of geen waarde (geen rijen,
+ *                    omzet alleen van een ander kanaal) geeft een neutrale zin.
  */
 export function sjabloonUitlegOpKanaal(p: {
   sjabloon: SjabloonId | null; k: Kanaal; beurs: BeursStand; heeftOmzet: boolean | null; taal: Kanaaltaal; metInstellingen: boolean;
+  /** De reden van waardeBetekenisvol (waarde-betekenisvol.ts); null of weggelaten = niet vastgesteld. */
+  waardeReden?: string | null;
 }): string | null {
   switch (p.sjabloon) {
     case "beurs": {
@@ -232,11 +249,15 @@ export function sjabloonUitlegOpKanaal(p: {
       // regio's en locaties (nog) niet op (review 12 december 2026).
       return "Cijfers per regio of locatie toont Ctrl PPC nog niet. Het sjabloon Lokaal toont daarom het tempo van de maand, het verloop en de campagnes.";
     case "leadgen_b2b":
-      // Een conversiewaarde is bij een leadklant vaak een vaste of geschatte waarde per lead, geen omzet:
-      // zeg dus wat er gemeten wordt (review 12 december 2026; de regel zelf ligt bij de eigenaar).
-      return p.taal === "omzet" && p.heeftOmzet === true
-        ? "Deze klant stuurt een conversiewaarde mee, dus de kerncijfers tonen die als omzet en ROAS. Leadgen B2B spreekt van leads en CPL bij een klant zonder conversiewaarde."
-        : null;
+      // Besluit eigenaar 12 december 2026: leads en CPL blijven leidend; conversiewaarde en ROAS staan er
+      // alleen naast als de waarde betekenisvol is (waarde-betekenisvol.ts). De zin volgt de REDEN van dat
+      // oordeel: alleen wat is vastgesteld wordt als feit gezegd (review 12 december 2026).
+      if (p.heeftOmzet !== true) return null;
+      if (p.taal === "leads_waarde") return `${WAARDE_ZIN[p.waardeReden ?? ""] ?? WAARDE_ZIN_ALGEMEEN} ${NAAST_LEADS}`;
+      if (p.taal !== "leads") return null;
+      return p.waardeReden === "telwaarde"
+        ? "De conversiewaarde in Google Ads is een vaste waarde per conversie en geen omzet. Daarom leads en CPL, zonder ROAS."
+        : "Leads en CPL staan voorop. ROAS en conversiewaarde staan er alleen naast als de conversiewaarde aantoonbaar omzet is.";
     case "ecommerce":
       if (p.taal !== "omzet" || p.heeftOmzet !== false) return null;
       return `Er is voor deze klant nog geen omzet gemeten, dus omzet en ROAS zeggen hier nog niets.${p.metInstellingen ? " Kijk bij Instellingen, Doelen & meten of de conversiewaarde wordt meegestuurd." : ""}`;

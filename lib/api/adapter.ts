@@ -407,6 +407,13 @@ export type GoogleAntwoord = Record<string, unknown> & { error?: string };
  * kerncijfers die de server al in de HTML zet (components/dashboard/band-uit-zaad.tsx) dezelfde
  * reeks uit hetzelfde antwoord bouwen, en niet een tweede vertaling die ergens anders afrondt.
  */
+/** Het veld waardeSignaal uit het antwoord van client-data?alleen=waarde, alleen als het de verwachte vorm heeft. */
+export function waardeSignaalUit(v: unknown): { betekenisvol: boolean; reden: string } | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as { betekenisvol?: unknown; reden?: unknown };
+  return typeof o.betekenisvol === "boolean" && typeof o.reden === "string" ? { betekenisvol: o.betekenisvol, reden: o.reden } : null;
+}
+
 export function googleDataUitAntwoord(clientId: string, apiData: GoogleAntwoord): ClientHistoricalData {
   return {
     ...buildClientDataFromApi(

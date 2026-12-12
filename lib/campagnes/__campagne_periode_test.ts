@@ -338,8 +338,12 @@ console.log("7. Schakelaar uit: de vertrouwde tabellen zoals in de basis (de3960
   // ongewijzigd. lib/__uitleg_overzicht_alle_kanalen_test.ts legt dat vast.
   check("CampaignsVastVenster is de romp van de basis",
     vinger(romp("components/dashboard/campaigns-per-channel.tsx", "function CampaignsVastVenster(")) === "7b085701d4d73786fedc1c23e517a3a47f95b1d65ce6648ca07f29e32cd22346");
-  check("ChannelCampaignTableVast is de romp van de basis",
-    vinger(romp("components/dashboard/channel-campaign-table.tsx", "function ChannelCampaignTableVast(")) === "32c19305930364f0eb6538dc42a493b70cc41649862d875a146c9c2002e799be");
+  // Bijgewerkt op 12 december 2026 (besluit eigenaar: omzet en ROAS in de campagnetabel van E-commerce bij één
+  // kanaal): beide vertrouwde rompen kregen de prop `omzet` met de kolommen Omzet en ROAS erachter. Zonder die
+  // prop (de standaard, en elke plek buiten dat sjabloon) is de render byte voor byte de basis: dat toetsen de
+  // renders hieronder ongewijzigd, met hun oude vingerafdrukken.
+  check("ChannelCampaignTableVast is de romp van de basis (met de prop omzet)",
+    vinger(romp("components/dashboard/channel-campaign-table.tsx", "function ChannelCampaignTableVast(")) === "15457110e42d36182142ebd83523dcad27c2647fae89b4483af0d047f9bba4d2");
   // En de render (react-dom/server, dus vóór de data: het laadvlak). De vingerafdrukken zijn met
   // dezelfde aanroep op de basisversie van beide bestanden gemaakt.
   for (const [naam, el, basis] of [
@@ -352,8 +356,8 @@ console.log("7. Schakelaar uit: de vertrouwde tabellen zoals in de basis (de3960
   }
   // 12. De Google-tabel: met de schakelaar uit de romp en de render van de basis (CampaignTable in
   // de39600; met dezelfde aanroep op het basisbestand gemaakt).
-  check("CampaignTableVast is de romp van CampaignTable in de basis",
-    vinger(romp("components/dashboard/campaign-table.tsx", "function CampaignTableVast(")) === "1aa4cf1dfe30a7cc8abc83288db8d597e13ffec4fd21d5d51a34d0d5c3a81e9b");
+  check("CampaignTableVast is de romp van CampaignTable in de basis (met de prop omzet, zie hierboven)",
+    vinger(romp("components/dashboard/campaign-table.tsx", "function CampaignTableVast(")) === "924a61f4811ec376c1adb40a42ea7deb3eb97ad2cd9584382fa7d03c233d626d");
   for (const [naam, el] of [
     ["CampaignTable zonder nieuw", createElement(CampaignTable, { clientId: "k" })],
     ["CampaignTable nieuw={false}", createElement(CampaignTable, { clientId: "k", nieuw: false })],
@@ -381,7 +385,7 @@ console.log("8. De selects op de campagnetabellen noemen bestaande kolommen");
     const n = CAMPAGNE_DAGTABEL[k].namen;
     check(`${n}: id en naam bestaan`, [CAMPAGNE_DAGTABEL[k].id, "name"].every((c) => snap[n]?.includes(c)));
   }
-  for (const [t, kolommen] of [["ads_campaign_daily", "date, campaign_id, campaign_name, impressions, clicks, cost, conversions"], ["ads_campaign_monthly", "month, campaign_id, campaign_name, impressions, clicks, cost, conversions"]] as const) {
+  for (const [t, kolommen] of [["ads_campaign_daily", "date, campaign_id, campaign_name, impressions, clicks, cost, conversions, conversions_value"], ["ads_campaign_monthly", "month, campaign_id, campaign_name, impressions, clicks, cost, conversions, conversions_value"]] as const) {
     check(`${t}: alle kolommen bestaan`, kolommen.split(", ").every((c) => snap[t]?.includes(c)));
   }
 }

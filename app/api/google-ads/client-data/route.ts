@@ -5,6 +5,7 @@ import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { externAccountId } from "@/lib/tenancy/klanten";
 import { bouwGoogleClientData, leesGoogleDbRijen } from "@/lib/google-db/client-data-uit-db";
 import { leesLandData } from "@/lib/google-db/landen-uit-db";
+import { leesWaardeSignaal } from "@/lib/google-db/waarde-signaal";
 import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import { logger } from "@/lib/logger";
 
@@ -23,6 +24,7 @@ import { logger } from "@/lib/logger";
  *               en leidde de route het klant-id daaruit af (gads-<nummer>). Sinds de gedeelde accounts kan één
  *               nummer bij twee bureaus een eigen klant zijn (docs/gedeelde-accounts.md): het klant-id kiest de
  *               klant, het klantnummer komt uit accounts.external_id van DIE klant.
+ *   alleen    - "waarde": alleen { waardeSignaal } (zie hieronder).
  */
 export async function GET(request: NextRequest) {
   const clientId = request.nextUrl.searchParams.get("client_id");
@@ -35,6 +37,14 @@ export async function GET(request: NextRequest) {
 
   const sb = getSupabaseAdmin();
   if (!sb) return rustigFoutAntwoord("client-data", new Error("Supabase niet geconfigureerd"));
+
+  // ?alleen=waarde: alleen het oordeel of de conversiewaarde betekenisvol is (lib/indeling/waarde-betekenisvol.ts).
+  // Apart en op verzoek, niet bij elke aanroep: het telt alleen bij een leadklant met omzet (de hook vraagt het dan,
+  // lib/indeling/use-indeling.ts), en het leest tot twaalf maanden conversieacties (review 12 december 2026: elke
+  // paginaweergave van elke klant las die rijen anders mee). Gooit nooit; niet te lezen is null (dan geen ROAS).
+  if (request.nextUrl.searchParams.get("alleen") === "waarde") {
+    return Response.json({ waardeSignaal: await leesWaardeSignaal(sb, clientId) });
+  }
 
   // Demoklanten (GreenTech en de geo-clones): hun eigen bouwer op de geseede tabellen (seededDemoClientData).
   if (isSeededDemo(clientId)) {

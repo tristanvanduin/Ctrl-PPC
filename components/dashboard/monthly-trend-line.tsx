@@ -14,6 +14,8 @@ import { CHART_AXIS } from "@/lib/branding/chart-colors";
 import { Tip, AsY, Raster, asSchaalVenster, kortEuro, maandLabel } from "./chart-chrome";
 import { GRAFIEK_VLAK } from "./monthly-trend-bars";
 import { MaandMetriekenPopover } from "./maand-metrieken-popover";
+import { formatRoas } from "@/lib/forecast-format";
+import { GEEN_OMZET_IN_PERIODE, omzetVerloop } from "@/lib/indeling/omzet-beeld";
 
 // Compacte lijngrafiek voor de linkerkolom van de opener (17.43): "ik mis de lijn diagram nog" --
 // het kleine resterende hoogteverschil met de rechterkolom (kaart+grafiek+ranglijst) vult zich nu
@@ -34,7 +36,11 @@ import { MaandMetriekenPopover } from "./maand-metrieken-popover";
 // lijn loopt nu over de gemeten maanden van de gekozen periode, uit dezelfde maandreeks als de
 // band (slicePeriod): geen verzoek, en dezelfde CPA als de band over dezelfde maanden. De
 // prognose per maand staat in het jaaroverzicht en in het paneel achter een punt.
-export function MonthlyTrendLine({ clientId, countryFilter }: { clientId: string; countryFilter?: string | null }) {
+//
+// OMZET (besluit eigenaar 12 december 2026): met `omzet` (het sjabloon E-commerce bij één kanaal,
+// lib/indeling/omzet-beeld.ts) de ROAS per maand in plaats van de CPA. Zonder gemeten omzet in de periode
+// geen lijn van nullen maar één rustige zin.
+export function MonthlyTrendLine({ clientId, countryFilter, omzet = false }: { clientId: string; countryFilter?: string | null; omzet?: boolean }) {
   const { theme } = useBrandTheme();
   const beweging = useGrafiekBeweging();
   const [openIdx, setOpenIdx] = useState<number | null>(null);
@@ -51,13 +57,15 @@ export function MonthlyTrendLine({ clientId, countryFilter }: { clientId: string
     [clientData, periodeStart, periodeEind],
   );
 
-  // Zonder conversies bestaat er geen CPA: een gat in de lijn, geen nul.
-  const data = maanden.map((m) => ({
+  // Zonder conversies bestaat er geen CPA: een gat in de lijn, geen nul. Zonder kosten geen ROAS.
+  const verloop = omzet ? omzetVerloop(maanden) : null;
+  const data = maanden.map((m, i) => ({
     label: maandLabel(m.key),
-    waarde: m.conversions > 0 ? m.adSpend / m.conversions : null,
+    waarde: omzet ? (verloop ? verloop.roas[i] : null) : m.conversions > 0 ? m.adSpend / m.conversions : null,
   }));
 
   const eur = (v: number) => new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v);
+  const opmaak = omzet ? formatRoas : eur;
   const waarden = data.map((d) => d.waarde).filter((w): w is number => w !== null);
   // Een venster om de data en niet vanaf nul: CPA is een verhouding, en op een as van 0 tot 75
   // lag deze lijn zes maanden kaarsrecht terwijl hij tussen 68 en 72 euro bewoog. Zie
@@ -72,7 +80,7 @@ export function MonthlyTrendLine({ clientId, countryFilter }: { clientId: string
     <div className="flex flex-col bg-card rounded-xl border border-border p-4 shadow-sm">
       <div className="flex flex-col items-start gap-1 mb-2">
         <h3 className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide">
-          CPA per maand
+          {omzet ? "ROAS per maand" : "CPA per maand"}
         </h3>
         <Vensterlabel soort="periode" />
       </div>
@@ -80,7 +88,7 @@ export function MonthlyTrendLine({ clientId, countryFilter }: { clientId: string
         // De periode heeft geen maand met conversies (of geen maand met data): dat zeggen, in
         // plaats van een leeg assenkruis dat leest als "de CPA was nul".
         <p className="flex items-center justify-center text-center text-body text-muted-foreground" style={GRAFIEK_VLAK}>
-          Geen maand met conversies in deze periode, dus geen CPA om te tonen.
+          {omzet ? GEEN_OMZET_IN_PERIODE : "Geen maand met conversies in deze periode, dus geen CPA om te tonen."}
         </p>
       ) : (
       <div style={GRAFIEK_VLAK}>
@@ -94,8 +102,8 @@ export function MonthlyTrendLine({ clientId, countryFilter }: { clientId: string
             axisLine={false}
             tickMargin={6}
           />
-          <AsY formatter={kortEuro} width={44} domain={domain} tickCount={tickCount} ticks={ticks} />
-          <Tip formatter={eur} />
+          <AsY formatter={omzet ? formatRoas : kortEuro} width={44} domain={domain} tickCount={tickCount} ticks={ticks} />
+          <Tip formatter={opmaak} />
           <Line
             {...beweging}
             type="monotone"

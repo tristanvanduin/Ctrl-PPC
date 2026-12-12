@@ -237,9 +237,9 @@ console.log("R5 de campagnetabel houdt zijn merktekens");
 {
   const raster = bron("components/dashboard/kanaal-raster.tsx");
   check("Google: CampaignTable met de werkelijke weergave en zonder beurs",
-    /<CampaignTable clientId=\{clientId\} geoClone=\{null\} countryFilter=\{countryFilter\} onCountryFilterChange=\{onCountryFilterChange\} nieuw=\{nieuw\} \/>/.test(raster));
+    /<CampaignTable clientId=\{clientId\} geoClone=\{null\} countryFilter=\{countryFilter\} onCountryFilterChange=\{onCountryFilterChange\} nieuw=\{nieuw\} omzet=\{omzet\} \/>/.test(raster));
   check("Meta, LinkedIn, Microsoft: ChannelCampaignTable met de werkelijke weergave",
-    /<ChannelCampaignTable clientId=\{clientId\} channel=\{kanaal\} geoClone=\{geoClone\} nieuw=\{nieuw\} \/>/.test(raster));
+    /<ChannelCampaignTable clientId=\{clientId\} channel=\{kanaal\} geoClone=\{geoClone\} nieuw=\{nieuw\} omzet=\{omzet\} \/>/.test(raster));
   const ct = bron("components/dashboard/campaign-table.tsx");
   check("CampaignTable zet zijn merkteken alleen zonder filter (ongewijzigd)",
     /\{gefilterd \? fmt\(som\.spend\) : <span data-cijfer="campagnes-totaal-kosten" data-kanaal="google">/.test(ct)
