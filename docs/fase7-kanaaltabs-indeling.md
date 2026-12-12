@@ -126,34 +126,46 @@ blokken: een gedeeld blok dat daar niet meer in staat, komt via de variant niet 
 | sjabloon | blokken | Google | Microsoft |
 |---|---|---|---|
 | Standaard | het tabblad van altijd (geen laag) | | |
-| E-commerce | jaaroverzicht, maandprestaties, verdeling, campagnes, pacing, creatives | alles | zonder verdeling en creatives |
+| E-commerce | jaaroverzicht, maandprestaties, verloop (omzet en ROAS), verdeling, campagnes (met omzet en ROAS), pacing, creatives | alles | zonder verdeling en creatives |
 | Leadgen B2B | jaaroverzicht, pacing, verloop, campagnes, weglekken, zoektermen | zoektermen | weglekken |
 | Lokaal | pacing, verloop, campagnes (met uitleg) | alles | alles |
 | Beurs | pacing, beursweken, maandprestaties, geo, campagnes | maandprestaties (beursweergave) | zonder geo |
 | Management | gezondheid, jaaroverzicht, pacing, verdeling (geen tabellen) | alles | zonder verdeling |
 
-Waarom zo (review 12 december 2026). **E-commerce**: op Google is "verloop" de CPA-trend en heeft de campagnetabel
-geen omzetkolom; jaaroverzicht toont omzet en ROAS alleen met een doel. Maandprestaties heeft omzet en ROAS, dus die
-direct na het jaar, en de verdeling over campagnetypes (Shopping, PMax, Search) in plaats van de CPA-trend. Omzet en
-ROAS in het verloop en de campagnetabel zelf is een nieuw onderdeel: **voor te leggen aan de eigenaar**. **Lokaal**:
-"Markten en landen" is een wereldkaart per land, bij een lokale klant in één land een kaart met één land; regio's en
-locaties bestaan nog niet als blok (geen `geo_target_region`/`city` in de sync, **een nieuw blok, voor te leggen**).
-Dus wat Lokaal op Alle kanalen toont, met een uitleg dat Ctrl PPC regio's en locaties nog niet toont.
+Waarom zo (review en besluiten eigenaar 12 december 2026). **E-commerce**: jaaroverzicht toont omzet en ROAS alleen
+met een doel; maandprestaties heeft omzet en ROAS, dus die direct na het jaar. Besluit eigenaar: omzet en ROAS ook in
+de grafiek van het verloop en in de campagnetabel. Binnen deze variant (de pagina zet `OmzetInBlokken` als het
+sjabloon E-commerce het tabblad zet; regels in `lib/indeling/omzet-beeld.ts`) toont het verloop op Google omzet per
+maand en ROAS per maand (in plaats van conversies en CPA), op Meta, LinkedIn en Microsoft spend en omzet per maand
+met de ROAS over de maanden bij de kerncijfers, en krijgen de campagnetabellen (vertrouwd en per periode) de kolommen
+Omzet en ROAS, ook in de totaalrij. Zonder gemeten omzet: geen kolommen en geen reeks nullen; de grafiek zegt het in
+één zin (`GEEN_OMZET_IN_PERIODE`) en de uitleg boven de blokken blijft. Elders (andere sjablonen, meer kanalen, het
+tabblad Campagnes) verandert niets. Toets: `lib/indeling/__omzet_beeld_test.ts`. **Lokaal**: "Markten en landen" is
+een wereldkaart per land, bij een lokale klant in één land een kaart met één land; regio's en locaties bestaan nog
+niet als blok (geen `geo_target_region`/`city` in de sync). Besluit eigenaar: dat blok komt later. Dus wat Lokaal op
+Alle kanalen toont, met een uitleg dat Ctrl PPC regio's en locaties nog niet toont.
 
 **De woorden** in de KPI-band blijven de kanaaltaal (`kanaaltaal.ts`), dezelfde regel als op Alle kanalen: met een
-conversiewaarde omzet en ROAS, wat het sjabloon ook zegt; zonder Leadgen leads en CPL, E-commerce (als besluit) omzet.
+conversiewaarde omzet en ROAS, behalve bij een leadtaal; zonder Leadgen leads en CPL, E-commerce (als besluit) omzet.
 Bekende grenzen: de taal volgt het OPGESLAGEN sjabloon, niet `?indeling=sjabloon:`; de blokken zelf (Jaaroverzicht,
 de staven, de campagnetabel) houden Conversies en CPA, ook onder een band met Leads en CPL; en de PDF haalt zijn taal
-uit het voorstel (`rapportTaal`), niet uit het gekozen sjabloon. **Leadgen B2B met conversiewaarde**: een leadklant
-stuurt vaak een vaste of geschatte waarde per lead mee (bijvoorbeeld 1), en `heeftOmzetIn` telt dat als omzet; de band
-toont dan omzet en ROAS. Het besluit zei "leads en CPL (zonder omzet)": of een bewust gekozen Leadgen B2B ook met
-conversiewaarde de leadtaal krijgt, is **een besluit voor de eigenaar**. Tot dan zegt de uitleg "conversiewaarde",
-niet "omzet".
+uit het voorstel (`rapportTaal`), niet uit het gekozen sjabloon. **Leadgen met conversiewaarde** (besluit eigenaar 12
+december 2026: "Als er goede offline conversies zijn of daadwerkelijk op waarde gestuurd wordt ... waarom niet en roas
+en cpa laten zien?"): bij elke leadtaal (Leadgen B2B, of Beurs en Management met leadsignaal) blijven leads en CPL
+leidend, en staan Conversiewaarde en ROAS erachter (taal `leads_waarde`) alleen als de waarde betekenisvol is
+(`waardeBetekenisvol` in `lib/indeling/waarde-betekenisvol.ts`): campagnes met MAXIMIZE_CONVERSION_VALUE of
+TARGET_ROAS dragen minstens 25% van de kosten, of offline of geïmporteerde conversies brengen waarde boven een
+telling binnen, of de waarde per conversie varieert echt, en bij die laatste twee is die echte waarde minstens de
+helft van alle conversiewaarde. Een vaste telwaarde (1 per lead, of elke maand dezelfde waarde) is geen omzet: dan
+`leads`, zonder ROAS. De signalen komen uit de synctabellen van Google (`lib/google-db/waarde-signaal.ts`, via
+`waardeSignaal` in client-data en in `rapport-indeling.ts` voor de PDF); niet te lezen telt als niet bewezen. Toets:
+`lib/indeling/__waarde_betekenisvol_test.ts`.
 
 **De rustige uitleg** (`sjabloonUitlegOpKanaal`, `data-sjabloon-uitleg` boven de blokken): Beurs zonder ingevoerde beurs,
 of met beurzen maar zonder aankomende of lopende editie (een eigen zin; tijdens het laden niets, `BeursStand` uit
 `useBeursStand`); Lokaal (regio's en locaties toont Ctrl PPC nog niet; geen bewering over het platform); Leadgen bij
-een band die omzet toont (de klant stuurt een conversiewaarde mee); E-commerce zonder gemeten omzet terwijl de band
+een conversiewaarde (met waarde ernaast: de klant stuurt op waarde of importeert offline waarde; zonder: de waarde is
+een vaste telwaarde, dus geen ROAS); E-commerce zonder gemeten omzet terwijl de band
 omzet toont. De verwijzing naar Instellingen alleen voor wie daar mag komen (niet voor een meekijker). Nooit een lege of
 misleidende kaart.
 

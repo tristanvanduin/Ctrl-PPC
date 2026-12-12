@@ -485,6 +485,9 @@ export function useIndeling(p: {
     () => omzetVanKlant([{ data: googleData, laadt: googleLaadt }, { data: blendedData, laadt: blendedLaadt }]),
     [googleData, googleLaadt, blendedData, blendedLaadt],
   );
+  // Is de conversiewaarde betekenisvol (de Google-route rekent het uit de tabellen van de sync)? Alleen voor een
+  // leadklant met omzet: dan staan ROAS en conversiewaarde naast leads en CPL (kiesKanaaltaal).
+  const waardeBetekenisvol = googleData?.waardeSignaal?.betekenisvol ?? null;
   // Alle kanalen als de blended route er is, anders Google: dat is de klant met alleen Google.
   const twaalf = useMemo(() => laatsteTwaalf(blendedData) ?? laatsteTwaalf(googleData), [blendedData, googleData]);
   const bronnenKlaar = !googleLaadt && !blendedLaadt;
@@ -493,7 +496,7 @@ export function useIndeling(p: {
 
   const { voorstel, taal } = useMemo(() => {
     if (instellingen === undefined || !bronnenKlaar) {
-      return { voorstel: null, taal: kiesKanaaltaal({ heeftOmzet, sjabloon: gekozen ?? null, leadSignaal: false, bewust: !!gekozen }) };
+      return { voorstel: null, taal: kiesKanaaltaal({ heeftOmzet, sjabloon: gekozen ?? null, leadSignaal: false, bewust: !!gekozen, waardeBetekenisvol }) };
     }
     const invoer = voorstelInvoerUitBronnen({
       instellingen,
@@ -507,9 +510,9 @@ export function useIndeling(p: {
     const geldt = stelSjabloonVoor(invoer);
     return {
       voorstel: voorstelUitRegels(invoer),
-      taal: kiesKanaaltaal({ heeftOmzet, sjabloon: geldt.sjabloon, leadSignaal: heeftLeadSignaal(invoer), bewust: geldt.bron !== "regel" }),
+      taal: kiesKanaaltaal({ heeftOmzet, sjabloon: geldt.sjabloon, leadSignaal: heeftLeadSignaal(invoer), bewust: geldt.bron !== "regel", waardeBetekenisvol }),
     };
-  }, [instellingen, bronnenKlaar, twaalf?.omzet, twaalf?.kosten, heeftLinkedIn, gekozen, bureaustandaard, heeftOmzet]);
+  }, [instellingen, bronnenKlaar, twaalf?.omzet, twaalf?.kosten, heeftLinkedIn, gekozen, bureaustandaard, heeftOmzet, waardeBetekenisvol]);
 
   const kies = useCallback(async (sjabloon: SjabloonId): Promise<string | null> => {
     const res = await fetch("/api/indeling/sjabloon", {

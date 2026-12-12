@@ -404,7 +404,8 @@ console.log("[Z] de rekenregels");
   check("T-Z3 elk blok een zin (kanaal)", kanaalZinnen.every(zin));
   check("T-Z4 elk sjabloon een zin", SJABLOON_IDS.every((s) => zin(SJABLOON_UITLEG[s])));
   check("T-Z4 Management noemt geen tabel (behalve 'zonder tabellen')", SJABLOON_UITLEG.management.replace("zonder tabellen", "").search(/tabel/i) === -1);
-  check("T-Z4 Leadgen: leads alleen bij een klant zonder omzet (kiesKanaaltaal)", /zonder omzet leads/.test(SJABLOON_UITLEG.leadgen_b2b));
+  // Besluit eigenaar 12 december 2026: leads en CPL voorop, ROAS alleen bij betekenisvolle waarde (kiesKanaaltaal).
+  check("T-Z4 Leadgen: leads en CPL voorop, ROAS alleen bij echte waarde", /leads en CPL voorop/.test(SJABLOON_UITLEG.leadgen_b2b) && /ROAS alleen bij echte waarde/.test(SJABLOON_UITLEG.leadgen_b2b));
   check("T-Z5 Overzicht: Standaard zonder herkomst", JSON.stringify(weergaveTekstOverzicht(PRODUCTSTANDAARD, "product")) === '{"naam":"Standaard","achter":""}');
   check("T-Z5 aangepast en herkomst",
     weergaveTekstOverzicht({ sjabloon: "lokaal", blokken: [{ id: "pacing" }] }, "keuze").naam === "Lokaal (aangepast)"

@@ -72,7 +72,7 @@ import type { IndelingVersie, VersieDoel } from "@/lib/indeling/versies";
 import { SJABLOON_UITLEG, voorKlantVan, type BlokInstelling, type DashboardIndeling, type IndelingBron } from "@/lib/indeling/sjablonen";
 import { valideerIndeling } from "@/lib/indeling/valideer";
 import { proefrunZin, type Proefrun } from "@/lib/indeling/bureaustandaard";
-import { conversieWoorden, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
+import { WAARDE_LABEL, conversieWoorden, type Kanaaltaal } from "@/lib/indeling/kanaaltaal";
 import type { AiVoorstelAntwoord, IndelingRechten } from "@/lib/indeling/antwoord";
 import { KOP_IN_WEERGAVE_UITLEG, TOEVOEG_KOP_ID, VAST_UITLEG, type PaneelStap } from "@/lib/indeling/pagina-aanpassen";
 import {
@@ -86,6 +86,7 @@ const FOCUSBAAR = 'button:not([disabled]), input:not([disabled]), select:not([di
 function metricNaam(m: BlokMetric, taal: Kanaaltaal): string {
   if (m === "conversies") return conversieWoorden(taal).conversie;
   if (m === "cpa") return conversieWoorden(taal).prijs;
+  if (m === "omzet" && taal === "leads_waarde") return WAARDE_LABEL;
   return METRIC_LABEL[m];
 }
 

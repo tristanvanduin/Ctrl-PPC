@@ -442,9 +442,23 @@ async function main(): Promise<void> {
       check("b. de leads-PDF tekent Leads, Kosten, CPL en geen ROAS-tegel", teksten.includes('"Leads"') && teksten.includes('"CPL"') && !teksten.includes('"ROAS"'));
     }
     const lgMetOmzet = await leesRapportOpbouw(als(zaai("leadgen_b2b", kostenRijen)), "k1", demo, VANDAAG);
-    check("b. dezelfde keuze, rapport met omzet: omzet (een getoond omzetcijfer wordt nooit verborgen)", lgMetOmzet.ok && lgMetOmzet.opbouw.taal === "omzet");
+    // Besluit eigenaar 12 december 2026: een leadklant met een conversiewaarde houdt leads en CPL voorop; de waarde
+    // en de ROAS staan er alleen naast als de waarde betekenisvol is (waarde-betekenisvol.ts). Hier staat geen
+    // enkele sturing op waarde of offline waarde in de tabellen: leads, geen ROAS (de oude regel gaf "omzet").
+    check("b. dezelfde keuze, rapport met omzet maar geen betekenisvolle waarde: leads", lgMetOmzet.ok && lgMetOmzet.opbouw.taal === "leads", JSON.stringify(lgMetOmzet.ok && lgMetOmzet.verslag));
+    const opWaarde = await leesRapportOpbouw(als(zaai("leadgen_b2b", kostenRijen, (db) => {
+      db.seed("ads_campaign_monthly", [{ client_id: "k1", id: 1, campaign_id: "c1", month: "2026-11-01", cost: 900 }, { client_id: "k1", id: 2, campaign_id: "c2", month: "2026-11-01", cost: 100 }]);
+      db.seed("ads_campaign_metadata", [{ client_id: "k1", id: 1, campaign_id: "c1", bidding_strategy: "MAXIMIZE_CONVERSION_VALUE" }, { client_id: "k1", id: 2, campaign_id: "c2", bidding_strategy: "TARGET_CPA" }]);
+    })), "k1", demo, VANDAAG);
+    check("b. dezelfde keuze, met sturing op waarde (90% van de kosten): leads met waarde", opWaarde.ok && opWaarde.opbouw.taal === "leads_waarde", JSON.stringify(opWaarde.ok && opWaarde.verslag));
+    if (opWaarde.ok) {
+      const doc = JSON.stringify(bouwRapportDocument({ ...demo, ...rapportInTaal(demo, opWaarde.opbouw.taal), opbouw: opWaarde.opbouw }));
+      check("b. de PDF met waarde tekent Leads, CPL, Conversiewaarde en ROAS, geen Omzet-tegel", doc.includes('"Leads"') && doc.includes('"CPL"') && doc.includes('"Conversiewaarde"') && doc.includes('"ROAS"') && !doc.includes('"Omzet"'));
+    }
     const ooit = await leesRapportOpbouw(als(zaai("leadgen_b2b", [...kostenRijen, { client_id: "k1", month: "2024-01-01", channel: "google_ads", spend: 10, conversion_value: 500 }])), "k1", zonderOmzet(demo), VANDAAG);
-    check("b. omzet 35 maanden geleden: omzet (alle maanden, zoals het dashboard)", ooit.ok && ooit.opbouw.taal === "omzet");
+    check("b. omzet 35 maanden geleden telt als omzet (alle maanden), maar zonder betekenisvolle waarde: leads", ooit.ok && ooit.opbouw.taal === "leads");
+    const ooitStandaard = await leesRapportOpbouw(als(zaai("standaard", [...kostenRijen, { client_id: "k1", month: "2024-01-01", channel: "google_ads", spend: 10, conversion_value: 500 }])), "k1", zonderOmzet(demo), VANDAAG);
+    check("b. omzet 35 maanden geleden, keuze Standaard: omzet (alle maanden, zoals het dashboard)", ooitStandaard.ok && ooitStandaard.opbouw.taal === "omzet");
     const li = await leesRapportOpbouw(als(zaai("beurs", [...kostenRijen, { client_id: "k1", month: "2026-09-01", channel: "linkedin_ads", spend: 400, conversion_value: 0 }])), "k1", zonderOmzet(demo), VANDAAG);
     check("b. beurs met LinkedIn-uitgaven (de standaardselectie telt de leadformulieren): leads", li.ok && li.opbouw.taal === "leads", JSON.stringify(li.ok && li.verslag));
     const liOud = await leesRapportOpbouw(als(zaai("beurs", [...kostenRijen, { client_id: "k1", month: "2025-06-01", channel: "linkedin_ads", spend: 400, conversion_value: 0 }])), "k1", zonderOmzet(demo), VANDAAG);

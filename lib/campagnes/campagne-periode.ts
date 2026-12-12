@@ -56,6 +56,8 @@ export interface CampagneRij {
   conversions: number;
   impressions: number;
   clicks: number;
+  /** De conversiewaarde (omzet) van de rij; weggelaten = 0. Alleen het omzetbeeld van E-commerce toont hem. */
+  waarde?: number;
 }
 
 export interface CampagneBron {
@@ -85,6 +87,8 @@ export interface CampagneSom {
   conversions: number;
   impressions: number;
   clicks: number;
+  /** De conversiewaarde; ontbreekt bij een som van vóór dit veld (telt als 0). */
+  waarde?: number;
 }
 
 export interface CampagneAgg extends CampagneSom {
@@ -109,7 +113,7 @@ export interface CampagneTelling {
 }
 
 const n = (v: number | null | undefined): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-const leeg = (): CampagneSom => ({ spend: 0, conversions: 0, impressions: 0, clicks: 0 });
+const leeg = (): CampagneSom => ({ spend: 0, conversions: 0, impressions: 0, clicks: 0, waarde: 0 });
 
 /** Liep de campagne: kostte hij iets of leverde hij iets op? Alleen vertoningen is geen lopen. */
 export function liep(a: CampagneSom | null | undefined): boolean {
@@ -125,6 +129,7 @@ export function somPerCampagne(rijen: Iterable<CampagneRij>): CampagneAgg[] {
     a.conversions += n(r.conversions);
     a.impressions += n(r.impressions);
     a.clicks += n(r.clicks);
+    a.waarde = n(a.waarde) + n(r.waarde);
     if (r.date >= a.laatst && r.naam) { a.naam = r.naam; a.laatst = r.date; }
     per.set(r.sleutel, a);
   }
@@ -136,7 +141,7 @@ export function somPerCampagne(rijen: Iterable<CampagneRij>): CampagneAgg[] {
 /** De som van een lijst campagnes. */
 export function somVan(lijst: Iterable<CampagneSom>): CampagneSom {
   const t = leeg();
-  for (const a of lijst) { t.spend += a.spend; t.conversions += a.conversions; t.impressions += a.impressions; t.clicks += a.clicks; }
+  for (const a of lijst) { t.spend += a.spend; t.conversions += a.conversions; t.impressions += a.impressions; t.clicks += a.clicks; t.waarde = n(t.waarde) + n(a.waarde); }
   return t;
 }
 

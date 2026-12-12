@@ -14,6 +14,13 @@
 //   conversies Conversies, Advertentiekosten, CPA.
 //   leads      Leads, Advertentiekosten, CPL: hetzelfde getal onder het woord dat de klant gebruikt.
 //
+//   leads_waarde  Leads, Advertentiekosten, CPL, en daarnaast Conversiewaarde en ROAS (besluit eigenaar 12
+//              december 2026). Alleen voor een leadtaal (Leadgen B2B, of Beurs en Management met een
+//              leadsignaal) MET een conversiewaarde die betekenisvol is (waarde-betekenisvol.ts: de klant stuurt
+//              op waarde, importeert offline waarde, of de waarde per conversie varieert echt). Een vaste
+//              telwaarde (1 per lead) is geen omzet: dan "leads", zonder ROAS. Leads en CPL blijven leidend:
+//              zij staan voorop, de waarde erachter.
+//
 // Wat als conversie telt verandert niet: dat is de conversieselectie per kanaal. Alleen het woord.
 //
 // "Heeft omzet" gaat over de KLANT (alle kanalen, alle geladen maanden), niet over de gekozen
@@ -22,7 +29,17 @@
 
 import type { SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 
-export type Kanaaltaal = "omzet" | "conversies" | "leads";
+export type Kanaaltaal = "omzet" | "conversies" | "leads" | "leads_waarde";
+
+/** Spreekt deze taal van leads (met of zonder waarde ernaast)? */
+export function isLeadtaal(taal: Kanaaltaal): boolean {
+  return taal === "leads" || taal === "leads_waarde";
+}
+
+/** Toont deze taal een waarde en een ROAS? */
+export function toontWaarde(taal: Kanaaltaal): boolean {
+  return taal === "omzet" || taal === "leads_waarde";
+}
 
 /**
  * De taal voor deze klant.
@@ -32,8 +49,15 @@ export type Kanaaltaal = "omzet" | "conversies" | "leads";
  * @param sjabloon    het gekozen of voorgestelde sjabloon; null = nog niet bekend.
  * @param leadSignaal B2B of LinkedIn-leads (heeftLeadSignaal): beslist voor Beurs en Management.
  * @param bewust      het sjabloon is een besluit (opgeslagen keuze of bureaustandaard), geen afleiding.
+ * @param waardeBetekenisvol  waardeBetekenisvol(...).betekenisvol; null of weggelaten = niet bewezen. Telt
+ *                    alleen bij een leadtaal met omzet: dan Leads en CPL met (true) of zonder (anders)
+ *                    Conversiewaarde en ROAS ernaast.
  */
-export function kiesKanaaltaal(p: { heeftOmzet: boolean | null; sjabloon: SjabloonId | null; leadSignaal: boolean; bewust: boolean }): Kanaaltaal {
+export function kiesKanaaltaal(p: { heeftOmzet: boolean | null; sjabloon: SjabloonId | null; leadSignaal: boolean; bewust: boolean; waardeBetekenisvol?: boolean | null }): Kanaaltaal {
+  const leadtaal = p.sjabloon === "leadgen_b2b" || ((p.sjabloon === "beurs" || p.sjabloon === "management") && p.leadSignaal);
+  // Een leadklant met een conversiewaarde: de waarde staat er alleen naast als hij iets betekent. Een vaste
+  // telwaarde (1 per lead) is geen omzet, en een ROAS daarop is een telling (besluit eigenaar 12 december 2026).
+  if (p.heeftOmzet === true && leadtaal) return p.waardeBetekenisvol === true ? "leads_waarde" : "leads";
   if (p.heeftOmzet !== false) return "omzet";
   switch (p.sjabloon) {
     // E-commerce zonder omzet: alleen als het bureau dat BESLOOT de omzet in beeld, ook als hij nul
@@ -50,22 +74,29 @@ export function kiesKanaaltaal(p: { heeftOmzet: boolean | null; sjabloon: Sjablo
 
 /** Het woord voor de conversie en voor de prijs ervan, voor koppen en uitleg. */
 export function conversieWoorden(taal: Kanaaltaal): { conversie: string; prijs: string } {
-  return taal === "leads" ? { conversie: "Leads", prijs: "CPL" } : { conversie: "Conversies", prijs: "CPA" };
+  return isLeadtaal(taal) ? { conversie: "Leads", prijs: "CPL" } : { conversie: "Conversies", prijs: "CPA" };
 }
 
 /**
  * De tegels van een kerncijferrij in deze taal. Werkt op labels, zodat de band, de tegels en de
  * dagtegels (drie lijsten met elk hun eigen velden) dezelfde regel delen. De omzettaal geeft de
- * lijst ONGEWIJZIGD terug, zelfde objecten en volgorde.
+ * lijst ONGEWIJZIGD terug, zelfde objecten en volgorde. Leads met waarde: eerst Leads, kosten en CPL,
+ * daarna Omzet als "Conversiewaarde" (een leadwaarde is geen omzet) en ROAS.
  */
 export function tegelsInTaal<T extends { label: string }>(tegels: readonly T[], taal: Kanaaltaal): T[] {
   if (taal === "omzet") return tegels as T[];
   const woorden = conversieWoorden(taal);
-  return tegels
+  const kern = tegels
     .filter((t) => t.label !== "Omzet" && t.label !== "ROAS")
     .map((t) => (t.label === "Conversies" ? { ...t, label: woorden.conversie }
       : t.label === "CPA" ? { ...t, label: woorden.prijs } : t));
+  if (taal !== "leads_waarde") return kern;
+  const waarde = tegels.filter((t) => t.label === "Omzet").map((t) => ({ ...t, label: WAARDE_LABEL }));
+  return [...kern, ...waarde, ...tegels.filter((t) => t.label === "ROAS")];
 }
+
+/** Het woord voor de conversiewaarde van een leadklant: geen "Omzet". */
+export const WAARDE_LABEL = "Conversiewaarde";
 
 /** Of er in deze maanden ergens omzet is. Null zolang er nog geen enkele bron geladen is. */
 export function heeftOmzetIn(bronnen: ReadonlyArray<ReadonlyArray<{ revenue?: number | null }> | null>): boolean | null {

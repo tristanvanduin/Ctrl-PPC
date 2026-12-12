@@ -1674,6 +1674,8 @@ export interface CampaignStructure {
   cost30d: number;
   conversions30d: number;
   impressions30d: number;
+  /** De conversiewaarde over dezelfde 30 dagen (alleen de databaseroute vult hem; het omzetbeeld van E-commerce). */
+  value30d?: number;
 }
 
 /**

@@ -70,12 +70,12 @@ console.log("V de kanaalvariant");
     KANAAL_TABS.every((k) => ids(kanaalSjabloonVariant("lokaal", k)) === "pacing,verloop,campagnes"));
   check("V8 Beurs: eerst het tempo, dan de beurs (Google: de beursweergave van maandprestaties)",
     KANAAL_TABS.every((k) => { const v = ids(kanaalSjabloonVariant("beurs", k)).split(","); return v[0] === "pacing" && v[1] === (k === "google" ? "maandprestaties" : "beursweken"); }));
-  // Review 12 december 2026: op Google is het verloop de CPA-trend en heeft de campagnetabel geen omzet;
-  // maandprestaties heeft omzet en ROAS. Dus maandprestaties direct na het jaar, de verdeling erbij, geen verloop.
-  check("V9 E-commerce: het jaar, dan maandprestaties (omzet en ROAS), de verdeling waar die bestaat, geen CPA-trend",
+  // Besluit eigenaar 12 december 2026: omzet en ROAS ook in het verloop en de campagnetabel (OmzetInBlokken,
+  // lib/indeling/omzet-beeld.ts). Dus het jaar, maandprestaties, dan het verloop (omzet en ROAS per maand).
+  check("V9 E-commerce: het jaar, maandprestaties, het verloop met omzet, de verdeling waar die bestaat",
     KANAAL_TABS.every((k) => {
       const v = ids(kanaalSjabloonVariant("ecommerce", k)).split(",");
-      return v[0] === "jaaroverzicht" && v[1] === "maandprestaties" && !v.includes("verloop")
+      return v[0] === "jaaroverzicht" && v[1] === "maandprestaties" && v[2] === "verloop" && v.includes("campagnes")
         && v.includes("verdeling") === isKanaalBlokId(k, "verdeling") && v.includes("creatives") === isKanaalBlokId(k, "creatives");
     }));
   check("V10 elk id in de varianten bestaat op minstens één kanaal",
@@ -182,7 +182,7 @@ console.log("P een viewer");
   // komt via de variant niet terug. Blokken die het Overzicht niet kent (maandprestaties) blijven.
   const kijkerLagen = kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: null, keuze: { sjabloon: "ecommerce", blokken: [{ id: "kerncijfers" }, { id: "campagnes" }] }, bureau: null, kijker: true });
   check("P7 viewer: een gedeeld blok dat niet in zijn Overzicht staat (pacing, verdeling, creatives) komt niet terug",
-    ids(kijkerLagen.geldend!.blokken) === "jaaroverzicht,maandprestaties,campagnes", ids(kijkerLagen.geldend!.blokken));
+    ids(kijkerLagen.geldend!.blokken) === "jaaroverzicht,maandprestaties,verloop,campagnes", ids(kijkerLagen.geldend!.blokken));
   const kijkerUrl = kanaalSjabloonLagen({ kanalen: ["google"], k: "google", url: indelingUitUrl("sjabloon:beurs"), keuze: { sjabloon: "ecommerce", blokken: [{ id: "campagnes" }] }, bureau: null, kijker: true });
   check("P7b ... ook niet via een sjabloon in de adresbalk", !kijkerUrl.url!.blokken!.some((b) => b.id === "pacing" || b.id === "geo"), ids(kijkerUrl.url!.blokken));
   check("P7c een viewer met een Overzicht zonder verborgen blokken (blokken null): de hele variant",
@@ -224,13 +224,17 @@ console.log("U de uitleg");
     beursStandUit({ events: vorigVoorjaar, fout: false }, selectActiveEdition(vorigVoorjaar, "2026-12-12")) === "geen-editie");
   check("U2 Lokaal: op elk kanaal de uitleg dat Ctrl PPC regio's en locaties nog niet toont, zonder bewering over het platform",
     KANAAL_TABS.every((k) => { const t = u("lokaal", k, "geen-events", true) ?? ""; return t.includes("toont Ctrl PPC nog niet") && !t.includes("levert geen"); }));
-  check("U3 Leadgen met conversiewaarde: zegt 'conversiewaarde', niet 'meet omzet'", (u("leadgen_b2b", "google", "geen-events", true) ?? "").includes("conversiewaarde")
-    && !(u("leadgen_b2b", "google", "geen-events", true) ?? "").includes("meet omzet")
-    && u("leadgen_b2b", "google", "geen-events", false, "leads") === null && u("leadgen_b2b", "google", "geen-events", null) === null);
-  // Het tegenvoorbeeld van de review: waarde 1 per lead (de standaardwaarde) telt als conversiewaarde.
+  // Besluit eigenaar 12 december 2026: leads en CPL voorop, waarde en ROAS ernaast alleen als ze betekenisvol zijn.
+  const metWaarde = u("leadgen_b2b", "google", "geen-events", true, "leads_waarde") ?? "";
+  check("U3 Leadgen met betekenisvolle waarde: zegt dat conversiewaarde en ROAS naast leads en CPL staan",
+    metWaarde.includes("conversiewaarde") && metWaarde.includes("ROAS") && metWaarde.includes("leads en CPL") && !metWaarde.includes("meet omzet"), metWaarde);
+  // Het tegenvoorbeeld van de review: waarde 1 per lead telt als conversiewaarde (heeftOmzetIn), maar is geen omzet.
   const perLead = heeftOmzetIn([[{ revenue: 120 }, { revenue: 120 }]]);
-  check("U3b een leadklant met waarde 1 per lead heeft volgens de regel 'omzet': de uitleg noemt het een conversiewaarde",
-    perLead === true && (u("leadgen_b2b", "google", "geen-events", perLead) ?? "").startsWith("Deze klant stuurt een conversiewaarde mee"));
+  const telwaarde = u("leadgen_b2b", "google", "geen-events", perLead, "leads") ?? "";
+  check("U3b een leadklant met een vaste waarde per lead: leads en CPL, zonder ROAS, en de uitleg zegt waarom",
+    perLead === true && telwaarde.includes("geen omzet") && telwaarde.includes("zonder ROAS"), telwaarde);
+  check("U3c zonder conversiewaarde of nog onbekend: geen uitleg",
+    u("leadgen_b2b", "google", "geen-events", false, "leads") === null && u("leadgen_b2b", "google", "geen-events", null) === null);
   check("U4 E-commerce zonder omzet en met de omzettaal: uitleg; met omzet, onbekend of een andere taal niet", (u("ecommerce", "google", "geen-events", false) ?? "").includes("nog geen omzet gemeten")
     && u("ecommerce", "google", "geen-events", true) === null && u("ecommerce", "google", "geen-events", null) === null
     && u("ecommerce", "google", "geen-events", false, "conversies") === null);
@@ -238,7 +242,7 @@ console.log("U de uitleg");
   check("U7 een meekijker (geen Instellingen): geen verwijzing naar Instellingen",
     (["beurs", "ecommerce"] as const).every((s) => { const t = u(s, "google", s === "beurs" ? "geen-events" : "geen-events", false, "omzet", false); return t !== null && !t.includes("Instellingen"); }));
   const standen: BeursStand[] = ["laadt", "onbekend", "geen-events", "geen-editie", "editie"];
-  const alle = SJABLOON_IDS.flatMap((s) => KANAAL_TABS.flatMap((k) => standen.flatMap((b) => [true, false, null].flatMap((o) => (["omzet", "leads", "conversies"] as const).map((t) => u(s, k, b, o, t))))))
+  const alle = SJABLOON_IDS.flatMap((s) => KANAAL_TABS.flatMap((k) => standen.flatMap((b) => [true, false, null].flatMap((o) => (["omzet", "leads", "conversies", "leads_waarde"] as const).map((t) => u(s, k, b, o, t))))))
     .filter((x): x is string => x !== null);
   check("U6 geen cijfers en geen plaatshouders in de uitleg", alle.every((t) => !/\d/.test(t.replace("B2B", "")) && !/TBD|te bevestigen|\{|\}/.test(t)));
 }

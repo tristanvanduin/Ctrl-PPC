@@ -16,9 +16,16 @@ function check(name: string, ok: boolean, detail = "") {
 }
 
 console.log("de keuze van de taal");
-check("met omzet: altijd de omzettaal, wat het sjabloon ook zegt",
-  (["standaard", "leadgen_b2b", "lokaal", "beurs", "management", "ecommerce", null] as const)
-    .every((sjabloon) => kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false }) === "omzet"));
+// Besluit eigenaar 12 december 2026: een LEADtaal (Leadgen B2B, Beurs en Management met leadsignaal) met omzet
+// houdt leads en CPL voorop, met conversiewaarde en ROAS alleen bij betekenisvolle waarde (__waarde_betekenisvol_test).
+check("met omzet: de omzettaal, behalve een leadtaal",
+  (["standaard", "lokaal", "ecommerce", null] as const)
+    .every((sjabloon) => kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false }) === "omzet")
+  && (["beurs", "management"] as const).every((sjabloon) => kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: false, bewust: false }) === "omzet"));
+check("met omzet en een leadtaal: leads zonder bewezen waarde, leads met waarde als hij betekenisvol is",
+  (["leadgen_b2b", "beurs", "management"] as const).every((sjabloon) =>
+    kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false }) === "leads"
+    && kiesKanaaltaal({ heeftOmzet: true, sjabloon, leadSignaal: true, bewust: false, waardeBetekenisvol: true }) === "leads_waarde"));
 check("nog onbekend: de omzettaal (wat er altijd stond)", kiesKanaaltaal({ heeftOmzet: null, sjabloon: "leadgen_b2b", leadSignaal: true, bewust: false }) === "omzet");
 check("zonder omzet, Leadgen B2B: leads", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "leadgen_b2b", leadSignaal: false, bewust: false }) === "leads");
 check("zonder omzet, Lokaal: conversies", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "lokaal", leadSignaal: true, bewust: false }) === "conversies");
@@ -30,7 +37,7 @@ check("Management ook", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "managemen
 check("een bewust gekozen E-commerce zonder omzet houdt de omzet in beeld", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "ecommerce", leadSignaal: false, bewust: true }) === "omzet");
 check("E-commerce uit de regels zonder omzet: geen Omzet € 0", kiesKanaaltaal({ heeftOmzet: false, sjabloon: "ecommerce", leadSignaal: false, bewust: false }) === "conversies");
 check("met omzet maakt bewust niets uit", kiesKanaaltaal({ heeftOmzet: true, sjabloon: "ecommerce", leadSignaal: false, bewust: false }) === "omzet");
-check("de woorden", conversieWoorden("leads").prijs === "CPL" && conversieWoorden("conversies").prijs === "CPA");
+check("de woorden", conversieWoorden("leads").prijs === "CPL" && conversieWoorden("conversies").prijs === "CPA" && conversieWoorden("leads_waarde").conversie === "Leads");
 
 console.log("de tegels");
 const vijf = ["Conversies", "Omzet", "Advertentiekosten", "ROAS", "CPA"].map((label, i) => ({ label, waarde: String(i) }));

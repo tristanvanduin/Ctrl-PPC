@@ -68,7 +68,7 @@ export const SJABLOON_BLOKKEN: Readonly<Record<Exclude<SjabloonId, "standaard">,
 export const SJABLOON_UITLEG: Readonly<Record<SjabloonId, string>> = {
   standaard: "Het volledige Overzicht zoals het altijd stond, met gezondheid, pacing, prognose en kanaaltotalen.",
   ecommerce: "Verloop, doel en jaarprognose voorop, met de campagnes en de pacing van de maand.",
-  leadgen_b2b: "Doel, pacing, campagnes en waar budget weglekt; zonder omzet leads en CPL in de kerncijfers.",
+  leadgen_b2b: "Doel, pacing, campagnes en waar budget weglekt; leads en CPL voorop, ROAS alleen bij echte waarde.",
   lokaal: "Kort en praktisch: verloop, pacing van de maand, campagnes en de open acties.",
   beurs: "Op weg naar de beurs: pacing, prestaties per week richting de beurs, markten en campagnes.",
   management: "Kort en zonder tabellen: doel, verloop, verdeling over kanalen en jaarprognose.",

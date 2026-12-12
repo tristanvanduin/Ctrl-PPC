@@ -11,8 +11,9 @@ import { slicePeriod } from "@/lib/period/apply-period";
 import { Vensterlabel } from "@/components/ui/vensterlabel";
 import { useBrandTheme } from "../branding/brand-theme-provider";
 import { CHART_AXIS } from "@/lib/branding/chart-colors";
-import { Tip, AsY, Raster, asSchaal, kortGetal, maandLabel } from "./chart-chrome";
+import { Tip, AsY, Raster, asSchaal, kortEuro, kortGetal, maandLabel } from "./chart-chrome";
 import { MaandMetriekenPopover } from "./maand-metrieken-popover";
+import { GEEN_OMZET_IN_PERIODE, omzetVerloop } from "@/lib/indeling/omzet-beeld";
 
 // Compacte staafdiagram voor de opener (17.34): de eigenaar vond de volledige PerformanceChart
 // hier "veeeel te groot" -- die heeft vier metric-knoppen, een week/maand/jaar-omschakelaar, een
@@ -50,9 +51,11 @@ export const GRAFIEK_GROEI_MAX = 64;
 /** Het grafiekvlak: vast op GRAFIEK_HOOGTE in een raster op `items-start`, begrensd meegroeiend in een rij die rekt. */
 export const GRAFIEK_VLAK = { flex: "1 1 0%", minHeight: GRAFIEK_HOOGTE, maxHeight: GRAFIEK_HOOGTE + GRAFIEK_GROEI_MAX } as const;
 
-export function MonthlyTrendBars({ clientId, countryFilter }: {
+export function MonthlyTrendBars({ clientId, countryFilter, omzet = false }: {
   clientId: string;
   countryFilter?: string | null;
+  /** Omzet per maand in plaats van conversies (het sjabloon E-commerce bij één kanaal, lib/indeling/omzet-beeld.ts). */
+  omzet?: boolean;
 }) {
   const beweging = useGrafiekBeweging();
   const { theme } = useBrandTheme();
@@ -71,9 +74,13 @@ export function MonthlyTrendBars({ clientId, countryFilter }: {
     [clientData, periodeStart, periodeEind],
   );
 
-  const data = maanden.map((m) => ({ label: maandLabel(m.key), waarde: m.conversions }));
+  // Omzet: alleen als er in de periode ergens omzet is (omzetVerloop); anders geen rij nullen maar de zin.
+  const verloop = omzet ? omzetVerloop(maanden) : null;
+  const data = omzet && !verloop ? [] : maanden.map((m, i) => ({ label: maandLabel(m.key), waarde: verloop ? verloop.omzet[i] : m.conversions }));
 
-  const num = (v: number) => new Intl.NumberFormat("nl-NL", { notation: "compact" }).format(v);
+  const num = (v: number) => omzet
+    ? new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(v)
+    : new Intl.NumberFormat("nl-NL", { notation: "compact" }).format(v);
   const { domain, tickCount } = asSchaal(Math.max(...data.map((d) => d.waarde ?? 0), 0));
 
   return (
@@ -82,13 +89,13 @@ export function MonthlyTrendBars({ clientId, countryFilter }: {
     <div className="flex flex-col bg-card rounded-xl border border-border p-4 shadow-sm">
       <div className="flex flex-col items-start gap-1 mb-2">
         <h3 className="text-meta font-semibold text-brand-blue-ink uppercase tracking-wide">
-          Conversies per maand
+          {omzet ? "Omzet per maand" : "Conversies per maand"}
         </h3>
         <Vensterlabel soort="periode" />
       </div>
       {data.length === 0 ? (
         <p className="flex items-center justify-center text-center text-body text-muted-foreground" style={GRAFIEK_VLAK}>
-          Geen maand met data in deze periode.
+          {omzet && maanden.length > 0 ? GEEN_OMZET_IN_PERIODE : "Geen maand met data in deze periode."}
         </p>
       ) : (
       <div style={GRAFIEK_VLAK}>
@@ -103,7 +110,7 @@ export function MonthlyTrendBars({ clientId, countryFilter }: {
             tickMargin={6}
             interval="equidistantPreserveStart"
           />
-          <AsY formatter={kortGetal} width={36} domain={domain} tickCount={tickCount} />
+          <AsY formatter={omzet ? kortEuro : kortGetal} width={omzet ? 44 : 36} domain={domain} tickCount={tickCount} />
           <Tip formatter={num} />
           <Bar {...beweging} dataKey="waarde" radius={[3, 3, 0, 0]} maxBarSize={48} onClick={(_, i) => setOpenIdx(i)} cursor="pointer">
             {data.map((_, i) => (

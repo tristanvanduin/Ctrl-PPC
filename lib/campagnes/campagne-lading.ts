@@ -36,7 +36,7 @@ export const CAMPAGNE_DAGTABEL: Record<Exclude<CampagneKanaal, "google">, { tabe
  *  selecteerbare conversievelden (de selectie van de klant bepaalt wat meetelt, niet de query). */
 export function campagneDagkolommen(kanaal: Exclude<CampagneKanaal, "google">): string {
   const b = CAMPAGNE_DAGTABEL[kanaal];
-  return [...new Set(["date", b.entiteit, "impressions", KANAAL_DAGBRON[b.kanaal].clicksField, "spend",
+  return [...new Set(["date", b.entiteit, "impressions", KANAAL_DAGBRON[b.kanaal].clicksField, "spend", "conversion_value",
     ...conversionSourcesFor(b.kanaal).map((s) => s.field)])].join(", ");
 }
 
@@ -118,9 +118,9 @@ export async function laadKanaal(clientId: string, kanaal: CampagneKanaal, span:
   const dagVan = eersteDag && eersteDag > span.start ? eersteDag : span.start;
   const [dagen, maanden] = await Promise.all([
     eersteDag && dagVan <= span.eind
-      ? allePaginas(lees, "ads_campaign_daily", "date, campaign_id, campaign_name, impressions, clicks, cost, conversions", clientId, "date", dagVan, span.eind)
+      ? allePaginas(lees, "ads_campaign_daily", "date, campaign_id, campaign_name, impressions, clicks, cost, conversions, conversions_value", clientId, "date", dagVan, span.eind)
       : Promise.resolve([]),
-    allePaginas(lees, "ads_campaign_monthly", "month, campaign_id, campaign_name, impressions, clicks, cost, conversions", clientId, "month", `${span.start.slice(0, 7)}-01`, `${span.eind.slice(0, 7)}-01`),
+    allePaginas(lees, "ads_campaign_monthly", "month, campaign_id, campaign_name, impressions, clicks, cost, conversions, conversions_value", clientId, "month", `${span.start.slice(0, 7)}-01`, `${span.eind.slice(0, 7)}-01`),
   ]);
   const bronStart = eersteDag && eersteMaand ? (eersteDag < eersteMaand ? eersteDag : eersteMaand) : eersteDag ?? eersteMaand;
   return { kanaal, span, dagen, maanden, eersteDag, bronStart, namen: new Map() };
@@ -134,7 +134,7 @@ export function campagneRijenUit(l: KanaalLading, convConfig: ChannelConversionC
     const google = (r: Record<string, unknown>, datum: string): CampagneRij => ({
       sleutel: String(r.campaign_id ?? r.campaign_name ?? ""), naam: String(r.campaign_name ?? r.campaign_id ?? ""),
       date: String(r[datum]).slice(0, 10), spend: num(r.cost), conversions: num(r.conversions),
-      impressions: num(r.impressions), clicks: num(r.clicks),
+      impressions: num(r.impressions), clicks: num(r.clicks), waarde: num(r.conversions_value),
     });
     return {
       dagen: l.dagen.map((r) => google(r, "date")).filter((r) => r.sleutel),
@@ -149,7 +149,7 @@ export function campagneRijenUit(l: KanaalLading, convConfig: ChannelConversionC
       return {
         sleutel: e, naam: l.namen.get(e) ?? e, date: String(r.date).slice(0, 10),
         spend: num(r.spend), conversions: sumSelectedConversions(r, b.kanaal, convConfig),
-        impressions: num(r.impressions), clicks: num(r[klik]),
+        impressions: num(r.impressions), clicks: num(r[klik]), waarde: num(r.conversion_value),
       };
     }).filter((r) => r.sleutel),
     maanden: [],

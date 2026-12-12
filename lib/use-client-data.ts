@@ -43,6 +43,8 @@ export interface AccountStructureData {
     cost30d: number;
     conversions30d: number;
     impressions30d: number;
+    /** De conversiewaarde over dezelfde 30 dagen; ontbreekt bij een antwoord van vóór 12 december 2026. */
+    value30d?: number;
   }[];
   detectedStrategy: string[];
 }

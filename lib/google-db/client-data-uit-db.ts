@@ -76,7 +76,7 @@ export interface DbConversieactieRij {
   conversion_action_id: string; name: string | null; category: string | null; status: string | null; type: string | null; primary_for_goal: boolean | null;
 }
 export interface DbCampagneMetaRij { campaign_id: string; campaign_name: string | null; campaign_type: string | null; bidding_strategy: string | null; serving_status?: string | null }
-export interface DbCampagneDagRij { campaign_id: string; campaign_name: string | null; campaign_type: string | null; date: string; impressions: number | string; cost: number | string; conversions: number | string }
+export interface DbCampagneDagRij { campaign_id: string; campaign_name: string | null; campaign_type: string | null; date: string; impressions: number | string; cost: number | string; conversions: number | string; conversions_value?: number | string | null }
 export interface DbAdvertentiegroepRij { campaign_name: string; ad_group_id: string; ad_group_name: string; month: string; impressions: number | string; clicks: number | string; cost: number | string; conversions: number | string; conversions_value: number | string }
 export interface DbAssetgroepRij { campaign_id: string; asset_group_id: string; month: string; asset_group_status?: string | null }
 export interface DbProductRij { campaign_name: string; campaign_type?: string | null; product_title: string | null; product_id: string | null; month: string; impressions: number | string; clicks: number | string; cost: number | string; conversions: number | string; conversions_value: number | string }
@@ -255,10 +255,10 @@ export function accountStructuurUitDb(rijen: Pick<GoogleDbRijen, "campagneMeta" 
     const s = status.get(c.campaign_id);
     if (!s || String(c.month) > s.maand) status.set(c.campaign_id, { maand: String(c.month), status: c.campaign_status ?? "" });
   }
-  const dertig = new Map<string, { naam: string; type: string; cost: number; conversions: number; impressions: number }>();
+  const dertig = new Map<string, { naam: string; type: string; cost: number; conversions: number; impressions: number; value: number }>();
   for (const d of rijen.campagneDagen30) {
-    const t = dertig.get(d.campaign_id) ?? { naam: d.campaign_name ?? "", type: d.campaign_type ?? "", cost: 0, conversions: 0, impressions: 0 };
-    t.cost += getal(d.cost); t.conversions += getal(d.conversions); t.impressions += getal(d.impressions);
+    const t = dertig.get(d.campaign_id) ?? { naam: d.campaign_name ?? "", type: d.campaign_type ?? "", cost: 0, conversions: 0, impressions: 0, value: 0 };
+    t.cost += getal(d.cost); t.conversions += getal(d.conversions); t.impressions += getal(d.impressions); t.value += getal(d.conversions_value);
     dertig.set(d.campaign_id, t);
   }
   const meta = new Map(rijen.campagneMeta.map((m) => [m.campaign_id, m]));
@@ -300,6 +300,7 @@ export function accountStructuurUitDb(rijen: Pick<GoogleDbRijen, "campagneMeta" 
         cost30d: t.cost,
         conversions30d: t.conversions,
         impressions30d: t.impressions,
+        value30d: t.value,
       };
     });
   return { campaigns, detectedStrategy: detectAccountStrategy(campaigns) };
@@ -431,7 +432,7 @@ export async function leesGoogleDbRijen(sb: SupabaseClient, clientId: string, va
     aanvulling(alle<DbVertoningsaandeelRij>("ads_campaign_impression_share", "campaign_id, campaign_name, campaign_type, month, impressions, cost, conversions, search_impression_share, search_budget_lost_is, search_rank_lost_is, daily_budget, budget_utilization", gte("month", `${addDays(vandaag, -92).slice(0, 7)}-01`), ["month", "id"]), "ads_campaign_impression_share", fouten),
     aanvulling(alle<DbConversieactieRij>("ads_conversion_actions", "conversion_action_id, name, category, status, type, primary_for_goal", zelf, ["conversion_action_id"]), "ads_conversion_actions", fouten),
     aanvulling(alle<DbCampagneMetaRij>("ads_campaign_metadata", "campaign_id, campaign_name, campaign_type, bidding_strategy, serving_status", zelf, ["campaign_id", "id"]), "ads_campaign_metadata", fouten),
-    aanvulling(alle<DbCampagneDagRij>("ads_campaign_daily", "campaign_id, campaign_name, campaign_type, date, impressions, cost, conversions", gte("date", addDays(vandaag, -30)), ["date", "campaign_id"]), "ads_campaign_daily", fouten),
+    aanvulling(alle<DbCampagneDagRij>("ads_campaign_daily", "campaign_id, campaign_name, campaign_type, date, impressions, cost, conversions, conversions_value", gte("date", addDays(vandaag, -30)), ["date", "campaign_id"]), "ads_campaign_daily", fouten),
     aanvulling(alle<DbAdvertentiegroepRij>("ads_adgroup_monthly", "campaign_name, ad_group_id, ad_group_name, month, impressions, clicks, cost, conversions, conversions_value", gte("month", dertig), ["month", "id"]), "ads_adgroup_monthly", fouten),
     aanvulling(alle<DbAssetgroepRij>("ads_asset_group_performance_monthly", "campaign_id, asset_group_id, month, asset_group_status", gte("month", dertig), ["month", "id"]), "ads_asset_group_performance_monthly", fouten),
     aanvulling(alle<DbProductRij>("ads_product_performance_monthly", "campaign_name, campaign_type, product_title, product_id, month, impressions, clicks, cost, conversions, conversions_value", gte("month", dertig), ["month", "id"]), "ads_product_performance_monthly", fouten),
@@ -442,7 +443,7 @@ export async function leesGoogleDbRijen(sb: SupabaseClient, clientId: string, va
   // Zonder ads_campaign_daily (nog niet bij elke klant) de kosten van 30 dagen uit de maandrijen van dezelfde maanden.
   const dagen = campagneDagen30.length > 0 ? campagneDagen30 : campagneMaanden.rijen
     .filter((c) => String(c.month) >= dertig)
-    .map((c) => ({ campaign_id: c.campaign_id, campaign_name: c.campaign_name, campaign_type: c.campaign_type ?? null, date: c.month, impressions: c.impressions, cost: c.cost, conversions: c.conversions }));
+    .map((c) => ({ campaign_id: c.campaign_id, campaign_name: c.campaign_name, campaign_type: c.campaign_type ?? null, date: c.month, impressions: c.impressions, cost: c.cost, conversions: c.conversions, conversions_value: c.conversions_value }));
 
   return {
     rijen: {

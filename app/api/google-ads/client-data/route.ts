@@ -5,6 +5,7 @@ import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { externAccountId } from "@/lib/tenancy/klanten";
 import { bouwGoogleClientData, leesGoogleDbRijen } from "@/lib/google-db/client-data-uit-db";
 import { leesLandData } from "@/lib/google-db/landen-uit-db";
+import { leesWaardeSignaal } from "@/lib/google-db/waarde-signaal";
 import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import { logger } from "@/lib/logger";
 
@@ -55,8 +56,10 @@ export async function GET(request: NextRequest) {
     if (fouten.length > 0) logger.warn(`[client-data] ${clientId}: aanvullingen niet gelezen: ${fouten.join("; ")}`);
     const antwoord = bouwGoogleClientData(customerId, rijen);
     const campagneNamen = [...new Set(rijen.campagneMaanden.map((c) => c.campaign_name))];
-    const landen = await leesLandData(sb, clientId, campagneNamen);
-    return Response.json({ ...antwoord, ...landen });
+    // Of de conversiewaarde betekenisvol is (lib/indeling/waarde-betekenisvol.ts): bepaalt bij een leadklant of
+    // ROAS en conversiewaarde naast leads en CPL staan. Gooit nooit; niet te lezen is null (dan geen ROAS).
+    const [landen, waardeSignaal] = await Promise.all([leesLandData(sb, clientId, campagneNamen), leesWaardeSignaal(sb, clientId)]);
+    return Response.json({ ...antwoord, ...landen, waardeSignaal });
   } catch (error) {
     return rustigFoutAntwoord("client-data", error);
   }

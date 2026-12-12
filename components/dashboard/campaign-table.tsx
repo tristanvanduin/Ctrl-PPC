@@ -7,6 +7,8 @@ import { matchGeoCloneByCampaignName } from "@/lib/fair/geo-clone-catalog";
 import type { AccountStructureData } from "@/lib/use-client-data";
 import { detectCountryFromName, countryLabel } from "@/lib/countries";
 import { CHART_CATEGORICAL } from "@/lib/branding/chart-colors";
+import { formatRoas } from "@/lib/forecast-format";
+import { omzetKolommen, roasVan } from "@/lib/indeling/omzet-beeld";
 import {
   Tabel, Kop, KolomKop, SorteerKop, Body, Rij, NaamCel, Cel, GetalCel, AandeelCel, TotaalRij, TotaalCel,
 } from "./data-table";
@@ -30,6 +32,8 @@ interface CampaignRow {
   conversions: number;
   cpa: number;
   roas: number;
+  /** De conversiewaarde (omzet); 0 zonder. Alleen het omzetbeeld van E-commerce toont hem. */
+  waarde: number;
   impressions: number;
   adGroupCount: number;
   assetGroupCount: number;
@@ -102,6 +106,11 @@ interface CampaignTableProps {
   geoClone?: string | null;
   countryFilter?: string | null;
   onCountryFilterChange?: (country: string | null) => void;
+  /**
+   * Kolommen Omzet en ROAS (het sjabloon E-commerce bij één kanaal, lib/indeling/omzet-beeld.ts). Alleen als er
+   * bij de campagnes ergens omzet is (omzetKolommen): anders blijft de tabel zoals hij was, geen rij nullen.
+   */
+  omzet?: boolean;
 }
 
 /**
@@ -115,7 +124,7 @@ export function CampaignTable(props: CampaignTableProps & { nieuw?: boolean }) {
   return nieuw ? <CampaignTablePeriode {...rest} /> : <CampaignTableVast {...rest} />;
 }
 
-function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryFilter, onCountryFilterChange }: CampaignTableProps) {
+function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryFilter, onCountryFilterChange, omzet = false }: CampaignTableProps) {
   const dataState = useClientDataState();
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("spend");
@@ -143,7 +152,8 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
       spend: c.cost30d,
       conversions: c.conversions30d,
       cpa: c.conversions30d > 0 ? c.cost30d / c.conversions30d : c.cost30d > 0 ? Infinity : 0,
-      roas: 0,
+      roas: roasVan(c.value30d ?? 0, c.cost30d) ?? 0,
+      waarde: c.value30d ?? 0,
       impressions: c.impressions30d,
       adGroupCount: c.adGroupCount,
       assetGroupCount: c.assetGroupCount,
@@ -240,6 +250,8 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
   const totalSpend = filtered.reduce((s, c) => s + c.spend, 0);
   const totalConv = filtered.reduce((s, c) => s + c.conversions, 0);
   const avgCpa = totalConv > 0 ? totalSpend / totalConv : 0;
+  const metOmzet = omzetKolommen(omzet, campaigns);
+  const totalWaarde = filtered.reduce((s, c) => s + c.waarde, 0);
 
   if (campaigns.length === 0) {
     return (
@@ -357,6 +369,8 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
           {sorteerKop("spend", "Spend", { getal: true })}
           {sorteerKop("conversions", "Conv.", { getal: true })}
           {sorteerKop("cpa", "CPA", { getal: true })}
+          {metOmzet && <KolomKop getal>Omzet</KolomKop>}
+          {metOmzet && sorteerKop("roas", "ROAS", { getal: true })}
           <KolomKop getal>Structuur</KolomKop>
         </Kop>
         <Body>
@@ -411,6 +425,8 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
                 >
                   {campaign.cpa === 0 ? "—" : campaign.cpa === Infinity ? "∞" : fmt(campaign.cpa)}
                 </GetalCel>
+                {metOmzet && <GetalCel>{fmt(campaign.waarde)}</GetalCel>}
+                {metOmzet && <GetalCel>{campaign.spend > 0 ? formatRoas(campaign.roas) : "—"}</GetalCel>}
                 <GetalCel zacht className="text-micro">
                   {campaign.adGroupCount > 0 && `${campaign.adGroupCount} AG`}
                   {campaign.assetGroupCount > 0 && `${campaign.assetGroupCount} ASG`}
@@ -432,6 +448,8 @@ function CampaignTableVast({ clientId, geoClone, countryFilter: externalCountryF
           <TotaalCel getal>{fmt(totalSpend)}</TotaalCel>
           <TotaalCel getal>{num(totalConv)}</TotaalCel>
           <TotaalCel getal>{totalConv > 0 ? fmt(avgCpa) : "—"}</TotaalCel>
+          {metOmzet && <TotaalCel getal>{fmt(totalWaarde)}</TotaalCel>}
+          {metOmzet && <TotaalCel getal>{totalSpend > 0 ? formatRoas(totalWaarde / totalSpend) : "—"}</TotaalCel>}
           <TotaalCel getal>{""}</TotaalCel>
         </TotaalRij>
       </Tabel>
@@ -479,7 +497,8 @@ export function campagnesMetStructuur(
       spend: r.spend,
       conversions: r.conversions,
       cpa: r.conversions > 0 ? r.spend / r.conversions : r.spend > 0 ? Infinity : 0,
-      roas: 0,
+      roas: roasVan(r.waarde ?? 0, r.spend) ?? 0,
+      waarde: r.waarde ?? 0,
       impressions: r.impressions,
       adGroupCount: c?.adGroupCount ?? 0,
       assetGroupCount: c?.assetGroupCount ?? 0,
@@ -500,10 +519,12 @@ function filterKnop(actief: boolean, kleur: "blauw" | "oranje"): string {
 }
 
 /** De tabel zelf, los van het laden, zodat hij te toetsen is. */
-export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, vergelijkLabel, geoClone = null, countryFilter = null, onCountryFilterChange, landen = [] }: {
+export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, vergelijkLabel, geoClone = null, countryFilter = null, onCountryFilterChange, landen = [], omzet = false }: {
   campagnes: readonly PeriodeCampagne[];
   /** De telling van de periode: het kanaaltotaal (zonder filter) en het venster. */
-  nu: { totaal: { spend: number; conversions: number; impressions: number }; label: string | null };
+  nu: { totaal: { spend: number; conversions: number; impressions: number; waarde?: number }; label: string | null };
+  /** Kolommen Omzet en ROAS, alleen met ergens gemeten omzet (omzetKolommen). */
+  omzet?: boolean;
   metVergelijking: boolean;
   reden: string | null;
   vergelijkLabel: string;
@@ -530,8 +551,10 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
   // Zonder filter het kanaaltotaal over ALLE campagnerijen van de periode (ook die met alleen
   // vertoningen); met een filter de som van wat er staat.
   const som = gefilterd
-    ? filtered.reduce((t, x) => ({ spend: t.spend + x.spend, conversions: t.conversions + x.conversions, impressions: t.impressions + x.impressions }), { spend: 0, conversions: 0, impressions: 0 })
+    ? filtered.reduce((t, x) => ({ spend: t.spend + x.spend, conversions: t.conversions + x.conversions, impressions: t.impressions + x.impressions, waarde: t.waarde + x.waarde }), { spend: 0, conversions: 0, impressions: 0, waarde: 0 })
     : nu.totaal;
+  const metOmzet = omzetKolommen(omzet, campagnes);
+  const somWaarde = som.waarde ?? 0;
   const grootsteSpend = Math.max(0, ...filtered.map((x) => x.spend));
   const grootsteConv = Math.max(0, ...filtered.map((x) => x.conversions));
   // B2: stille campagnes dicht (een "gestopte" blijft staan: dat is een verandering).
@@ -612,6 +635,8 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
           <KolomKop getal bijschrift="aandeel">Spend</KolomKop>
           <KolomKop getal bijschrift="aandeel">Conv.</KolomKop>
           <KolomKop getal>CPA</KolomKop>
+          {metOmzet && <KolomKop getal>Omzet</KolomKop>}
+          {metOmzet && <KolomKop getal>ROAS</KolomKop>}
           {toonVerandering && <KolomKop getal bijschrift={`t.o.v. ${vergelijkLabel.toLowerCase()}`}>Verandering</KolomKop>}
         </Kop>
         <Body>
@@ -633,6 +658,8 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
               <AandeelCel waarde={fmt(x.spend)} aandeel={grootsteSpend > 0 ? x.spend / grootsteSpend : 0} />
               <AandeelCel waarde={num(x.conversions)} aandeel={grootsteConv > 0 ? x.conversions / grootsteConv : 0} kleur={CHART_CATEGORICAL[2]} />
               <GetalCel>{x.cpa === 0 ? "—" : x.cpa === Infinity ? <span title="Kosten zonder conversie">—</span> : fmt(x.cpa)}</GetalCel>
+              {metOmzet && <GetalCel>{fmt(x.waarde)}</GetalCel>}
+              {metOmzet && <GetalCel>{x.spend > 0 ? formatRoas(x.roas) : "—"}</GetalCel>}
               {toonVerandering && <CampagneStatusCel r={x.regel} />}
             </Rij>
           ))}
@@ -647,6 +674,8 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
           <TotaalCel getal>{gefilterd ? fmt(som.spend) : <span data-cijfer="campagnes-totaal-kosten" data-kanaal="google">{fmt(som.spend)}</span>}</TotaalCel>
           <TotaalCel getal>{gefilterd ? num(som.conversions) : <span data-cijfer="campagnes-totaal-conversies" data-kanaal="google">{num(som.conversions)}</span>}</TotaalCel>
           <TotaalCel getal>{som.conversions > 0 ? fmt(som.spend / som.conversions) : "—"}</TotaalCel>
+          {metOmzet && <TotaalCel getal>{fmt(somWaarde)}</TotaalCel>}
+          {metOmzet && <TotaalCel getal>{som.spend > 0 ? formatRoas(somWaarde / som.spend) : "—"}</TotaalCel>}
           {toonVerandering && <TotaalCel getal><span className="sr-only">geen verandering voor het totaal</span></TotaalCel>}
         </TotaalRij>
       </Tabel>
@@ -656,7 +685,7 @@ export function CampagneTabelGoogle({ campagnes, nu, metVergelijking, reden, ver
   );
 }
 
-function CampaignTablePeriode({ clientId, geoClone, countryFilter, onCountryFilterChange }: CampaignTableProps) {
+function CampaignTablePeriode({ clientId, geoClone, countryFilter, onCountryFilterChange, omzet = false }: CampaignTableProps) {
   const dataState = useClientDataState();
   const periode = usePeriod();
   const p: DagPeriode = periode.dag?.periode ?? uitMaandPeriode(periode.range);
@@ -707,6 +736,7 @@ function CampaignTablePeriode({ clientId, geoClone, countryFilter, onCountryFilt
       countryFilter={countryFilter ?? null}
       onCountryFilterChange={onCountryFilterChange}
       landen={landen}
+      omzet={omzet}
     />
   );
 }

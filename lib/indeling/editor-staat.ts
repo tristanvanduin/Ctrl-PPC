@@ -7,7 +7,7 @@ import { instellingenVanIndeling, sjabloonBlokken, voorKlantVan, type BlokInstel
 import { VERGRENDELD_IN_STANDAARD, valideerIndeling } from "./valideer";
 import { SJABLOON_LABEL, isSjabloonId, type SjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import { MAX_VERSIES, aantalBlokkenTekst, datumVanVersie, type Herstel, type IndelingVersie, type VersieDoel, type VersiesAntwoord } from "./versies";
-import type { Kanaaltaal } from "./kanaaltaal";
+import { toontWaarde, type Kanaaltaal } from "./kanaaltaal";
 
 export interface Concept {
   sjabloon: SjabloonId;
@@ -126,9 +126,9 @@ export function zetMetric(c: Concept, id: BlokId, metric: BlokMetric | null): Co
   };
 }
 
-/** De metrics die de editor bij dit blok aanbiedt: zonder omzet en ROAS bij een klant zonder omzet. */
+/** De metrics die de editor bij dit blok aanbiedt: zonder omzet en ROAS bij een taal zonder waarde (toontWaarde). */
 export function metricsVoorKlant(id: BlokId, taal: Kanaaltaal): BlokMetric[] {
-  return kiesbareMetrics(id).filter((m) => taal === "omzet" || !OMZET_METRICS.includes(m));
+  return kiesbareMetrics(id).filter((m) => toontWaarde(taal) || !OMZET_METRICS.includes(m));
 }
 
 /**

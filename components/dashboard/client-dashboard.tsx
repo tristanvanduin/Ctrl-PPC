@@ -89,6 +89,8 @@ import {
   sjabloonToontVariant, sjabloonUitlegOpKanaal,
   type KanaalSjabloonLagen,
 } from "@/lib/indeling/kanaal-sjabloon";
+import { omzetInBlokken } from "@/lib/indeling/omzet-beeld";
+import { OmzetInBlokken } from "./omzet-in-blokken";
 import { IndelingEditor } from "./indeling-editor";
 import { KanaalIndelingEditor } from "./kanaal-indeling-editor";
 import { KANAAL_TABS, type KanaalBlokContext } from "@/lib/indeling/kanaal-catalogus";
@@ -1206,12 +1208,14 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
                   {tabbladSjabloonUitleg}
                 </p>
               )}
+              {/* Het sjabloon E-commerce bij één kanaal: het verloop en de campagnetabel tonen ook omzet en ROAS
+                  (besluit eigenaar 12 december 2026, lib/indeling/omzet-beeld.ts). Elders false. */}
               {tabbladWacht ? (
                 <div data-indeling-laadt aria-busy="true">
                   <PaginaLaadvlak metBand={false} />
                 </div>
               ) : (
-                <>
+                <OmzetInBlokken.Provider value={omzetInBlokken(tabbladSjabloon)}>
                   {/* Op kanaalOnder en niet op channel: het tabblad volgt de klik een render later
                       (zie useDeferredValue hierboven). De tabbladen staan in memo. */}
                   {kanaalOnder === "meta" && <MetaView clientId={client.id} geoClone={geoClone} edition={upcomingEdition} meerdereKanalen={(kanalen?.length ?? 0) > 1} nieuw={nieuweWeergave} indeling={kanaalTekst.meta} />}
@@ -1234,7 +1238,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
                       indeling={kanaalTekst.google}
                     />
                   )}
-                </>
+                </OmzetInBlokken.Provider>
               )}
               {/* Het einde van de trechter in de nieuwe weergave: de open voorstellen en to-do's, met
                   de weg naar Bevindingen. Met de schakelaar uit staat hier niets. */}

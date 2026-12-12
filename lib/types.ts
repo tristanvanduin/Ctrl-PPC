@@ -103,6 +103,12 @@ export interface ClientHistoricalData {
    */
   laadgrens?: string | null;
   /**
+   * Is de conversiewaarde betekenisvol (lib/indeling/waarde-betekenisvol.ts)? Alleen de Google-route zet hem
+   * (uit de tabellen van de sync); weglaten of null = niet bewezen. Bepaalt bij een leadklant of ROAS en
+   * conversiewaarde naast leads en CPL staan (kiesKanaaltaal).
+   */
+  waardeSignaal?: { betekenisvol: boolean; reden: string } | null;
+  /**
    * De eerste dag met data ("YYYY-MM-DD") van een kanaal dat midden in een maand begon, of na een
    * pauze van een hele maand terugkwam (de eerste dag van zijn huidige loop). Alleen voor
    * het tempo zonder jaardoel: is die partiële maand de laatste gerealiseerde, dan telt het tempo

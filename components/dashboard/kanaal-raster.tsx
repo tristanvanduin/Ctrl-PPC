@@ -55,6 +55,7 @@ import { ChannelVideoPerformance } from "./channel-video-performance";
 import { BreakdownDonuts } from "./breakdown-donuts";
 import { ChannelCampaignTable } from "./channel-campaign-table";
 import { ChannelBleedersTable } from "./channel-bleeders-table";
+import { useOmzetInBlokken } from "./omzet-in-blokken";
 
 const ICOON = "w-4.5 h-4.5 text-brand-blue-ink";
 const KLEIN = "w-4 h-4 text-brand-blue-ink";
@@ -79,6 +80,9 @@ export function GoogleRaster({
 }) {
   const beursAs = edition !== null && tijdas === "beurs";
   const land = countryFilter ? ` — ${countryLabel(countryFilter)}` : "";
+  // Het sjabloon E-commerce bij één kanaal: het verloop en de campagnetabel tonen omzet en ROAS (omzet-beeld.ts).
+  const omzet = useOmzetInBlokken();
+  const verloopTitel = omzet ? "Omzet en ROAS per maand" : "CPA en conversies per maand";
   const teken: Partial<Record<KanaalBlokId, BlokTekening>> = {
     geo: () => (
       <GeoMapCard
@@ -109,7 +113,7 @@ export function GoogleRaster({
       <CollapsiblePanel
         id="google-nieuw-verloop"
         compact
-        title={countryFilter ? `CPA en conversies per maand — ${countryLabel(countryFilter)}` : "CPA en conversies per maand"}
+        title={countryFilter ? `${verloopTitel} — ${countryLabel(countryFilter)}` : verloopTitel}
         uitleg="Als twee eigen grafieken; de grafiek bovenaan toont ze samen."
         icon={<TrendingUp className={KLEIN} aria-hidden />}
         meta={<Vensterlabel soort="periode" />}
@@ -117,8 +121,8 @@ export function GoogleRaster({
       >
         <LadeInhoud>
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-            <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} />
-            <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} />
+            <MonthlyTrendLine clientId={clientId} countryFilter={countryFilter} omzet={omzet} />
+            <MonthlyTrendBars clientId={clientId} countryFilter={countryFilter} omzet={omzet} />
           </div>
         </LadeInhoud>
       </CollapsiblePanel>
@@ -165,7 +169,7 @@ export function GoogleRaster({
         // De vertrouwde tabel noemt zijn venster niet zelf; de periodetabel wel.
         actie={nieuw ? undefined : <Vensterlabel soort="vast" venster="laatste 30 dagen" />}
       >
-        <CampaignTable clientId={clientId} geoClone={null} countryFilter={countryFilter} onCountryFilterChange={onCountryFilterChange} nieuw={nieuw} />
+        <CampaignTable clientId={clientId} geoClone={null} countryFilter={countryFilter} onCountryFilterChange={onCountryFilterChange} nieuw={nieuw} omzet={omzet} />
       </Sectie>
     ),
     creatives: () => (
@@ -217,6 +221,7 @@ export function KanaalRaster({ kanaal, clientId, ids, geoClone, edition, kop, wa
   nieuw: boolean;
 }) {
   const wekenTot = edition ? `Per week: hoeveel weken zijn we van ${edition.eventName} en lopen we op schema?` : "";
+  const omzet = useOmzetInBlokken();
   const teken: Partial<Record<KanaalBlokId, BlokTekening>> = {
     geo: () => (geo
       ? <GeoMapCard state={geo} channel={kanaal === "microsoft" ? undefined : kanaal} naast={<GeoRanglijstInKaart state={geo} naast />} voet={<GeoTabelLade state={geo} />} />
@@ -253,7 +258,7 @@ export function KanaalRaster({ kanaal, clientId, ids, geoClone, edition, kop, wa
         meta={<Vensterlabel soort="periode" />}
         defaultOpen={false}
       >
-        <LadeInhoud><ChannelMonthlyChart /></LadeInhoud>
+        <LadeInhoud><ChannelMonthlyChart omzet={omzet} /></LadeInhoud>
       </CollapsiblePanel>
     ),
     maandprestaties: () => (
@@ -314,7 +319,7 @@ export function KanaalRaster({ kanaal, clientId, ids, geoClone, edition, kop, wa
         uitleg={nieuw ? (kanaal === "microsoft" ? "Campagnes over de gekozen periode" : "Alle campagnes van dit account over de gekozen periode") : undefined}
         actie={nieuw ? undefined : <Vensterlabel soort="vast" venster="laatste 28 dagen" />}
       >
-        <ChannelCampaignTable clientId={clientId} channel={kanaal} geoClone={geoClone} nieuw={nieuw} />
+        <ChannelCampaignTable clientId={clientId} channel={kanaal} geoClone={geoClone} nieuw={nieuw} omzet={omzet} />
       </Sectie>
     ),
     creatives: () => (kanaal === "microsoft"
