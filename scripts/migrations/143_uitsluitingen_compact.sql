@@ -1,6 +1,6 @@
 -- 143_uitsluitingen_compact.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet op 11 december 2026. Draaien pas met akkoord van de eigenaar, en pas NA de deploy van
+-- STATUS: GEDRAAID op 12 december 2026 (akkoord eigenaar). Klaargezet op 11 december 2026. Draaien pas met akkoord van de eigenaar, en pas NA de deploy van
 -- de code die hem kent (lib/sync/uitsluitingen-opslag.ts): oude code zou daarna naar de view proberen te schrijven en
 -- de dataset ads_negative_keywords laten mislukken (luid, niet stil). De code werkt zonder deze migratie zoals vroeger.
 --   node scripts/supabase-sql.mjs --file scripts/migrations/143_uitsluitingen_compact.sql

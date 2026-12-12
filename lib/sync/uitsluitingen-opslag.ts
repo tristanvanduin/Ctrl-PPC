@@ -14,7 +14,7 @@
 //
 // ── HOE ─────────────────────────────────────────────────────────────────────
 //
-// Met migratie 143 (NIET GEDRAAID):
+// Met migratie 143 (GEDRAAID op 12 december 2026):
 //   ads_negative_keywords_opslag  de losse uitsluitingen (campagne, advertentiegroep) zoals altijd, en de inhoud van elke
 //                                 gedeelde lijst ÉÉN keer, met campaign_name '' (de sleutel van 022 blijft gelijk);
 //   ads_negative_list_links       per klant welke lijst aan welke campagne hangt (ook de lijst op accountniveau, over de

@@ -211,7 +211,7 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   status), de actieve typen en het ophaalmoment; RLS als de tabellen van 135. De sync vult hem wekelijks (één verzoek
   per account per week); zonder 141 vraagt hij Google niets en zeggen Second Opinion (#41) en maandanalyse "niet
   beoordeeld". Terugweg (drop table) en nakijken in de kop.
-- 142 gedeelde_accounts: NIET GEDRAAID (klaargezet 11 december 2026, besluit eigenaar "nooit verplaatsen, alleen de API
+- 142 gedeelde_accounts: GEDRAAID op 12 december 2026 (klaargezet 11 december 2026, besluit eigenaar "nooit verplaatsen, alleen de API
   uitlezen waar dat MCC toegang tot heeft. Ongeacht of er iets dubbel staat"; docs/gedeelde-accounts.md). Punt 0:
   client_id in de primaire sleutel van de elf entiteittabellen van Meta, LinkedIn en Microsoft (linkedin_campaign_groups,
   _campaigns, _creatives, _lead_forms, meta_campaigns, _adsets, _ads, _creatives, _creative_visual_features,
@@ -231,6 +231,10 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   TERUGDRAAIEN: na 142 niet terugrollen naar een deploy van vóór deze bouw (ook geen instant rollback in Vercel): de oude
   code geeft dan 42P10 op dezelfde upserts en de entiteitensync breekt stil. Draai eerst punt 0 terug (alleen als geen id
   bij twee klanten staat), of rol alleen de database terug en laat de code staan.
+- 143 uitsluitingen_compact: GEDRAAID op 12 december 2026 (klaargezet 11 december 2026, akkoord eigenaar). Slaat een term van een
+  gedeelde uitsluitingslijst één keer op (ads_negative_keywords_opslag) in plaats van per campagne, met de koppelingen in
+  ads_negative_list_links; een view onder de oude naam ads_negative_keywords vouwt het uit tot precies de oude rijen.
+  Gedraaid: 496.235 rijen voor en na in de view, opslag 252.782 rijen (72 MB, was 255 MB). Terugweg in de kop.
 
 ## De volgorde bij de O1-deploy
 

@@ -480,7 +480,7 @@ modus, scherm met voorbeeld, 503 op schrijven); de proef ertegen: `bash scripts/
 domeincontrole ziet het platform in de bel en in Beheer, "Datastand per klant". Met 137 weigert de oude weg per klant
 (`/api/kanaal-koppeling`) een koppeling uit het grootboek van het EIGEN bureau (409). "Bezet" geldt sinds 11 december
 2026 alleen binnen het bureau (gedeelde accounts, hieronder): `leesKoppelRijen` leest alleen de eigen klanten; de
-database doet dat pas met migratie 142 (NIET GEDRAAID), tot dan houdt de index van 137 een tweede bureau op hetzelfde
+database doet dat pas met migratie 142 (GEDRAAID op 12 december 2026); daarvoor hield de index van 137 een tweede bureau op hetzelfde
 account tegen. De wekelijkse domeincontrole
 (`/api/cron/kanaal-domeincontrole`) staat niet in `vercel.json`. Een nieuw gelezen veld bij een platform: eerst
 paragraaf 2.2 in beide talen, dan G16 in `lib/juridisch/__juridisch_test.ts` (op gedrag: wat bewaard wordt). Regels,
@@ -513,7 +513,7 @@ in de sleutel: alles hangt aan `client_id`, en onder B's id is nooit iets van A 
 - **Platformbreed tellen**: God View, de churn per segment en de benchmarkdekking tellen een account één keer
   (`lib/benchmark/gedeeld.ts`: het oudste exemplaar; voor de analyse van een klant zijn eigen exemplaar). Per bureau
   (Code Rood, kosten, quotum, macrotrends, datastand) bewust dubbel: elk bureau synct en betaalt zijn eigen klant.
-- **Migratie 142** (NIET GEDRAAID, `scripts/migrations/142_gedeelde_accounts.sql`): uniek (agency_id, source,
+- **Migratie 142** (GEDRAAID op 12 december 2026, `scripts/migrations/142_gedeelde_accounts.sql`): uniek (agency_id, source,
   external_id) op accounts, `agency_id` in de drie koppeltabellen (trigger uit accounts), de indexen "een account bij
   een klant" van 137 per bureau. Zonder 142 werkt alles, behalve dat de database bij Meta, LinkedIn en Microsoft een
   tweede bureau op hetzelfde account nog tegenhoudt ("bezet"). Proef: `bash scripts/proef-142/proef.sh`.

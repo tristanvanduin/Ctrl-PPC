@@ -123,7 +123,7 @@ async function main() {
   {
     const sql = readFileSync(new URL("../../scripts/migrations/143_uitsluitingen_compact.sql", import.meta.url), "utf8");
     const code = sql.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
-    check("O6 NIET GEDRAAID in de kop", /STATUS: NIET GEDRAAID/.test(sql));
+    check("O6 GEDRAAID in de kop (12 december 2026)", /STATUS: GEDRAAID op 12 december 2026/.test(sql));
     check("O6 telling vooraf en achteraf in de kop", /TELLING VOORAF EN ACHTERAF/.test(sql) && /496\.235/.test(sql) && /252\.782/.test(sql) && /53\.311/.test(sql));
     check("O6 idempotent: alleen als ads_negative_keywords nog een tabel is", /c\.relkind = 'r'/.test(code) && /create table if not exists ads_negative_keywords_opslag/.test(code)
       && /create table if not exists ads_negative_list_links/.test(code) && /create or replace view ads_negative_keywords/.test(code));

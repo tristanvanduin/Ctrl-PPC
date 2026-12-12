@@ -104,7 +104,7 @@ data zou precies de scheiding breken. "Elk bureau betaalt voor zijn eigen klante
 De anonieme cross-bureau laag (God View, macrotrends) blijft toegestaan ("altijd aan, anoniem"): een cel toont alleen
 een mediaan boven de drempels, nooit een account.
 
-### Migratie 142 (NIET GEDRAAID)
+### Migratie 142 (GEDRAAID op 12 december 2026)
 
 `scripts/migrations/142_gedeelde_accounts.sql`, in gewone taal:
 

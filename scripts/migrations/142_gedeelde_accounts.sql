@@ -1,6 +1,6 @@
 -- 142_gedeelde_accounts.sql
 --
--- STATUS: NIET GEDRAAID. Klaargezet 11 december 2026. Draaien pas met akkoord van de eigenaar, NA de deploy van de code
+-- STATUS: GEDRAAID op 12 december 2026 (akkoord eigenaar). Klaargezet 11 december 2026. Draaien pas met akkoord van de eigenaar, NA de deploy van de code
 -- die ermee werkt, in de SQL-editor van Supabase (als postgres). NIET ervoor: de code van vóór deze bouw upsert met
 -- onConflict op het platform-id alleen, en na punt 0 hieronder past daar geen unieke sleutel meer bij (42P10). Dat geldt
 -- voor de entiteiten van LinkedIn en Microsoft (de sync) EN voor meta_creative_visual_features (de beeldanalyse in
