@@ -125,7 +125,7 @@ export const BEDRIJF: Bedrijfsgegevens = {
 };
 
 export const PRIVACY: PrivacyGegevens = {
-  versie: "1.5", // 1.1 (10 december 2026): zelf een account aanmaken (paragraaf 2.1) en de verwerkersvoorwaarden (paragraaf 1); 1.2 (10 december 2026): "alleen toegankelijk voor" in paragraaf 4 (migratie 123 gedraaid); 1.3 (10 december 2026): uitnodigingen en aansluitverzoeken (2.1, 7) en de cookie van het gekozen bureau (10); 1.4 (11 december 2026): de Auto-Apply-instellingen (recommendation_subscription) in paragraaf 4; 1.5 (11 december 2026): hetzelfde advertentieaccount bij twee bureaus wordt apart verwerkt en telt in een benchmark één keer (paragraaf 2.4)
+  versie: "1.6", // 1.1 (10 december 2026): zelf een account aanmaken (paragraaf 2.1) en de verwerkersvoorwaarden (paragraaf 1); 1.2 (10 december 2026): "alleen toegankelijk voor" in paragraaf 4 (migratie 123 gedraaid); 1.3 (10 december 2026): uitnodigingen en aansluitverzoeken (2.1, 7) en de cookie van het gekozen bureau (10); 1.4 (11 december 2026): de Auto-Apply-instellingen (recommendation_subscription) in paragraaf 4; 1.5 (11 december 2026): hetzelfde advertentieaccount bij twee bureaus wordt apart verwerkt en telt in een benchmark één keer (paragraaf 2.4); 1.6 (11 december 2026): de maandanalyse haalt de zoektermen van dezelfde maand vorig jaar live bij Google op en slaat ze niet op (paragraaf 4 en 7)
   datum: "2026-12-11",
   vercelRegio: "EU: Dublin (dub1)", // Vercel, Settings, Functions, Region; sinds 8 december 2026 (eigenaar)
 };

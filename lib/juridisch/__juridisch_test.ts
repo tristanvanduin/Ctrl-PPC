@@ -783,10 +783,10 @@ async function main(): Promise<void> {
         JSON.stringify([d.overgebleven, d.ongeldig, d.ontbrekend, d.tekstwijzigingNodig]));
     }
     const nlT = tekst(html(nl.markdown, "nl")), enT = tekst(html(en.markdown, "en"));
-    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "11 december 2026", "Versie 1.5"]) {
+    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "11 december 2026", "Versie 1.6"]) {
       check(`T39b nl: bevat ${s}`, nlT.includes(s));
     }
-    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "11 December 2026", "Version 1.5"]) {
+    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "11 December 2026", "Version 1.6"]) {
       check(`T39b en: bevat ${s}`, enT.includes(s));
     }
     check("T39b: geen KvK-nummer op de pagina (er is geen)", !nlT.includes("KvK-nummer 1") && !enT.includes("(KvK) number"));
@@ -1337,12 +1337,21 @@ async function main(): Promise<void> {
     const onbekend = alle.filter((t) => !gesnoeid.includes(t) && !(t in UITZONDERINGEN));
     check("G7: elke zoektermtabel wordt gesnoeid of staat als uitzondering in de tekst", onbekend.length === 0,
       `${JSON.stringify(onbekend)}: nieuwe zoektermtabel; eerst paragraaf 7 (en 4) in beide talen, dan UITZONDERINGEN`);
+    const vj = code("lib/analysis/maand-v3/zoektermen-vorig-jaar.ts");
+    check("G7: de zoektermen van vorig jaar (maandanalyse) worden live gelezen en nergens opgeslagen", /getZoektermenVoorPeriode/.test(vj) && !/\.(from|insert|upsert|rpc)\(/.test(vj));
     check("G7: de scan vindt de bekende tabellen", ["ads_search_terms_monthly", "search_term_analysis", "microsoft_search_terms_monthly"].every((t) => alle.includes(t)), JSON.stringify(alle));
     for (const [taal, md] of NL_EN) {
       const p7 = sectie(md, "7.");
       for (const [t, [nl, en]] of Object.entries(UITZONDERINGEN)) {
         check(`G7 ${taal}: paragraaf 7 noemt de uitzondering ${t}`, p7.includes(taal === "nl" ? nl : en));
       }
+      // Besluit eigenaar 11 december 2026: de maandanalyse leest de zoektermen van dezelfde maand vorig jaar live en
+      // bewaart ze niet (lib/analysis/maand-v3/zoektermen-vorig-jaar.ts). Paragraaf 4 en 7 zeggen dat; het gedrag (de
+      // module raakt geen tabel) staat hierboven.
+      check(`G7 ${taal}: paragraaf 4 en 7 noemen de live lezing van vorig jaar zonder opslag`,
+        taal === "nl"
+          ? sectie(md, "4.").includes("zoektermen van dezelfde maand een jaar eerder op het moment van de analyse bij Google op") && sectie(md, "7.").includes("die de maandanalyse bij Google ophaalt, slaan wij niet op")
+          : sectie(md, "4.").includes("search terms of the same month a year earlier from Google at the time of the analysis") && sectie(md, "7.").includes("that the monthly analysis retrieves from Google are not stored"));
       check(`G7 ${taal}: geen belofte dat zoektermen de enige automatisch opgeruimde categorie zijn of overal na twee maanden weg zijn`,
         !/de enige categorie|the only category|Zoektermen bewaren wij automatisch maximaal|We automatically keep search terms for at most/.test(md));
     }

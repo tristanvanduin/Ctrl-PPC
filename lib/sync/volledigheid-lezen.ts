@@ -147,6 +147,16 @@ export async function volledigheidVoorAnalyse(supabase: SupabaseClient, clientId
   return { oordelen, besluit: analyseStartbesluit(oordelen, cadans), blok: databasisBlok(oordelen, cadans) };
 }
 
+/**
+ * De volledigheid met één oordeel erbij dat pas tijdens de analyse ontstaat (de zoektermen van vorig jaar, live gelezen:
+ * zoektermenVorigJaarOordeel). Vervangt een eerder oordeel met dezelfde tabel; het besluit en het blok opnieuw. Zo'n
+ * oordeel is nooit een gat, dus het besluit verandert er niet door. Zuiver.
+ */
+export function metExtraOordeel(v: VolledigheidVoorAnalyse, oordeel: DatasetOordeel, cadans: Cadans): VolledigheidVoorAnalyse {
+  const oordelen = [...v.oordelen.filter((o) => o.tabel !== oordeel.tabel), oordeel];
+  return { oordelen, besluit: analyseStartbesluit(oordelen, cadans), blok: databasisBlok(oordelen, cadans) };
+}
+
 /** De tekst van een weigering van een automatische run (409), voor generation_jobs en trigger-sops. */
 export function uitstelreden(besluit: Startbesluit): string {
   return `Automatische analyse uitgesteld tot de data compleet is. ${besluit.regel ?? ""}`.trim();

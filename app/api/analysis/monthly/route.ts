@@ -150,7 +150,10 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
 import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, regioSectie, productenGeaggregeerd, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN } from "@/lib/analysis/maand-segmenten";
 import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, afgekapteInvoer, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
-import { poortVoorAnalyse, bewaakUitvoer } from "@/lib/sync/volledigheid-lezen";
+import { poortVoorAnalyse, bewaakUitvoer, metExtraOordeel } from "@/lib/sync/volledigheid-lezen";
+import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
+import { zoektermenJaarOpJaar } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
+import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
@@ -2149,10 +2152,12 @@ export async function POST(request: NextRequest) {
     // REGEL: nul rijen in de analysemaand telt als bron-onbekend (null), niet als "geen
     // wijzigingen". Een actief account zonder enige wijziging is onwaarschijnlijker dan een
     // niet-gevulde bron, en over-claimen is de duurdere fout.
-    const negativesRes = await supabase
-      .from("ads_negative_keywords")
-      .select("level, campaign_name, ad_group_name, list_name, keyword_text, match_type")
-      .eq("client_id", clientId);
+    // De uitsluitingen voor de conflictdetector: gepagineerd, alleen in de campagnes met een eigen zoekwoord in de focusmaand
+    // (review 11 december 2026: zonder paginering gaf PostgREST hoogstens 1.000 rijen, en nooit een gedeelde lijst).
+    const negativesRes = await leesUitsluitingenInCampagnes(supabase, clientId, [...new Set(((keywordRes.data ?? []) as Record<string, unknown>[])
+      .filter((k) => String(k.month ?? "").slice(0, 7) === analysisMonth).map((k) => String(k.campaign_name ?? "")))])
+      .catch((e: unknown) => { logger.warn("[monthly] uitsluitingen niet geladen; de conflictdetector ziet er geen", e); return { rijen: [], afgekapt: false }; });
+    if (negativesRes.afgekapt) logger.warn("[monthly] uitsluitingen afgekapt op het plafond; de conflictdetector ziet niet alles", { clientId });
 
     const changeHistoryRes = await supabase
       .from("ads_change_history")
@@ -2237,7 +2242,7 @@ export async function POST(request: NextRequest) {
       // tussen de categorieën (die verdunden de tokenoverlap). Null: niet gemeten, dan de tokenoverlap op categorieën.
       pmaxKostenOverlap: pmaxKostenOverlap(syncStand.pmaxZoektermen, (termsRes.data ?? []) as Record<string, unknown>[], analysisMonth,
         (c) => (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_name?: string }).campaign_name ?? "") === c && String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase() === "SEARCH"))?.aandeel ?? null,
-      negatives: (negativesRes.data ?? []) as unknown as NegativeKeywordRow[],
+      negatives: negativesRes.rijen as unknown as NegativeKeywordRow[],
       changeHistory: changeHistoryRows.length > 0 ? changeHistoryRows : null,
       hasPmaxCampaign: (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX")),
     }).section;
@@ -3741,6 +3746,28 @@ ${zoektermTabel(verspildeTermen)}
 \`\`\``
         : `## NIVEAU A3 DATA — Search Terms\n\nEr zijn geen wasteful search terms gevonden. Noteer dit als potentieel positief signaal, maar benoem ook dat de afwezigheid van wasteful termen geen bewijs is dat routing goed staat.`;
 
+      // De zoektermen van dezelfde maand vorig jaar: live bij Google, 1 operatie onder het dagplafond, alleen in het geheugen
+      // (besluit eigenaar 11 december 2026; lib/analysis/maand-v3/zoektermen-vorig-jaar.ts). LUI: pas hier, vlak voor stap 7
+      // en alleen als die draait (review 11 december 2026), en niet als de zoektermen van nu een gat hebben of afgekapt
+      // zijn (nuKantBesluit). Het oordeel (live opgehaald of live niet gelukt, nooit een gat) gaat daarna in de volledigheid
+      // en het Databasis-blok, voor de tekstpoort en de stappen erna.
+      const jaarOpJaar = await zoektermenJaarOpJaar(supabase, clientId, analysisMonth, (termsRes.data ?? []) as Record<string, unknown>[], {
+        zoektermOordeel: enrichment.volledigheid?.oordelen.find((o) => o.tabel === "ads_search_terms_monthly") ?? null,
+        afgekapt: !!termsRes.afgekapt,
+        pmaxRijen: syncStand.pmaxZoektermen,
+        pmaxOordeel: enrichment.volledigheid?.oordelen.find((o) => o.tabel === "ads_pmax_search_terms_monthly") ?? null,
+      });
+      if (enrichment.volledigheid) {
+        const vj = jaarOpJaar.uit;
+        const oudBlok = enrichment.volledigheid.blok;
+        enrichment.volledigheid = metExtraOordeel(enrichment.volledigheid, zoektermenVorigJaarOordeel(vj.ok
+          ? { ok: true, maand: vj.maand, termen: vj.termen.length, metPmax: vj.metPmax }
+          : { ok: false, maand: vj.maand, zin: vj.zin }), "monthly");
+        const nieuwBlok = enrichment.volledigheid.blok;
+        // Met een functie: een "$" in het blok is dan geen vervangpatroon.
+        if (enrichment.dimensionAvailability) enrichment.dimensionAvailability = enrichment.dimensionAvailability.replace(oudBlok, () => nieuwBlok);
+      }
+
       await runSplitSearchTermStep(`Analyseer de vraag- en zoektermdiagnose (auction insights, keyword performance en search terms) voor client "${clientId}".
 
 ${GEEN_WEEKDATA_INSTRUCTIE}
@@ -3749,7 +3776,9 @@ ${auctionSection}
 
 ${keywordSection}
 
-${searchTermSection}`);
+${searchTermSection}
+
+${jaarOpJaar.sectie}`);
     }
 
     if (creativeData.length === 0) {

@@ -18,9 +18,13 @@
 //                        campagnetype en de tabel is leeg, of mist maanden met kosten, of telt per maand duidelijk minder
 //                        kosten dan de campagnes van dat type (review 11 december 2026: een getter die stil leeg terugkomt,
 //                        of een statusfilter dat gepauzeerde zoekwoorden wegliet, las anders als "volledig")
+//   live_opgehaald       niet bewaard maar bij deze analyse live bij Google gelezen (de zoektermen van dezelfde maand vorig
+//                        jaar in de maandanalyse, ZOEKTERMEN_VORIG_JAAR; besluit eigenaar 11 december 2026)
+//   live_niet_gelukt     dat live lezen lukte niet (plafond, fout, geen koppeling): één vaste zin, geen gat van de sync
 //
-// Alleen de eerste vijf mogen in een analyse als "niet beschikbaar" staan, en dan met hun zin. De laatste drie zijn
-// een gat; een automatische analyse wacht daarop (lib/sync/volledigheid-lezen.ts, poortVoorAnalyse).
+// Alleen account_jonger, niet_van_toepassing, google_levert_niet, bewaarregel en live_niet_gelukt mogen in een analyse
+// als "niet beschikbaar" staan, en dan met hun zin. inhaal_loopt, mislukt en verdacht_leeg zijn een gat; een
+// automatische analyse wacht daarop (lib/sync/volledigheid-lezen.ts, poortVoorAnalyse).
 //
 // NOOIT "niet van toepassing" ALS ER RIJEN STAAN (review 11 december 2026): een Shopping-account heeft zoektermen en
 // vertoningsaandeel zonder één Search-campagne. De voorwaarde zegt alleen wanneer een LEGE tabel geen gat is.
@@ -46,10 +50,11 @@ export type Korrel = "maand" | "week" | "dag" | "gebeurtenis" | "momentopname";
 export type Voorwaarde = "pmax" | "video" | "shopping" | "checkout" | "regio" | "zoeken" | "zoektermen" | "vertoningsaandeel";
 
 export type Uitkomst =
-  | "volledig" | "account_jonger" | "niet_van_toepassing" | "google_levert_niet" | "bewaarregel" | "inhaal_loopt" | "mislukt" | "verdacht_leeg";
+  | "volledig" | "account_jonger" | "niet_van_toepassing" | "google_levert_niet" | "bewaarregel" | "inhaal_loopt" | "mislukt" | "verdacht_leeg"
+  | "live_opgehaald" | "live_niet_gelukt";
 
 /** De uitkomsten waarvoor een analyse "niet beschikbaar" mag zeggen (met de zin). */
-export const ECHT_NIET_BESCHIKBAAR: readonly Uitkomst[] = ["account_jonger", "niet_van_toepassing", "google_levert_niet", "bewaarregel"];
+export const ECHT_NIET_BESCHIKBAAR: readonly Uitkomst[] = ["account_jonger", "niet_van_toepassing", "google_levert_niet", "bewaarregel", "live_niet_gelukt"];
 
 export interface DatasetVerwachting {
   tabel: string;
@@ -210,6 +215,8 @@ export interface DatasetOordeel {
   aanwezig: Bereik;
   /** Eén zin voor de mens en voor het Databasis-blok. */
   zin: string;
+  /** Alleen bij ZOEKTERMEN_VORIG_JAAR met live_opgehaald: de lezing bevatte ook Performance Max. */
+  liveMetPmax?: boolean;
 }
 
 const MAANDEN_NL = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
@@ -434,6 +441,7 @@ export function beoordeelVolledigheid(inp: VolledigheidInvoer, verwacht: readonl
 
 /** Een gat dat de sync dicht (of een mislukte ophaal): dan is de data niet compleet. */
 export function isGat(o: DatasetOordeel): boolean {
+  // live_opgehaald en live_niet_gelukt zijn nooit een gat: de sync bewaart die zoektermen bewust niet.
   return o.uitkomst === "inhaal_loopt" || o.uitkomst === "mislukt" || o.uitkomst === "verdacht_leeg";
 }
 
@@ -449,11 +457,45 @@ export type Cadans =
 /** De naam van het afsluitoordeel (afsluitOordeel): geen tabel, wel een regel in het Databasis-blok en de poort. */
 export const AFGESLOTEN = "sync_afgesloten";
 
+/**
+ * De zoektermen van dezelfde maand vorig jaar (geen tabel): de maandanalyse leest ze live bij Google en bewaart ze niet
+ * (besluit eigenaar 11 december 2026; lib/analysis/maand-v3/zoektermen-vorig-jaar.ts). Het oordeel komt pas na die
+ * lezing (zoektermenVorigJaarOordeel) en is nooit een gat: "live opgehaald" of "live niet gelukt".
+ */
+export const ZOEKTERMEN_VORIG_JAAR = "zoektermen_vorig_jaar";
+/**
+ * De zoektermtabellen waarvoor de live lezing van vorig jaar geldt (campaign_search_term_view, alle campagnetypen). De
+ * PMax-tabel alleen als de lezing PMax meenam (liveMetPmax): zonder PMax-kant "nu" laat de vergelijking PMax weg.
+ */
+const VORIG_JAAR_LIVE_TABELLEN = new Set(["ads_search_terms_monthly", "ads_search_terms_wasteful"]);
+const vorigJaarLiveVoor = (tabel: string, vorigJaar: DatasetOordeel): boolean =>
+  VORIG_JAAR_LIVE_TABELLEN.has(tabel) || (tabel === "ads_pmax_search_terms_monthly" && vorigJaar.liveMetPmax === true);
+/** Een zin over vorig jaar (de live lezing), smaller dan OUDER_PATROON: "ouder dan twee maanden" blijft de bewaarregel. */
+const VORIG_JAAR_BRON = String.raw`\b(vorig(e)?\s+jaar|jaar-op-jaar|jaar\s+op\s+jaar|een\s+jaar\s+eerder|last\s+year|year-over-year|year\s+over\s+year|a\s+year\s+earlier)\b`;
+const VORIG_JAAR_PATROON = new RegExp(VORIG_JAAR_BRON, "i");
+/** Alle zoektermtabellen (ook PMax): in een zin over hun vorig jaar hoort "vorig jaar" bij de zoektermen, niet bij de accountcijfers. */
+const ZOEKTERM_TABELLEN = new Set([...VORIG_JAAR_LIVE_TABELLEN, "ads_pmax_search_terms_monthly"]);
+
+/** Het oordeel over de zoektermen van vorig jaar na de live lezing. `zin`: de vaste zin bij niet gelukt. Zuiver. */
+export function zoektermenVorigJaarOordeel(
+  uitkomst: { ok: true; maand: string; termen: number; metPmax: boolean } | { ok: false; maand: string; zin: string },
+): DatasetOordeel {
+  const label = "zoektermen van dezelfde maand vorig jaar";
+  const bereik: Bereik = { van: `${uitkomst.maand}-01`, tot: `${uitkomst.maand}-01` };
+  if (uitkomst.ok) {
+    return {
+      tabel: ZOEKTERMEN_VORIG_JAAR, label, uitkomst: "live_opgehaald", verwacht: bereik, aanwezig: bereik, liveMetPmax: uitkomst.metPmax,
+      zin: `${label} (${maandLabel(`${uitkomst.maand}-01`)}): live bij Google opgehaald voor deze analyse, niet bewaard (${uitkomst.termen} ${uitkomst.termen === 1 ? "zoekterm" : "zoektermen"} met klikken; ${uitkomst.metPmax ? "met" : "zonder"} Performance Max)`,
+    };
+  }
+  return { tabel: ZOEKTERMEN_VORIG_JAAR, label, uitkomst: "live_niet_gelukt", verwacht: bereik, aanwezig: { van: null, tot: null }, zin: `${label} (${maandLabel(`${uitkomst.maand}-01`)}): ${uitkomst.zin}` };
+}
+
 /** De datasets die een cadans leest; een gat daarin houdt een automatische run tegen. Elke cadans eist ook AFGESLOTEN. */
 export const BENODIGD: Readonly<Record<Cadans, readonly string[]>> = {
   weekly: [AFGESLOTEN, "ads_account_weekly", "ads_campaign_monthly", "ads_account_monthly", "ads_campaign_daily", "ads_campaign_impression_share", "ads_search_terms_wasteful"],
   biweekly: [AFGESLOTEN, "ads_account_monthly", "ads_campaign_monthly", "ads_adgroup_monthly", "ads_device_performance_monthly", "ads_search_terms_monthly"],
-  monthly: [AFGESLOTEN, ...VERWACHT.map((v) => v.tabel)],
+  monthly: [AFGESLOTEN, ...VERWACHT.map((v) => v.tabel), ZOEKTERMEN_VORIG_JAAR],
   second_opinion: [
     AFGESLOTEN, "ads_account_monthly", "ads_campaign_monthly", "ads_keyword_performance_monthly", "ads_search_terms_monthly", "google_ads_rsa_assets",
     "ads_change_history", "ads_campaign_impression_share", "ads_asset_group_performance_monthly", "ads_conversion_action_monthly", "ads_pmax_asset_performance",
@@ -545,7 +587,7 @@ export function databasisBlok(oordelen: readonly DatasetOordeel[], cadans: Cadan
   const regels = oordelen.filter((o) => nodig.has(o.tabel)).map((o) => `- ${o.zin} [${UITKOMST_LABEL[o.uitkomst]}]`);
   return [
     "## Databasis (uit de database, door code bepaald)",
-    "Per dataset wat er staat. Zeg nooit dat data ontbreekt of niet beschikbaar is, behalve bij [niet van toepassing], [Google levert dit niet], [bewaarregel] of [account jonger], en noem dan precies deze reden. Bij [inhalen loopt], [ophalen mislukt] of [verdacht leeg]: noem de dataset met deze regel, trek geen conclusie uit het ontbrekende deel.",
+    "Per dataset wat er staat. Zeg nooit dat data ontbreekt of niet beschikbaar is, behalve bij [niet van toepassing], [Google levert dit niet], [bewaarregel], [account jonger] of [live niet gelukt], en noem dan precies deze reden. Bij [inhalen loopt], [ophalen mislukt] of [verdacht leeg]: noem de dataset met deze regel, trek geen conclusie uit het ontbrekende deel. [live opgehaald]: niet bewaard, wel voor deze analyse bij Google gelezen; gebruik het.",
     ...regels,
   ].join("\n");
 }
@@ -559,6 +601,8 @@ export const UITKOMST_LABEL: Readonly<Record<Uitkomst, string>> = {
   inhaal_loopt: "inhalen loopt",
   mislukt: "ophalen mislukt",
   verdacht_leeg: "verdacht leeg",
+  live_opgehaald: "live opgehaald",
+  live_niet_gelukt: "live niet gelukt",
 };
 
 // ── De tekstpoort: "data ontbreekt" alleen waar het waar is ─────────────────────────────────────────────────────────
@@ -613,19 +657,30 @@ function zinnenVan(tekst: string): string[] {
 export function onterechteOntbreekt(tekst: string, oordelen: readonly DatasetOordeel[], cadans: Cadans): OntbreektBevinding[] {
   const nodig = new Set(BENODIGD[cadans]);
   const relevant = oordelen.filter((o) => nodig.has(o.tabel));
+  const vorigJaar = relevant.find((o) => o.tabel === ZOEKTERMEN_VORIG_JAAR);
   const uit: OntbreektBevinding[] = [];
   for (const zin of zinnenVan(tekst)) {
     if (!ONTBREEKT_PATROON.test(zin) || zin.startsWith("[Databasis:")) continue;
     // De bewaarregel met rijen (de zoektermen van de laatste twee maanden staan er): alleen "ouder is er niet" is waar,
-    // niet "zoektermen ontbreken" (review 11 december 2026).
-    const echt = (o: DatasetOordeel) => ECHT_NIET_BESCHIKBAAR.includes(o.uitkomst)
-      && !(o.uitkomst === "bewaarregel" && !!o.aanwezig.van && !OUDER_PATROON.test(zin));
-    const genoemd = genoemdeOordelen(zin, oordelen);
+    // niet "zoektermen ontbreken" (review 11 december 2026). Gaat de zin over VORIG JAAR en las de maandanalyse die
+    // zoektermen live (ZOEKTERMEN_VORIG_JAAR), dan beslist die lezing: opgehaald is "ontbreekt" onwaar, niet gelukt waar.
+    const overVorigJaar = (o: DatasetOordeel) => !!vorigJaar && vorigJaarLiveVoor(o.tabel, vorigJaar) && VORIG_JAAR_PATROON.test(zin);
+    const echt = (o: DatasetOordeel) => overVorigJaar(o)
+      ? vorigJaar!.uitkomst === "live_niet_gelukt"
+      : ECHT_NIET_BESCHIKBAAR.includes(o.uitkomst) && !(o.uitkomst === "bewaarregel" && !!o.aanwezig.van && !OUDER_PATROON.test(zin));
+    let genoemd = genoemdeOordelen(zin, oordelen);
+    // "Zoektermen van vorig jaar ...": na de live lezing hoort "vorig jaar" bij de zoektermen, niet bij de accountcijfers
+    // (ads_account_monthly heeft "vorig jaar" als woord). Zonder live lezing ongewijzigd.
+    if (vorigJaar && VORIG_JAAR_PATROON.test(zin) && genoemd.some((o) => ZOEKTERM_TABELLEN.has(o.tabel))) {
+      const zonder = genoemdeOordelen(zin.replace(new RegExp(VORIG_JAAR_BRON, "gi"), " "), oordelen);
+      if (zonder.length > 0) genoemd = zonder;
+    }
     if (genoemd.length > 0) {
       // Alleen door als ELKE genoemde dataset het echt niet heeft (review 11 december 2026): "het jaar-op-jaar beeld
       // staat nog niet vast: data van vorig jaar ontbreekt" noemde ook de regio's (via "staat") en kwam zo door.
       if (genoemd.every(echt)) continue;
-      uit.push({ zin, datasets: genoemd.map((o) => o.tabel), reden: genoemd.map((o) => o.zin).join("; ") });
+      const redenen = [...new Set(genoemd.map((o) => (overVorigJaar(o) ? vorigJaar!.zin : o.zin)))];
+      uit.push({ zin, datasets: genoemd.map((o) => o.tabel), reden: redenen.join("; ") });
     } else {
       const niet = relevant.filter((o) => o.uitkomst !== "volledig");
       uit.push({ zin, datasets: [], reden: niet.length > 0 ? niet.map((o) => o.zin).join("; ") : "alle benodigde Google-data is aanwezig" });

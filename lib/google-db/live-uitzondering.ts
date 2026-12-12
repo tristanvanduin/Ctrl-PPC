@@ -11,6 +11,9 @@
 //   - zonder stand: de audit zet die punten op "Niet beoordeeld" met één vaste zin (INSTELLING_NIET_OPGEHAALD), nooit
 //     een ruwe Google-fout of een quotumstatus; de reden gaat naar de log.
 // "Verbinding testen" (lib/tenancy/google-accountlijst.ts) gaat langs hetzelfde plafond.
+// Ook langs dat plafond, buiten dit bestand: de maandanalyse: zoektermen van dezelfde maand vorig jaar (1 operatie per
+// maandanalyse per klant; lib/analysis/maand-v3/zoektermen-vorig-jaar.ts, besluit eigenaar 11 december 2026), en de
+// accountlijsten van Instellingen en de locatietargeting van de zoektermanalyse (lib/sync/quotum.ts noemt ze allemaal).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {

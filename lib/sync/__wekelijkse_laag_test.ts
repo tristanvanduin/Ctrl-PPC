@@ -18,7 +18,7 @@
 // appendBatch zonder kortVensterMaandKolom, noteerLaag weggelaten).
 
 import { FakeSupabase } from "../decision/__fake_supabase";
-import { installeerNepFetch, maakCheck, wisKanaalEnv, type NepRegel, type NepVerzoek } from "./__nep_api";
+import { installeerNepFetch, maakCheck, uitsluitingenStand, wisKanaalEnv, type NepRegel, type NepVerzoek } from "./__nep_api";
 import { readFileSync } from "node:fs";
 import { syncClient, appendBatch, opgeslagenGepauzeerd, MAANDVENSTER_GETTERS, MAANDVENSTER_DATASETS, FETCH_SOURCE_BY_DATASET, type DatasetResult } from "./orchestrator";
 import {
@@ -315,7 +315,7 @@ async function keten(): Promise<void> {
   check("W6 nacht 1: de stand staat in dataset_results (volledig op het moment van de run)",
     WEKELIJKSE_EENHEID_NAMEN.filter(GEEN_CATALOGUS).every((e) => r(n1.res, e)?.laag?.volledigOp === d1.toISOString()) && !r(n1.res, "ads_shopping_products") && r(n1.res, MAANDLAAG)?.laag?.venster?.volledig === true,
     JSON.stringify(WEKELIJKSE_EENHEID_NAMEN.map((e) => r(n1.res, e)?.laag)));
-  const uitsluitingenNa1 = (sb.tables.ads_negative_keywords ?? []).length;
+  const uitsluitingenNa1 = uitsluitingenStand(sb).length;
   sb.seed("ads_pmax_network_breakdown", [oudeMaand]);
   // Jaar-op-jaar per land (review punt 11): vorig jaar van de maand die het korte venster van nacht 2 vraagt.
   const vorigeMaandVan = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 10);
@@ -338,7 +338,7 @@ async function keten(): Promise<void> {
   const poortVraag = n2.vragen.find(isPoort) ?? "";
   check("W6 nacht 2: de poort vraagt vanaf de vorige ophaal min 14 uur, met LIMIT 10000",
     poortVraag.includes(`>= '${gaqlTijd(d1.getTime() - TIJDZONE_MARGE_UUR * 3_600_000)}'`) && /LIMIT 10000/.test(poortVraag), poortVraag);
-  check("W6 nacht 2: de uitsluitingen blijven staan (niet gewist, niet opnieuw geschreven)", (sb.tables.ads_negative_keywords ?? []).length === uitsluitingenNa1 && uitsluitingenNa1 > 0);
+  check("W6 nacht 2: de uitsluitingen blijven staan (niet gewist, niet opnieuw geschreven)", uitsluitingenStand(sb).length === uitsluitingenNa1 && uitsluitingenNa1 > 0);
   const neg2 = r(n2.res, "ads_negative_keywords");
   check("W6 nacht 2: overgeslagen met de datum van nacht 1, telt als geslaagd", neg2?.success === true && neg2.rows === 0 && /ongewijzigd sinds/.test(neg2.overgeslagen ?? "") && neg2.laag?.volledigOp === d1.toISOString(), JSON.stringify(neg2));
   check("W6 nacht 2: elke wekelijkse eenheid overgeslagen, geen enkele met een verse datum",
@@ -368,7 +368,7 @@ async function keten(): Promise<void> {
   check("W6 nacht 3: de reden staat erbij en de datum is vers", /wijziging: CAMPAIGN_CRITERION/.test(r(n3.res, "ads_negative_keywords")?.laag?.reden ?? "") && r(n3.res, "ads_negative_keywords")?.laag?.volledigOp === d3.toISOString());
   check("W6 nacht 3: een onbekende actie in de maandcijfers haalt de lijst op", n3.welke("conversielijst") === 1 && /nieuwe actie/.test(r(n3.res, "ads_conversion_actions")?.laag?.reden ?? ""), r(n3.res, "ads_conversion_actions")?.laag?.reden);
   check("W6 nacht 3: de advertenties houden de datum van nacht 1", r(n3.res, "google_ads_ad_meta")?.laag?.volledigOp === d1.toISOString());
-  const accountlijst = (sb.tables.ads_negative_keywords ?? []).filter((x) => x.keyword_text === "klachten").map((x) => String(x.campaign_name)).sort();
+  const accountlijst = uitsluitingenStand(sb).filter((x) => x.keyword_text === "klachten").map((x) => String(x.campaign_name)).sort();
   check("W6 nacht 3 (kort venster): de accountlijst over de actieve en de opgeslagen gepauzeerde campagne, niet over een verwijderde of een oude metadatarij",
     JSON.stringify(accountlijst) === JSON.stringify(["Pauze", "Search"]), JSON.stringify(accountlijst));
 

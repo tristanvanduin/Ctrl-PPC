@@ -21,12 +21,12 @@ function check(name: string, cond: boolean, detail = "") {
 }
 
 /** Minimale Supabase-stub die noteert wat er gebeurt en fouten kan simuleren. */
-function stub(opts: { insertError?: string; upsertError?: string } = {}) {
+function stub(opts: { insertError?: string; upsertError?: string; deleteError?: string } = {}) {
   const log: string[] = [];
   const client = {
     from(table: string) {
       return {
-        delete() { return { eq(_c: string, id: string) { log.push(`DELETE ${table} client=${id}`); return Promise.resolve({ error: null }); } }; },
+        delete() { return { eq(_c: string, id: string) { log.push(`DELETE ${table} client=${id}`); return Promise.resolve({ error: opts.deleteError ? { message: opts.deleteError } : null }); } }; },
         insert(rows: unknown[]) { log.push(`INSERT ${table} n=${(rows as unknown[]).length}`); return Promise.resolve({ error: opts.insertError ? { message: opts.insertError } : null }); },
         upsert(rows: unknown[]) { log.push(`UPSERT ${table} n=${(rows as unknown[]).length}`); return Promise.resolve({ error: opts.upsertError ? { message: opts.upsertError } : null }); },
       };
@@ -72,6 +72,14 @@ async function main() {
     try { await replaceBatch(client, "t", [rij(1)], "k1"); } catch { gooide = true; }
     // Na de delete is de tabel leeg; stil doorgaan zou "0 rijen, geslaagd" opleveren.
     check("replaceBatch gooit bij een insert-fout", gooide);
+  }
+  {
+    // Review 11 december 2026: een mislukt verwijderen gooide niet; dan kwamen de nieuwe rijen naast de oude.
+    const { client, log } = stub({ deleteError: "statement timeout" });
+    let gooide = false;
+    try { await replaceBatch(client, "t", [rij(1)], "k1"); } catch { gooide = true; }
+    check("replaceBatch gooit bij een delete-fout", gooide);
+    check("en schrijft dan niets", !log.some((l) => l.startsWith("INSERT")), log.join(" | "));
   }
   {
     const { client } = stub({ upsertError: "conflict" });

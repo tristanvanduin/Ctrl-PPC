@@ -373,6 +373,9 @@ export async function noteerQuotumUitgesteld(
 //   - het openen van de Google-sectie van Instellingen: de MCC-keuze en de accountlijst (2 + K);
 //   - de Second Opinion: locatietargeting, URL-uitbreiding, targeting per advertentiegroep en frequentie (5);
 //   - de zoektermanalyse: de locatietargeting (2).
+//   - de maandanalyse: zoektermen van dezelfde maand vorig jaar (1; lib/analysis/maand-v3/zoektermen-vorig-jaar.ts,
+//     besluit eigenaar 11 december 2026). Op de 1e van de maand, of bij veel handmatige maandruns, deelt hij het
+//     plafond met de rest hierboven.
 // Die vallen samen onder EEN plafond per quotumdag (vanaf quotumDagStart), ruim onder de grens: de nachtsync
 // (~1.450, slechtste dag hoger: A6), de ontdekking (tot MAX_ONTDEK_OPERATIES_PER_NACHT) en de syncs overdag
 // (OVERDAG_SYNCS_PER_DAG) gaan voor. Boven het plafond geen aanroep: de aanroeper toont de opgeslagen stand of

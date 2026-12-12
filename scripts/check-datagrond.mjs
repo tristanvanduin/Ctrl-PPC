@@ -68,6 +68,14 @@ const KLAARGEZET = {
     migratie: "scripts/migrations/141_auto_apply_abonnementen.sql",
     reden: "Zonder tabel vraagt de sync Google niets (lib/sync/pakket1.ts, bestaandeTabellen) en zeggen de Second Opinion (#41) en de maandanalyse 'niet beoordeeld'; getest in lib/analysis/__auto_apply_test.ts.",
   },
+  ads_negative_list_links: {
+    migratie: "scripts/migrations/143_uitsluitingen_compact.sql",
+    reden: "Zonder tabel schrijft de sync de uitsluitingen uitgevouwen in ads_negative_keywords zoals vroeger (lib/sync/uitsluitingen-opslag.ts, opslagVorm); getest in lib/sync/__uitsluitingen_opslag_test.ts.",
+  },
+  ads_negative_keywords_opslag: {
+    migratie: "scripts/migrations/143_uitsluitingen_compact.sql",
+    reden: "Alleen geschreven als ads_negative_list_links bestaat (zelfde migratie); anders de oude tabel. Getest in lib/sync/__uitsluitingen_opslag_test.ts.",
+  },
   meta_verwijderbevestigingen: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel geeft de verwijderroute geen bevestigingscode (503) en de statuspagina geen 'afgerond'; getest in lib/meta/__gegevensverwijdering_test.ts.",

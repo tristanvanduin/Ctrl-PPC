@@ -156,6 +156,7 @@ import { schrijfMetTerugval, zonderKolommen } from "./kolom-terugval";
 // Eerst optellen, dan pas dedupliceren.
 import { aggregateSearchTermsByMonth } from "../api/google-ads-search-term-aggregate";
 import { negativesToDbRows, vouwAccountlijstUit } from "../api/google-ads-negatives-transform";
+import { schrijfUitsluitingen } from "./uitsluitingen-opslag";
 import { syncMerchantProductSnapshots } from "../api/merchant-products";
 import { moetPrijzenVragen } from "./productprijzen";
 import { logger } from "@/lib/logger";
@@ -452,7 +453,10 @@ export async function replaceBatch(
     logger.warn(`[sync] ${table}: geen rijen ontvangen, bestaande data blijft staan`);
     return 0;
   }
-  await supabase.from(table).delete().eq("client_id", clientId);
+  // Een mislukt verwijderen gooit (review 11 december 2026): anders kwamen de nieuwe rijen naast de oude (of botsten ze op
+  // de sleutel), en las de dataset als geslaagd met een stand die niemand schreef.
+  const { error: wisFout } = await supabase.from(table).delete().eq("client_id", clientId);
+  if (wisFout) throw new Error(`${table}: oude stand niet te vervangen — ${wisFout.message}`);
   const CHUNK = 500;
   let written = 0;
   const fouten: string[] = [];
@@ -1672,7 +1676,9 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     haalt("google_ads_image_assets") ? syncDataset("google_ads_image_assets", () => upsertBatch(supabase, "google_ads_image_assets",
       dedup(imageAssetsRaw.map((r) => displayImageAssetToDbRow(r, clientId)), ["client_id", "ad_id", "asset_id"]),
       "client_id,ad_id,asset_id")) : null,
-    haalt("ads_negative_keywords") ? syncDataset("ads_negative_keywords", () => replaceBatch(supabase, "ads_negative_keywords",
+    // Met migratie 143 elke lijstterm één keer plus de koppelingen (lib/sync/uitsluitingen-opslag.ts; de view
+    // ads_negative_keywords vouwt ze voor de lezers weer uit), zonder 143 uitgevouwen zoals altijd.
+    haalt("ads_negative_keywords") ? syncDataset("ads_negative_keywords", async () => (await schrijfUitsluitingen(supabase,
       // De lijst op accountniveau (alleen als hij gekoppeld is) uitgevouwen over de ENABLED- en PAUSED-campagnes waarvoor
       // hij geldt, zoals de campagnekoppelingen (vouwAccountlijstUit). metaRaw heeft alleen ENABLED; de gepauzeerde komen
       // uit de campagnecijfers van het venster (een gepauzeerde campagne zonder cijfers in 14 maanden valt erbuiten).
@@ -1681,8 +1687,8 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
         ...campagnesAccountlijst.map((c) => ({ campaignName: c.campaignName, campaignType: c.campaignType, campaignStatus: c.campaignStatus })),
         // De maandlaag: bij een kort maandvenster de opgeslagen gepauzeerde campagnes erbij (opgeslagenGepauzeerd).
         ...opgeslagenCampagnes,
-      ])], clientId, now) as unknown as Record<string, unknown>[],
-      clientId)) : null,
+      ])], clientId, now),
+      clientId, { vervang: replaceBatch, vervangOokLeeg })).rijen) : null,
     // Eén rij per ad: dezelfde ad in twee ad groups gaf twee rijen met sleutel (client_id, ad_id) in
     // één upsert, en Postgres weigert dan het hele blok (eenRijPerAd, 8 december 2026).
     // Beoordeling, primaire status en sterkte: migratie 135 (zonder: de oude vorm).
