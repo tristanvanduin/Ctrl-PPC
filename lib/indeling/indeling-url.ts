@@ -10,7 +10,9 @@
 //                                    rookproef opent zo één indeling met twaalf blokken)
 // opent een script altijd hetzelfde. De parameter gaat voor zolang hij er staat en schrijft niets
 // op: hij verandert de opgeslagen keuze niet, en ook de kanaaltaal niet (die volgt de klant). Een
-// onbekende waarde telt als geen parameter.
+// onbekende waarde telt als geen parameter. Bij een klant met één kanaal zet `sjabloon:` ook de blokken
+// van het enige kanaaltabblad (dat is daar het Overzicht; lib/indeling/kanaal-sjabloon.ts), tenzij er een
+// eigen kanaalindeling van de klant staat.
 
 import { isSjabloonId } from "@/lib/benchmark/sjabloon-voorstel";
 import { PRODUCTSTANDAARD, type DashboardIndeling } from "./sjablonen";

@@ -55,7 +55,7 @@ console.log("O dezelfde opslag");
 
   const dash = zonderCommentaar(lees("components/dashboard/client-dashboard.tsx"));
   check("O3 beide editors krijgen dezelfde slaOp (useIndeling().slaOp)", /<IndelingEditor[\s\S]*?slaOp=\{indeling\.slaOp\}/.test(dash)
-    && /<KanaalIndelingEditor[\s\S]*?sjabloon=\{magAanpassen \? \{ huidig: geldendeIndeling\.indeling\.sjabloon, bureau: indeling\.bureauIndeling, slaOp: indeling\.slaOp(?:, effect: (?:kanaalSjabloonEffect|[^}]+\}\)))? \} : undefined\}/.test(dash));
+    && /<KanaalIndelingEditor[\s\S]*?sjabloon=\{magAanpassen \? \{\s*huidig: geldendeIndeling\.indeling\.sjabloon, bureau: indeling\.bureauIndeling, slaOp: indeling\.slaOp, effect: kanaalSjabloonEffect, heeftOmzet: indeling\.heeftOmzet,/.test(dash));
   check("O4 ... met hetzelfde huidige sjabloon als de Overzicht-editor (begin = geldendeIndeling.indeling)", /<IndelingEditor[\s\S]*?begin=\{geldendeIndeling\.indeling\}/.test(dash));
   const editor = zonderCommentaar(lees("components/dashboard/kanaal-indeling-editor.tsx"));
   check("O5 de kanaaleditor schrijft via sjabloonOpslag en sjabloon.slaOp", /const v = sjabloonOpslag\(gekozenSjabloon, weergave, sjabloon\.bureau\);/.test(editor)
@@ -100,44 +100,45 @@ console.log("R de weergave");
   check("R6 zonder sjabloon: de oude opbouw", !zonder.includes("Kies een sjabloon") && zonder.includes("1 · Blokken op deze pagina") && zonder.includes("2 · Blok toevoegen"));
 }
 
-// ── E: wat het sjabloon hier zichtbaar doet (ronde op een echte klant, 11 december 2026) ────────────
-// Op een klant met alleen Google en met omzet deden vijf sjablonen zichtbaar niets, terwijl de zin onder
-// de kaartjes "het Overzicht en de woorden op elk tabblad" beloofde.
+// ── E: wat het sjabloon hier zichtbaar doet ─────────────────────────────────────────────────────
+// Ronde op een echte klant (11 december 2026): op een klant met alleen Google deden de sjablonen zichtbaar
+// niets, terwijl de zin onder de kaartjes "het Overzicht en de woorden op elk tabblad" beloofde. Besluit
+// eigenaar 12 december 2026: bij één kanaal bepaalt het sjabloon daar de blokken (kanaal-sjabloon.ts).
+// De zin zegt nu wat er echt gebeurt: de blokken van dit tabblad, of dat een eigen indeling voorgaat.
 console.log("E het effect bij één kanaal");
 {
-  check("E1 meer kanalen: het Overzicht en de woorden", sjabloonEffectOpKanaal({ eenKanaal: false, heeftOmzet: true }) === "overzicht-en-woorden");
-  check("E2 één kanaal met omzet (of nog onbekend): niets zichtbaars",
-    sjabloonEffectOpKanaal({ eenKanaal: true, heeftOmzet: true }) === "niets-zichtbaar" && sjabloonEffectOpKanaal({ eenKanaal: true, heeftOmzet: null }) === "niets-zichtbaar");
-  check("E3 één kanaal zonder omzet: alleen de woorden", sjabloonEffectOpKanaal({ eenKanaal: true, heeftOmzet: false }) === "alleen-woorden");
+  check("E1 meer kanalen: het Overzicht en de woorden", sjabloonEffectOpKanaal({ eenKanaal: false, eigenKanaalIndeling: false }) === "overzicht-en-woorden"
+    && sjabloonEffectOpKanaal({ eenKanaal: false, eigenKanaalIndeling: true }) === "overzicht-en-woorden");
+  check("E2 één kanaal zonder eigen kanaalindeling: het tabblad zelf", sjabloonEffectOpKanaal({ eenKanaal: true, eigenKanaalIndeling: false }) === "tabblad");
+  check("E3 één kanaal met eigen kanaalindeling: die gaat voor", sjabloonEffectOpKanaal({ eenKanaal: true, eigenKanaalIndeling: true }) === "eigen-gaat-voor");
   const leeg = async () => null;
-  const editor = (effect: SjabloonEffect | undefined) => html(h(KanaalIndelingEditor, {
+  const editor = (effect: SjabloonEffect | undefined, heeftOmzet: boolean | null = true) => html(h(KanaalIndelingEditor, {
     clientId: "k1", klantNaam: "Klant", kanaal: "google", weergave: "nieuw", begin: null, bron: "keuze",
     context: { beurs: false, geoClone: false }, rechten: { schrijven: true, eigen: true, bureau: false }, bureaustandaardStaat: false,
     onConcept: () => {}, onSluit: () => {}, slaOp: leeg, volg: leeg, onBureauOpgeslagen: () => {},
-    sjabloon: { huidig: "ecommerce", bureau: null, slaOp: leeg, effect },
+    sjabloon: { huidig: "ecommerce", bureau: null, slaOp: leeg, effect, heeftOmzet },
   }));
-  const niets = editor("niets-zichtbaar");
-  const zin = /<p data-sjabloon-hele-klant[^>]*>([^<]*)<\/p>/.exec(niets)?.[1] ?? "";
-  check("E4 één kanaal met omzet: geen belofte over het Overzicht, wel dat er niets zichtbaars verandert",
-    !zin.includes("het Overzicht en de woorden") && zin.includes("geen tabblad Alle kanalen") && zin.includes("niets zichtbaars"), zin);
-  const woorden = /<p data-sjabloon-hele-klant[^>]*>([^<]*)<\/p>/.exec(editor("alleen-woorden"))?.[1] ?? "";
-  check("E5 één kanaal zonder omzet: alleen de woorden", woorden.includes("alleen de woorden") && !woorden.includes("niets zichtbaars"), woorden);
-  check("E6 zonder effect: de zin van altijd", editor(undefined).includes("geldt voor de hele klant, niet alleen voor dit tabblad"));
+  const zinVan = (x: string) => /<p data-sjabloon-hele-klant[^>]*>([^<]*)<\/p>/.exec(x)?.[1] ?? "";
+  const tab = editor("tabblad");
+  check("E4 één kanaal: geen belofte over Alle kanalen, wel de blokken van dit tabblad",
+    !zinVan(tab).includes("het Overzicht en de woorden op elk tabblad") && zinVan(tab).includes("de blokken van dit tabblad") && zinVan(tab).includes("één kanaal"), zinVan(tab));
+  check("E5 met omzet noemt de zin de woorden niet (die blijven omzet), zonder omzet wel",
+    !zinVan(tab).includes("leads of conversies") && zinVan(editor("tabblad", false)).includes("leads of conversies"));
+  const eigen = zinVan(editor("eigen-gaat-voor"));
+  check("E6 een eigen kanaalindeling: de zin zegt dat die voorgaat en hoe je het sjabloon weer volgt",
+    eigen.includes("eigen indeling") && eigen.includes("gaat voor het sjabloon") && eigen.includes("Terug naar standaard") && !eigen.includes("de blokken van dit tabblad"), eigen);
+  check("E7 zonder effect: de zin van altijd", editor(undefined).includes("geldt voor de hele klant, niet alleen voor dit tabblad"));
+  check("E8 elk effect laat kiezen (kaartjes en keuzelijst)", (["overzicht-en-woorden", "tabblad", "eigen-gaat-voor"] as const).every((e) => sjabloonKiesbaar(e) && editor(e).includes("data-sjabloon-kaart") && editor(e).includes("Kies een sjabloon")));
   const dash = lees("components/dashboard/client-dashboard.tsx");
-  check("E7 het dashboard geeft het effect mee, uit het aantal kanalen en de omzet",
-    /kanaalSjabloonEffect = sjabloonEffectOpKanaal\(\{ eenKanaal: kanalen\?\.length === 1, heeftOmzet: indeling\.heeftOmzet \}\)/.test(dash)
-    && dash.includes("effect: kanaalSjabloonEffect }"));
-  // Review 11 december 2026: de editor liet een sjabloon opslaan waarvan hij zelf zei dat het niets doet,
-  // en de weergaveregel noemde een sjabloon dat op de pagina niet terug te zien is. Het ontwerpbesluit
-  // (welke kanaalblokken bij welk sjabloon) ligt bij de eigenaar; tot dan geen keuze bij niets-zichtbaar.
-  check("E8 niets zichtbaars: geen kaartjes en geen keuzelijst, wel de uitleg",
-    !niets.includes("data-sjabloon-kaart") && !niets.includes("data-sjabloon-keuze") && niets.includes("1 · Sjabloon") && !niets.includes("Kies een sjabloon"));
-  check("E9 met effect blijven de kaartjes", editor("alleen-woorden").includes("data-sjabloon-kaart") && editor("overzicht-en-woorden").includes("Kies een sjabloon"));
-  check("E10 kiesbaar alleen met zichtbaar effect", !sjabloonKiesbaar("niets-zichtbaar") && sjabloonKiesbaar("alleen-woorden") && sjabloonKiesbaar("overzicht-en-woorden"));
-  check("E11 de weergaveregel noemt geen sjabloon dat niets zichtbaars doet",
-    /sjabloon: kanalen\?\.length === 1 && kanaalSjabloonEffect !== "niets-zichtbaar" \? geldendeIndeling\.indeling\.sjabloon : null/.test(dash));
+  check("E9 het dashboard geeft het effect mee, uit één kanaal en een eigen kanaalkeuze",
+    /kanaalSjabloonEffect = sjabloonEffectOpKanaal\(\{ eenKanaal, eigenKanaalIndeling: channel !== "blended" && indeling\.kanaalKeuze\[channel\] != null \}\)/.test(dash)
+    && dash.includes("effect: kanaalSjabloonEffect, heeftOmzet: indeling.heeftOmzet"));
+  check("E10 de weergaveregel noemt het sjabloon van het enige kanaal, met zijn bron",
+    dash.includes("sjabloon: eenKanaal ? sjabloonLagen[channel].sjabloon : null") && dash.includes("sjabloonBron: eenKanaal ? sjabloonLagen[channel].bron : null"));
   const editorBron = lees("components/dashboard/kanaal-indeling-editor.tsx");
-  check("E12 opslaan schrijft geen sjabloon als het niet kiesbaar is", /sjabloonKiesbaar\(sjabloon\.effect \?\? "overzicht-en-woorden"\) && moetSjabloonOpslaan/.test(editorBron));
+  check("E11 de kanaalvariant van het sjabloon is volgen (geen eigen keuze)", editorBron.includes(`const volgt = bron === "bureau" || bron === "product" || bron === "sjabloon";`));
+  check("E12 een klik op een kaartje toont de variant als voorbeeld, en het concept blijft een volger",
+    /if \(sjabloon\?\.variant && concept\.volgt\) wijzig\(beginKanaalConcept\(kanaal, sjabloon\.variant\(nieuw \?\? sjabloon\.huidig\), weergave, true\)\);/.test(editorBron));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);

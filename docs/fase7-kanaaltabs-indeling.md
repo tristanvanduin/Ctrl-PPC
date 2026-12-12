@@ -94,6 +94,55 @@ bronnen en de tabellen staan vast op Campagnes (inventaris in de kop van `lib/in
   IndelingRaster is letterlijk die van vóór fase 7 (R4).
 - **De bestaande kanaalpagina's van de rookproef en de kaartoverloop** staan op `&kanaalindeling=standaard`.
 
+## Een klant met één kanaal: het sjabloon zet het tabblad (12 december 2026)
+
+Besluit eigenaar: "bij een klant met maar één kanaal is het kanaaltabblad het overzicht van die klant, en het
+sjabloon bepaalt dan daar de blokken en woorden." Aanleiding: een ronde op een echte klant met alleen Google vond dat
+`?indeling=sjabloon:<id>` en het opgeslagen sjabloon daar niets zichtbaars veranderden (c7c5e6b maakte de editor
+alleen eerlijk). Regels in de kop van `lib/indeling/kanaal-sjabloon.ts`, toets in
+`lib/indeling/__kanaal_sjabloon_variant_test.ts`.
+
+**Wanneer.** Alleen bij precies één kanaal, en alleen op dat kanaal (`isEnigKanaal`). Meer kanalen: niets verandert
+(Alle kanalen volgt het sjabloon, elk kanaaltabblad zijn eigen indeling); de demo dus ook niet.
+
+**De keten** (`kiesKanaalIndeling` met een sjabloonlaag): `?kanaalindeling=` > eigen kanaalindeling van de klant >
+sjabloon van de klant (of `?indeling=sjabloon:`) > kanaalindeling van het bureau > sjabloon van de bureaustandaard >
+productstandaard. Een opgeslagen eigen kanaalindeling wint dus, ook van een sjabloon in de adresbalk; "Terug naar
+standaard" in de kanaaleditor haalt hem weg en dan volgt het tabblad het sjabloon. Een viewer: de opgeslagen laag hoort
+bij zijn geldende lijst; een sjabloon in de adresbalk mag die alleen inperken, en de blokken "niet voor klant" vallen
+weg (Weglekken, Zoektermen).
+
+**Wat per sjabloon** (`KANAAL_SJABLOON_BLOKKEN`; per kanaal valt weg wat dat kanaal niet heeft):
+
+| sjabloon | blokken | Google | Microsoft |
+|---|---|---|---|
+| Standaard | het tabblad van altijd (geen laag) | | |
+| E-commerce | jaaroverzicht, verloop, campagnes, pacing, creatives, maandprestaties | alles | zonder creatives |
+| Leadgen B2B | jaaroverzicht, pacing, verloop, campagnes, weglekken, zoektermen | zoektermen | weglekken |
+| Lokaal | geo, pacing, verloop, campagnes | met geo | zonder geo, met uitleg |
+| Beurs | pacing, beursweken, maandprestaties, geo, campagnes | maandprestaties (beursweergave) | zonder geo |
+| Management | gezondheid, jaaroverzicht, pacing, verdeling (geen tabellen) | alles | zonder verdeling |
+
+**De woorden** blijven de kanaaltaal (`kanaaltaal.ts`), dezelfde regel als op Alle kanalen en in de PDF: met omzet
+omzet en ROAS, wat het sjabloon ook zegt; zonder omzet Leadgen leads en CPL, E-commerce (als besluit) omzet.
+
+**De rustige uitleg** (`sjabloonUitlegOpKanaal`, `data-sjabloon-uitleg` boven de blokken): Beurs zonder beurseditie,
+Lokaal op een kanaal zonder landcijfers (Microsoft), Leadgen bij een klant met omzet (de woorden blijven omzet),
+E-commerce zonder gemeten omzet. Nooit een lege of misleidende kaart.
+
+**De editor en "Weergave:".** `sjabloonEffectOpKanaal` kent nu `tabblad` (het sjabloon zet de blokken; een klik op
+een kaartje toont ze meteen, het concept blijft een volger zodat Opslaan alleen het sjabloon schrijft) en
+`eigen-gaat-voor` (een eigen kanaalindeling blijft staan). De regel heet naar het sjabloon ("Weergave: E-commerce",
+met bureaustandaard of adresbalk), of zegt "gaat voor sjabloon ..." als een eigen indeling wint.
+
+**De PDF** volgt het sjabloon van de klant al, los van het aantal kanalen (`kiesRapportIndeling`, fase 6); bij één
+kanaal volgen tabblad en rapport dus hetzelfde sjabloon (toets R).
+
+**De browserpoort.** `?demokanaal=<kanaal>` laat alleen een demo-klant doen alsof hij één kanaal heeft; de rookproef
+opent zo elk sjabloon (`EEN_KANAAL_PROEFPAGINAS` in `scripts/indeling-proefpaginas.mjs`) en eist het merkteken
+`data-kanaal-sjabloon`, op Microsoft met Lokaal de uitleg. Staat er op de demo een eigen Google-indeling van de klant,
+dan wint die terecht en faalt die pagina: eerst "Terug naar standaard".
+
 ## Wat alleen in de browser of met een server te zien is
 
 1. `node scripts/rookproef.mjs` en `ALLEEN="kanaal" node scripts/rookproef.mjs`: de vier kanaalpagina's

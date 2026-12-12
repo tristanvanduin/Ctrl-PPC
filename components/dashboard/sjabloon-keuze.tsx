@@ -8,23 +8,25 @@ import { SJABLOON_IDS, SJABLOON_LABEL, isSjabloonId, type SjabloonId } from "@/l
 import { SJABLOON_UITLEG } from "@/lib/indeling/sjablonen";
 import { sjabloonEffectZin, sjabloonKiesbaar, type SjabloonEffect } from "@/lib/indeling/kanaal-sjabloon";
 
-export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-woorden" }: {
+export function SjabloonKeuze({ huidig, gekozen, onKies, effect = "overzicht-en-woorden", heeftOmzet = null }: {
   /** Het sjabloon dat nu voor de klant geldt. */
   huidig: SjabloonId;
   /** Wat in deze editor gekozen is (nog niet opgeslagen); null = niets gekozen. */
   gekozen: SjabloonId | null;
   onKies: (s: SjabloonId) => void;
-  /** Wat opslaan hier zichtbaar maakt (sjabloonEffectOpKanaal): bij één kanaal geen Overzicht. */
+  /** Wat opslaan hier zichtbaar maakt (sjabloonEffectOpKanaal): bij één kanaal het tabblad zelf. */
   effect?: SjabloonEffect;
+  /** Of de klant omzet heeft: zonder omzet noemt de zin ook de woorden. */
+  heeftOmzet?: boolean | null;
 }) {
   const actief = gekozen ?? huidig;
   const zin = (
     <p data-sjabloon-hele-klant data-sjabloon-effect={effect} className="text-micro text-muted-foreground">
-      {sjabloonEffectZin(effect, gekozen !== null && gekozen !== huidig ? SJABLOON_LABEL[gekozen] : null)}
+      {sjabloonEffectZin(effect, gekozen !== null && gekozen !== huidig ? SJABLOON_LABEL[gekozen] : null, heeftOmzet)}
     </p>
   );
-  // Doet een sjabloon hier niets zichtbaars, dan geen kaartjes en geen keuzelijst: alleen de uitleg
-  // (sjabloonKiesbaar). Er valt dan ook niets te kiezen en dus niets op te slaan.
+  // Zou een sjabloon hier niets zichtbaars doen, dan geen kaartjes en geen keuzelijst: alleen de uitleg
+  // (sjabloonKiesbaar). Sinds het besluit van 12 december 2026 heeft elk effect iets zichtbaars.
   if (!sjabloonKiesbaar(effect)) return zin;
   return (
     <>

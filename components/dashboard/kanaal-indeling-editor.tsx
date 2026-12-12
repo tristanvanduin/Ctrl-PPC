@@ -17,8 +17,10 @@
 // de oude nummering (1 Blokken, 2 Blok toevoegen).
 // Het sjabloon is dat van de KLANT, niet van dit tabblad: kiezen op Google geldt voor de hele klant, met
 // dezelfde opslag als de editor van het Overzicht (lib/indeling/kanaal-sjabloon.ts). Bij een klant met één
-// kanaal (geen tabblad Alle kanalen) is deze editor zo de volledige editor. Opslaan schrijft eerst het
-// sjabloon (alleen als er een ander gekozen is), dan de blokken van dit tabblad. Alleen voor "Alleen deze
+// kanaal (geen tabblad Alle kanalen) is deze editor zo de volledige editor, en zet het sjabloon de blokken
+// van dit tabblad (besluit eigenaar 12 december 2026, lib/indeling/kanaal-sjabloon.ts): een klik op een
+// kaartje toont ze meteen (kiesSjabloon), zolang dit tabblad geen eigen blokken heeft. Opslaan schrijft eerst
+// het sjabloon (alleen als er een ander gekozen is), dan de blokken van dit tabblad (een volger: niets). Alleen voor "Alleen deze
 // klant": als bureaustandaard staat stap 1 er niet (het sjabloon van het bureau kies je op Alle kanalen).
 // De handlers van vóór het herontwerp zijn ongewijzigd (lib/indeling/__pagina_aanpassen_test.ts hasht ze);
 // het sjabloon zit in een eigen handler ervoor (opslaanMetSjabloon).
@@ -89,9 +91,18 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
     slaOp: (sjabloon: SjabloonId, blokken: readonly BlokInstelling[] | null) => Promise<string | null>;
     /** Wat opslaan hier zichtbaar maakt (sjabloonEffectOpKanaal); weglaten: het Overzicht en de woorden. */
     effect?: SjabloonEffect;
+    /** Of de klant omzet heeft (de zin onder de kaartjes noemt de woorden alleen zonder omzet). */
+    heeftOmzet?: boolean | null;
+    /**
+     * Bij één kanaal zonder eigen kanaalindeling (effect "tabblad"): de blokken van een sjabloon op dit
+     * kanaal (kanaalSjabloonVariant; null = Standaard). Een klik op een kaartje laat ze dan meteen als
+     * voorbeeld zien, zolang dit tabblad het sjabloon volgt.
+     */
+    variant?: (s: SjabloonId) => readonly KanaalBlokInstelling[] | null;
   };
 }) {
-  const volgt = bron === "bureau" || bron === "product";
+  // De kanaalvariant van het sjabloon (bron "sjabloon", één kanaal) is ook volgen: geen eigen keuze.
+  const volgt = bron === "bureau" || bron === "product" || bron === "sjabloon";
   const [concept, setConcept] = useState<KanaalConcept>(() => beginKanaalConcept(kanaal, begin, weergave, volgt));
   const [bezig, setBezig] = useState(false);
   const [fout, setFout] = useState<string | null>(null);
@@ -170,6 +181,16 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
       if (melding) { setFout(melding); return; }
     }
     await opslaan();
+  };
+
+  // Een kaartje in stap 1. Bij één kanaal, zolang dit tabblad het sjabloon volgt (geen eigen blokken in dit
+  // concept), meteen de blokken van dat sjabloon als voorbeeld; het concept blijft een volger, dus Opslaan
+  // schrijft alleen het sjabloon en geen eigen kanaalindeling (die zou het sjabloon daarna overschrijven).
+  const kiesSjabloon = (s: SjabloonId) => {
+    const nieuw = s === sjabloon?.huidig ? null : s;
+    setGekozenSjabloon(nieuw);
+    setFout(null);
+    if (sjabloon?.variant && concept.volgt) wijzig(beginKanaalConcept(kanaal, sjabloon.variant(nieuw ?? sjabloon.huidig), weergave, true));
   };
 
   async function terugNaarStandaard() {
@@ -267,9 +288,9 @@ export function KanaalIndelingEditor({ clientId, klantNaam, kanaal, weergave, be
           <Stap kopId="stap-sjabloon" titel={sjabloonKiesbaar(sjabloon.effect ?? "overzicht-en-woorden") ? "1 · Kies een sjabloon" : "1 · Sjabloon"}
             uitleg={{ label: "Uitleg bij het sjabloon", tekst: (sjabloon.effect ?? "overzicht-en-woorden") === "overzicht-en-woorden"
               ? "Het sjabloon bepaalt de opbouw van het Overzicht en de woorden in de kerncijfers (omzet, leads of conversies). Het geldt voor de hele klant; de blokken hieronder zijn alleen van dit tabblad."
-              : "Het sjabloon bepaalt de opbouw van het tabblad Alle kanalen en de woorden in de kerncijfers (omzet, leads of conversies). Deze klant heeft één kanaal: de blokken hieronder zijn wat hij ziet." }}>
-            <SjabloonKeuze huidig={sjabloon.huidig} gekozen={gekozenSjabloon} effect={sjabloon.effect}
-              onKies={(s) => { setGekozenSjabloon(s === sjabloon.huidig ? null : s); setFout(null); }} />
+              : "Deze klant heeft één kanaal, dus dit tabblad is zijn Overzicht. Het sjabloon bepaalt hier de blokken (tenzij dit tabblad een eigen indeling heeft), zonder omzet de woorden in de kerncijfers (leads of conversies), en de opbouw van het klantrapport." }}>
+            <SjabloonKeuze huidig={sjabloon.huidig} gekozen={gekozenSjabloon} effect={sjabloon.effect} heeftOmzet={sjabloon.heeftOmzet ?? null}
+              onKies={kiesSjabloon} />
           </Stap>
         )}
 

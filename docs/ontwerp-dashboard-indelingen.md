@@ -217,6 +217,10 @@ Een raster van 4 kolommen: S = 1 kolom, M = 2, L = 4. Op het Overzicht, en dus o
 **Kanaaltabs (vast in v1; sinds fase 7 indeelbaar, zie `lib/indeling/kanaal-catalogus.ts` en `docs/fase7-kanaaltabs-indeling.md`).**
 - Google, Meta, LinkedIn en Microsoft houden hun huidige JSX.
 - Ze volgen het sjabloon alleen in de taal (leads/CPL of conversies/CPA) en in "niet voor klant" voor Weglekken en Zoektermen.
+- **Uitzondering sinds 12 december 2026 (besluit eigenaar): een klant met één kanaal.** Daar is het kanaaltabblad het
+  Overzicht, en zet het sjabloon de blokken (een kanaalvariant uit de bestaande kanaalcatalogus) en, via de kanaaltaal,
+  de woorden. Een eigen kanaalindeling van de klant wint. Zie `docs/fase7-kanaaltabs-indeling.md`, "Een klant met één
+  kanaal", en `lib/indeling/kanaal-sjabloon.ts`.
 - Indelen per tab komt pas als er om gevraagd wordt, in deze volgorde:
   1. Google (de meeste blokken bestaan al);
   2. Meta;

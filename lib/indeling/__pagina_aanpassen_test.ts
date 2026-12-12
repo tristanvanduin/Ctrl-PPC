@@ -414,15 +414,24 @@ console.log("[Z] de rekenregels");
   check("T-Z5 kanaal", weergaveTekstKanaal("standaard", "product").naam === "Standaard" && weergaveTekstKanaal("eigen indeling", "keuze").naam === "Eigen indeling"
     && JSON.stringify(weergaveTekstKanaal("eigen indeling", "bureau")) === '{"naam":"Aangepast","achter":" · bureaustandaard"}');
   // Ronde op een echte klant (11 december 2026): bij één kanaal stond er "Weergave: Standaard" terwijl
-  // E-commerce was opgeslagen, en ?indeling=sjabloon:… werd stil genegeerd.
-  check("T-Z5 kanaal bij één kanaal: het sjabloon van de klant staat erbij, Standaard niet",
-    weergaveTekstKanaal("standaard", "product", { sjabloon: "ecommerce" }).achter === " · sjabloon E-commerce"
+  // E-commerce was opgeslagen, en ?indeling=sjabloon:… werd stil genegeerd. Sinds 12 december 2026 (besluit
+  // eigenaar) zet het sjabloon bij één kanaal de blokken: de regel heet dan naar het sjabloon.
+  check("T-Z5 kanaal bij één kanaal: de kanaalvariant heet naar het sjabloon, met de bron",
+    JSON.stringify(weergaveTekstKanaal("eigen indeling", "sjabloon", { sjabloon: "ecommerce", sjabloonBron: "keuze" })) === '{"naam":"E-commerce","achter":""}'
+    && weergaveTekstKanaal("eigen indeling", "sjabloon", { sjabloon: "beurs", sjabloonBron: "bureau" }).achter === " · bureaustandaard"
+    && weergaveTekstKanaal("eigen indeling", "sjabloon", { sjabloon: "lokaal", sjabloonBron: "url" }).achter === " · via de adresbalk",
+    JSON.stringify(weergaveTekstKanaal("eigen indeling", "sjabloon", { sjabloon: "ecommerce", sjabloonBron: "keuze" })));
+  check("T-Z5 kanaal bij één kanaal: een eigen indeling die voorgaat, zegt dat; Standaard noemt hij niet",
+    weergaveTekstKanaal("eigen indeling", "keuze", { sjabloon: "ecommerce" }).achter === " · gaat voor sjabloon E-commerce"
     && weergaveTekstKanaal("standaard", "product", { sjabloon: "standaard" }).achter === ""
-    && weergaveTekstKanaal("standaard", "product").achter === "", JSON.stringify(weergaveTekstKanaal("standaard", "product", { sjabloon: "ecommerce" })));
-  check("T-Z5 kanaal: een sjabloon in de adresbalk wordt genoemd, niet stil genegeerd",
+    && weergaveTekstKanaal("standaard", "product").achter === "", JSON.stringify(weergaveTekstKanaal("eigen indeling", "keuze", { sjabloon: "ecommerce" })));
+  check("T-Z5 kanaal: een sjabloon in de adresbalk dat het tabblad niet raakt, wordt genoemd, niet stil genegeerd",
     weergaveTekstKanaal("standaard", "product", { urlGenegeerd: true }).achter.includes("geldt alleen voor Alle kanalen")
+    && weergaveTekstKanaal("standaard", "product", { urlGenegeerd: "een-kanaal" }).achter.includes("blokkenlijst in de adresbalk geldt niet")
     && indelingParamRaaktKanaalNiet("sjabloon:management", null) && indelingParamRaaktKanaalNiet("blokken:kerncijfers,watnu", null)
-    && !indelingParamRaaktKanaalNiet("standaard", null) && !indelingParamRaaktKanaalNiet("sjabloon:management", "standaard") && !indelingParamRaaktKanaalNiet(null, null));
+    && !indelingParamRaaktKanaalNiet("standaard", null) && !indelingParamRaaktKanaalNiet("sjabloon:management", "standaard") && !indelingParamRaaktKanaalNiet(null, null)
+    // Bij één kanaal raakt een sjabloon het tabblad wel, een blokkenlijst niet.
+    && !indelingParamRaaktKanaalNiet("sjabloon:management", null, true) && indelingParamRaaktKanaalNiet("blokken:kerncijfers,watnu", null, true));
   const r = html(h(WeergaveRegel, weergaveTekstOverzicht({ sjabloon: "beurs", blokken: null }, "concept")));
   check("T-Z5 de regel als tekst", r.includes("Weergave: <strong") && r.includes(">Beurs</strong></span>") && r.includes(">· voorbeeld, nog niet opgeslagen</span>"), r);
   // Ronde 2: op 390 px kneep de regel de tabs en werd zelf afgekapt; vanaf een tablet kapt alleen de herkomst af.

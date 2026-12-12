@@ -49,3 +49,20 @@ export const KANAAL_PROEFPAGINAS = [
 // het paneel moet er echt staan.
 /** [naam, extra zoekparameters (zonder het kanaal), selector die er moet staan] */
 export const KANAAL_EDITOR_PROEFPAGINA = ["kanaal editor open", "editor=open", "[data-kanaal-indeling-editor]"];
+
+// Een klant met ÉÉN kanaal (besluit eigenaar 12 december 2026): daar is het kanaaltabblad het Overzicht,
+// en zet het sjabloon de blokken (lib/indeling/kanaal-sjabloon.ts). De demo heeft vier kanalen; met
+// ?demokanaal=<kanaal> doet een demo-klant (en alleen die) alsof hij er één heeft. Per sjabloon eist de
+// proef het merkteken data-kanaal-sjabloon op het tabblad (Standaard: zonder merkteken, het tabblad van
+// altijd), en op Microsoft met Lokaal de rustige uitleg (Microsoft heeft geen landcijfers).
+// lib/indeling/__indeling_poorten_test.ts eist elk sjabloon in deze lijst.
+/** [kanaal, sjabloon, selector die er moet staan] */
+export const EEN_KANAAL_PROEFPAGINAS = [
+  ["google", "standaard", '[data-tabblad-kanaal="google"]:not([data-kanaal-sjabloon])'],
+  ["google", "ecommerce", '[data-tabblad-kanaal="google"][data-kanaal-sjabloon="ecommerce"]'],
+  ["google", "leadgen_b2b", '[data-tabblad-kanaal="google"][data-kanaal-sjabloon="leadgen_b2b"]'],
+  ["google", "lokaal", '[data-tabblad-kanaal="google"][data-kanaal-sjabloon="lokaal"]'],
+  ["google", "beurs", '[data-tabblad-kanaal="google"][data-kanaal-sjabloon="beurs"]'],
+  ["google", "management", '[data-tabblad-kanaal="google"][data-kanaal-sjabloon="management"]'],
+  ["microsoft", "lokaal", '[data-sjabloon-uitleg="lokaal"]'],
+];

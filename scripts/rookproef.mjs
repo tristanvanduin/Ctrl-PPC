@@ -46,7 +46,7 @@
 // hij er een niet af, dan faalt het script: dan zei "OK" hierboven niets.
 
 import { laadPlaywright } from "./playwright-laden.mjs";
-import { INDELING_PROEFPAGINAS, EDITOR_PROEFPAGINA, KANAAL_PROEFPAGINAS, KANAAL_EDITOR_PROEFPAGINA } from "./indeling-proefpaginas.mjs";
+import { INDELING_PROEFPAGINAS, EDITOR_PROEFPAGINA, KANAAL_PROEFPAGINAS, KANAAL_EDITOR_PROEFPAGINA, EEN_KANAAL_PROEFPAGINAS } from "./indeling-proefpaginas.mjs";
 
 const { chromium } = laadPlaywright();
 
@@ -225,6 +225,13 @@ function schermen() {
     // De kanaaltabbladen per eigen indeling (fase 7): het raster, en elk blok in zijn eigen error-grens.
     for (const [kanaal, naam, waarde] of KANAAL_PROEFPAGINAS) {
       uit.push([`klant ${weergave} kanaal ${kanaal} indeling ${naam}`, klant(weergave, `&kanaal=${kanaal}&kanaalindeling=${encodeURIComponent(waarde)}`), [], true]);
+    }
+    // Een klant met één kanaal (?demokanaal=, alleen voor een demo-klant) per sjabloon: daar zet het
+    // sjabloon de blokken van het kanaaltabblad (besluit eigenaar 12 december 2026). Zonder
+    // ?kanaalindeling=: die zou het sjabloon overschrijven. Staat er op de demo een eigen kanaalindeling
+    // van de klant, dan wint die terecht en mist het merkteken: dan eerst "Terug naar standaard".
+    for (const [kanaal, sjabloon, eist] of EEN_KANAAL_PROEFPAGINAS) {
+      uit.push([`klant ${weergave} een kanaal ${kanaal} sjabloon ${sjabloon}`, klant(weergave, `&demokanaal=${kanaal}&indeling=sjabloon:${sjabloon}`), [], true, eist]);
     }
     // De kanaal-editor open, per kanaal.
     for (const kanaal of ["google", "meta", "linkedin", "microsoft"]) {
