@@ -15,8 +15,8 @@
 //   leads      Leads, Advertentiekosten, CPL: hetzelfde getal onder het woord dat de klant gebruikt.
 //
 //   leads_waarde  Leads, Advertentiekosten, CPL, en daarnaast Conversiewaarde en ROAS (besluit eigenaar 12
-//              december 2026). Alleen voor een leadtaal (Leadgen B2B, of Beurs en Management met een
-//              leadsignaal) MET een conversiewaarde die betekenisvol is (waarde-betekenisvol.ts: de klant stuurt
+//              december 2026). Alleen voor een leadtaal met omzet (Leadgen B2B, of een BEWUST gekozen Beurs
+//              of Management met een leadsignaal) MET een conversiewaarde die betekenisvol is (waarde-betekenisvol.ts: de klant stuurt
 //              op waarde, importeert offline waarde, of de waarde per conversie varieert echt). Een vaste
 //              telwaarde (1 per lead) is geen omzet: dan "leads", zonder ROAS. Leads en CPL blijven leidend:
 //              zij staan voorop, de waarde erachter.
@@ -54,10 +54,15 @@ export function toontWaarde(taal: Kanaaltaal): boolean {
  *                    Conversiewaarde en ROAS ernaast.
  */
 export function kiesKanaaltaal(p: { heeftOmzet: boolean | null; sjabloon: SjabloonId | null; leadSignaal: boolean; bewust: boolean; waardeBetekenisvol?: boolean | null }): Kanaaltaal {
-  const leadtaal = p.sjabloon === "leadgen_b2b" || ((p.sjabloon === "beurs" || p.sjabloon === "management") && p.leadSignaal);
   // Een leadklant met een conversiewaarde: de waarde staat er alleen naast als hij iets betekent. Een vaste
   // telwaarde (1 per lead) is geen omzet, en een ROAS daarop is een telling (besluit eigenaar 12 december 2026).
-  if (p.heeftOmzet === true && leadtaal) return p.waardeBetekenisvol === true ? "leads_waarde" : "leads";
+  // Met omzet geldt de leadtaal alleen bij Leadgen B2B (regel of keuze), of bij een BEWUST gekozen Beurs of
+  // Management met leadsignaal. Een Beurs of Management uit de regels met omzet blijft omzet: het leadsignaal
+  // staat bij elke klant met LinkedIn-data aan (one_click_leads zit in de standaardselectie), en een beurs met
+  // ticketverkoop of een webshop las anders ineens "Leads" en "CPL" (review 12 december 2026, de demo).
+  const leadtaalMetOmzet = p.sjabloon === "leadgen_b2b"
+    || ((p.sjabloon === "beurs" || p.sjabloon === "management") && p.leadSignaal && p.bewust);
+  if (p.heeftOmzet === true && leadtaalMetOmzet) return p.waardeBetekenisvol === true ? "leads_waarde" : "leads";
   if (p.heeftOmzet !== false) return "omzet";
   switch (p.sjabloon) {
     // E-commerce zonder omzet: alleen als het bureau dat BESLOOT de omzet in beeld, ook als hij nul
@@ -70,6 +75,16 @@ export function kiesKanaaltaal(p: { heeftOmzet: boolean | null; sjabloon: Sjablo
     case "management": return p.leadSignaal ? "leads" : "conversies";
     default: return "conversies";
   }
+}
+
+/**
+ * Moet het waardesignaal (waarde-betekenisvol.ts) gelezen worden? Alleen als het de taal kan veranderen: een
+ * klant met omzet die zonder signaal de leadtaal krijgt (dan "leads", of met een betekenisvolle waarde
+ * "leads_waarde"). Het dashboard (use-indeling.ts) en het klantrapport (rapport-indeling.ts) lezen het verder niet:
+ * het zijn tot twaalf maanden conversieacties (review 12 december 2026).
+ */
+export function waardeSignaalNodig(heeftOmzet: boolean | null, taalZonderSignaal: Kanaaltaal): boolean {
+  return heeftOmzet === true && taalZonderSignaal === "leads";
 }
 
 /** Het woord voor de conversie en voor de prijs ervan, voor koppen en uitleg. */

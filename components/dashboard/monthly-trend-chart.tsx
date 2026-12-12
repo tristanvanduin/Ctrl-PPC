@@ -15,6 +15,7 @@ import {
 } from "./chart-chrome";
 import { Kerncijfer } from "@/components/ui/kerncijfer";
 import { formatRoas } from "@/lib/forecast-format";
+import { roasOverMaanden } from "@/lib/indeling/omzet-beeld";
 
 // Maand-trendgrafieken: spend per maand, en dezelfde maanden per kanaal.
 //
@@ -85,11 +86,11 @@ export function MonthlyTrendChart({ title, data, lineLabel, height = 240, venste
   // "Totaal over 5 maanden" stond er eerst zonder grootheid, in een kaart die twee grootheden
   // toont. Dan moet de lezer raden of het over spend of over acties gaat, en die twee staan hier
   // juist naast elkaar omdat ze niet hetzelfde zijn.
-  const totaalLijn = rows.reduce((t, r) => t + r.lijn, 0);
   const lijnTekst = lijnIsOmzet ? volledigEuro : volledigGetal;
   const kerncijfers = [
     { label: `Spend over ${rows.length} maanden`, waarde: volledigEuro(totaal) },
-    ...(lijnIsOmzet ? [{ label: `ROAS over ${rows.length} maanden`, waarde: totaal > 0 ? formatRoas(totaalLijn / totaal) : "—" }] : []),
+    // De ROAS uit de onafgeronde maanden (data, niet rows): gelijk aan de ROAS in de band.
+    ...(lijnIsOmzet ? [{ label: `ROAS over ${rows.length} maanden`, waarde: ((r) => (r === null ? "—" : formatRoas(r)))(roasOverMaanden(data)) }] : []),
     { label: "Spend per maand", waarde: volledigEuro(Math.round(totaal / rows.length)) },
     {
       label: `Spend ${maandLabel(rows[0].maand)} → ${maandLabel(rows[rows.length - 1].maand)}`,
@@ -161,7 +162,8 @@ export function MonthlyTrendChart({ title, data, lineLabel, height = 240, venste
             <AreaChart data={rows} margin={PLOT_MARGE_EIND}>
               <Raster />
               <AsX dataKey="maand" formatter={maandLabel} />
-              <AsY {...schaalLijn} />
+              {/* Omzet is een bedrag: euro's op de as, net als de spend erboven (zelfde breedte, de panelen blijven boven elkaar). */}
+              <AsY formatter={lijnIsOmzet ? kortEuro : undefined} {...schaalLijn} />
               <Tip formatter={lijnTekst} />
               <VlakWas id="lijn-was" kleur={CHART_LINE_SECONDARY} />
               {/* Drie dingen die dit paneel eerder niet had, en waardoor het las als een vlek in

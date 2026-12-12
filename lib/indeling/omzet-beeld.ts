@@ -43,6 +43,16 @@ export function omzetVerloop(maanden: ReadonlyArray<{ revenue: number; adSpend: 
   return { omzet: maanden.map((m) => m.revenue), roas: maanden.map((m) => roasVan(m.revenue, m.adSpend)) };
 }
 
+/**
+ * De ROAS over een reeks maanden uit de ONAFGERONDE sommen (de grafiek rondt per maand af voor de staven; een
+ * ROAS uit afgeronde maanden kon in de laatste decimaal van die in de band verschillen). Null zonder kosten.
+ */
+export function roasOverMaanden(maanden: ReadonlyArray<{ spend: number; lijn: number }>): number | null {
+  const kosten = maanden.reduce((t, m) => t + (Number.isFinite(m.spend) ? m.spend : 0), 0);
+  const omzet = maanden.reduce((t, m) => t + (Number.isFinite(m.lijn) ? m.lijn : 0), 0);
+  return roasVan(omzet, kosten);
+}
+
 export const GEEN_OMZET_IN_PERIODE = "Geen maand met omzet in deze periode, dus geen omzet of ROAS om te tonen.";
 
 /** Krijgt de campagnetabel de kolommen Omzet en ROAS? Alleen in het omzetbeeld en met ergens gemeten omzet. */

@@ -151,21 +151,32 @@ Bekende grenzen: de taal volgt het OPGESLAGEN sjabloon, niet `?indeling=sjabloon
 de staven, de campagnetabel) houden Conversies en CPA, ook onder een band met Leads en CPL; en de PDF haalt zijn taal
 uit het voorstel (`rapportTaal`), niet uit het gekozen sjabloon. **Leadgen met conversiewaarde** (besluit eigenaar 12
 december 2026: "Als er goede offline conversies zijn of daadwerkelijk op waarde gestuurd wordt ... waarom niet en roas
-en cpa laten zien?"): bij elke leadtaal (Leadgen B2B, of Beurs en Management met leadsignaal) blijven leads en CPL
-leidend, en staan Conversiewaarde en ROAS erachter (taal `leads_waarde`) alleen als de waarde betekenisvol is
-(`waardeBetekenisvol` in `lib/indeling/waarde-betekenisvol.ts`): campagnes met MAXIMIZE_CONVERSION_VALUE of
-TARGET_ROAS dragen minstens 25% van de kosten, of offline of geïmporteerde conversies brengen waarde boven een
-telling binnen, of de waarde per conversie varieert echt, en bij die laatste twee is die echte waarde minstens de
-helft van alle conversiewaarde. Een vaste telwaarde (1 per lead, of elke maand dezelfde waarde) is geen omzet: dan
-`leads`, zonder ROAS. De signalen komen uit de synctabellen van Google (`lib/google-db/waarde-signaal.ts`, via
-`waardeSignaal` in client-data en in `rapport-indeling.ts` voor de PDF); niet te lezen telt als niet bewezen. Toets:
-`lib/indeling/__waarde_betekenisvol_test.ts`.
+en cpa laten zien?"): bij een leadtaal blijven leads en CPL leidend, en staan Conversiewaarde en ROAS erachter (taal
+`leads_waarde`) alleen als de waarde betekenisvol is (`waardeBetekenisvol` in `lib/indeling/waarde-betekenisvol.ts`).
+Met omzet is de leadtaal alleen Leadgen B2B (regel of keuze) of een bewust gekozen Beurs of Management met
+leadsignaal; een Beurs of Management uit de regels met omzet blijft omzet (review 12 december 2026: het leadsignaal
+staat bij elke klant met LinkedIn-data aan, en de demo verloor zo Omzet en ROAS). Betekenisvol: campagnes met
+MAXIMIZE_CONVERSION_VALUE of TARGET_ROAS dragen minstens 25% van de kosten en er is echte waarde (geen sturing op een
+telwaarde), of offline of geïmporteerde conversies brengen waarde boven een telling binnen, of de waarde per conversie
+varieert echt, en bij die laatste twee is die echte waarde minstens de helft van alle conversiewaarde. Een vaste
+telwaarde (1 per lead, elke maand dezelfde waarde, de standaardwaarde die de reeks verklaart, een vaste leadwaarde die
+één keer is aangepast) is geen omzet: dan `leads`, zonder ROAS; echte waarden onder een ruime standaardwaarde wel.
+De signalen komen uit de synctabellen van Google (`lib/google-db/waarde-signaal.ts`) en worden alleen gelezen als ze
+de taal kunnen veranderen (`waardeSignaalNodig`): client-data met `alleen=waarde` voor de band, `rapport-indeling.ts`
+voor de PDF; niet te lezen telt als niet bewezen. Toets: `lib/indeling/__waarde_betekenisvol_test.ts`.
+
+Open voor de eigenaar (review 12 december 2026): alleen Google levert het waardesignaal, dus een leadklant met alleen
+Meta, LinkedIn of Microsoft en echte offline- of CRM-waarde krijgt geen ROAS, ook niet op zijn enige kanaaltabblad; en
+bij `leads_waarde` telt de band de conversiewaarde van alle kanalen op terwijl alleen Google beoordeeld is (een vaste 1
+per lead op LinkedIn telt mee in Conversiewaarde en ROAS). Keuze: zo laten, of de waarde en ROAS dan alleen over
+Google.
 
 **De rustige uitleg** (`sjabloonUitlegOpKanaal`, `data-sjabloon-uitleg` boven de blokken): Beurs zonder ingevoerde beurs,
 of met beurzen maar zonder aankomende of lopende editie (een eigen zin; tijdens het laden niets, `BeursStand` uit
 `useBeursStand`); Lokaal (regio's en locaties toont Ctrl PPC nog niet; geen bewering over het platform); Leadgen bij
-een conversiewaarde (met waarde ernaast: de klant stuurt op waarde of importeert offline waarde; zonder: de waarde is
-een vaste telwaarde, dus geen ROAS); E-commerce zonder gemeten omzet terwijl de band
+een conversiewaarde, met een zin per reden van het waardeoordeel (`waardeReden`: biedt op waarde, importeert offline
+waarde, of de waarde verschilt per conversie; zonder waarde alleen bij `telwaarde` "een vaste waarde per conversie",
+anders neutraal: ROAS staat er alleen als de conversiewaarde aantoonbaar omzet is); E-commerce zonder gemeten omzet terwijl de band
 omzet toont. De verwijzing naar Instellingen alleen voor wie daar mag komen (niet voor een meekijker). Nooit een lege of
 misleidende kaart.
 

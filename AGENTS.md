@@ -689,26 +689,48 @@ volgt met zijn opbouw het sjabloon al los van het aantal kanalen (zijn taal komt
 
 Besluiten eigenaar (12 december 2026, na de review):
 
-- **Leadgen met een conversiewaarde** ("waarom niet en roas en cpa laten zien?"): bij elke leadtaal (Leadgen B2B, of
-  Beurs en Management met leadsignaal) blijven leads en CPL leidend; Conversiewaarde en ROAS staan erachter (taal
-  `leads_waarde` in `lib/indeling/kanaaltaal.ts`) alleen als de waarde BETEKENISVOL is, anders `leads` zonder ROAS.
-  Eén pure functie: `waardeBetekenisvol` in `lib/indeling/waarde-betekenisvol.ts`. Betekenisvol is (1) campagnes met
-  MAXIMIZE_CONVERSION_VALUE of TARGET_ROAS dragen minstens 25% van de kosten, of (2) een offline of geïmporteerde
-  conversieactie (UPLOAD_CLICKS, UPLOAD_CALLS, Salesforce, winkelverkopen, ...) brengt waarde boven een telling, of
-  (3) de waarde per conversie van een actie varieert echt; bij (2) en (3) moet die echte waarde minstens de helft van
-  alle conversiewaarde zijn. Een telwaarde (0, 1 per lead, elke maand dezelfde waarde, nooit meer dan de
-  standaardwaarde, "altijd de standaardwaarde") is geen omzet. Niet te lezen = niet bewezen = geen ROAS. De invoer
-  komt uit de synctabellen (`lib/google-db/waarde-signaal.ts`, alleen SELECTs), via `waardeSignaal` in
-  `/api/google-ads/client-data` naar de band (Alle kanalen en het kanaaltabblad) en via `rapport-indeling.ts` naar de
-  PDF. Alleen Google levert de signalen; een leadklant zonder Google krijgt dus geen ROAS. Toets:
+- **Leadgen met een conversiewaarde** ("waarom niet en roas en cpa laten zien?"): bij een leadtaal blijven leads en
+  CPL leidend; Conversiewaarde en ROAS staan erachter (taal `leads_waarde` in `lib/indeling/kanaaltaal.ts`) alleen als
+  de waarde BETEKENISVOL is, anders `leads` zonder ROAS. Met omzet is de leadtaal alleen Leadgen B2B (regel of keuze)
+  of een BEWUST gekozen Beurs of Management (keuze of bureaustandaard) met leadsignaal; een Beurs of Management uit de
+  regels met omzet blijft omzet (review 12 december 2026: het leadsignaal staat bij elke klant met LinkedIn-data aan,
+  `one_click_leads` zit in de standaardselectie, en de demo verloor zo Omzet en ROAS). Eén pure functie:
+  `waardeBetekenisvol` in `lib/indeling/waarde-betekenisvol.ts`. Per actie eerst geen waarde, telwaarde of echte
+  waarde. Betekenisvol is (1) campagnes met MAXIMIZE_CONVERSION_VALUE of TARGET_ROAS dragen minstens 25% van de kosten
+  EN er is echte waarde (Max Conversion Value op 1 per lead is Max Conversions; zonder enige actiemaand telt de
+  biedstrategie alleen), of (2) een offline of geïmporteerde conversieactie (UPLOAD_CLICKS, UPLOAD_CALLS, Salesforce,
+  winkelverkopen, ...) brengt waarde boven een telling, of (3) de waarde per conversie van een actie varieert echt; bij
+  (2) en (3) moet die echte waarde minstens de helft van alle conversiewaarde zijn. Telwaarde: 0, hoogstens 1 per
+  conversie, "altijd de standaardwaarde", en (niet offline) een reeks die de standaardwaarde verklaart (hoogste maand
+  op de standaardwaarde, of elke maand een geheel aantal keer de standaardwaarde) of een TRAP (hoogstens twee niveaus,
+  elk aaneengesloten, met hoogstens één overgangsmaand: een vaste leadwaarde die één keer is aangepast). Echte waarden
+  onder een ruime standaardwaarde zijn geen telwaarde. Grens: met alleen maandgemiddelden zijn conversiewaarderegels
+  op een vaste leadwaarde niet van echte waarde te onderscheiden. Niet te lezen = niet bewezen = geen ROAS. De invoer
+  komt uit de synctabellen (`lib/google-db/waarde-signaal.ts`, alleen SELECTs) en wordt alleen gelezen als hij de taal
+  kan veranderen (`waardeSignaalNodig`: omzet en zonder signaal `leads`): de band vraagt
+  `/api/google-ads/client-data?client_id=..&alleen=waarde` (Alle kanalen en het kanaaltabblad), de PDF leest hem in
+  `rapport-indeling.ts`. De uitleg boven de blokken volgt de reden (`waardeReden`): alleen bij `telwaarde` "een vaste
+  waarde per conversie"; niet te lezen of geen waarde geeft een neutrale zin. Toets:
   `lib/indeling/__waarde_betekenisvol_test.ts` (met de tegenvoorbeelden: 1 per lead, 0, mix van waarde en geen
-  waarde, tROAS op 5% van de kosten); een nieuw tegenvoorbeeld komt daar eerst bij.
+  waarde, tROAS op 5% van de kosten, Max Conversion Value op 1 per lead, waarde onder de standaardwaarde, een
+  aangepaste vaste leadwaarde); een nieuw tegenvoorbeeld komt daar eerst bij.
 - **E-commerce**: omzet en ROAS ook in het verloop (Google: omzet per maand en ROAS per maand; de andere kanalen:
   spend en omzet, ROAS bij de kerncijfers) en in de campagnetabel (kolommen Omzet en ROAS), binnen de kanaalvariant
   (`OmzetInBlokken`, regels in `lib/indeling/omzet-beeld.ts`). Zonder gemeten omzet: geen kolommen en geen reeks
   nullen, de grafiek zegt het in één zin en de bestaande uitleg boven de blokken blijft. Toets:
   `lib/indeling/__omzet_beeld_test.ts`.
 - **Lokaal**: geen blok voor regio's en locaties ("later"); de uitleg boven de blokken blijft.
+
+Open voor de eigenaar (review 12 december 2026), bij leads met waarde:
+
+- **Alleen Google levert het waardesignaal.** Een leadklant met alleen Meta, LinkedIn of Microsoft en echte offline-
+  of CRM-waarde (bijvoorbeeld aankopen via de Conversions API) krijgt nooit een ROAS, ook niet op zijn enige
+  kanaaltabblad. Ervoor nodig: per kanaal de conversieacties met hun waarde in de sync.
+- **De som over kanalen.** Bij `leads_waarde` telt de band de conversiewaarde van ALLE kanalen op, terwijl alleen Google
+  beoordeeld is: een vaste 1 per lead op LinkedIn komt zo mee in "Conversiewaarde" en in de ROAS. Keuze: zo laten, of
+  bij `leads_waarde` de waarde en ROAS alleen over Google tonen.
+- Na deze reparatie de rookproef en `check-cijfers-gelijk.mjs` op de demo draaien zodra bouwen weer mag (de demo moet
+  Omzet en ROAS houden).
 
 ## De browser-rookproef
 

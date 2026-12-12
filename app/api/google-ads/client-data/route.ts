@@ -24,6 +24,7 @@ import { logger } from "@/lib/logger";
  *               en leidde de route het klant-id daaruit af (gads-<nummer>). Sinds de gedeelde accounts kan één
  *               nummer bij twee bureaus een eigen klant zijn (docs/gedeelde-accounts.md): het klant-id kiest de
  *               klant, het klantnummer komt uit accounts.external_id van DIE klant.
+ *   alleen    - "waarde": alleen { waardeSignaal } (zie hieronder).
  */
 export async function GET(request: NextRequest) {
   const clientId = request.nextUrl.searchParams.get("client_id");
@@ -36,6 +37,14 @@ export async function GET(request: NextRequest) {
 
   const sb = getSupabaseAdmin();
   if (!sb) return rustigFoutAntwoord("client-data", new Error("Supabase niet geconfigureerd"));
+
+  // ?alleen=waarde: alleen het oordeel of de conversiewaarde betekenisvol is (lib/indeling/waarde-betekenisvol.ts).
+  // Apart en op verzoek, niet bij elke aanroep: het telt alleen bij een leadklant met omzet (de hook vraagt het dan,
+  // lib/indeling/use-indeling.ts), en het leest tot twaalf maanden conversieacties (review 12 december 2026: elke
+  // paginaweergave van elke klant las die rijen anders mee). Gooit nooit; niet te lezen is null (dan geen ROAS).
+  if (request.nextUrl.searchParams.get("alleen") === "waarde") {
+    return Response.json({ waardeSignaal: await leesWaardeSignaal(sb, clientId) });
+  }
 
   // Demoklanten (GreenTech en de geo-clones): hun eigen bouwer op de geseede tabellen (seededDemoClientData).
   if (isSeededDemo(clientId)) {
@@ -56,10 +65,8 @@ export async function GET(request: NextRequest) {
     if (fouten.length > 0) logger.warn(`[client-data] ${clientId}: aanvullingen niet gelezen: ${fouten.join("; ")}`);
     const antwoord = bouwGoogleClientData(customerId, rijen);
     const campagneNamen = [...new Set(rijen.campagneMaanden.map((c) => c.campaign_name))];
-    // Of de conversiewaarde betekenisvol is (lib/indeling/waarde-betekenisvol.ts): bepaalt bij een leadklant of
-    // ROAS en conversiewaarde naast leads en CPL staan. Gooit nooit; niet te lezen is null (dan geen ROAS).
-    const [landen, waardeSignaal] = await Promise.all([leesLandData(sb, clientId, campagneNamen), leesWaardeSignaal(sb, clientId)]);
-    return Response.json({ ...antwoord, ...landen, waardeSignaal });
+    const landen = await leesLandData(sb, clientId, campagneNamen);
+    return Response.json({ ...antwoord, ...landen });
   } catch (error) {
     return rustigFoutAntwoord("client-data", error);
   }

@@ -205,6 +205,15 @@ export function beursStandUit(geladen: { events: FairEventCfg[] | null; fout: bo
 
 const INSTELLINGEN_BEURS = " (Instellingen, Beurzen & momenten)";
 
+const NAAST_LEADS = "Daarom tonen de kerncijfers naast leads en CPL ook de conversiewaarde en de ROAS.";
+const WAARDE_ZIN_ALGEMEEN = "De conversiewaarde van deze klant is meer dan een vaste telwaarde.";
+/** Per reden van waardeBetekenisvol de zin bij leads met waarde. */
+const WAARDE_ZIN: Partial<Record<string, string>> = {
+  waardesturing: "Deze klant biedt in Google Ads op conversiewaarde.",
+  offline_waarde: "Deze klant importeert waarde uit offline conversies.",
+  waarde_varieert: "De conversiewaarde van deze klant verschilt per conversie en is geen vaste telwaarde.",
+};
+
 /**
  * De rustige uitleg boven de blokken als het sjabloon iets vraagt wat de klant op dit kanaal niet heeft;
  * null als er niets te zeggen is. Alleen tekst uit code, geen cijfers.
@@ -215,9 +224,14 @@ const INSTELLINGEN_BEURS = " (Instellingen, Beurzen & momenten)";
  *                    alleen aan heeftOmzet (met ?indeling=sjabloon: volgt de band het opgeslagen sjabloon).
  * @param metInstellingen  mag deze gebruiker Instellingen openen (settings:write)? Een meekijker niet: dan
  *                    geen verwijzing naar een plek waar hij niet kan komen.
+ * @param waardeReden de reden van het waardeoordeel: bij Leadgen B2B met omzet kiest die de zin. Alleen
+ *                    "telwaarde" zegt dat de waarde een vaste waarde is; niet te lezen of geen waarde (geen rijen,
+ *                    omzet alleen van een ander kanaal) geeft een neutrale zin.
  */
 export function sjabloonUitlegOpKanaal(p: {
   sjabloon: SjabloonId | null; k: Kanaal; beurs: BeursStand; heeftOmzet: boolean | null; taal: Kanaaltaal; metInstellingen: boolean;
+  /** De reden van waardeBetekenisvol (waarde-betekenisvol.ts); null of weggelaten = niet vastgesteld. */
+  waardeReden?: string | null;
 }): string | null {
   switch (p.sjabloon) {
     case "beurs": {
@@ -236,14 +250,14 @@ export function sjabloonUitlegOpKanaal(p: {
       return "Cijfers per regio of locatie toont Ctrl PPC nog niet. Het sjabloon Lokaal toont daarom het tempo van de maand, het verloop en de campagnes.";
     case "leadgen_b2b":
       // Besluit eigenaar 12 december 2026: leads en CPL blijven leidend; conversiewaarde en ROAS staan er
-      // alleen naast als de waarde betekenisvol is (waarde-betekenisvol.ts). Zeg welke van de twee het is.
+      // alleen naast als de waarde betekenisvol is (waarde-betekenisvol.ts). De zin volgt de REDEN van dat
+      // oordeel: alleen wat is vastgesteld wordt als feit gezegd (review 12 december 2026).
       if (p.heeftOmzet !== true) return null;
-      if (p.taal === "leads_waarde") {
-        return "Deze klant stuurt op conversiewaarde of importeert waarde uit offline conversies, dus naast leads en CPL tonen de kerncijfers de conversiewaarde en de ROAS.";
-      }
-      return p.taal === "leads"
-        ? "Deze klant stuurt een conversiewaarde mee, maar die is een vaste waarde per conversie en geen omzet, en er wordt niet op waarde geboden. Daarom leads en CPL, zonder ROAS."
-        : null;
+      if (p.taal === "leads_waarde") return `${WAARDE_ZIN[p.waardeReden ?? ""] ?? WAARDE_ZIN_ALGEMEEN} ${NAAST_LEADS}`;
+      if (p.taal !== "leads") return null;
+      return p.waardeReden === "telwaarde"
+        ? "De conversiewaarde in Google Ads is een vaste waarde per conversie en geen omzet. Daarom leads en CPL, zonder ROAS."
+        : "Leads en CPL staan voorop. ROAS en conversiewaarde staan er alleen naast als de conversiewaarde aantoonbaar omzet is.";
     case "ecommerce":
       if (p.taal !== "omzet" || p.heeftOmzet !== false) return null;
       return `Er is voor deze klant nog geen omzet gemeten, dus omzet en ROAS zeggen hier nog niets.${p.metInstellingen ? " Kijk bij Instellingen, Doelen & meten of de conversiewaarde wordt meegestuurd." : ""}`;

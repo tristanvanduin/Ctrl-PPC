@@ -203,8 +203,8 @@ console.log("P een viewer");
 // ── U: de rustige uitleg ─────────────────────────────────────────────────────────────────────────
 console.log("U de uitleg");
 {
-  const u = (s: SjabloonId, k: Kanaal, beurs: BeursStand, heeftOmzet: boolean | null, taal: Kanaaltaal = "omzet", metInstellingen = true) =>
-    sjabloonUitlegOpKanaal({ sjabloon: s, k, beurs, heeftOmzet, taal, metInstellingen });
+  const u = (s: SjabloonId, k: Kanaal, beurs: BeursStand, heeftOmzet: boolean | null, taal: Kanaaltaal = "omzet", metInstellingen = true, waardeReden: string | null = null) =>
+    sjabloonUitlegOpKanaal({ sjabloon: s, k, beurs, heeftOmzet, taal, metInstellingen, waardeReden });
   check("U1 Beurs zonder ingevoerde beurs: uitleg met waar je hem invoert; met een editie geen", (u("beurs", "google", "geen-events", true) ?? "").includes("geen beurs ingevoerd")
     && (u("beurs", "google", "geen-events", true) ?? "").includes("Beurzen & momenten") && u("beurs", "google", "editie", true) === null);
   // Review 12 december 2026: de zin flitste tijdens het laden, en loog bij beurzen zonder aankomende editie.
@@ -225,14 +225,28 @@ console.log("U de uitleg");
   check("U2 Lokaal: op elk kanaal de uitleg dat Ctrl PPC regio's en locaties nog niet toont, zonder bewering over het platform",
     KANAAL_TABS.every((k) => { const t = u("lokaal", k, "geen-events", true) ?? ""; return t.includes("toont Ctrl PPC nog niet") && !t.includes("levert geen"); }));
   // Besluit eigenaar 12 december 2026: leads en CPL voorop, waarde en ROAS ernaast alleen als ze betekenisvol zijn.
-  const metWaarde = u("leadgen_b2b", "google", "geen-events", true, "leads_waarde") ?? "";
+  const metWaarde = u("leadgen_b2b", "google", "geen-events", true, "leads_waarde", true, "waardesturing") ?? "";
   check("U3 Leadgen met betekenisvolle waarde: zegt dat conversiewaarde en ROAS naast leads en CPL staan",
     metWaarde.includes("conversiewaarde") && metWaarde.includes("ROAS") && metWaarde.includes("leads en CPL") && !metWaarde.includes("meet omzet"), metWaarde);
+  // Review 12 december 2026: de zin volgt de reden; alleen wat vastgesteld is, staat er als feit.
+  const perReden = (r: string | null) => u("leadgen_b2b", "google", "geen-events", true, "leads_waarde", true, r) ?? "";
+  check("U3a per reden een eigen zin: biedt op waarde, offline import, verschilt per conversie, anders algemeen",
+    perReden("waardesturing").includes("biedt in Google Ads op conversiewaarde") && !perReden("waardesturing").includes("offline")
+    && perReden("offline_waarde").includes("offline conversies") && !perReden("offline_waarde").includes("biedt")
+    && perReden("waarde_varieert").includes("verschilt per conversie") && !perReden("waarde_varieert").includes("offline")
+    && perReden(null).includes("meer dan een vaste telwaarde")
+    && [perReden("waardesturing"), perReden("offline_waarde"), perReden("waarde_varieert"), perReden(null)].every((t) => t.includes("leads en CPL") && t.includes("ROAS")));
   // Het tegenvoorbeeld van de review: waarde 1 per lead telt als conversiewaarde (heeftOmzetIn), maar is geen omzet.
   const perLead = heeftOmzetIn([[{ revenue: 120 }, { revenue: 120 }]]);
-  const telwaarde = u("leadgen_b2b", "google", "geen-events", perLead, "leads") ?? "";
+  const telwaarde = u("leadgen_b2b", "google", "geen-events", perLead, "leads", true, "telwaarde") ?? "";
   check("U3b een leadklant met een vaste waarde per lead: leads en CPL, zonder ROAS, en de uitleg zegt waarom",
     perLead === true && telwaarde.includes("geen omzet") && telwaarde.includes("zonder ROAS"), telwaarde);
+  // Niet te lezen (null), geen rijen (geen_waarde) of omzet alleen van een ander kanaal: geen bewering over de waarde.
+  check("U3d leads met omzet zonder vastgestelde telwaarde: een neutrale zin, geen 'vaste waarde' en geen 'geen omzet'",
+    ([null, "geen_waarde"] as const).every((r) => {
+      const t = u("leadgen_b2b", "google", "geen-events", true, "leads", true, r) ?? "";
+      return t.includes("aantoonbaar omzet") && !t.includes("vaste waarde") && !t.includes("geen omzet") && !t.includes("niet op waarde");
+    }));
   check("U3c zonder conversiewaarde of nog onbekend: geen uitleg",
     u("leadgen_b2b", "google", "geen-events", false, "leads") === null && u("leadgen_b2b", "google", "geen-events", null) === null);
   check("U4 E-commerce zonder omzet en met de omzettaal: uitleg; met omzet, onbekend of een andere taal niet", (u("ecommerce", "google", "geen-events", false) ?? "").includes("nog geen omzet gemeten")
@@ -242,7 +256,7 @@ console.log("U de uitleg");
   check("U7 een meekijker (geen Instellingen): geen verwijzing naar Instellingen",
     (["beurs", "ecommerce"] as const).every((s) => { const t = u(s, "google", s === "beurs" ? "geen-events" : "geen-events", false, "omzet", false); return t !== null && !t.includes("Instellingen"); }));
   const standen: BeursStand[] = ["laadt", "onbekend", "geen-events", "geen-editie", "editie"];
-  const alle = SJABLOON_IDS.flatMap((s) => KANAAL_TABS.flatMap((k) => standen.flatMap((b) => [true, false, null].flatMap((o) => (["omzet", "leads", "conversies", "leads_waarde"] as const).map((t) => u(s, k, b, o, t))))))
+  const alle = SJABLOON_IDS.flatMap((s) => KANAAL_TABS.flatMap((k) => standen.flatMap((b) => [true, false, null].flatMap((o) => (["omzet", "leads", "conversies", "leads_waarde"] as const).flatMap((t) => [null, "waardesturing", "offline_waarde", "waarde_varieert", "telwaarde", "geen_waarde"].map((r) => u(s, k, b, o, t, true, r)))))))
     .filter((x): x is string => x !== null);
   check("U6 geen cijfers en geen plaatshouders in de uitleg", alle.every((t) => !/\d/.test(t.replace("B2B", "")) && !/TBD|te bevestigen|\{|\}/.test(t)));
 }

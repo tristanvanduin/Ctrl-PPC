@@ -407,7 +407,7 @@ export type GoogleAntwoord = Record<string, unknown> & { error?: string };
  * kerncijfers die de server al in de HTML zet (components/dashboard/band-uit-zaad.tsx) dezelfde
  * reeks uit hetzelfde antwoord bouwen, en niet een tweede vertaling die ergens anders afrondt.
  */
-/** Het veld waardeSignaal uit het antwoord, alleen als het de verwachte vorm heeft. */
+/** Het veld waardeSignaal uit het antwoord van client-data?alleen=waarde, alleen als het de verwachte vorm heeft. */
 export function waardeSignaalUit(v: unknown): { betekenisvol: boolean; reden: string } | null {
   if (!v || typeof v !== "object") return null;
   const o = v as { betekenisvol?: unknown; reden?: unknown };
@@ -430,8 +430,6 @@ export function googleDataUitAntwoord(clientId: string, apiData: GoogleAntwoord)
     dataStand: (apiData.dataStand as ClientHistoricalData["dataStand"]) ?? null,
     // Vanaf waar de route data heeft (de eerste maand in de database); zonder: de oude grens (googleLaadgrens).
     ...(typeof apiData.laadgrens === "string" ? { laadgrens: apiData.laadgrens } : {}),
-    // Of de conversiewaarde betekenisvol is (de kanaaltaal van een leadklant); zonder: niet bewezen.
-    ...(waardeSignaalUit(apiData.waardeSignaal) ? { waardeSignaal: waardeSignaalUit(apiData.waardeSignaal) } : {}),
     // De herkomst van de schatting: "geen" (met reden) als vorig jaar niet volledig gemeten is of de
     // omzetmeting niet deugt (geschatJaardoel). Een ouder antwoord zonder: de schatting, zoals voorheen.
     ...(apiData.doelHerkomst ? { doelHerkomst: apiData.doelHerkomst as ClientHistoricalData["doelHerkomst"] } : {}),

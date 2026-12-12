@@ -782,7 +782,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
   // De verwijzing naar Instellingen alleen voor wie daar mag komen (een meekijker niet).
   const metInstellingen = !kijker && !toegang.loading && toegang.can("settings:write");
   const tabbladSjabloonUitleg = tabbladSjabloon && kanaalOnder !== "blended"
-    ? sjabloonUitlegOpKanaal({ sjabloon: tabbladSjabloon, k: kanaalOnder, beurs: beursStand, heeftOmzet: indeling.heeftOmzet, taal: indeling.taal, metInstellingen })
+    ? sjabloonUitlegOpKanaal({ sjabloon: tabbladSjabloon, k: kanaalOnder, beurs: beursStand, heeftOmzet: indeling.heeftOmzet, taal: indeling.taal, metInstellingen, waardeReden: indeling.waardeReden })
     : null;
   // Aanpassen op een kanaaltabblad: dezelfde rechten als op het Overzicht (Growth+ en settings:write),
   // en alleen als de kanaalrijen gelezen zijn: niet te lezen is niet niets gekozen, en anders
