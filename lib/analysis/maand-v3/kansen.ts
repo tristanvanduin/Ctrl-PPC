@@ -260,11 +260,14 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
       perMerk.set(merk, t);
     }
     const merken = [...perMerk.entries()].filter(([, t]) => t.totaal > 0 && t.zonder === t.totaal).sort((a, b) => b[1].totaal - a[1].totaal || a[0].localeCompare(b[0]));
+    // Eén getal met de catalogusdiagnose (jury 12 december, punt 8): alle producten in geen enkele campagne, en welk deel
+    // daarvan van merken zonder campagne is.
+    const inGeenCampagne = invoer.catalogus.filter((p) => /not_eligible_in_any_campaign/i.test(s(p.issues))).length;
     if (merken.length > 0) {
       const producten = merken.reduce((a, [, t]) => a + t.totaal, 0);
       uit.push({
         soort: "merk_zonder_campagne", object: merken.slice(0, 5).map(([m]) => m).join(", "), titel: "Merken zonder campagne",
-        onderbouwing: `${merken.length} ${merken.length === 1 ? "merk" : "merken"} in de catalogus (${nl(producten)} producten) ${merken.length === 1 ? "staat" : "staan"} in geen enkele campagne: ${merken.slice(0, 5).map(([m, t]) => `${m} (${nl(t.totaal)})`).join(", ")}${merken.length > 5 ? " en meer" : ""}. Dat is een keuze over het assortiment, geen fout in de feed.`,
+        onderbouwing: `${merken.length} ${merken.length === 1 ? "merk" : "merken"} in de catalogus (${nl(producten)} producten) ${merken.length === 1 ? "staat" : "staan"} in geen enkele campagne: ${merken.slice(0, 5).map(([m, t]) => `${m} (${nl(t.totaal)})`).join(", ")}${merken.length > 5 ? " en meer" : ""}. Van de ${nl(inGeenCampagne)} producten in geen enkele campagne zijn er ${nl(producten)} van deze merken. Dat is een keuze over het assortiment, geen fout in de feed.`,
         vraag: "Zijn deze merken leverbaar en mogen ze in Shopping, of zijn ze bewust weggelaten?",
         zekerheid: "middel", verkopen: null,
       });

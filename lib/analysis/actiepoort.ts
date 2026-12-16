@@ -391,6 +391,10 @@ export function wFeitSoort(r: Record<string, unknown>): string | null {
 export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], periodEnd: string): Map<string, WijzigingNa> {
   const eind = periodEnd.slice(0, 10);
   const uit = new Map<string, WijzigingNa>();
+  // Per soort de (laatste) dag: een soort van een andere dag dan de laatste krijgt haar eigen datum erbij (jury maandrun
+  // 12 december 2026, verbeterpunt 8: "op 2026-12-01 gewijzigd (budget van 175 naar 425, ...)", terwijl die verhoging op
+  // 24 november was).
+  const dagen = new Map<string, Map<string, string>>();
   for (const r of rijen) {
     const dag = String(r.change_datetime ?? "").slice(0, 10);
     const naam = String(r.campaign_name ?? "").trim().toLowerCase();
@@ -401,6 +405,13 @@ export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], pe
     if (dag > bestaand.datum) bestaand.datum = dag;
     if (!bestaand.soorten.includes(soort)) bestaand.soorten.push(soort);
     uit.set(naam, bestaand);
+    const d = dagen.get(naam) ?? new Map<string, string>();
+    if (!d.has(soort) || dag > d.get(soort)!) d.set(soort, dag);
+    dagen.set(naam, d);
+  }
+  for (const [naam, w] of uit) {
+    const d = dagen.get(naam);
+    w.soorten = w.soorten.map((soort) => (d?.get(soort) && d.get(soort) !== w.datum ? `${soort} op ${d.get(soort)}` : soort));
   }
   return uit;
 }

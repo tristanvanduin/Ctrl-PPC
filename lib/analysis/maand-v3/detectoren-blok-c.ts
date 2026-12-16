@@ -43,7 +43,7 @@ import { opsomming } from "@/lib/util/tekst";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import {
   BASIS_AOV_OMZET, BASIS_AOV_PRODUCTEN, BASIS_AOV_PRODUCTPRIJS, BASIS_CPA_BAND_BOVEN, BASIS_CPA_BAND_BOVEN_TERUGVAL, BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_ONDER_TERUGVAL, BASIS_DOELGROEP_AANDEEL, BASIS_MARGE_AANNAME,
-  BASIS_MARGE_KLANT, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_STRUCTUUR,
+  BASIS_MARGE_KLANT, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN, BASIS_STRUCTUUR, BASIS_STRUCTUUR_AANDEEL,
   BASIS_UITSL_CONFLICT, BASIS_UITSL_DUBBEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_LIJSTEN, BASIS_UITSL_LOS, BASIS_UITSL_LOS_AANDEEL,
   BASIS_UITSL_UNIEK_LIJST, BASIS_PMAX_MERK_CONVERSIES, BASIS_PMAX_MERK_KOSTEN, basisUitslLosMatch, structuurVenster,
 } from "./diagnose-feiten";
@@ -169,6 +169,9 @@ export const verOnderDeLat = (l: Pick<VensterCampagne, "conv">): boolean => l.co
  * campagnes onder de lat zonder dat; groen bij hooguit één.
  */
 export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Concept {
+  // Het kostenaandeel in HETZELFDE venster als de conversies ernaast (jury 12 december, punt 8: 25,8% was alleen november,
+  // over het venster 15,8%).
+  const aandeelVenster = (l: VensterCampagne) => blad.feiten.find((f) => f.niveau === "campagne" && f.naam === l.naam && f.basis === BASIS_STRUCTUUR_AANDEEL && f.periode === l.conv.periode) ?? null;
   const { venster, leden: alle } = vensterCampagnes(blad, opts.strategieen);
   if (!blad.feiten.some((f) => f.basis === BASIS_STRUCTUUR && f.niveau === "campagne")) {
     return nietBeoordeeld("structuur", "B-06", "versnippering niet te beoordelen",
@@ -256,7 +259,7 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   const ver = onder.filter(verOnderDeLat);
   const bundelTekst = (g: VensterCampagne[]) => `${opsomming(g.map((l) => q(l.naam)))} (${TYPE_NAAM[g[0].type] ?? g[0].type}, ${STRATEGIE_NAAM[g[0].strategie] ?? g[0].strategie})`;
   const toelichting = [
-    `Onder dertig conversies per campagne per maand (de lat voor slim bieden), conversies over ${venster}: ${onder.map((l) => `${q(l.naam)} ${v(l.conv)}${l.aandeel ? ` (${v(l.aandeel)})` : ""}`).join(", ")}`,
+    `Onder dertig conversies per campagne per maand (de lat voor slim bieden), conversies over ${venster}: ${onder.map((l) => `${q(l.naam)} ${v(l.conv)}${aandeelVenster(l) ? ` (${v(aandeelVenster(l))})` : ""}`).join(", ")}`,
     ver.length > 0 ? `ver onder de lat (minder dan dertig over het hele venster): ${ver.map((l) => q(l.naam)).join(", ")}` : "",
     bundels.length > 0 ? `bundelkandidaten met hetzelfde type, dezelfde biedstrategie en hetzelfde merk of thema: ${bundels.map(bundelTekst).join("; ")}` : "",
     zonderPartner.length > 0 ? `zonder tweede campagne onder de lat met hetzelfde type, dezelfde strategie en hetzelfde merk of thema (niets te bundelen): ${zonderPartner.map((l) => q(l.naam)).join(", ")}` : "",
@@ -685,7 +688,7 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
   };
   return {
     regel: "R13", detector: "remarketing", uitkomst: "oranje", label,
-    toelichting: `${toelichting}.${duur ? ` Gemiddelde orderwaarde ${v(orderwaarde)}: dure producten koop je niet na één klik.` : ""} ${nietTeZien}${kortTekst}`,
+    toelichting: `${toelichting}.${duur ? ` Gemiddelde productprijs ${v(orderwaarde)}: dure producten koop je niet na één klik.` : ""} ${nietTeZien}${kortTekst}`,
     bewijs, zekerheid: duur ? "hoog" : "middel", campagnes: smal.map((p) => p.campagne),
     gevolgen: {
       ...geenGevolgen(), verplicht: ["remarketing_niet_alleen_afbouwen"], vragen,
