@@ -548,7 +548,6 @@ export const MAAND_LEEST_NIET: Readonly<Record<string, string>> = {
   // maandroute roept hem niet aan, dus leest de analyse de tabel niet en hoort een gat erin geen automatische maandrun tegen
   // te houden. Sluit het maandonderdeel de lezer aan, dan faalt U7 (lib/sync/__uurschema_maand_test.ts) tot de regel hier
   // weg is: dan eist de maandanalyse de tabel weer.
-  ads_campaign_daily: "nog niet aangesloten: laadCampagneDagen en wekenPerCampagne (weken per campagne) staan klaar, de maandroute roept ze nog niet aan",
   google_ads_rsa_assets: "nog niet aangesloten: laadRsaAssets staat klaar, de maandroute roept hem nog niet aan",
   ads_video_placements: "nog niet aangesloten: laadVideoPlaatsingen en plaatsingenTotaal staan klaar, de maandroute roept ze nog niet aan",
 };
