@@ -37,7 +37,13 @@ check("de rangorde komt uit de maandtabel", /rangordeRegel\(zonderConversies\)/.
 check("geen 'top 30' boven 500 ruwe rijen meer", !/toPromptTable\(searchData\)/.test(src) && !/toPromptTable\(keywordData\)/.test(src));
 check("het uurschema: alle rijen (van het venster in de focusmaand) en per dag en dagdeel", /laadUurschema\(supabase, clientId/.test(src) && /alleRijen<Rij>\(\s*\(a, b\) => supabase\.from\("ads_ad_schedule_performance"\)/.test(bronnen) && /formatSchemaSectie\(schemaSamenvatting\(scheduleData/.test(src));
 check("apparaten met de drempel", /apparaatDrempelSectie\(deviceData/.test(src));
-check("geen weekclaim zonder weekdata", (src.match(/\$\{GEEN_WEEKDATA_INSTRUCTIE\}/g) ?? []).length >= 3 && /weekdataPerEntiteit: false/.test(src));
+// Besluit eigenaar (13 december 2026): met dagdata per campagne (ads_campaign_daily) een weektabel en een piekparagraaf in
+// stap 1 in plaats van "er is geen weekdata"; zonder dagdata blijft de instructie. Stap 7 en 9 houden een instructie
+// (geen weekdata per zoekterm of doelgroep). De nabewerking haalt alleen claims over weken zonder bron weg.
+check("stap 1: de weektabel per campagne, of de instructie zonder dagdata", /\$\{weekCampagneTekst \|\| GEEN_WEEKDATA_INSTRUCTIE\}/.test(src) && /const weekCampagneTekst = weekCampagneSectie\(feitenblad, weekPerCampagne\)/.test(src));
+check("stap 7 en 9: met dagdata de instructie 'alleen per campagne', anders de oude", (src.match(/\$\{weekdataPerEntiteit \? GEEN_WEEKDATA_BEHALVE_CAMPAGNE : GEEN_WEEKDATA_INSTRUCTIE\}/g) ?? []).length === 2);
+check("de dagrijen per campagne komen uit ads_campaign_daily, dit jaar en vorig jaar, naar het blad", /laadCampagneDagen\(supabase, clientId, dagVan, periodEnd\)/.test(src) && /laadCampagneDagen\(supabase, clientId, addDays\(dagVan, -WEEK_JAAR_DAGEN\)/.test(src) && /weekCampagnes: weekPerCampagne,/.test(src));
+check("de nabewerking kent de weken van de weektabel (claims over andere weken blijven weg)", /weekdataPerEntiteit: false, accountWeken/.test(src) && /\.\.\.weekPerCampagne\.weken, \.\.\.weekPerCampagne\.vorigJaarGedekt/.test(src));
 
 console.log("\nDatagaten");
 check("stap 6 krijgt de Shopping-spend", /buildStep6NoDataFallback\(\{\s*shoppingKosten: shopping\.shopping/.test(src));

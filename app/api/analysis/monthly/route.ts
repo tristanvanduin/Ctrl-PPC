@@ -36,6 +36,7 @@ import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRappor
 import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
+import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
 import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
 import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 import { addDays } from "@/lib/reporting-date";
@@ -148,7 +149,7 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
-import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, regioSectie, productenGeaggregeerd, productStaartRegels, advertentiesGeaggregeerd, advertentieStaartRegels, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN, MAX_PRODUCTRIJEN_ALLE } from "@/lib/analysis/maand-segmenten";
+import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, GEEN_WEEKDATA_BEHALVE_CAMPAGNE, regioSectie, productenGeaggregeerd, productStaartRegels, advertentiesGeaggregeerd, advertentieStaartRegels, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN, MAX_PRODUCTRIJEN_ALLE } from "@/lib/analysis/maand-segmenten";
 import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
 import { poortVoorAnalyse, bewaakUitvoer, metExtraOordeel } from "@/lib/sync/volledigheid-lezen";
 import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
@@ -157,7 +158,7 @@ import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
@@ -2522,6 +2523,16 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     if (deviceRes.afgekapt) zetAfgekapt("apparaat", { bron: "ads_device_performance_monthly", geladen: deviceData.length, limiet: null });
     if (adgroupRes.afgekapt) zetAfgekapt("advertentiegroep", { bron: "ads_adgroup_monthly", geladen: adgroupData.length, limiet: null });
     if (keywordRes.afgekapt) zetAfgekapt("zoekwoordtype", { bron: "ads_keyword_performance_monthly", geladen: keywordData.length, limiet: null });
+    // Besluit eigenaar (13 december 2026): weekdata per campagne uit de dagcijfers (ads_campaign_daily), de focusmaand met
+    // de week ervoor en dezelfde weken vorig jaar. Dekken de dagrijen de maand niet, dan null en blijft de instructie
+    // "geen weekdata" staan (weekcampagnes.ts).
+    const dagVan = addDays(`${analysisMonth}-01`, -7);
+    const dagRijen = await Promise.all([
+      laadCampagneDagen(supabase, clientId, dagVan, periodEnd),
+      laadCampagneDagen(supabase, clientId, addDays(dagVan, -WEEK_JAAR_DAGEN), addDays(periodEnd, -WEEK_JAAR_DAGEN)),
+    ]).then(([nu, vj]) => [...nu.data, ...vj.data], (e: unknown) => { logger.warn("[monthly] dagcijfers per campagne niet geladen; geen weektabel", e); return [] as Record<string, unknown>[]; });
+    const weekPerCampagne = weekCampagnes(dagRijen, analysisMonth);
+    const weekdataPerEntiteit = weekPerCampagne !== null;
     const feitenblad = bouwFeitenblad({
       focusMaand: analysisMonth,
       valuta,
@@ -2555,6 +2566,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       conversieactieMaanden: conversieRes.maanden ?? undefined,
       // Ronde 3: de hele weken van de focusmaand als niveau "week" (weekverdeling.ts), zodat de poort weekgetallen kent.
       weken: weeklyData as Record<string, unknown>[],
+      weekCampagnes: weekPerCampagne,
       productLabels: labelRes?.data,
       productLabelsAfgekapt: labelRes?.afgekapt,
       // Klantfeiten: KF1.. op het blad; een marge gaat in de CPA-band, een doel van de klant telt als doel.
@@ -3595,6 +3607,8 @@ underperformer, daar valt niets over te zeggen. Baseer geen aanbeveling op een \
 
     // Ronde 3: de weken van het account binnen de focusmaand, met de piekweek en wat die waarde was (weekverdeling.ts).
     const weekverdeling = weekverdelingSectie(feitenblad, weeklyData as Record<string, unknown>[], conversieRes.maanden ?? []);
+    // Met dagdata: de weektabel per campagne en de piekparagraaf in plaats van "er is geen weekdata" (eigenaar 13 december).
+    const weekCampagneTekst = weekCampagneSectie(feitenblad, weekPerCampagne);
     await runNarrativeStep(1, "Macro & Portfolio Performance", `Analyseer de macro- en portfolio-performance (account, campagnes en ad groups) voor client "${clientId}".
 De analyse draait op de laatste volledige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][lastCompleteMonth - 1]} ${analysisYear}).${enrichment.strategicContext}${targetText}${dimAvailText}
 
@@ -3610,7 +3624,7 @@ ${preparedContext?.kpi_chain_text || ""}
 
 Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}
 
-${GEEN_WEEKDATA_INSTRUCTIE}${weekverdeling ? `\n\n${weekverdeling}` : ""}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
+${weekCampagneTekst || GEEN_WEEKDATA_INSTRUCTIE}${weekverdeling ? `\n\n${weekverdeling}` : ""}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
 
 ## NIVEAU 2 DATA — Campagnes
 
@@ -3773,7 +3787,7 @@ ${zoektermTabel(verspildeTermen)}
 
       await runSplitSearchTermStep(`Analyseer de vraag- en zoektermdiagnose (auction insights, keyword performance en search terms) voor client "${clientId}".
 
-${GEEN_WEEKDATA_INSTRUCTIE}
+${weekdataPerEntiteit ? GEEN_WEEKDATA_BEHALVE_CAMPAGNE : GEEN_WEEKDATA_INSTRUCTIE}
 
 ${auctionSection}
 
@@ -3859,7 +3873,7 @@ ${toPromptTable(countryData)}
 
       await runNarrativeStep(9, "Doelgroep- & Geosegmenten", `Analyseer de doelgroep- en geografische segmenten (audience en land/regio) voor client "${clientId}".
 
-${GEEN_WEEKDATA_INSTRUCTIE}
+${weekdataPerEntiteit ? GEEN_WEEKDATA_BEHALVE_CAMPAGNE : GEEN_WEEKDATA_INSTRUCTIE}
 
 ${audienceSection}
 
@@ -4037,8 +4051,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         stapactieLijst,
         keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort }),
       },
-      // Er zijn geen campagnecijfers per week; alleen het account heeft weekrijen.
-      weekdataPerEntiteit: false,
+      // Met dagdata per campagne (weekcampagnes.ts) zijn weekclaims per campagne gedekt; anders alleen het account.
+      weekdataPerEntiteit,
     });
     const officialStepValidations = stepValidations.filter((validation) => validation.stepNumber >= 1 && validation.stepNumber <= 13);
     const googleNarrativeSteps = parsedSteps.map((step) => ({
@@ -4108,7 +4122,12 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen) });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
     // De hele weken van het account in de focusmaand staan op het blad (ronde 3): een claim over zo'n week heeft een bron.
-    const accountWeken = new Set(weekenInMaand(weeklyData as Record<string, unknown>[], analysisMonth).map((w) => w.start));
+    // Met de weektabel per campagne ook die weken en dezelfde weken vorig jaar (weekcampagnes.ts): een claim over zo'n week
+    // heeft een bron; een claim over een andere week (een weeknummer, een week buiten de tabel) blijft weg.
+    const accountWeken = new Set([
+      ...weekenInMaand(weeklyData as Record<string, unknown>[], analysisMonth).map((w) => w.start),
+      ...(weekPerCampagne ? [...weekPerCampagne.weken, ...weekPerCampagne.vorigJaarGedekt] : []),
+    ]);
     const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, accountWeken, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
     // Ronde 3 (presentatie): het klantdocument is het berekende deel plus per stap één Nederlandse alinea. De lange
     // stappenbijlage (Engelse koppen, "Thread", "null", dubbele taken) gaat naar het technische deel (sectie

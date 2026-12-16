@@ -79,7 +79,8 @@ import { DIAGNOSE_BASES, diagnoseFeitenUit } from "./diagnose-feiten";
 import type { Diagnose, Wijzigingsfeit } from "./diagnose-types";
 import { klantfeitTekst, sorteerKlantfeiten, type Klantfeit, type KlantfeitMetId } from "@/lib/memory/klantfeiten";
 import { bronStandTekst, type BronStand } from "@/lib/sync/wekelijkse-laag";
-import { weekFeiten } from "./weekverdeling";
+import { weekFeiten, weekenInMaand } from "./weekverdeling";
+import { weekCampagneFeiten, type WeekCampagnes } from "./weekcampagnes";
 
 /** "afgekapt": het feit komt uit een bron die op zijn limiet stopte (ontwerp 2.2). */
 export type FeitStatus = "afgekapt";
@@ -245,6 +246,11 @@ export interface FeitenInvoer {
    * focusmaand. Alleen de hele weken binnen de maand krijgen feiten (niveau week, weekverdeling.ts). Weggelaten: niet geladen.
    */
   weken?: readonly Rij[];
+  /**
+   * De weken per campagne uit ads_campaign_daily (weekcampagnes.ts, besluit eigenaar 13 december 2026): per campagne per
+   * hele week, dezelfde week vorig jaar, en de verandering per week. Null of weggelaten: geen dagdata voor de maand.
+   */
+  weekCampagnes?: WeekCampagnes | null;
   /** Ingestelde doelen (client_targets, resolveTargets): metriek -> doelwaarde. Alleen cpa en roas tellen. */
   doelen?: Readonly<Record<string, number>>;
   /** Bronnen die op hun limiet stopten, per niveau (zie de kop). */
@@ -705,6 +711,9 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     ...verspildeTermFeiten(invoer.verspildeTermen ?? [], focus),
     // Ronde 3: de weken van het account binnen de focusmaand, met hun aandeel en de piekweek (weekverdeling.ts).
     ...weekFeiten(invoer.weken ?? [], accountPerMaand(rijen).get(focus) ?? null, focus, invoer.conversieactieMaanden ?? []),
+    // De weken per campagne en vorig jaar uit de dagcijfers (weekcampagnes.ts); de account-weken van dit jaar uit
+    // ads_account_weekly gaan voor.
+    ...weekCampagneFeiten(invoer.weekCampagnes ?? null, focus, new Set(weekenInMaand(invoer.weken ?? [], focus).map((w) => w.start))),
     ...advertentiegroepAggregatieFeiten(invoer.advertentiegroepAggregatie ?? [], focus),
     ...biedstrategieFeiten(invoer.biedstrategieen ?? [], focus),
     ...(invoer.maandreeks ? maandreeksFeiten(invoer.maandreeks, focus) : []),

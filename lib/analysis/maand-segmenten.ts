@@ -519,6 +519,12 @@ export function weekVanDag(dag: number, maand: string, jaar: number | null, acco
   return null;
 }
 
+/**
+ * Met de weektabel per campagne (weekcampagnes.ts, in stap 1) maar zonder weekdata per zoekterm, advertentiegroep of
+ * doelgroep: de stappen die over die niveaus gaan (7 en 9) krijgen dit in plaats van GEEN_WEEKDATA_INSTRUCTIE.
+ */
+export const GEEN_WEEKDATA_BEHALVE_CAMPAGNE = "Er zijn weekcijfers per campagne (stap 1), maar geen weekdata per zoekterm, advertentiegroep, doelgroep of regio. Noem een week hier alleen voor een hele campagne en alleen een week uit de weektabel; laat anders in de logregels het weekdeel ('In week ... is een breuklijn te identificeren ...', 'sinds week ...') weg en eindig na de maandvergelijking.";
+
 /** De instructie voor stappen zonder weekdata per entiteit. */
 export const GEEN_WEEKDATA_INSTRUCTIE = "Er is geen weekdata per campagne, advertentiegroep of doelgroep. Laat in de logregels het weekdeel ('In week ... is een breuklijn te identificeren ...', 'sinds week ...') weg en eindig na de maandvergelijking.";
 

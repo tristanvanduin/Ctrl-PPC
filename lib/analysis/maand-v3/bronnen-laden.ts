@@ -167,6 +167,19 @@ export async function laadAdvertentiesMaanden(supabase: SupabaseClient, clientId
 }
 
 /**
+ * De dagrijen per campagne (ads_campaign_daily) van van t/m tot, gepagineerd op (datum, campagne): de bron van de weektabel
+ * per campagne (weekcampagnes.ts; besluit eigenaar 13 december 2026). De tabel heeft geen id; (date, campaign_id) is uniek.
+ */
+export async function laadCampagneDagen(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_campaign_daily").select("date,campaign_id,campaign_name,campaign_type,cost,clicks,impressions,conversions").eq("client_id", clientId).gte("date", van).lte("date", tot).order("date").order("campaign_id").range(a, b),
+    "ads_campaign_daily",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
  * De apparaten van het ACCOUNT (level = 'account') van van t/m tot. De tabel heeft per maand ook een rij per campagne en
  * apparaat; zonder dit filter telde elke som die de niveaus niet scheidt (de prompt van stap 10, de drempelsectie) het
  * account twee keer.
