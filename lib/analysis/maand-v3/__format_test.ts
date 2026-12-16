@@ -67,7 +67,10 @@ check("de samenvatting staat eerst", md.startsWith(SAMENVATTING_KOP));
 check(`samenvatting hooguit ${MAX_SAMENVATTING_REGELS} regels`, regels.length <= MAX_SAMENVATTING_REGELS && regels.length >= 4, String(regels.length));
 check("samenvatting: de verliesposten, en welke geen stap bespreekt", /verliesposten .*Alfa.*geen stap bespreekt .*Alfa/i.test(samenvatting), samenvatting);
 // C14: de meting is de hoofddiagnose, de verliesposten de tweede.
-check("samenvatting: de meting rood (hoofddiagnose) en de mix in Shopping, uit code", /- Hoofddiagnose: waardemeting onbruikbaar/.test(samenvatting) && /SHOPPING/.test(samenvatting), samenvatting);
+// Jury maandrun 12 december 2026, punt 10: de klantversie heeft hoogstens vijf regels; de mix staat dan in de bijlage.
+check("samenvatting: de meting rood (hoofddiagnose) bovenaan, de mix in Shopping in het document", /- Hoofddiagnose: waardemeting onbruikbaar/.test(samenvatting) && /SHOPPING/.test(md), samenvatting);
+check("10: de klantversie heeft hoogstens vijf regels samenvatting", samenvatting.split("\n").filter((x) => x.startsWith("- ")).length <= 5, samenvatting);
+check("10: de reden van de waarderegel herhaalt de hoofddiagnose niet", !/niet te vertrouwen \(waardemeting onbruikbaar/.test(samenvatting), samenvatting);
 check("samenvatting: het accounttype als aanname met vraag (GO7)", /Aanname: Het accounttype is niet ingesteld/.test(samenvatting));
 // Ronde 3: het meetvenster staat één keer in de kolomkop van Wanneer, niet in elke rij.
 check("de actietabel met de vaste kolommen, met de laag (C2)", md.includes(`| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | ${WANNEER_KOP} | Wie |`));

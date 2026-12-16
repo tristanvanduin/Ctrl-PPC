@@ -265,8 +265,12 @@ check("C10: een verboden aanbeveling komt niet in de tabel", !verbodenKeuze.rije
 const mdVerboden = renderKlantFormat({ cijferregels: [], diagnoses: D, acties: verbodenKeuze, onbesprokenVerliesposten: [], blad, geweigerdeActies: [{ actie: "Verwijder alle zoekwoorden zonder conversies", object: ALFA, regel: "verwijderen_zonder_resultaat", reden: "Pauzeren." }] });
 const nietDoen = mdVerboden.slice(mdVerboden.indexOf(NIET_DOEN_KOP), mdVerboden.indexOf(VRAGEN_KOP));
 check("C10: de geweigerde acties staan onder 'Wat we nu bewust niet doen', met de reden", /Voorgesteld, maar niet gedaan: "Herschrijf alle RSA's"/.test(nietDoen) && /Voorgesteld, maar niet gedaan: "Verwijder alle zoekwoorden zonder conversies" \(Campagne Alfa \[TOF\]\)\. Pauzeren\./.test(nietDoen), nietDoen);
-check("C10: de vaste niet-doenlijst van de specialist (samenvoegen, RSA's, zoekwoorden, producten, lage ROAS)",
-  /samenvoegen zonder voorwaarde/.test(nietDoen) && /RSA's\) tegelijk herschrijven/.test(nietDoen) && /Zoekwoorden zonder resultaat niet in bulk verwijderen/.test(nietDoen) && /Producten zonder verkoop niet verwijderen/.test(nietDoen) && /lage ROAS zolang de meting rood is/.test(nietDoen), nietDoen);
+// Jury maandrun 12 december 2026, punt 10: hoogstens zes regels bovenaan; de rest staat in de bijlage ("Ook bewust niet").
+const nietDoenRegelsBoven = nietDoen.split("\n").filter((r) => r.startsWith("- "));
+check("10: hoogstens zes regels 'bewust niet' bovenaan, de rest in de bijlage", nietDoenRegelsBoven.length <= 6 && (nietDoenRegelsBoven.length < 6 || /Ook bewust niet/.test(mdVerboden)), String(nietDoenRegelsBoven.length));
+const nietDoenAlles = `${nietDoen}\n${mdVerboden.slice(mdVerboden.indexOf("Ook bewust niet"))}`;
+check("C10: de vaste niet-doenlijst van de specialist (samenvoegen, RSA's, zoekwoorden, producten, lage ROAS), bovenaan of in de bijlage",
+  /samenvoegen zonder voorwaarde/.test(nietDoenAlles) && /RSA's\) tegelijk herschrijven/.test(nietDoenAlles) && /Zoekwoorden zonder resultaat niet in bulk verwijderen/.test(nietDoenAlles) && /Producten zonder verkoop niet verwijderen/.test(nietDoenAlles) && /lage ROAS zolang de meting rood is/.test(nietDoenAlles), nietDoenAlles);
 // Tegenvoorbeeld: alleen Search, groene meting: geen producten- en geen samenvoeg-regel.
 const alleenSearch = stelDiagnoses(bouwFeitenblad(lfDiagnoseInvoer()), ctx()).diagnoses.map((d) =>
   d.detector === "meting" ? { ...d, uitkomst: "groen" as const, gevolgen: { ...d.gevolgen, verboden: [] } }

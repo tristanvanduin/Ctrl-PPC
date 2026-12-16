@@ -8,7 +8,7 @@
 // faalt elk blok (geen stapAlineas, klantTekst of WANNEER_KOP; de tabel had de zin in elke rij). Namen verzonnen.
 
 import { geenSchaalkansUit } from "./kansen";
-import { actieTabel, klantTekst, MEETVENSTER_VOETNOOT, stapAlineas, stapAlineaTekst, STAPPEN_KORT_KOP, WANNEER_KOP } from "./format";
+import { alsMoment, zonderRegelcodes, actieTabel, klantTekst, MEETVENSTER_VOETNOOT, stapAlineas, stapAlineaTekst, STAPPEN_KORT_KOP, WANNEER_KOP } from "./format";
 import type { Actierij } from "./format";
 
 let passed = 0, failed = 0;
@@ -29,13 +29,13 @@ check("regelcodes tussen haakjes vallen weg", klantTekst("Pas na de meting (R2, 
 
 // ── Per stap één Nederlandse alinea ─────────────────────────────────────────
 const alineas = stapAlineas([
-  { stepNumber: 1, stepName: "Macro & Portfolio Performance", step_conclusion: "Conclusie: Het volume valt binnen de spreiding; de meting is het probleem." },
-  { stepNumber: 8, stepName: "Creative Performance", step_conclusion: "", narrative: "Advertentie Beta trekt de meeste klikken. De rest volgt op afstand. Een derde zin die niet meer hoeft." },
+  { stepNumber: 1, stepName: "Macro & Portfolio Performance", step_conclusion: "Conclusie: Het volume valt binnen de spreiding van 12 maanden; de meting is het probleem." },
+  { stepNumber: 8, stepName: "Creative Performance", step_conclusion: "", narrative: "Advertentie Beta trekt de meeste klikken (412). De rest volgt op afstand. Een derde zin die niet meer hoeft." },
   { stepNumber: 10, stepName: "Device & Engagement Performance", step_conclusion: "gads-1234567890: Search IS - null", zonderData: true },
   { stepNumber: 13, stepName: "Hypotheses & Sprintplanning", step_conclusion: "Sprint." },
 ]);
 check("de kop is Nederlands, en elke stap heeft een Nederlandse naam", alineas.startsWith(STAPPEN_KORT_KOP) && /\*\*Stap 1, Account en campagnes\.\*\* Het volume/.test(alineas) && /\*\*Stap 8, Advertenties\.\*\*/.test(alineas) && !/Macro & Portfolio|Creative Performance/.test(alineas), alineas);
-check("zonder conclusie: de eerste twee zinnen van het verhaal", /Advertentie Beta trekt de meeste klikken\. De rest volgt op afstand\./.test(alineas) && !/derde zin/.test(alineas), alineas);
+check("zonder conclusie: de eerste twee zinnen van het verhaal", /Advertentie Beta trekt de meeste klikken \(412\)\. De rest volgt op afstand\./.test(alineas) && !/derde zin/.test(alineas), alineas);
 check("een stap zonder data zegt dat, zonder sleutel of null", /Stap 10, Apparaten\.\*\* Niet bekeken: geen data/.test(alineas) && !/gads-|null/.test(alineas));
 check("de synthese (stap 13) staat er niet als stap in (die zit in de samenvatting en de acties)", !/Stap 13/.test(alineas));
 check("geen Engelse sjabloonkoppen", !/Primary thread|Supporting evidence|What is NOT|Recommendations|Tasks|QA self-check/i.test(alineas));
@@ -60,14 +60,14 @@ check("klein 5: zonder meetvenster geen voetnoot", !meet.includes(MEETVENSTER_VO
 // ── Review ronde 3, K4: geen advies, Engels of interne woorden in de stapalinea's ─────────
 const k4 = stapAlineas([
   { stepNumber: 10, stepName: "Device", step_conclusion: "DESKTOP realiseert een structureel hogere conversieratio dan MOBILE. Dit vereist gerichte apparaatbodcorrecties." },
-  { stepNumber: 6, stepName: "Products", step_conclusion: "Drie producten kostten samen veel zonder verkoop. De uitsluiting van deze bleeders stopt directe budgetlekkage." },
-  { stepNumber: 12, stepName: "Checkout", step_conclusion: "Werkwijze A: Checkout funnel data niet beschikbaar; het ad schedule valt buiten de periode." },
-  { stepNumber: 8, stepName: "Creative", step_conclusion: "Primaire thread: ad 755328845718 trok de meeste spend met de nieuwe ad-copy." },
+  { stepNumber: 6, stepName: "Products", step_conclusion: "Drie producten kostten samen 1.200 zonder verkoop. De uitsluiting van deze bleeders stopt directe budgetlekkage." },
+  { stepNumber: 12, stepName: "Checkout", step_conclusion: "Werkwijze A: Checkout funnel data niet beschikbaar; het ad schedule valt buiten de periode van 30 dagen." },
+  { stepNumber: 8, stepName: "Creative", step_conclusion: "Primaire thread: ad 755328845718 trok de meeste spend (38%) met de nieuwe ad-copy." },
 ], { metingRood: true });
 check("K4: geen advieszin (vereist, uitsluiting van, stopt)", !/vereist|bodcorrectie|uitsluiting van/i.test(k4), k4);
 check("K4: bij een rode meting geen apparaatoordeel", !/desktop|mobile|mobiel/i.test(k4), k4);
 check("K4: geen Engelse of interne woorden", !/Werkwijze A|Primaire thread|funnel|ad schedule|\bspend\b|ad-copy|bleeders|755328845718/i.test(k4), k4);
-check("K4: wat overblijft is de vaststelling, in het Nederlands", /Drie producten kostten samen veel zonder verkoop\./.test(k4) && /afrekenstappen/.test(k4) && /advertentietekst/.test(k4), k4);
+check("K4: wat overblijft is de vaststelling, in het Nederlands", /Drie producten kostten samen 1\.200 zonder verkoop\./.test(k4) && /afrekenstappen/.test(k4) && /advertentietekst/.test(k4), k4);
 check("K4: een stap waarvan alles advies was, zegt dat er niets buiten de acties is", /Stap 10, Apparaten\.\*\* Geen vaststelling buiten de acties/.test(k4), k4);
 check("K4: met een gezonde meting blijft het apparaatoordeel, zonder het advies", /desktop realiseert/i.test(stapAlineaTekst("DESKTOP realiseert een hogere conversieratio. Dit vereist bodcorrecties.")) && !/vereist/.test(stapAlineaTekst("DESKTOP realiseert een hogere conversieratio. Dit vereist bodcorrecties.")));
 check("K4: een feitelijke verleden tijd is geen advies", stapAlineaTekst("De campagne stopte op 3 november; de kosten verhoogden daarna niet.").includes("stopte op 3 november"));
@@ -88,6 +88,19 @@ check("6: een verliespost en 'geen kans om op te schalen' geven geen schaalkans"
     { id: "D2", regel: "A-13", detector: "budget", uitkomst: "groen", label: "budgetverlies, maar geen kans om op te schalen", toelichting: "", bewijs: [], zekerheid: "middel", campagnes: ["Zoek Twee"], gevolgen: { verboden: [], verplicht: [], vragen: [], kandidaatActies: [] } },
   ]);
   return m.get("zoek een") === "een (mogelijke) verliespost" && m.get("zoek twee") === "geen kans om op te schalen";
+})());
+
+// Jury maandrun 12 december 2026, punt 10: een werkwijze is geen "wanneer", en geen interne codes of woorden in de klanttekst.
+check("10: 'Vergelijk de conversieacties ...' als wanneer wordt 'nu'", alsMoment("Vergelijk de conversieacties in Google Ads met de orders en leads van de klant over dezelfde maand.") === "nu");
+check("10: een moment of voorwaarde blijft staan", ["na de piek, vanaf 2026-12-30", "Pas na de controle van de conversiemeting", "zodra de meetfix klaar is", "2026-12-15"].every((t) => alsMoment(t) === t));
+check("10: een diagnosenummer tussen haakjes gaat uit de klanttekst", zonderRegelcodes("recent zelf gewijzigd (D10): eerst die wijziging evalueren") === "recent zelf gewijzigd: eerst die wijziging evalueren", zonderRegelcodes("recent zelf gewijzigd (D10): eerst die wijziging evalueren"));
+check("10: 'structuurvenster' en 'klantfeit' in gewone taal", klantTekst("conversies over het structuurvenster (klantfeit: marge 30%)") === "conversies over het venster (opgave van de klant: marge 30%)", klantTekst("conversies over het structuurvenster (klantfeit: marge 30%)"));
+check("10: een stapsamenvatting zonder getal gaat eruit, met een getal blijft", (() => {
+  const md = stapAlineas([
+    { stepNumber: 8, stepName: "Creative", step_conclusion: "De advertenties kampen met slijtage en een lagere conversieratio." },
+    { stepNumber: 9, stepName: "Doelgroepen", step_conclusion: "98,6% van de doelgroepkosten zit op één brede lijst." },
+  ]);
+  return !/Stap 8/.test(md) && /Stap 9, Doelgroepen en regio's\.\*\* 98,6%/.test(md);
 })());
 
 console.log(`presentatie: ${passed} geslaagd, ${failed} gefaald`);
