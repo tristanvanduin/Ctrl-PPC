@@ -19,9 +19,8 @@
 // De HANDMATIGE KNOPPEN (components/insights/sop-trigger-buttons.tsx) blijven onaangeroerd en
 // blijven werken zoals ze werkten -- expliciet gevraagd, voor de testfase. Dit bestand roept
 // dezelfde /api/analysis/{weekly,biweekly,monthly}-routes aan op dezelfde manier (POST met
-// client_id/job_id/channel) en repliceert daarna dezelfde upload-naar-Bestanden-stap (uploadSopFile
-// in dat component), alleen server-side met de service-role client in plaats van een
-// browsersessie -- een cron heeft geen ingelogde gebruiker.
+// client_id/job_id/channel). Het bestand in Bestanden > SOP's schrijft de analyse-route zelf
+// (lib/analysis/sop-bestand.ts, sinds 16 december 2026), voor de knop en de cron gelijk.
 //
 // ── WAAROM GEEN GEBRUIK VAN lib/scheduler/core.ts + pump-plan.ts, EN NIET VAN generation_jobs ──
 //
@@ -416,7 +415,7 @@ export async function GET(request: NextRequest) {
           item: { clientId, channel, cadence, lastRunDate },
           getriggerd, limit, budget,
           nu: Date.now,
-          voerUit: (timeoutMs) => voerSopUit(supabase, origin, clientId, channel, cadence, timeoutMs),
+          voerUit: (timeoutMs) => voerSopUit(origin, clientId, channel, cadence, timeoutMs),
           vervolgstappen,
         });
         resultaten.push(uitkomst);

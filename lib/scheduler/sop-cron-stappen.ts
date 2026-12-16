@@ -10,8 +10,7 @@
 // analyse draaien, en daarna de vervolgstappen zolang de tijd ze dekt. De route geeft de klok, de
 // analyse en de vervolgstappen mee; de test geeft nepversies.
 
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { CHANNEL_CONFIG, type SopChannel, type SopType } from "@/lib/analysis/sop-channel-config";
+import { type SopChannel, type SopType } from "@/lib/analysis/sop-channel-config";
 import { today } from "@/lib/reporting-date";
 import { interneAanroep } from "@/lib/scheduler/interne-aanroep";
 import { beslisDueItem, vervolgTimeoutMs, type Tijdbudget } from "@/lib/scheduler/sop-tijdbudget";
@@ -58,11 +57,12 @@ export async function triggerCrossChannelSynthesis(origin: string, clientId: str
   if (!res.ok && res.status !== 409) throw new Error(foutUit(res.data, `cross-channel-synthesis gaf ${res.status}`));
 }
 
-// Draait exact wat de handmatige knop doet (runSop in sop-trigger-buttons.tsx): het endpoint
-// aanroepen, de executive-summary/output tot markdown maken, en die naar Bestanden > SOP's
-// schrijven. Geeft de analysisDate terug voor het resultaatoverzicht.
+// Draait de analyse zoals de handmatige knop (runSop in sop-trigger-buttons.tsx): het endpoint
+// aanroepen met client_id/job_id/channel. Het bestand in Bestanden > SOP's schrijft de analyse-route
+// zelf (lib/analysis/sop-bestand.ts, sinds 16 december 2026); hier stond eerst een eigen kopie van die
+// upload. Een mislukte opslag laat de analyse een succes en staat in de log. Geeft de analysisDate
+// terug voor het resultaatoverzicht.
 export async function voerSopUit(
-  supabase: SupabaseClient,
   origin: string,
   clientId: string,
   channel: SopChannel,
@@ -85,61 +85,15 @@ export async function voerSopUit(
     // dekking zijn gezet.
     body: JSON.stringify({ client_id: clientId, job_id: jobId, channel, automatisch: true }),
   });
-  const data = res.data as Record<string, unknown> & {
-    analysisDate?: string; period?: { start?: string; end?: string }; periodStart?: string; periodEnd?: string;
-    model?: string; fullOutput?: string; output?: string;
-  };
+  const data = res.data as Record<string, unknown> & { analysisDate?: string; bestandOpgeslagen?: boolean; bestandFout?: string };
   // 409 met `uitgesteld`: de data is nog niet compleet (poortVoorAnalyse in lib/sync/volledigheid-lezen.ts). Geen
   // mislukking: verwerkDueItem boekt hem als due_deferred met de reden (review 11 december 2026).
   if (res.status === 409 && data?.uitgesteld === true) throw new DataNietCompleet(foutUit(data, "de data is nog niet compleet"));
   if (!res.ok) throw new Error(foutUit(data, `${endpoint} gaf ${res.status}`));
-
-  const analysisDate: string = data.analysisDate || today();
-  const period = cadence === "monthly" ? data.period : { start: data.periodStart, end: data.periodEnd };
-  const cadenceLabel = cadence === "monthly" ? "Maandelijkse" : cadence === "weekly" ? "Wekelijkse" : "Tweewekelijkse";
-  const typeLabel = `${cadenceLabel} ${CHANNEL_CONFIG[channel].headerLabel}`;
-  const header = `# ${typeLabel} Analyse\n**Client:** ${clientId}\n**Datum:** ${analysisDate}\n**Periode:** ${period?.start} t/m ${period?.end}\n**Model:** ${data.model}\n\n---\n\n`;
-  const markdown = header + (data.fullOutput || data.output || "Geen output");
-
-  const sopTypeKey = CHANNEL_CONFIG[channel].sopTypeKey[cadence];
-  const fileName = `${analysisDate}-${sopTypeKey}-analyse.md`;
-  const storagePath = `${clientId}/SOP's/${Date.now()}-${fileName}`;
-
-  const { error: storageErr } = await supabase.storage
-    .from("client-files")
-    .upload(storagePath, markdown, { contentType: "text/markdown" });
-  if (storageErr) throw new Error(`upload mislukt: ${storageErr.message}`);
-
-  // Zelfde dedup als de PDF-route (app/api/analysis/pdf/route.ts, 20 augustus 2026): een
-  // herdraaide analyse dezelfde dag (bestandsnaam is analysisDate-gekeyd) hoort de bestaande rij
-  // te VERVANGEN, niet er een tweede naast te zetten. .limit(1) i.p.v. .maybeSingle() om dezelfde
-  // reden als daar -- bij al bestaande dubbelen faalt .maybeSingle() stil op "meerdere rijen".
-  const { data: verouderdeBestanden } = await supabase
-    .from("client_files")
-    .select("id, storage_path")
-    .eq("client_id", clientId)
-    .eq("folder", "SOP's")
-    .eq("file_name", fileName);
-  if (verouderdeBestanden && verouderdeBestanden.length > 0) {
-    const oudePaden = (verouderdeBestanden as { storage_path?: string | null }[])
-      .map((f) => f.storage_path).filter((p): p is string => Boolean(p));
-    if (oudePaden.length > 0) {
-      await supabase.storage.from("client-files").remove(oudePaden).catch(() => {});
-    }
-    await supabase.from("client_files").delete().in("id", (verouderdeBestanden as { id: string }[]).map((f) => f.id));
+  if (data.bestandOpgeslagen === false) {
+    console.warn(`[trigger-sops] ${clientId} ${channel} ${cadence}: analyse geslaagd, niet in Bestanden: ${data.bestandFout ?? "onbekend"}`);
   }
-
-  const { error: insertErr } = await supabase.from("client_files").insert({
-    client_id: clientId,
-    folder: "SOP's",
-    file_name: fileName,
-    file_size: Buffer.byteLength(markdown, "utf8"),
-    content_type: "text/markdown",
-    storage_path: storagePath,
-  });
-  if (insertErr) throw new Error(`client_files-rij mislukt: ${insertErr.message}`);
-
-  return analysisDate;
+  return data.analysisDate || today();
 }
 
 /** Een automatische analyse die wacht op data (409 met `uitgesteld` van de route): uitgesteld, niet mislukt. */
