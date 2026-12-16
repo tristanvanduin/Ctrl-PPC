@@ -60,11 +60,14 @@ function actieRijen(maand: string, o: Opties): Array<[string, string, number, nu
   r.push(["3", TOF, maand <= "2026-01-01" ? 30 : 0, 0, maand <= "2026-01-01" ? 30 : 32]);
   // De telefonische verkopen: alleen juli t/m oktober 2026 (november leeg).
   if (o.metVerkoop && maand >= "2026-07-01" && (maand <= "2026-10-01" || o.verkoopInNov)) r.push(["2", TOF, 3, 7500, 3], ["2", BOF, 1, 2700, 1]);
+  // De verkoopactie levert de waarde, telt in de kolom t/m februari 2026 en is daarna uit de kolom gehaald: secundair
+  // telt hij door (all_conversions), zonder waarde in de kolom.
+  if (o.verkoopUitKolom) r.push(["2", TOF, maand <= "2026-02-01" ? 4 : 0, maand <= "2026-02-01" ? 10000 : 0, 4]);
   return r;
 }
 
 /** metVerkoop: de import van telefonische verkopen bestaat; verkoopInNov: hij leverde ook november aan (geen stop). */
-interface Opties { metVerkoop: boolean; verkoopInNov?: boolean }
+interface Opties { metVerkoop: boolean; verkoopInNov?: boolean; verkoopUitKolom?: boolean }
 
 const kosten = { [TOF]: 5000, [BOF]: 3000, [SHOP]: 4000, [KLEIN]: 700 } as Record<string, number>;
 
@@ -174,9 +177,10 @@ function metUitsluitingenFunctie(sb: FakeSupabase) {
   };
 }
 
-async function run(o: Opties) {
+async function run(o: Opties, aanpas?: (sb: FakeSupabase) => void) {
   const sb = new FakeSupabase();
   zaai(sb, o);
+  aanpas?.(sb);
   metUitsluitingenFunctie(sb);
   // Het eind van het Auto-Apply-venster: wat de audit als `lte("change_datetime", ...)` vraagt.
   const lteWijzigingen: string[] = [];
@@ -246,7 +250,7 @@ async function main() {
   // Jury: "[ruim de helft van de] producten NOT_ELIGIBLE ... Toch staat #29 op 'Niet beoordeeld' en #44 op 'Goed'."
   check("#29 ziet 60 van de 100 producten in geen enkele campagne", rij(29).score === "Onvoldoende" && rij(29).comments.includes("60 van de 100 producten"), `${rij(29).score}: ${rij(29).comments}`);
   check("#29 wijst de feedfout aan", rij(29).comments.includes("landing_page_error"), rij(29).comments);
-  check("#44 is niet 'Goed' met 60% van de producten in de fout en zonder custom labels", rij(44).score === "Voldoende" && rij(44).comments.includes("Feed: 60 van de 100 producten met een fout") && rij(44).comments.includes("geen enkel product met een custom label"), `${rij(44).score}: ${rij(44).comments}`);
+  check("#44 is niet 'Goed' met 60% van de producten in de fout en zonder custom labels", rij(44).score === "Voldoende" && rij(44).comments.includes("Feed: 0 van de 100 producten met een feedfout") && rij(44).comments.includes("geen enkel product met een custom label"), `${rij(44).score}: ${rij(44).comments}`);
 
   console.log("6. Uitsluitingen uniek en alleen in actieve campagnes");
   // Jury: "[de] 'via lijsten' zijn koppelingen van lijst maal campagne ... [bijna drie keer zoveel] campagnes [als er] bestaan."
@@ -286,6 +290,51 @@ async function main() {
   check("de kopregel noemt dat de waarde alleen in jul t/m okt gemeten is", kop.includes("alleen gemeten in jul 2026 t/m okt 2026"), kop);
   check("de kopregel geeft de ROAS in de maanden met meting", kop.includes("mengt maanden met en zonder die meting; in jul 2026 t/m okt 2026"), kop);
   check("#50 zegt niet dat de waarde de kosten niet dekt", !rij(50).comments.includes("dekt de advertentiekosten") && rij(50).comments.includes("is over twaalf maanden niet te zeggen"), rij(50).comments);
+
+  console.log("10. Review 16 december");
+  // Review: "#44 telt 'not_eligible_in_any_campaign' als feedfout": die code is zelf ERROR, dus elk product in geen campagne
+  // las als feedfout (551 tegen de 4 van #29).
+  const feedEcht = await run({ metVerkoop: true }, (sb) => {
+    sb.tables.ads_shopping_products = Array.from({ length: 100 }, (_, i) => ({
+      client_id: KLANT, item_id: `p${i}`, status: i < 60 ? "NOT_ELIGIBLE" : "ELIGIBLE",
+      // 50 alleen 'in geen campagne' (ERROR van die code zelf); 6 in geen campagne met nog een WARNING; 4 in een campagne
+      // met een echte fout; de rest schoon. Wel custom labels.
+      issues: i < 50 ? "not_eligible_in_any_campaign" : i < 56 ? "not_eligible_in_any_campaign,missing_gtin" : i < 60 ? "landing_page_error" : null,
+      issue_severity: i < 60 ? "ERROR" : null,
+      custom_label_0: "marge", custom_label_1: null, custom_label_2: null, custom_label_3: null, custom_label_4: null,
+    }));
+  });
+  const f44 = feedEcht.rij(44).comments;
+  check("R1 #44 telt alleen de echte feedfouten (4), niet de producten in geen campagne", f44.includes("Feed: 4 van de 100 producten met een feedfout") && f44.includes("landing_page_error 4x") && !f44.includes("not_eligible_in_any_campaign 5"), f44);
+  check("R1 #44 noemt het andere issue van de producten in geen campagne zonder het een fout te noemen", f44.includes("hebben er 6 nog een ander issue (missing_gtin 6x), ernst per issue niet opgeslagen"), f44);
+  const f29 = feedEcht.rij(29).comments;
+  check("R1 #29 noemt een WARNING naast 'in geen campagne' geen feedfout", !f29.includes("ligt het aan de feed, niet aan het filter") && f29.includes("6 nog een ander issue") && f29.includes("wordt per issue niet opgeslagen"), f29);
+
+  // Review: "#36 beoordeelt Display-campagnes op plaatsingsdata waarin Display niet zit."
+  const metDisplay = await run({ metVerkoop: true }, (sb) => {
+    sb.tables.ads_campaign_metadata.push({ ...sb.tables.ads_campaign_metadata.find((c) => c.campaign_name === RM2)!, campaign_id: "Display | Apps", campaign_name: "Display | Apps", campaign_type: "DISPLAY" });
+    sb.tables.ads_campaign_monthly.push({ client_id: KLANT, month: NOV, campaign_id: "Display | Apps", campaign_name: "Display | Apps", campaign_type: "DISPLAY", cost: 5000, conversions: 0, conversions_value: 0 });
+    sb.tables.ads_video_placements = sb.tables.ads_video_placements.filter((r) => r.placement !== "weerapp.example");
+  });
+  const d36 = metDisplay.rij(36);
+  check("R2 #36 geeft geen 'Goed' als Display (zonder plaatsingscijfers) meedraait", d36.score === "Niet beoordeeld" && d36.comments.includes("Display | Apps") && d36.comments.includes("alleen voor Video en Demand Gen"), `${d36.score}: ${d36.comments}`);
+
+  // Review: "#36 zet een bedrag over drie maanden in de top 5 ... en telt geld dubbel met #34."
+  check("R3 #36 zet geen bedrag in de top 5 voor plaatsingen op remarketing die #34 al als geheel noemt", rij(36).geldwaarde == null && rij(36).comments.includes("#34") && rij(34).geldwaarde != null, `${rij(36).geldwaarde} / ${rij(34).geldwaarde}: ${rij(36).comments}`);
+  const rmMetConversie = await run({ metVerkoop: true }, (sb) => {
+    for (const r of sb.tables.ads_campaign_monthly) if (r.campaign_name === RM2 && r.month === NOV) r.conversions = 3;
+    // Een plaatsing die alleen in september kosten had: kan intussen zijn uitgesloten.
+    sb.tables.ads_video_placements.push({ client_id: KLANT, month: "2026-09-01", campaign_name: RM2, placement: "mail.example", display_name: "mail.example", cost: 150, conversions: 0 });
+  });
+  const m36 = rmMetConversie.rij(36);
+  check("R4 #36: het bedrag in de top 5 is dat van de venstermaand (US$60), niet van drie maanden (US$150)", m36.geldwaarde === 60, `${m36.geldwaarde}: ${m36.comments}`);
+  check("R4 #36 meldt een plaatsing zonder kosten in de venstermaand niet als 'niet uitgesloten'", !m36.comments.includes("mail.example"), m36.comments);
+
+  // Review: "Een aankoopactie die de meeste waarde levert en uit de kolom wordt gehaald, verliest het voorbehoud bij ROAS en tekort."
+  const uit = await run({ metVerkoop: false, verkoopUitKolom: true });
+  const uKop = uit.result.context!.kopregel ?? "";
+  check("R5 de kopregel zegt dat de waarde alleen in de kolom telde t/m feb", uKop.includes("alleen in de conversiekolom in dec 2025 t/m feb 2026") && uKop.includes("mengt maanden met en zonder die meting"), uKop);
+  check("R5 #50 zegt niet dat de waarde de kosten niet dekt, en zet geen tekort in de top 5", !uit.rij(50).comments.includes("dekt de advertentiekosten") && uit.rij(50).geldwaarde == null, `${uit.rij(50).geldwaarde}: ${uit.rij(50).comments}`);
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);

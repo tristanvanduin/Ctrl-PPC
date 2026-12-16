@@ -84,7 +84,7 @@ export interface Meetcontrole {
      * (een meetbreuk): dan is de ROAS over twaalf maanden geen feit maar een menging van maanden met en zonder meting.
      * Met de ROAS over de maanden waarin hij mat. null als de waarde over het hele venster gemeten is.
      */
-    waardeDeels: { naam: string; aandeel: number; maanden: string[]; bereik: string; kosten: number; waarde: number; roas: number | null } | null;
+    waardeDeels: { naam: string; aandeel: number; maanden: string[]; bereik: string; kosten: number; waarde: number; roas: number | null; uitKolom?: boolean } | null;
   };
   /**
    * De meetbreuken per conversieactie (conversiemix.ts); leeg zonder cijfers per actie of met te weinig maanden.
@@ -174,8 +174,10 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   // De waarde komt vooral van één actie die maar een deel van het venster mat (review 12 december 2026: "ROAS onder 1,
   // dekt de kosten niet" bovenaan, terwijl het grootste deel van de waarde uit een import kwam die maar vier maanden
   // telde, met in die maanden een ROAS ruim boven 1). Dan is de ROAS over twaalf maanden geen feit.
+  // Ook als die actie uit de kolom is gehaald (uitKolom): de kolom mengt dan net zo goed maanden met en zonder hem, alleen
+  // telt hij daarna als secundaire conversie door (review 16 december 2026).
   const dominant = pa && pa.totaalWaarde12 > 0 ? [...pa.reeksen].sort((a, b) => b.waarde12 - a.waarde12)[0] : null;
-  const dominantBreuk = dominant && dominant.waarde12 / pa!.totaalWaarde12 >= 0.5 ? breuken.find((b) => b.actieId === dominant.id && (b.stopt || b.begint)) ?? null : null;
+  const dominantBreuk = dominant && dominant.waarde12 / pa!.totaalWaarde12 >= 0.5 ? breuken.find((b) => b.actieId === dominant.id && (b.stopt || b.begint || b.uitKolom)) ?? null : null;
   let waardeDeels: Meetcontrole["cijfers"]["waardeDeels"] = null;
   if (dominant && dominantBreuk) {
     const actief = actieveMaanden(pa!, dominant.id);
@@ -183,7 +185,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     if (span.length > 0 && span.length < venster12.length) {
       const tM = som(span);
       waardeDeels = {
-        naam: dominant.naam, aandeel: dominant.waarde12 / pa!.totaalWaarde12, maanden: span.map((r) => r.month.slice(0, 10)),
+        naam: dominant.naam, aandeel: dominant.waarde12 / pa!.totaalWaarde12, maanden: span.map((r) => r.month.slice(0, 10)), uitKolom: !!dominantBreuk.uitKolom,
         bereik: maandBereik(span[0].month, span[span.length - 1].month), kosten: tM.kosten, waarde: tM.waarde, roas: safeDiv(tM.waarde, tM.kosten),
       };
     }
@@ -191,7 +193,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   const delen12 = [`Laatste ${venster12.length} volle maanden (${bereik12}): kosten ${geld(t12.kosten)}`];
   if (ecommerce && waardeDeels) {
     delen12.push(
-      `waarde ${geld(t12.waarde)} (${Math.round(waardeDeels.aandeel * 100)}% van '${waardeDeels.naam}', alleen gemeten in ${waardeDeels.bereik})`,
+      `waarde ${geld(t12.waarde)} (${Math.round(waardeDeels.aandeel * 100)}% van '${waardeDeels.naam}', ${waardeDeels.uitKolom ? `alleen in de conversiekolom in ${waardeDeels.bereik}, daarna telt hij als secundaire conversie` : `alleen gemeten in ${waardeDeels.bereik}`})`,
       `ROAS over 12 maanden ${roas12 == null ? "onbekend" : formatRoas(roas12)} mengt maanden met en zonder die meting; in ${waardeDeels.bereik} ${waardeDeels.roas == null ? "onbekend" : formatRoas(waardeDeels.roas)}`,
     );
   } else if (ecommerce) delen12.push(`waarde ${geld(t12.waarde)}`, `ROAS ${roas12 == null ? "onbekend" : formatRoas(roas12)}`);
@@ -259,9 +261,9 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   if (ecommerce && roasW != null && roasW < 1 && waardeMaanden.length >= 3) {
     if (waardeDeels && !waardeVanaf) {
       // Geen feit over het rendement: de waarde is maar een deel van het venster gemeten.
-      bevindingen.push(`De geregistreerde ROAS over ${bereikW} is ${formatRoas(roasW)} (${geld(tW.waarde)} waarde op ${geld(tW.kosten)} kosten), maar ${Math.round(waardeDeels.aandeel * 100)}% van die waarde komt van '${waardeDeels.naam}', die alleen in ${waardeDeels.bereik} mat: of het account zijn kosten terugverdient, is over twaalf maanden niet te zeggen. In ${waardeDeels.bereik} was de ROAS ${waardeDeels.roas == null ? "onbekend" : formatRoas(waardeDeels.roas)} (${geld(waardeDeels.waarde)} waarde op ${geld(waardeDeels.kosten)} kosten).`);
+      bevindingen.push(`De geregistreerde ROAS over ${bereikW} is ${formatRoas(roasW)} (${geld(tW.waarde)} waarde op ${geld(tW.kosten)} kosten), maar ${Math.round(waardeDeels.aandeel * 100)}% van die waarde komt van '${waardeDeels.naam}', die alleen in ${waardeDeels.bereik} ${waardeDeels.uitKolom ? "in de conversiekolom telde (daarna als secundaire conversie, buiten de kolom)" : "mat"}: of het account zijn kosten terugverdient, is over twaalf maanden niet te zeggen. In ${waardeDeels.bereik} was de ROAS ${waardeDeels.roas == null ? "onbekend" : formatRoas(waardeDeels.roas)} (${geld(waardeDeels.waarde)} waarde op ${geld(waardeDeels.kosten)} kosten).`);
     } else {
-      bevindingen.push(`De ROAS over ${bereikW} is ${formatRoas(roasW)}: de geregistreerde waarde (${geld(tW.waarde)}) dekt de advertentiekosten (${geld(tW.kosten)}) niet.${topBreuk?.stopt && topTekst ? ` ${topTekst}; de ROAS mengt dus maanden met en zonder die actie.` : ""}`);
+      bevindingen.push(`De ROAS over ${bereikW} is ${formatRoas(roasW)}: de geregistreerde waarde (${geld(tW.waarde)}) dekt de advertentiekosten (${geld(tW.kosten)}) niet.${(topBreuk?.stopt || topBreuk?.uitKolom) && topTekst ? ` ${topTekst}; de ROAS mengt dus maanden met en zonder die actie.` : ""}`);
     }
   }
 

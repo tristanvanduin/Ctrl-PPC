@@ -1436,7 +1436,8 @@ function koppelingenOordeel(ctx: AccountContext): Oordeel {
   const feed = shoppingNodig ? feedGezondheid(ctx.shoppingProducten ?? null) : null;
   const feedProbleem = !!feed && (feed.fout / feed.totaal > 0.1 || feed.metLabel === 0);
   if (feed) {
-    delen.push(`Feed: ${getal(feed.fout)} van de ${getal(feed.totaal)} producten met een fout (ERROR${feed.fouten ? `; meest voorkomend: ${feed.fouten}` : ""}), ${feed.metLabel === 0 ? "geen enkel product met een custom label (geen indeling op marge, bestseller of seizoen mogelijk)" : `${getal(feed.metLabel)} met een custom label`}`);
+    const anderNergens = feed.nergensAnder > 0 ? `; van de ${getal(feed.nergens)} producten in geen enkele campagne (zie #29) hebben er ${getal(feed.nergensAnder)} nog een ander issue (${feed.nergensAnderIssues}), ernst per issue niet opgeslagen` : "";
+    delen.push(`Feed: ${getal(feed.fout)} van de ${getal(feed.totaal)} producten met een feedfout (ERROR, buiten 'in geen campagne'${feed.fouten ? `; meest voorkomend: ${feed.fouten}` : ""}${anderNergens}), ${feed.metLabel === 0 ? "geen enkel product met een custom label (geen indeling op marge, bestseller of seizoen mogelijk)" : `${getal(feed.metLabel)} met een custom label`}`);
   }
   const comments = `${delen.join(". ")}.${mist.length > 0 ? ` Niet gevonden in de data: ${mist.join("; ")}. Controleer dat handmatig.` : ""}`;
   if (mist.length > 0) return { score: "Voldoende", comments, confidence: "medium" };
@@ -1447,27 +1448,35 @@ function koppelingenOordeel(ctx: AccountContext): Oordeel {
 /**
  * De feed uit ads_shopping_products: hoeveel producten in geen enkele campagne staan, met een fout, en met een custom
  * label; de meest voorkomende problemen. null zonder producten.
+ *
+ * De ernst staat per product (issue_severity: het zwaarste issue), niet per issue, en 'not_eligible_in_any_campaign' is
+ * zelf ERROR (review 16 december 2026: #44 meldde 551 feedfouten waar #29 er 4 vond). Daarom:
+ *   - fout: een product met ERROR dat WEL in een campagne mag staan; dan komt de ERROR van een ander issue, zeker een
+ *     feedfout;
+ *   - nergensAnder: een product in geen campagne met nog een ander issue; of dat andere issue een fout of een
+ *     waarschuwing is, is niet opgeslagen. Het telt dus niet als feedfout, en de tekst zegt dat.
  */
 export function feedGezondheid(producten: readonly ShoppingProduct[] | null): {
-  totaal: number; nergens: number; nergensAandeel: number; nergensMetFout: number; nergensFouten: string;
+  totaal: number; nergens: number; nergensAandeel: number; nergensAnder: number; nergensAnderIssues: string;
   fout: number; fouten: string; metLabel: number;
 } | null {
   if (!producten || producten.length === 0) return null;
   const codes = (p: ShoppingProduct) => String(p.issues ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
   const NERGENS = "not_eligible_in_any_campaign";
-  const nergens = producten.filter((p) => codes(p).includes(NERGENS));
+  const isNergens = (p: ShoppingProduct) => codes(p).includes(NERGENS);
+  const nergens = producten.filter(isNergens);
   const isFout = (p: ShoppingProduct) => String(p.issue_severity ?? "").toUpperCase() === "ERROR";
-  const top = (lijst: readonly ShoppingProduct[], metNergens = false) => {
+  const top = (lijst: readonly ShoppingProduct[]) => {
     const per = new Map<string, number>();
-    for (const p of lijst) for (const c of codes(p)) if (metNergens || c !== NERGENS) per.set(c, (per.get(c) ?? 0) + 1);
+    for (const p of lijst) for (const c of codes(p)) if (c !== NERGENS) per.set(c, (per.get(c) ?? 0) + 1);
     return [...per].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([c, n]) => `${c} ${getal(n)}x`).join(", ");
   };
-  const nergensMetFout = nergens.filter((p) => codes(p).some((c) => c !== NERGENS) && isFout(p));
-  const fout = producten.filter(isFout);
+  const nergensAnder = nergens.filter((p) => codes(p).some((c) => c !== NERGENS));
+  const fout = producten.filter((p) => !isNergens(p) && isFout(p));
   const metLabel = producten.filter((p) => [p.custom_label_0, p.custom_label_1, p.custom_label_2, p.custom_label_3, p.custom_label_4].some((l) => !!l && String(l).trim() !== "")).length;
   return {
     totaal: producten.length, nergens: nergens.length, nergensAandeel: nergens.length / producten.length,
-    nergensMetFout: nergensMetFout.length, nergensFouten: top(nergensMetFout), fout: fout.length, fouten: top(fout, true), metLabel,
+    nergensAnder: nergensAnder.length, nergensAnderIssues: top(nergensAnder), fout: fout.length, fouten: top(fout), metLabel,
   };
 }
 
@@ -1833,9 +1842,11 @@ const evaluators: Record<number, Evaluator> = {
     const feed = feedGezondheid(ctx.shoppingProducten ?? null);
     if (feed) {
       const pct = Math.round(feed.nergensAandeel * 100);
-      const oorzaak = feed.nergensMetFout > 0
-        ? ` Daarvan hebben er ${getal(feed.nergensMetFout)} ook een feedfout (${feed.nergensFouten}): daar ligt het aan de feed, niet aan het filter.`
-        : "";
+      // De ernst staat per product, niet per issue: of het andere issue een fout of een waarschuwing is, is niet te zien
+      // (review 16 december 2026: ERROR plus een WARNING las als "ligt aan de feed").
+      const oorzaak = feed.nergensAnder > 0
+        ? ` Daarvan hebben er ${getal(feed.nergensAnder)} nog een ander issue in Merchant Center (${feed.nergensAnderIssues}); of dat een fout is (dan ligt het aan de feed) of een waarschuwing (dan aan het filter), wordt per issue niet opgeslagen: kijk die eerst na.`
+        : " Geen van die producten heeft een ander issue in Merchant Center: dan sluiten de campagnes ze buiten (filters of feedlabel), niet de feed.";
       const comments = `${getal(feed.nergens)} van de ${getal(feed.totaal)} producten in Merchant Center (${pct}%) staan in geen enkele campagne (not_eligible_in_any_campaign).${oorzaak} De productgroepen zelf worden niet gesynchroniseerd: kijk na welke filters of feedfouten ze buitensluiten.`;
       if (feed.nergensAandeel > 0.25) return { score: "Onvoldoende", comments, confidence: "high" };
       if (feed.nergensAandeel > 0.1) return { score: "Voldoende", comments, confidence: "medium" };
@@ -1892,17 +1903,45 @@ const evaluators: Record<number, Evaluator> = {
     const display = actief(ctx).filter((c) => DOELGROEP_TYPES.includes(c.campaign_type));
     if (display.length === 0) return { score: "Niet van toepassing", comments: `Geen actieve ${typenTekst(DOELGROEP_TYPES)}-campagnes in dit account.`, confidence: "high" };
     // De uitsluitingen zelf worden niet gesynchroniseerd, de plaatsingen wel (ads_video_placements). Een plaatsing die
-    // de laatste drie maanden nog kosten maakt zonder één conversie, is niet uitgesloten (review 12 december 2026:
-    // weer-apps en mailportalen zonder conversie, terwijl hier "niet gesynchroniseerd" stond).
-    const pl = plaatsingVerspilling(ctx, display.map((c) => c.campaign_name));
+    // de laatste drie maanden kosten maakte zonder één conversie, en in de venstermaand nog kosten had, is niet
+    // uitgesloten (review 12 december 2026: weer-apps en mailportalen zonder conversie, terwijl hier "niet
+    // gesynchroniseerd" stond).
+    // ads_video_placements dekt alleen Video en Demand Gen (getVideoPlacementsByMonth); Display en Discovery staan er
+    // nooit in, dus daarover zegt de tabel niets (review 16 december 2026: "Goed" voor Display op schone Video-plaatsingen).
+    const gedekt = display.filter((c) => PLAATSING_DATA_TYPES.includes(c.campaign_type));
+    const nietGedekt = display.filter((c) => !PLAATSING_DATA_TYPES.includes(c.campaign_type));
+    const zonderData = nietGedekt.length > 0
+      ? ` Over ${nietGedekt.length} campagne(s) (${campagnesMetType(nietGedekt)}) zijn geen plaatsingscijfers: die worden alleen voor Video en Demand Gen gesynchroniseerd. Controleer daar handmatig of slecht presterende plaatsingen zijn uitgesloten.`
+      : "";
+    const pl = gedekt.length > 0 ? plaatsingVerspilling(ctx, gedekt.map((c) => c.campaign_name)) : null;
     if (pl) {
-      const kop = `${getal(pl.plaatsingen)} plaatsingen met kosten in ${pl.bereik} op ${display.length} campagne(s) (${campagnesMetType(display)}).`;
-      if (pl.verspild.length === 0) return { score: "Goed", comments: `${kop} Geen plaatsing met meer dan ${bedrag(ctx, PMAX_PLACEMENT_MIN_COST)} kosten zonder conversie. De uitsluitingslijst zelf wordt niet gesynchroniseerd.`, confidence: "medium" };
-      const kosten = pl.verspild.reduce((s2, x) => s2 + x.kosten, 0);
-      const comments = `${kop} ${pl.verspild.length} plaatsing(en) met meer dan ${bedrag(ctx, PMAX_PLACEMENT_MIN_COST)} kosten en 0 conversies, samen ${bedrag(ctx, kosten)}: ${pl.verspild.slice(0, 4).map((x) => `${x.naam} (${bedrag(ctx, x.kosten)})`).join(", ")}${pl.verspild.length > 4 ? `, +${pl.verspild.length - 4} meer` : ""}. Die draaien nog, dus ze zijn niet uitgesloten: zet ze op de uitsluitingslijst.`;
-      return { score: kosten > 100 ? "Onvoldoende" : "Voldoende", comments, confidence: "high", geld: { bedrag: kosten, actie: `${pl.verspild.length} plaatsing(en) zonder conversie uitsluiten (${bedrag(ctx, kosten)} in ${pl.bereik})` } };
+      const kop = `${getal(pl.plaatsingen)} plaatsingen met kosten in ${pl.bereik} op ${gedekt.length} Video/Demand Gen-campagne(s) (${campagnesMetType(gedekt)}).`;
+      if (pl.verspild.length === 0) {
+        const comments = `${kop} Geen plaatsing met meer dan ${bedrag(ctx, PMAX_PLACEMENT_MIN_COST)} kosten zonder conversie die in ${ctx.venster.kort} nog kosten had. De uitsluitingslijst zelf wordt niet gesynchroniseerd.${zonderData}`;
+        return nietGedekt.length > 0 ? { score: "Niet beoordeeld", comments, confidence: "low" } : { score: "Goed", comments, confidence: "medium" };
+      }
+      // Het bedrag is dat van de venstermaand, zoals bij elk ander punt in de top 5 (review 16 december 2026: drie maanden
+      // naast één maand). Plaatsingen op een remarketingcampagne die #34 al als geheel ter discussie stelt (0 conversies
+      // in het venster, met de volle kosten in de top 5), tellen niet nog eens mee in het bedrag.
+      const remarketing = remarketingCampagnes(ctx);
+      const r34 = remarketingPrestatie(ctx, remarketing);
+      const in34 = r34.metCijfers > 0 && r34.kosten > 0 && r34.conversies === 0 ? new Set(remarketing.map((c) => c.campaign_name)) : new Set<string>();
+      const venster = pl.verspild.reduce((s2, x) => s2 + x.kostenVenster, 0);
+      const eigen = pl.verspild.reduce((s2, x) => s2 + x.kostenVensterPer.filter(([c]) => !in34.has(c)).reduce((t, [, k]) => t + k, 0), 0);
+      const drie = pl.verspild.reduce((s2, x) => s2 + x.kosten, 0);
+      const overlap = venster - eigen > 0.005 ? ` Daarvan valt ${bedrag(ctx, venster - eigen)} op remarketing die bij #34 al als geheel zonder conversies staat; dat bedrag telt daar, niet hier.` : "";
+      const comments = `${kop} ${pl.verspild.length} plaatsing(en) met meer dan ${bedrag(ctx, PMAX_PLACEMENT_MIN_COST)} kosten en 0 conversies over ${pl.bereik} (samen ${bedrag(ctx, drie)}), die in ${ctx.venster.kort} nog kosten maakten (${bedrag(ctx, venster)}): ${pl.verspild.slice(0, 4).map((x) => `${x.naam} (${bedrag(ctx, x.kosten)})`).join(", ")}${pl.verspild.length > 4 ? `, +${pl.verspild.length - 4} meer` : ""}. Ze draaiden in ${ctx.venster.kort} nog, dus ze waren toen niet uitgesloten: zet ze op de uitsluitingslijst.${overlap}${zonderData}`;
+      // Onvoldoende als de verspilling in de venstermaand minstens één conversie aan account-CPA kost; een vast bedrag
+      // zonder valuta zei niets (review 16 december 2026).
+      const acc = vensterAccount(ctx);
+      const accCpa = safeDiv(acc.kosten, acc.conversies);
+      const score: AuditScore = accCpa != null && venster >= accCpa ? "Onvoldoende" : "Voldoende";
+      return { score, comments, confidence: "high", ...(eigen > 0.005 ? { geld: { bedrag: eigen, actie: `${pl.verspild.length} plaatsing(en) zonder conversie uitsluiten (${bedrag(ctx, eigen)} in ${ctx.venster.kort})` } } : {}) };
     }
-    return { score: "Niet beoordeeld", comments: `${display.length} campagne(s) op plaatsingen (${campagnesMetType(display)}). Uitsluitingsplaatsingen worden niet gesynchroniseerd en er zijn geen plaatsingscijfers: controleer handmatig of slecht presterende plaatsingen zijn uitgesloten.`, confidence: "low" };
+    if (gedekt.length > 0 && nietGedekt.length === 0) {
+      return { score: "Niet beoordeeld", comments: `${gedekt.length} Video/Demand Gen-campagne(s) (${campagnesMetType(gedekt)}), maar geen plaatsingscijfers in de laatste drie maanden. Uitsluitingsplaatsingen worden niet gesynchroniseerd: controleer handmatig of slecht presterende plaatsingen zijn uitgesloten.`, confidence: "low" };
+    }
+    return { score: "Niet beoordeeld", comments: `${display.length} campagne(s) op plaatsingen (${campagnesMetType(display)}). Uitsluitingsplaatsingen worden niet gesynchroniseerd en er zijn geen plaatsingscijfers${nietGedekt.length > 0 ? " (alleen Video en Demand Gen worden gesynchroniseerd)" : ""}: controleer handmatig of slecht presterende plaatsingen zijn uitgesloten.`, confidence: "low" };
   },
 
   // #38: Geoptimaliseerd targeting (optimized targeting)?
@@ -2162,24 +2201,39 @@ function doelgroepLijsten(ctx: AccountContext, campagnes: readonly string[]): { 
   return { lijsten, kosten: lijsten.reduce((s, l) => s + l.kosten, 0), conversies: lijsten.reduce((s, l) => s + l.conversies, 0), bereik: maandBereik(van, maand) };
 }
 
-/** #36: plaatsingen op deze campagnes in de laatste drie maanden tot en met het venster, met de verspilde. null zonder data. */
-function plaatsingVerspilling(ctx: AccountContext, campagnes: readonly string[]): { plaatsingen: number; verspild: Array<{ naam: string; kosten: number }>; bereik: string } | null {
+/** De campagnetypes waarvoor ads_video_placements gevuld wordt (getVideoPlacementsByMonth: VIDEO en DEMAND_GEN). */
+const PLAATSING_DATA_TYPES: readonly string[] = ["VIDEO", "DEMAND_GEN"];
+
+/**
+ * #36: plaatsingen op deze campagnes in de laatste drie maanden tot en met het venster. Verspild: meer dan
+ * PMAX_PLACEMENT_MIN_COST kosten en 0 conversies over die drie maanden, EN kosten in de venstermaand (een plaatsing die
+ * eerder stopte, kan intussen zijn uitgesloten). Met de kosten van de venstermaand per campagne. null zonder data.
+ */
+function plaatsingVerspilling(ctx: AccountContext, campagnes: readonly string[]): {
+  plaatsingen: number; bereik: string;
+  verspild: Array<{ naam: string; kosten: number; kostenVenster: number; kostenVensterPer: Array<[string, number]> }>;
+} | null {
   const maand = ctx.venster.maand;
   if (!maand) return null;
   const van = maandenTerug(maand, 2);
   const namen = new Set(campagnes);
-  const per = new Map<string, { kosten: number; conversies: number }>();
+  const per = new Map<string, { kosten: number; conversies: number; venster: Map<string, number> }>();
   for (const r of ctx.videoPlaatsingen ?? []) {
     const m = String(r.month).slice(0, 10);
     const naam = String(r.display_name || r.placement || "").trim();
-    if (!naam || !namen.has(r.campaign_name) || m < van || m > maand || !((Number(r.cost) || 0) > 0)) continue;
-    const t = per.get(naam) ?? { kosten: 0, conversies: 0 };
-    t.kosten += Number(r.cost) || 0;
+    const k = Number(r.cost) || 0;
+    if (!naam || !namen.has(r.campaign_name) || m < van || m > maand || !(k > 0)) continue;
+    const t = per.get(naam) ?? { kosten: 0, conversies: 0, venster: new Map<string, number>() };
+    t.kosten += k;
     t.conversies += Number(r.conversions) || 0;
+    if (m === maand) t.venster.set(r.campaign_name, (t.venster.get(r.campaign_name) ?? 0) + k);
     per.set(naam, t);
   }
   if (per.size === 0) return null;
-  const verspild = [...per.entries()].filter(([, t]) => t.conversies === 0 && t.kosten > PMAX_PLACEMENT_MIN_COST).map(([naam, t]) => ({ naam, kosten: t.kosten })).sort((a, b) => b.kosten - a.kosten);
+  const verspild = [...per.entries()]
+    .filter(([, t]) => t.conversies === 0 && t.kosten > PMAX_PLACEMENT_MIN_COST && t.venster.size > 0)
+    .map(([naam, t]) => ({ naam, kosten: t.kosten, kostenVenster: [...t.venster.values()].reduce((s, x) => s + x, 0), kostenVensterPer: [...t.venster.entries()] }))
+    .sort((a, b) => b.kosten - a.kosten);
   return { plaatsingen: per.size, verspild, bereik: maandBereik(van, maand) };
 }
 
