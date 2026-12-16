@@ -12,6 +12,7 @@ import { apparatenPerCampagneSectie, feedKoppelingSectie, MAX_PLAATSINGEN_IN_BLO
 import { toetsTekst } from "./cijferpoort";
 import { diagnoseRemarketing, REMARKETING_VRAAG_FEED, REMARKETING_VRAAG_GEEN_FEED, REMARKETING_VRAAG_MATCHRATE } from "./detectoren-blok-c";
 import { feedKoppelingUit } from "./bronnen-laden";
+import { MIN_CONVERSIES_PER_SEGMENT } from "@/lib/analysis/maand-segmenten";
 import { campagneStrategieen, type CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { ALFA, BETA, lfInvoer, blokCMeta, lfBlokCInvoer, REMARKETING } from "./__lf_vorm";
 
@@ -47,7 +48,50 @@ check("plaatsingen: de plaatsingen met kosten en 0 conversies geteld", /Plaatsin
 check("plaatsingen: PMax apart, alleen vertoningen, geen kosten", /PMax-plaatsingen .*: 1; de meeste vertoningen: "Voorbeeld App" 98\.765 vertoningen\./.test(pBlok) && !/"Voorbeeld App".*kosten/.test(pBlok), pBlok);
 check("plaatsingen: alleen de focusmaand", !/Alleen Oktober/.test(pBlok));
 check("plaatsingen: afgekapt staat er hardop", /LET OP: de lezer van ads_video_placements stopte op zijn plafond/.test(plaatsingenSectie(plaatsingen, FOCUS, { afgekapt: true })));
-check("plaatsingen: zonder rijen geen 'data ontbreekt', wel waarom", /Geen plaatsingen gesynct/.test(plaatsingenSectie([], FOCUS)) && /Schrijf niet dat plaatsingsdata ontbreekt/.test(plaatsingenSectie([], FOCUS)));
+check("plaatsingen: zonder rijen en zonder bekende campagnetypes geen stellige uitspraak", /Geen plaatsingsrijen in de database/.test(plaatsingenSectie([], FOCUS)) && !/er is geen video/.test(plaatsingenSectie([], FOCUS)));
+
+// Review 16 december 2026, punt 2: ads_video_placements kent alleen VIDEO, DEMAND_GEN en PMax (detail_placement_view in
+// lib/api/google-ads.ts); Display wordt per plaatsing niet gesynct. Het blok beloofde "video, Display, Demand Gen en PMax"
+// en schreef bij een klant met alleen Display "er is geen video-, Display-, Demand Gen- of PMax-campagne".
+const alleenDisplay = new Map([["Display Prospectie", "DISPLAY"], ["Zoeken Merk", "SEARCH"]]);
+const dBlokLeeg = plaatsingenSectie([], FOCUS, { campagneTypes: alleenDisplay });
+check("plaatsingen: de kop belooft geen Display", !/Display/.test(pBlok.split("\n")[1]), pBlok.split("\n")[1]);
+check("plaatsingen: bij Display-campagnes staat er dat hun plaatsingen niet gesynct worden, met naam",
+  /Display-plaatsingen worden NIET gesynct: van de Display-campagnes "Display Prospectie"/.test(dBlokLeeg) && !/geen video-, Display-/.test(dBlokLeeg), dBlokLeeg);
+check("plaatsingen: zonder Display-campagne ook de vaste zin dat Display niet gesynct wordt", /Display-plaatsingen worden niet gesynct/.test(pBlok));
+check("plaatsingen: geen video/PMax-campagne en geen rijen: geen lek te zoeken (types bekend)", /geen video-, Demand Gen- of PMax-campagne: er is hier geen plaatsingenlek te zoeken/.test(dBlokLeeg), dBlokLeeg);
+
+// Punt 4: een leesfout of een nog niet gevulde tabel is "onbekend", geen "er is geen campagne".
+const metVideo = new Map([["YouTube Bereik", "VIDEO"], ["PMax Alles", "PERFORMANCE_MAX"]]);
+const pFout = plaatsingenSectie([], FOCUS, { leesfout: true, campagneTypes: metVideo });
+check("plaatsingen: een leesfout zegt NIET GELEZEN en onbekend, niet 'er is geen'", /NIET GELEZEN/.test(pFout) && /onbekend/.test(pFout) && !/er is geen|Geen plaatsingen gesynct/.test(pFout), pFout);
+const nietGevuld = plaatsingenSectie([], FOCUS, { campagneTypes: metVideo });
+check("plaatsingen: wel video/PMax-campagnes maar geen rijen: ONBEKEND, niet 'geen lek'", /Er zijn video-, Demand Gen- of PMax-campagnes \("PMax Alles", "YouTube Bereik"\), maar er staan geen plaatsingsrijen/.test(nietGevuld) && /ONBEKEND/.test(nietGevuld), nietGevuld);
+const rsaFout = rsaAssetsSectie([], FOCUS, { leesfout: true });
+check("RSA: een leesfout is onbekend, niet 'geen responsive zoekadvertenties'", /NIET GELEZEN/.test(rsaFout) && !/geen responsive zoekadvertenties/.test(rsaFout), rsaFout);
+const rsaNietGevuld = rsaAssetsSectie([], FOCUS, { campagneTypes: alleenDisplay });
+check("RSA: wel zoekcampagnes maar geen assets: ONBEKEND", /Er zijn zoekcampagnes \("Zoeken Merk"\).*ONBEKEND/.test(rsaNietGevuld), rsaNietGevuld);
+check("apparaten per campagne: een leesfout is onbekend", /NIET GELEZEN/.test(apparatenPerCampagneSectie([], FOCUS, { leesfout: true })));
+
+// Punt 8: twee plaatsingen met dezelfde titel (verschillende id's) zijn op het blad één rij; in het blok ook.
+const zelfdeTitel: R[] = [
+  { month: "2026-11-01", campaign_name: ALFA, placement: "vid-a", display_name: "Zelfde Titel", placement_type: "YOUTUBE_VIDEO", cost: 10, clicks: 1, impressions: 100, conversions: 0, metrics_complete: true },
+  { month: "2026-11-01", campaign_name: ALFA, placement: "vid-b", display_name: "Zelfde Titel", placement_type: "YOUTUBE_VIDEO", cost: 15, clicks: 1, impressions: 100, conversions: 0, metrics_complete: true },
+];
+const ztBlok = plaatsingenSectie(zelfdeTitel, FOCUS);
+check("plaatsingen: dezelfde titel is één regel met de som, zoals op het blad", (ztBlok.match(/^- "Zelfde Titel"/gm) ?? []).length === 1 && /"Zelfde Titel" \(YOUTUBE_VIDEO\), campagnes "Campagne Alfa \[TOF\]": kosten 25,00/.test(ztBlok), ztBlok);
+const ztBlad = bouwFeitenblad(lfInvoer({ plaatsingen: zelfdeTitel }));
+check("plaatsingen: de som uit het blok gaat door de cijferpoort", toetsTekst(`De plaatsing "Zelfde Titel" kostte in november US$ 25,00.`, ztBlad).zinnen[0]?.uitkomst === "goed");
+
+// Punt 8b: alleen PMax in de focusmaand, video in een eerdere maand: in de focusmaand geen feit "kosten 0".
+const gemengd: R[] = [
+  { month: "2026-10-01", campaign_name: ALFA, placement: "kanaal-y", display_name: "Kanaal Y", placement_type: "YOUTUBE_CHANNEL", cost: 30, clicks: 3, impressions: 500, conversions: 1, metrics_complete: true },
+  { month: "2026-11-01", campaign_name: "PMax Alfa", placement: "kanaal-y", display_name: "Kanaal Y", placement_type: "YOUTUBE_CHANNEL", cost: 0, clicks: 0, impressions: 4000, conversions: 0, metrics_complete: false },
+];
+const gBlad = bouwFeitenblad(lfInvoer({ plaatsingen: gemengd }));
+const gFeit = (periode: string, metriek: string) => gBlad.feiten.find((f) => f.niveau === "plaatsing" && f.naam === "Kanaal Y" && f.metriek === metriek && f.relatie === "waarde" && f.periode === periode);
+check("blad: een plaatsing die in de focusmaand alleen PMax is, heeft daar geen kostenfeit", !gFeit(FOCUS, "kosten") && gFeit(FOCUS, "vertoningen")?.waarde === 4000);
+check("blad: in de maand met video blijven de kosten een feit", gFeit("2026-10", "kosten")?.waarde === 30);
 
 // ── RSA-assets (stap 8) ──────────────────────────────────────────────────────
 
@@ -74,9 +118,21 @@ const apparatenCampagne: R[] = [
   { month: "2026-11-01", level: "account", campaign_name: null, device: "MOBILE", cost: 99999, conversions: 1 },
 ];
 const dBlok = apparatenPerCampagneSectie(apparatenCampagne, FOCUS, { max: 1 });
-check("apparaten per campagne: per apparaat kosten, aandeel, conversies en CPA", /- "Campagne Alfa \[TOF\]" \(kosten 1\.000,00\): MOBILE kosten 600,00 \(60,0%\), 3,00 conversies, CPA 200,00; DESKTOP kosten 400,00 \(40,0%\), 5,00 conversies, CPA 80,00/.test(dBlok), dBlok);
+check("apparaten per campagne: per apparaat kosten, aandeel, conversies en CPA", /- "Campagne Alfa \[TOF\]" \(kosten 1\.000,00\): MOBILE kosten 600,00 \(60,0%\), 3,00 conversies, CPA 200,00, te weinig voor advies; DESKTOP kosten 400,00 \(40,0%\), 5,00 conversies, CPA 80,00, te weinig voor advies/.test(dBlok), dBlok);
 check("apparaten per campagne: de staart met aantal en totaal", /Buiten deze lijst: 1 campagnes met samen kosten 50,00 en 0,00 conversies\./.test(dBlok), dBlok);
 check("apparaten per campagne: een accountrij telt niet mee", !/99\.999/.test(dBlok));
+
+// Punt 5: de drempel is MIN_CONVERSIES_PER_SEGMENT (één constante met het accountblok), en het oordeel staat per
+// apparaat in het blok (de som over het venster stond er niet, het model kon de drempel niet toetsen).
+const venster: R[] = [
+  ...apparatenCampagne,
+  { month: "2026-09-01", level: "campaign", campaign_name: ALFA, device: "DESKTOP", cost: 2000, conversions: MIN_CONVERSIES_PER_SEGMENT - 5, conversions_value: 0 },
+  { month: "2026-12-01", level: "campaign", campaign_name: ALFA, device: "MOBILE", cost: 2000, conversions: 500, conversions_value: 0 },
+];
+const vBlok = apparatenPerCampagneSectie(venster, FOCUS);
+check("apparaten per campagne: oordeel per apparaat over het venster t/m de focusmaand (niet erna)",
+  /DESKTOP kosten 400,00 \(40,0%\), 5,00 conversies, CPA 80,00, advies toegestaan/.test(vBlok) && /MOBILE kosten 600,00 \(60,0%\), 3,00 conversies, CPA 200,00, te weinig voor advies/.test(vBlok), vBlok);
+check("apparaten per campagne: de drempel uit de gedeelde constante, met het aantal maanden", new RegExp(`minstens ${MIN_CONVERSIES_PER_SEGMENT} conversies .* over de 2 maanden van het venster`).test(vBlok) && !/drempel 30 per apparaat over het venster\)/.test(vBlok), vBlok);
 
 // ── Feedkoppeling (stap 9) ───────────────────────────────────────────────────
 
@@ -89,7 +145,14 @@ const feed = feedKoppelingUit([
 const fBlok = feedKoppelingSectie(feed);
 check("feed: dynamisch bij naam, zonder feed bij naam, Shopping geteld",
   /Dynamisch \(productfeed gekoppeld\): "Remarketing Nu #2 \(DISPLAY\)"\./.test(fBlok) && /ZONDER productfeed \(niet dynamisch\): "Display Prospectie \(DISPLAY\)"\./.test(fBlok) && /Shopping en Performance Max: 1 van 1/.test(fBlok) && !/Search Merk/.test(fBlok), fBlok);
-check("feed: 'staat in de data', alleen de match rate niet", /Of een campagne dynamisch is, staat hiermee in de data/.test(fBlok) && /match rate .* staat NIET in de data/.test(fBlok));
+check("feed: 'staat in de data' voor de campagnes in de stand, alleen de match rate niet", /Voor de campagnes in deze stand staat hiermee in de data of ze dynamisch zijn/.test(fBlok) && /match rate .* staat NIET in de data/.test(fBlok));
+// Punt 6: een campagne die niet in de stand staat (gepauzeerd na de focusmaand) is onbekend; video zonder feed geen oordeel.
+check("feed: een campagne buiten de stand is onbekend, als vraag", /een campagne die hier niet staat .* is onbekend, stel dat als vraag/.test(fBlok), fBlok);
+const metVideoFeed = feedKoppelingSectie(feedKoppelingUit([
+  { campaign_id: "5", campaign_name: "YouTube Bereik", campaign_type: "VIDEO", shopping_merchant_id: null },
+  { campaign_id: "2", campaign_name: "Display Prospectie", campaign_type: "DISPLAY", shopping_merchant_id: null },
+]));
+check("feed: video zonder feed staat niet als 'niet dynamisch' (geen feedadvies voor video)", !/YouTube Bereik/.test(metVideoFeed) && /Video: 0 van 1 met een gekoppelde productfeed \(bij video is zonder feed gewoon/.test(metVideoFeed) && /ZONDER productfeed \(niet dynamisch\): "Display Prospectie \(DISPLAY\)"/.test(metVideoFeed), metVideoFeed);
 check("feed niet gelezen: onbekend, nooit 'geen feed'", /onbekend/.test(feedKoppelingSectie(null)) && !/ZONDER productfeed/.test(feedKoppelingSectie(null)));
 
 // ── Het blad: plaatsing, asset en apparaat per campagne ─────────────────────
@@ -103,6 +166,16 @@ check("blad: apparaat per campagne met de campagne erbij", feit("apparaat", "MOB
 const accountMobiel = bouwFeitenblad(lfInvoer()).feiten.find((f) => f.niveau === "apparaat" && f.naam === "MOBILE" && f.metriek === "kosten" && f.relatie === "waarde" && f.periode === FOCUS && !f.campagne)?.waarde;
 check("blad: het account-apparaat telt de campagnerijen niet dubbel", accountMobiel !== undefined && feit("apparaat", "MOBILE", "kosten")?.waarde === accountMobiel, `${accountMobiel} tegen ${feit("apparaat", "MOBILE", "kosten")?.waarde}`);
 check("blad: de invarianten blijven heel", blad.inconsistenties.length === 0, blad.inconsistenties.join(" | "));
+
+// Punt 7: een RSA-kop of plaatsing met de naam van een advertentiegroep mag die advertentiegroep niet overschrijven in het
+// register van entiteiten (rangordeFout en herstelGetal lezen het niveau van de naam).
+const botsBlad = bouwFeitenblad(lfInvoer({
+  advertentiegroepen: [{ month: "2026-11-01", campaign_name: ALFA, ad_group_name: "Leren Banken", cost: 200, conversions: 4, conversions_value: 800, clicks: 40, impressions: 2000 }],
+  rsaAssets: [{ month: "2026-11-01", campaign_name: ALFA, ad_id: "a1", asset_id: "h1", field_type: "HEADLINE", asset_text: "Leren Banken", performance_label: "GOOD", impressions: 100, clicks: 5, conversions: 0, cost: 7 }],
+  plaatsingen: [{ month: "2026-11-01", campaign_name: ALFA, placement: "x", display_name: ALFA, cost: 3, clicks: 1, impressions: 10, conversions: 0, metrics_complete: true }],
+}));
+check("register: een advertentiegroep wint van een RSA-kop met dezelfde naam", botsBlad.register.entiteiten.get("Leren Banken") === "advertentiegroep", String(botsBlad.register.entiteiten.get("Leren Banken")));
+check("register: een campagne wint van een plaatsing met dezelfde naam", botsBlad.register.entiteiten.get(ALFA) === "campagne", String(botsBlad.register.entiteiten.get(ALFA)));
 
 // De cijferpoort kent de getallen van de blokken: een juiste zin blijft, een verzonnen bedrag niet.
 const goed = toetsTekst(`De plaatsing "Site 1" kostte in november US$ 112,40.`, blad);

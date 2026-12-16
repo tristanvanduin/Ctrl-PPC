@@ -338,8 +338,8 @@ const nlGetal = (x: number): string => x.toLocaleString("nl-NL");
 // ── De benodigde tabellen die de maandanalyse nog niet las (jury maandrun 12 december 2026, punt 9) ──────────────────
 //
 // BENODIGD.monthly (lib/sync/volledigheid.ts) eist elke tabel van VERWACHT, en een automatische maandrun wacht op een gat
-// daarin. Vier daarvan las de maandanalyse niet, terwijl de jury er een bevinding in vond: de video- en
-// Display-plaatsingen (ads_video_placements: het Display-lek), de RSA-assets (google_ads_rsa_assets), de apparaten PER
+// daarin. Vier daarvan las de maandanalyse niet, terwijl de jury er een bevinding in vond: de video-, Demand Gen- en
+// PMax-plaatsingen (ads_video_placements: het plaatsingenlek; Display wordt niet per plaatsing gesynct), de RSA-assets (google_ads_rsa_assets), de apparaten PER
 // CAMPAGNE (alleen het accounttotaal werd gelezen) en de feedkoppeling van een campagne (shopping_merchant_id in
 // ads_campaign_metadata: "of de campagne dynamisch is ... staat niet in de data" terwijl het er staat). Plus de weken per
 // campagne uit ads_campaign_daily ("er is geen weekdata per campagne" terwijl de tabel de maand dekt). Hieronder de
@@ -409,13 +409,18 @@ export function wekenPerCampagne(dagRijen: readonly Rij[]): CampagneWeek[] {
 }
 
 /**
- * De video-, Display- en PMax-plaatsingen per maand (ads_video_placements) van van t/m tot, gepagineerd op (month, id).
+ * De video-, Demand Gen- en PMax-plaatsingen per maand (ads_video_placements) van van t/m tot, gepagineerd op
+ * (month AFLOPEND, id). Display-campagnes zitten er niet in (detail_placement_view alleen voor VIDEO en DEMAND_GEN).
  * Rijen met `metrics_complete` false (de PMax-plaatsingen) hebben alleen vertoningen: Google geeft daar geen kosten of
  * conversies per plaatsing.
+ *
+ * Nieuwste maand eerst (review 16 december 2026): PMax geeft tot 10.000 plaatsingen per maand, dus vier maanden kunnen
+ * boven het plafond komen. Oplopend viel dan de focusmaand weg en zei het blok "geen plaatsingen in de focusmaand";
+ * aflopend valt de oudste maand weg.
  */
 export async function laadVideoPlaatsingen(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
   const { rijen, afgekapt } = await alleRijen<Rij>(
-    (a, b) => supabase.from("ads_video_placements").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    (a, b) => supabase.from("ads_video_placements").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month", { ascending: false }).order("id").range(a, b),
     "ads_video_placements",
     { max },
   );
@@ -456,12 +461,13 @@ export function plaatsingenTotaal(rijen: readonly Rij[]): PlaatsingTotaal[] {
 }
 
 /**
- * De RSA-assets per maand (google_ads_rsa_assets) van van t/m tot, gepagineerd op (month, ad_id, asset_id): de
- * primaire sleutel van de tabel (client_id, month, ad_id, asset_id); de tabel heeft geen id-kolom.
+ * De RSA-assets per maand (google_ads_rsa_assets) van van t/m tot, gepagineerd op (month AFLOPEND, ad_id, asset_id): de
+ * primaire sleutel van de tabel (client_id, month, ad_id, asset_id); de tabel heeft geen id-kolom. Nieuwste maand eerst,
+ * zodat een afgekapte lezing de oudste maand verliest en niet de focusmaand.
  */
 export async function laadRsaAssets(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
   const { rijen, afgekapt } = await alleRijen<Rij>(
-    (a, b) => supabase.from("google_ads_rsa_assets").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("ad_id").order("asset_id").range(a, b),
+    (a, b) => supabase.from("google_ads_rsa_assets").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month", { ascending: false }).order("ad_id").order("asset_id").range(a, b),
     "google_ads_rsa_assets",
     { max },
   );
@@ -470,11 +476,11 @@ export async function laadRsaAssets(supabase: SupabaseClient, clientId: string, 
 
 /**
  * De apparaten PER CAMPAGNE (level = 'campaign') van van t/m tot. De tegenhanger van laadApparatenAccount: tel deze
- * twee nooit bij elkaar op (dan staat het account er twee keer in).
+ * twee nooit bij elkaar op (dan staat het account er twee keer in). Nieuwste maand eerst, zoals de plaatsingen.
  */
 export async function laadApparatenCampagne(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
   const { rijen, afgekapt } = await alleRijen<Rij>(
-    (a, b) => supabase.from("ads_device_performance_monthly").select("*").eq("client_id", clientId).eq("level", "campaign").gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    (a, b) => supabase.from("ads_device_performance_monthly").select("*").eq("client_id", clientId).eq("level", "campaign").gte("month", van).lte("month", tot).order("month", { ascending: false }).order("id").range(a, b),
     "ads_device_performance_monthly",
     { max },
   );

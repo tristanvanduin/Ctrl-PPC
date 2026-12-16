@@ -96,7 +96,7 @@ export type Niveau =
   | "conversieactie"
   // Hele weken van het account binnen de focusmaand (ads_account_weekly; lib/analysis/maand-v3/weekverdeling.ts).
   | "week"
-  // Plaatsingen (video, Display, Demand Gen en PMax) uit ads_video_placements, opgeteld over de campagnes (maandanalyse stap 12).
+  // Plaatsingen (video, Demand Gen en PMax; Display wordt niet per plaatsing gesynct) uit ads_video_placements, opgeteld over de campagnes (maandanalyse stap 12).
   | "plaatsing"
   // RSA-koppen en -beschrijvingen uit google_ads_rsa_assets, per campagne (maandanalyse stap 8). Zonder conversiewaarde.
   | "asset";
@@ -252,6 +252,8 @@ function telOp(rijen: Totalen[]): Totalen {
 const PAARSGEWIJS = new Set<Niveau>(["apparaat", "zoekwoordtype", "netwerk", "campagnetype", "dag"]);
 // Zware niveaus: alleen de waarde, de maandverandering en de afstand tot campagne en account.
 const ZWAAR = new Set<Niveau>(["advertentiegroep", "advertentie", "zoekterm", "product", "plaatsing", "asset"]);
+// Niveaus met vrije tekst als naam: in het register van entiteiten wijken ze voor elk ander niveau met dezelfde naam.
+const VRIJE_TEKST_NIVEAUS: ReadonlySet<Niveau> = new Set<Niveau>(["plaatsing", "asset"]);
 
 /**
  * Metrieken per zoekterm die NIET in het register komen, omdat de bron kapot is: in
@@ -450,10 +452,18 @@ export function bouwFeitenregister(invoer: RegisterInvoer): Feitenregister {
     index[soort] = { abs: Float64Array.from(lijst.map((f) => Math.abs(f.waarde))), feiten: lijst };
   }
 
+  // Een plaatsing of RSA-asset is vrije tekst (een videotitel, een kop) en kan letterlijk gelijk zijn aan een
+  // advertentiegroep, product of zoekterm. Die laatste wint dan: rangordeFout en herstelGetal (cijferpoort.ts) lezen het
+  // niveau van de naam, en "asset" maakte hun werk voor een advertentiegroepzin stuk (review 16 december 2026).
   const entiteiten = new Map<string, Niveau>();
-  for (const m of meta.values()) if (m.niveau !== "account") entiteiten.set(m.naam, m.niveau);
+  const zetEntiteit = (naam: string, niveau: Niveau) => {
+    const nu = entiteiten.get(naam);
+    if (nu && VRIJE_TEKST_NIVEAUS.has(niveau) && !VRIJE_TEKST_NIVEAUS.has(nu)) return;
+    entiteiten.set(naam, niveau);
+  };
+  for (const m of meta.values()) if (m.niveau !== "account") zetEntiteit(m.naam, m.niveau);
   for (const c of isPerCampagne.keys()) entiteiten.set(c, "campagne");
-  for (const f of invoer.opgeslagen ?? []) if (f.niveau !== "account") entiteiten.set(f.naam, f.niveau);
+  for (const f of invoer.opgeslagen ?? []) if (f.niveau !== "account") zetEntiteit(f.naam, f.niveau);
 
   const vrijePeriodes = new Set<string>();
   for (const r of rijen) if (!isMaand(r.periode)) vrijePeriodes.add(r.periode);

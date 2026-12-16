@@ -5,10 +5,12 @@
 //   L1  het uurschema per maand: de focusmaand wordt gevonden; ontbreekt hij, dan zegt de dekking "per maand", niet
 //       "geen venster binnen"
 //   L2  de weken per campagne uit ads_campaign_daily, gepagineerd voorbij 1.000 rijen, met hele en halve weken
-//   L3  de video- en Display-plaatsingen, opgeteld per plaatsing (PMax-plaatsingen zonder kosten zijn niet compleet)
+//   L3  de video-, Demand Gen- en PMax-plaatsingen, opgeteld per plaatsing (PMax-plaatsingen zonder kosten zijn niet compleet)
 //   L4  de RSA-assets (geen id-kolom: de volgorde op de primaire sleutel), voorbij 1.000 rijen
 //   L5  de apparaten per campagne, niet het account
 //   L6  de feedkoppeling per campagne uit ads_campaign_metadata (shopping_merchant_id)
+//   L7  een lezer die op zijn plafond stopt, verliest de oudste maand, niet de focusmaand (review 16 december 2026;
+//       faalt op de oplopende volgorde van b52ef17)
 //
 // Een nep-Supabase met het plafond van 1.000 rijen per verzoek en sorteren op meer kolommen. Alle namen en bedragen
 // verzonnen. Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/maand-v3/__bronnen_laden_data_test.ts
@@ -18,6 +20,7 @@ import {
   laadUurschema, uurschemaNietInPeriode, dekkingUitBlad, laadCampagneDagen, wekenPerCampagne, laadVideoPlaatsingen, plaatsingenTotaal,
   laadRsaAssets, laadApparatenCampagne, laadFeedKoppeling, feedKoppelingUit,
 } from "./bronnen-laden";
+import { plaatsingenSectie } from "./bronnen-blokken";
 
 let passed = 0, failed = 0;
 function check(naam: string, ok: boolean, detail = ""): void {
@@ -149,6 +152,27 @@ async function main(): Promise<void> {
   check("L6 een merchant-id 0 is geen koppeling", feedKoppelingUit([{ campaign_name: "x", shopping_merchant_id: 0 }])[0].merchantId === null);
   const { client: c9 } = nepSupabase({}, { ads_campaign_metadata: "column ads_campaign_metadata.shopping_merchant_id does not exist" });
   check("L6 zonder de kolommen (migratie 135): onbekend (null), niet 'geen feed'", (await laadFeedKoppeling(c9, "nep")) === null);
+
+  // ── L7: afgekapt verliest de OUDSTE maand, nooit de focusmaand (review 16 december 2026) ──
+  // PMax geeft tot 10.000 plaatsingen per maand: vier maanden kunnen boven het plafond van de lezer komen. Oplopend
+  // gesorteerd viel de nieuwste maand (de focusmaand) weg en zei het blok "geen plaatsingen in de focusmaand".
+  const veel = (maand: string, n: number, start: number): Rij[] => Array.from({ length: n }, (_, i) => ({
+    id: start + i, client_id: "nep", month: maand, campaign_name: "PMax", placement: `p${start + i}`, display_name: `P ${start + i}`, placement_type: "WEBSITE",
+    cost: 1, conversions: 0, clicks: 1, impressions: 10, metrics_complete: true, ad_id: String(start + i), asset_id: "1", field_type: "HEADLINE", asset_text: `Kop ${start + i}`,
+    level: "campaign", device: "MOBILE",
+  }));
+  const oudEnNieuw = [...veel("2026-08-01", 1500, 1), ...veel("2026-09-01", 1500, 2001), ...veel("2026-10-01", 1500, 4001), ...veel("2026-11-01", 400, 6001)];
+  const { client: c10 } = nepSupabase({ ads_video_placements: oudEnNieuw, google_ads_rsa_assets: oudEnNieuw, ads_device_performance_monthly: oudEnNieuw });
+  for (const [naam, lezing] of [
+    ["plaatsingen", await laadVideoPlaatsingen(c10, "nep", "2026-08-01", "2026-11-30", 2000)],
+    ["RSA-assets", await laadRsaAssets(c10, "nep", "2026-08-01", "2026-11-30", 2000)],
+    ["apparaten per campagne", await laadApparatenCampagne(c10, "nep", "2026-08-01", "2026-11-30", 2000)],
+  ] as const) {
+    check(`L7 ${naam}: afgekapt, en de focusmaand staat er helemaal in`, lezing.afgekapt && lezing.data.filter((r) => r.month === "2026-11-01").length === 400, `${lezing.afgekapt} ${lezing.data.filter((r) => r.month === "2026-11-01").length}`);
+    check(`L7 ${naam}: wat wegvalt is de oudste maand`, !lezing.data.some((r) => r.month === "2026-08-01"));
+  }
+  const afgekaptBlok = plaatsingenSectie((await laadVideoPlaatsingen(c10, "nep", "2026-08-01", "2026-11-30", 2000)).data, "2026-11", { afgekapt: true });
+  check("L7 het blok van een afgekapte lezing noemt de plaatsingen van de focusmaand", /Gelezen: 400 plaatsingen in november 2026/.test(afgekaptBlok) && !/Geen plaatsingen met vertoningen in/.test(afgekaptBlok), afgekaptBlok.slice(0, 400));
 }
 
 main().then(() => {

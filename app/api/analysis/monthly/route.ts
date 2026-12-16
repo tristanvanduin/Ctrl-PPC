@@ -100,6 +100,7 @@ import { kanaalMaandDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
 import { canonicalizeFindings, clusterFindings, type CoverageDimension, type NormalizedFinding, type IssueCluster } from "@/lib/analysis/canonicalize";
 import { enforceSopCoverage, deriveDimensionAvailabilityFromClusters } from "@/lib/analysis/coverage-enforcer";
 import { buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import { buildStep12AvailabilityInstruction, reconcileStep12Output } from "@/lib/analysis/stap12-beschikbaarheid";
 import { persistMonthlyStructuredData, maandOpslagMelding, type MaandOpslag } from "@/lib/analysis/maand-opslag";
 import { metValutateken, zetBedragtekensOm, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
@@ -440,21 +441,6 @@ export function curateMonthlyStructuredFindings(findings: NormalizedFinding[]): 
   return sortedTrimmed.slice(0, MONTHLY_ACCEPTANCE_FINDING_CAP);
 }
 
-function buildStep12AvailabilityInstruction(stepAvailability?: { dimensions: Array<{ name: string; available: boolean }> } | null): string {
-  const dimensions = stepAvailability?.dimensions ?? [];
-  if (dimensions.length === 0) return "";
-  const available = dimensions.filter((dimension) => dimension.available).map((dimension) => dimension.name);
-  const missing = dimensions.filter((dimension) => !dimension.available).map((dimension) => dimension.name);
-  return [
-    "## Strikte stap-12 datadiscipline",
-    available.length > 0 ? `Beschikbare werkwijzen: ${available.join(", ")}.` : "Geen werkwijzen met data beschikbaar.",
-    missing.length > 0 ? `Ontbrekende werkwijzen: ${missing.join(", ")}.` : "Geen ontbrekende werkwijzen.",
-    "Als slechts een deel ontbreekt, benoem ALLEEN die specifieke werkwijze als data niet beschikbaar.",
-    "Zeg NIET dat de hele stap geen data heeft zolang schedule of network wel data bevat.",
-    "Maak alleen deterministic findings voor werkwijzen met echte data.",
-  ].join("\n");
-}
-
 export function shouldRepairStep12Runtime(step: StepResult, validation: StepValidationResult): boolean {
   if (step.stepNumber !== 12) return false;
   const trimmedOutput = step.output.trim();
@@ -544,50 +530,6 @@ export function pickBetterStepAttempt(original: StepAttempt, repaired: StepAttem
     return repairedHeavy < originalHeavy ? repaired : original;
   }
   return original;
-}
-
-function reconcileStep12Output(
-  parsed: ParsedStepOutput,
-  stepAvailability?: StepDataAvailability | null
-): ParsedStepOutput {
-  if (!stepAvailability) return parsed;
-  const unavailableScopes = new Set(
-    stepAvailability.dimensions
-      .filter((dimension) => !dimension.available)
-      .map((dimension) => dimension.name.toLowerCase().includes("checkout")
-        ? "checkout"
-        : dimension.name.toLowerCase().includes("schedule")
-          ? "schedule"
-          : dimension.name.toLowerCase().includes("network")
-            ? "network"
-            : dimension.name.toLowerCase())
-  );
-  const allUnavailable = stepAvailability.dimensions.length > 0 && stepAvailability.dimensions.every((dimension) => !dimension.available);
-  if (allUnavailable) {
-    return {
-      ...parsed,
-      narrative: "Checkout, schedule en network data niet beschikbaar. Deze stap kan alleen als datagap worden gelogd.",
-      log_entries: ["Checkout funnel data niet beschikbaar.", "Schedule data niet beschikbaar.", "Network data niet beschikbaar."],
-      findings: [],
-      actions: [],
-      step_conclusion: "Stap 12 is niet uitvoerbaar door ontbrekende checkout-, schedule- en networkdata.",
-    };
-  }
-
-  const findingScope = (finding: ParsedStepOutput["findings"][number]): string | null => {
-    if (finding.entity_type === "schedule" || finding.issue_cluster === "schedule_waste") return "schedule";
-    if (finding.entity_type === "network" || finding.issue_cluster === "network_quality" || finding.issue_cluster === "search_partner_waste") return "network";
-    if (/checkout|funnel|purchase|add to cart|begin checkout/i.test(`${finding.issue_cluster} ${finding.metric} ${finding.cause || ""}`)) return "checkout";
-    return null;
-  };
-
-  return {
-    ...parsed,
-    findings: parsed.findings.filter((finding) => {
-      const scope = findingScope(finding);
-      return !scope || !unavailableScopes.has(scope);
-    }),
-  };
 }
 
 function collectJsonCandidates(value: unknown, depth = 0, seen = new Set<unknown>()): unknown[] {
@@ -2076,6 +2018,10 @@ export async function POST(request: NextRequest) {
       logger.warn(`[monthly] ${bron} niet geladen`, { clientId, fout: e instanceof Error ? e.message : String(e) });
       return { data: [], afgekapt: false };
     };
+    // Voor de lezers met een eigen blok (bronnen-blokken.ts): een leesfout houdt `leesfout` bij, zodat het blok "onbekend"
+    // zegt en niet "er is geen ..." (review 16 december 2026).
+    const metLeesfout = (lezing: Promise<Gelezen>, bron: string): Promise<Gelezen & { leesfout: boolean }> =>
+      lezing.then((r) => ({ ...r, leesfout: false }), (e: unknown) => ({ ...leesFout(bron)(e), leesfout: true }));
     const [
       accountRes, weeklyRes, campaignRes, adgroupRes, isRes, searchRes,
       accountYoyRes, campaignYoyRes, campaignMetaRes,
@@ -2135,9 +2081,9 @@ export async function POST(request: NextRequest) {
       supabase.from("google_ads_checkout_funnel").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("date"),
       // Tot 16 december 2026 klaar maar niet aangeroepen (jury 12 december: het Display-lek, de apparaten per campagne en
       // of een campagne dynamisch is, kwamen niet in de prompt). Zelfde venster als de andere dimensies (drie maanden).
-      laadVideoPlaatsingen(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("plaatsingen")),
-      laadRsaAssets(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("RSA-assets")),
-      laadApparatenCampagne(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("apparaten per campagne")),
+      metLeesfout(laadVideoPlaatsingen(supabase, clientId, monthsAgo(3), periodEnd), "plaatsingen"),
+      metLeesfout(laadRsaAssets(supabase, clientId, monthsAgo(3), periodEnd), "RSA-assets"),
+      metLeesfout(laadApparatenCampagne(supabase, clientId, monthsAgo(3), periodEnd), "apparaten per campagne"),
       // Null bij een leesfout of zonder de kolommen (migratie 135): dan is "dynamisch" onbekend, niet "geen feed".
       laadFeedKoppeling(supabase, clientId),
       fetchClientContext(supabase, clientId),
@@ -2993,6 +2939,9 @@ ${runningContext}`,
       keywordData: keywordData as Record<string, unknown>[],
       enrichedProductData: enrichedProductData as Record<string, unknown>[],
       checkoutData: checkoutData as Record<string, unknown>[],
+      // Stap 12 draait ook met alleen plaatsingen: de beschikbaarheid moet ze kennen (review 16 december 2026).
+      placementData: plaatsingData as Record<string, unknown>[],
+      rsaAssetData: rsaAssetData as Record<string, unknown>[],
       goalsSection,
       accountType,
       targetResult,
@@ -3028,6 +2977,8 @@ ${runningContext}`,
         networkData,
         scheduleData,
         searchTermData: searchData,
+        placementData: plaatsingData,
+        rsaAssetData,
       })).map((entry) => [entry.step, entry])
     );
 
@@ -3851,7 +3802,8 @@ ${searchTermSection}
 ${jaarOpJaar.sectie}`);
     }
 
-    if (creativeData.length === 0) {
+    // Ook met alleen RSA-assets draait stap 8 (review 16 december 2026, zoals stap 12 met alleen plaatsingen).
+    if (creativeData.length === 0 && rsaAssetData.length === 0) {
       await pushNoDataFallbackStep(buildStepNoDataFallback({
         stepNumber: 8,
         stepName: "Creative Performance",
@@ -3863,7 +3815,7 @@ ${jaarOpJaar.sectie}`);
       }));
     } else {
       await runNarrativeStep(8, "Creative Performance", `Analyseer de creative performance voor client "${clientId}".
-${rsaAssetsSectie(rsaAssetData as Record<string, unknown>[], analysisMonth, { afgekapt: rsaAssetRes.afgekapt })}
+${rsaAssetsSectie(rsaAssetData as Record<string, unknown>[], analysisMonth, { afgekapt: rsaAssetRes.afgekapt, leesfout: rsaAssetRes.leesfout, campagneTypes: feitenblad.campagneTypes })}
 
 ## Creative Performance (per advertentie en campagne opgeteld, laatste 3 maanden; de ${advertentiesStap8.rijen.length} duurste van ${advertentiesStap8.totaal} in ${analysisMonth})
 ${advertentieStaartRegels(advertentiesStap8.staart)}
@@ -3951,7 +3903,7 @@ ${geoSection}${accountYoySection}${strategieTabel}`);
 \`\`\`
 ${toPromptTable(deviceData, { compact: true })}
 \`\`\`
-${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}${apparatenPerCampagneSectie(apparaatCampagneData as Record<string, unknown>[], analysisMonth, { afgekapt: apparaatCampagneRes.afgekapt })}${strategieTabel}`);
+${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}${apparatenPerCampagneSectie(apparaatCampagneData as Record<string, unknown>[], analysisMonth, { afgekapt: apparaatCampagneRes.afgekapt, leesfout: apparaatCampagneRes.leesfout })}${strategieTabel}`);
     }
 
     // Live gevonden (19 aug 2026): checkout/schedule/network data ontbrak voor alle geteste demo-
@@ -3983,8 +3935,8 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
     const checkoutSection = checkoutData.length > 0
       ? `\n\n## Checkout Funnel (laatste 3 maanden)\n\`\`\`\n${toPromptTable(checkoutData)}\n\`\`\``
       : "\n\nGeen checkout funnel data beschikbaar.";
-    // Het Display- en videolek: de plaatsingen van de focusmaand, de duurste bij naam en de staart als totaal.
-    const plaatsingSection = `\n${plaatsingenSectie(plaatsingData as Record<string, unknown>[], analysisMonth, { afgekapt: plaatsingRes.afgekapt })}`;
+    // Het plaatsingenlek (video, Demand Gen, PMax; Display wordt niet per plaatsing gesynct): de plaatsingen van de focusmaand, de duurste bij naam en de staart als totaal.
+    const plaatsingSection = `\n${plaatsingenSectie(plaatsingData as Record<string, unknown>[], analysisMonth, { afgekapt: plaatsingRes.afgekapt, leesfout: plaatsingRes.leesfout, campagneTypes: feitenblad.campagneTypes })}`;
     await runNarrativeStep(12, "Checkout, Schedule & Network Performance", `Analyseer checkout funnel, schedule en network performance (met de plaatsingen) voor client "${clientId}".${checkoutSection}${scheduleSection}${networkSection}${plaatsingSection}
 
 ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategieTabel}`);

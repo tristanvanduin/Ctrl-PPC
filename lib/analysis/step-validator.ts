@@ -414,6 +414,9 @@ export function validateStepOutput(
     && explicitlyUnavailableScopes.size === 0
   );
   const findingAvailabilityScope = (finding: StepOutput["top_3_findings"][number]): string | null => {
+    // Een plaatsing (stap 12, ads_video_placements) komt als "network" terug: het Google-schema kent geen "placement".
+    // Hij botst dus niet met "network data niet beschikbaar" (review 16 december 2026, lib/analysis/stap12-beschikbaarheid.ts).
+    if (finding.entity_type === "placement" || /plaatsing|placement/i.test(`${finding.issue_cluster} ${finding.metric} ${finding.cause || ""}`)) return "placement";
     if (finding.entity_type === "schedule" || finding.issue_cluster === "schedule_waste") return "schedule";
     if (finding.entity_type === "network" || finding.issue_cluster === "network_quality" || finding.issue_cluster === "search_partner_waste") return "network";
     if (/checkout|funnel|purchase|add to cart|begin checkout/i.test(`${finding.issue_cluster} ${finding.metric} ${finding.cause || ""}`)) return "checkout";

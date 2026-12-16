@@ -69,6 +69,10 @@ export interface MonthlyPreparedInputs {
   keywordData: Record<string, unknown>[];
   enrichedProductData: Record<string, unknown>[];
   checkoutData: Record<string, unknown>[];
+  /** De plaatsingen (ads_video_placements) voor de beschikbaarheid van stap 12. Weggelaten: geen plaatsingsdimensie. */
+  placementData?: Record<string, unknown>[];
+  /** De RSA-assets (google_ads_rsa_assets) voor de beschikbaarheid van stap 8. Weggelaten: geen assetdimensie. */
+  rsaAssetData?: Record<string, unknown>[];
   goalsSection: string;
   accountType: Awaited<ReturnType<typeof fetchClientContext>>["accountType"];
   targetResult: Awaited<ReturnType<typeof computeAnalysisTargets>> | null;
@@ -476,6 +480,8 @@ export async function buildPreparedContextRow(
     networkData: inputs.networkData,
     scheduleData: inputs.scheduleData,
     searchTermData: inputs.searchData,
+    placementData: inputs.placementData,
+    rsaAssetData: inputs.rsaAssetData,
   });
   // Ontbreekt een van beide maanden, dan staat hier waarom er geen keten is. Dat is iets anders
   // dan een keten vol nullen, en de lezer moet het verschil kunnen zien: onder deze kop staat

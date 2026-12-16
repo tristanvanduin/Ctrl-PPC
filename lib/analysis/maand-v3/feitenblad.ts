@@ -236,7 +236,7 @@ export interface FeitenInvoer {
   /** ads_product_performance_monthly. */
   producten?: readonly Rij[];
   /**
-   * ads_video_placements (laadVideoPlaatsingen): de plaatsingen van video, Display, Demand Gen en PMax per maand, als
+   * ads_video_placements (laadVideoPlaatsingen): de plaatsingen van video, Demand Gen en PMax per maand (Display niet), als
    * niveau plaatsing opgeteld over de campagnes. Een plaatsing met alleen rijen zonder kosten van Google
    * (`metrics_complete` false, de PMax-plaatsingen) geeft alleen vertoningen: geen "kosten 0" als feit. Weggelaten: niet geladen.
    */
@@ -355,16 +355,27 @@ export function plaatsingRijGemeten(r: Rij): Rij {
   return r.metrics_complete === false ? { ...r, cost: 0, clicks: 0, conversions: 0, conversions_value: 0 } : r;
 }
 
-/** De plaatsingen waarvan ELKE rij geen kosten van Google heeft (PMax): daar is alleen het aantal vertoningen een feit. */
+/**
+ * De plaatsingen waarvan ELKE rij in een periode geen kosten van Google heeft (PMax): daar is in die periode alleen het
+ * aantal vertoningen een feit. Per maand (review 16 december 2026): een plaatsing die in de focusmaand alleen PMax is en
+ * eerder ook video, kreeg anders in de focusmaand een feit "kosten 0". Sleutel `naam|maand`; onder `naam|*` de plaatsingen
+ * die in GEEN maand een complete rij hebben (voor een periode die geen maand is, zoals een venster).
+ */
 function plaatsingenAlleenVertoningen(rijen: readonly Rij[]): Set<string> {
   const compleet = new Set<string>(), alle = new Set<string>();
   for (const r of rijen) {
     const naam = plaatsingNaam(r);
     if (!naam) continue;
-    alle.add(naam);
-    if (r.metrics_complete !== false) compleet.add(naam);
+    const m = maandVan(r.month);
+    alle.add(`${naam}|${m}`).add(`${naam}|*`);
+    if (r.metrics_complete !== false) compleet.add(`${naam}|${m}`).add(`${naam}|*`);
   }
   return new Set([...alle].filter((x) => !compleet.has(x)));
+}
+
+/** Of een plaatsingsfeit in zijn periode alleen vertoningen heeft (zie plaatsingenAlleenVertoningen). */
+function alleenVertoningenIn(set: ReadonlySet<string>, naam: string, periode: string): boolean {
+  return set.has(`${naam}|${isMaand(periode) ? periode : "*"}`);
 }
 
 export function segmentRijenUit(invoer: FeitenInvoer): SegmentRij[] {
@@ -778,7 +789,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
   // zonder kosten van Google (PMax) geeft alleen vertoningen (anders was "kosten 0" een feit).
   const alleenVertoningen = plaatsingenAlleenVertoningen(invoer.plaatsingen ?? []);
   const zonderWaarde = (f: Feit) => (ZONDER_WAARDE.has(f.niveau) && (f.metriek === "waarde" || f.metriek === "roas" || f.metriek === "aov"))
-    || (f.niveau === "plaatsing" && alleenVertoningen.has(f.naam) && f.metriek !== "vertoningen");
+    || (f.niveau === "plaatsing" && alleenVertoningenIn(alleenVertoningen, f.naam, f.periode) && f.metriek !== "vertoningen");
   if (register.feiten.some(zonderWaarde)) {
     register.feiten = register.feiten.filter((f) => !zonderWaarde(f));
     for (const soort of Object.keys(register.index) as Array<keyof Feitenregister["index"]>) {

@@ -49,12 +49,20 @@ check("de nabewerking kent de weken van de weektabel (claims over andere weken b
 console.log("\nLezers aangesloten (plaatsingen, RSA-assets, apparaten per campagne, feedkoppeling)");
 check("de plaatsingen gelezen over het venster van de dimensies, naar het blad en naar stap 12",
   /laadVideoPlaatsingen\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && /plaatsingen: plaatsingData,/.test(src)
-  && /plaatsingenSectie\(plaatsingData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: plaatsingRes\.afgekapt \}\)/.test(src)
+  && /plaatsingenSectie\(plaatsingData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: plaatsingRes\.afgekapt, leesfout: plaatsingRes\.leesfout, campagneTypes: feitenblad\.campagneTypes \}\)/.test(src)
   && /\$\{networkSection\}\$\{plaatsingSection\}/.test(src));
 check("stap 12 valt niet terug op 'geen data' zolang er plaatsingen zijn", /checkoutData\.length === 0 && scheduleData\.length === 0 && networkData\.length === 0 && plaatsingData\.length === 0\)/.test(src));
 check("de RSA-assets gelezen, naar het blad en naar stap 8",
   /laadRsaAssets\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && /rsaAssets: rsaAssetData,/.test(src)
-  && /runNarrativeStep\(8, "Creative Performance", `[^`]*\n\$\{rsaAssetsSectie\(rsaAssetData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: rsaAssetRes\.afgekapt \}\)\}/.test(src));
+  && /runNarrativeStep\(8, "Creative Performance", `[^`]*\n\$\{rsaAssetsSectie\(rsaAssetData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: rsaAssetRes\.afgekapt, leesfout: rsaAssetRes\.leesfout, campagneTypes: feitenblad\.campagneTypes \}\)\}/.test(src));
+// Review 16 december 2026, punt 9: stap 8 draait ook met alleen RSA-assets, zoals stap 12 met alleen plaatsingen.
+check("stap 8 valt niet terug op 'geen data' zolang er RSA-assets zijn", /if \(creativeData\.length === 0 && rsaAssetData\.length === 0\) \{\n\s*await pushNoDataFallbackStep\(buildStepNoDataFallback\(\{\n\s*stepNumber: 8,/.test(src));
+// Punt 1: de beschikbaarheid van stap 12 en 8 kent de plaatsingen en de assets, op beide plekken waar hij gebouwd wordt
+// (de voorbereide context en de terugval). Het gedrag zelf staat in lib/analysis/__stap12_beschikbaarheid_test.ts.
+check("de beschikbaarheid krijgt de plaatsingen en RSA-assets (voorbereide context en terugval)",
+  /placementData: plaatsingData as Record<string, unknown>\[\],\n\s*rsaAssetData: rsaAssetData as Record<string, unknown>\[\],\n\s*goalsSection,/.test(src)
+  && /searchTermData: searchData,\n\s*placementData: plaatsingData,\n\s*rsaAssetData,\n\s*\}\)\)\.map/.test(src)
+  && /from "@\/lib\/analysis\/stap12-beschikbaarheid"/.test(src) && !/function reconcileStep12Output\(/.test(src));
 check("de apparaten per campagne gelezen, op het blad NAAST het account (niet in deviceData) en in stap 10",
   /laadApparatenCampagne\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && /apparaten: \[\.\.\.deviceData, \.\.\.apparaatCampagneData\]/.test(src)
   && /apparatenPerCampagneSectie\(apparaatCampagneData as Record<string, unknown>\[\], analysisMonth/.test(src)
@@ -63,9 +71,13 @@ check("de feedkoppeling gelezen, naar de diagnoses (remarketing) en naar stap 9"
   /laadFeedKoppeling\(supabase, clientId\)/.test(src) && /catalogus: syncStand\.catalogus,[\s\S]{0,200}?feedKoppeling,\n\s*\}\);\n\s*koppelDiagnoses/.test(src)
   && /\$\{audienceSection\}\$\{feedKoppelingSectie\(feedKoppeling\)\}/.test(src));
 check("een afgekapte lezer gaat als afgekapt naar het blad",
-  /if \(plaatsingRes\.afgekapt\) zetAfgekapt\("plaatsing"/.test(src) && /if \(rsaAssetRes\.afgekapt\) zetAfgekapt\("asset"/.test(src) && /else if \(apparaatCampagneRes\.afgekapt\) zetAfgekapt\("apparaat"/.test(src));
-check("een leesfout is 'geen rijen' met een logregel, geen afgebroken run",
-  ["laadVideoPlaatsingen", "laadRsaAssets", "laadApparatenCampagne"].every((f) => new RegExp(`${f}\\(supabase, clientId, monthsAgo\\(3\\), periodEnd\\)\\.catch\\(leesFout\\(`).test(src)));
+  /if \(plaatsingRes\.afgekapt\) zetAfgekapt\("plaatsing"/.test(src) && /if \(rsaAssetRes\.afgekapt\) zetAfgekapt\("asset"/.test(src) && /else if \(apparaatCampagneRes\.afgekapt\) zetAfgekapt\("apparaat"/.test(src)
+  && /apparatenPerCampagneSectie\(apparaatCampagneData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: apparaatCampagneRes\.afgekapt, leesfout: apparaatCampagneRes\.leesfout \}\)/.test(src));
+// Punt 4: een leesfout is geen afgebroken run, maar ook geen "er is geen ...": de route houdt `leesfout` bij en het blok
+// zegt dan "onbekend" (bronnen-blokken.ts, getest in __bronnen_blokken_test.ts).
+check("een leesfout is geen afgebroken run en wordt als leesfout doorgegeven",
+  ["laadVideoPlaatsingen", "laadRsaAssets", "laadApparatenCampagne"].every((f) => new RegExp(`metLeesfout\\(${f}\\(supabase, clientId, monthsAgo\\(3\\), periodEnd\\), "`).test(src))
+  && /lezing\.then\(\(r\) => \(\{ \.\.\.r, leesfout: false \}\), \(e: unknown\) => \(\{ \.\.\.leesFout\(bron\)\(e\), leesfout: true \}\)\)/.test(src));
 
 console.log("\nDatagaten");
 check("stap 6 krijgt de Shopping-spend", /buildStep6NoDataFallback\(\{\s*shoppingKosten: shopping\.shopping/.test(src));

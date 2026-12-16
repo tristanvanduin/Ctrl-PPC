@@ -26,6 +26,13 @@ interface AvailabilityInput {
    *  zoekterm-bevinding die WEL op echte, beschikbare data rustte alsnog als inconsistent
    *  afgekeurd, puur omdat de validator deze bron niet kende. */
   searchTermData: unknown[];
+  /** De plaatsingen (ads_video_placements, maandanalyse stap 12). Weggelaten: de stap kent geen plaatsingen (oud gedrag).
+   *  Review 16 december 2026: zonder deze dimensie stonden checkout, schedule en network bij een klant met alleen
+   *  plaatsingen alle drie op niet beschikbaar, en gooide reconcileStep12Output de hele plaatsingenanalyse weg. */
+  placementData?: unknown[];
+  /** De RSA-assets (google_ads_rsa_assets, maandanalyse stap 8). Weggelaten: oud gedrag. Stap 8 draait ook met alleen
+   *  assets; zonder deze dimensie stond de hele stap dan op niet beschikbaar. */
+  rsaAssetData?: unknown[];
 }
 
 function dimension(name: string, rows: unknown[], note?: string) {
@@ -54,7 +61,7 @@ export function checkStepDataAvailability(opts: AvailabilityInput): StepDataAvai
     { step: 5, dimensions: [dimension("Keyword data", opts.keywordData)] },
     { step: 6, dimensions: [dimension("Product data", opts.productData)] },
     { step: 7, dimensions: [dimension("Keyword data", opts.keywordData), dimension("Product data", opts.productData), dimension("Search term waste data", opts.searchTermData)] },
-    { step: 8, dimensions: [dimension("Creative data", opts.creativeData)] },
+    { step: 8, dimensions: [dimension("Creative data", opts.creativeData), ...(opts.rsaAssetData ? [dimension("RSA asset data", opts.rsaAssetData)] : [])] },
     // Live testrun 18 augustus 2026: stap 9 heet "Doelgroep- & Geosegmenten" sinds de fase4-
     // samenvoeging van oud-stap-9 (Audience) en oud-stap-11 (Geo) in één call
     // (lib/prompts/monthly-v2.ts, "F4 fase4"), maar deze lijst kende alleen de audience-bron. Bij
@@ -81,6 +88,7 @@ export function checkStepDataAvailability(opts: AvailabilityInput): StepDataAvai
         dimension("Checkout data", opts.checkoutData),
         dimension("Schedule data", opts.scheduleData),
         dimension("Network data", opts.networkData),
+        ...(opts.placementData ? [dimension("Placement data", opts.placementData)] : []),
       ],
     },
     { step: 13, dimensions: [] },
