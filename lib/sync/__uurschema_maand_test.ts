@@ -12,18 +12,21 @@
 //   U4  schrijfUurschema: het hele venster vervangt alles (ook het oude totaal), een kort venster alleen zijn maanden
 //   U5  de stand: noteerLaag noteert uurschemaVan, laagStandUitRuns leest hem, planHistorie haalt in zonder
 //   U6  VERWACHT kent het uurschema; een oud totaal is een gat, maanden tot het begin zijn volledig
-//   U7  de maandanalyse leest elke tabel die ze eist (BENODIGD.monthly), de rest staat met reden in MAAND_LEEST_NIET
+//   U7  de maandanalyse leest elke tabel die ze eist (BENODIGD.monthly) met een lezer die de route AANROEPT; de rest
+//       staat met reden in MAAND_LEEST_NIET (review 16 december 2026: alleen een .from in de importketen was een loze toets)
+//   U8  een geweigerde uurschemavraag (queryError) maakt de run niet partial; een storing wel (review 16 december 2026)
 //
 // Alleen de nep-API (lib/sync/__nep_api.ts) en een nep-Supabase, geen netwerk. Bedragen en namen verzonnen.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/sync/__uurschema_maand_test.ts
 
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync, statSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { installeerNepFetch, type NepVerzoek } from "./__nep_api";
+import { installeerNepFetch, wisKanaalEnv, type NepVerzoek } from "./__nep_api";
 import { getAdSchedulePerformance, uurschemaVraag } from "../api/google-ads";
 import { withFetchFailures } from "../api/fetch-failures";
 import { planHistorie, historieStart, laagStandUitRuns, uurschemaPeriodeEinde, UURSCHEMA_GETTER, DETAIL_GETTERS } from "./wekelijkse-laag";
-import { noteerLaag, schrijfUurschema, MAANDVENSTER_GETTERS, UURSCHEMA_STAND_DATASETS, DETAIL_DATASETS } from "./orchestrator";
+import { noteerLaag, schrijfUurschema, syncClient, runStatusUit, isVraagWeigering, MAANDVENSTER_GETTERS, UURSCHEMA_STAND_DATASETS, DETAIL_DATASETS, VRAAGWEIGERING_BUITEN_STATUS, type SyncResult } from "./orchestrator";
 import { VERWACHT, BENODIGD, MAAND_LEEST_NIET, AFGESLOTEN, ZOEKTERMEN_VORIG_JAAR, beoordeelDataset, type VolledigheidInvoer } from "./volledigheid";
 import { FakeSupabase } from "../decision/__fake_supabase";
 
@@ -172,25 +175,122 @@ async function main(): Promise<void> {
     check("U6 een geweigerde vraag: mislukt", mislukt.uitkomst === "mislukt", JSON.stringify(mislukt));
   }
 
-  // ── U7: de maandanalyse leest wat ze eist ──
-  const gelezen = tabellenInKeten("app/api/analysis/monthly/route.ts");
+  // ── U8: een geweigerde uurschemavraag maakt de run niet partial (review 16 december 2026) ──
+  await u8();
+
+  // ── U7: de maandanalyse leest wat ze eist, en roept de lezer ook AAN (review 16 december 2026) ──
+  // Telt alleen een .from("x") in code die vanaf de route BEREIKT wordt: de route zelf, en (vast punt) elke functie op het
+  // hoogste niveau van een bestand in de importketen waarvan de naam in bereikte code als aanroep staat. Een lezer die
+  // alleen geïmporteerd of geëxporteerd is, telt niet: de vorige U7 telde elke .from in de keten en slaagde zo op vijf
+  // lezers die de route nooit aanriep.
+  const MAANDROUTE = "app/api/analysis/monthly/route.ts";
+  const gelezen = tabellenBereikt(process.cwd(), MAANDROUTE);
   const geeist = BENODIGD.monthly.filter((t) => t !== AFGESLOTEN && t !== ZOEKTERMEN_VORIG_JAAR);
   const ongelezen = geeist.filter((t) => !gelezen.has(t));
-  check("U7 elke tabel die de maandanalyse eist, staat in haar leesketen (een .from in de route of een lezer die ze importeert)", ongelezen.length === 0, ongelezen.join(", "));
+  check("U7 elke tabel die de maandanalyse eist, leest ze ook: een .from in code die vanaf de route aangeroepen wordt", ongelezen.length === 0, ongelezen.join(", "));
   check("U7 de tabellen die ze niet leest, staan met reden in MAAND_LEEST_NIET en niet in BENODIGD.monthly",
     Object.entries(MAAND_LEEST_NIET).every(([t, reden]) => reden.length > 20 && !BENODIGD.monthly.includes(t) && VERWACHT.some((x) => x.tabel === t)));
-  check("U7 (zelftest) MAAND_LEEST_NIET bevat geen tabel die de keten wel leest", Object.keys(MAAND_LEEST_NIET).every((t) => !gelezen.has(t)), Object.keys(MAAND_LEEST_NIET).filter((t) => gelezen.has(t)).join(", "));
-  check("U7 de lezers van punt 9 staan in de keten (video, RSA, apparaten per campagne, feedkoppeling, weken per campagne)",
-    ["ads_video_placements", "google_ads_rsa_assets", "ads_campaign_daily", "ads_campaign_metadata", "ads_device_performance_monthly"].every((t) => gelezen.has(t)));
-  // Wat de route nog NIET aanroept (het maandonderdeel sluit ze aan): een melding, geen fout.
-  const route = readFileSync("app/api/analysis/monthly/route.ts", "utf8");
+  // De ratel: sluit het maandonderdeel een lezer aan, dan faalt dit tot de tabel weer uit MAAND_LEEST_NIET is (en dus
+  // weer in BENODIGD.monthly staat). Zo kan een tabel niet stil buiten de poort blijven nadat de analyse hem leest.
+  check("U7 MAAND_LEEST_NIET bevat geen tabel die de route wel leest (aangesloten: haal hem uit de lijst)",
+    Object.keys(MAAND_LEEST_NIET).every((t) => !gelezen.has(t)), Object.keys(MAAND_LEEST_NIET).filter((t) => gelezen.has(t)).join(", "));
+  // Zelftest van de detector op een nep-keten: een lezer die de route aanroept telt (ook via een tweede functie), een lezer
+  // die alleen geïmporteerd wordt niet, en een aanroep in commentaar ook niet.
+  {
+    const wortel = mkdtempSync(join(tmpdir(), "u7-"));
+    mkdirSync(join(wortel, "lib"), { recursive: true });
+    mkdirSync(join(wortel, "app"), { recursive: true });
+    writeFileSync(join(wortel, "lib/lezers.ts"), [
+      "export async function laadA(db: any) {",
+      "  return db.from(\"tabel_a\").select(\"*\");",
+      "}",
+      "",
+      "export async function laadB(db: any) {",
+      "  return db.from(\"tabel_b\").select(\"*\");",
+      "}",
+      "",
+      "export async function laadC(db: any) {",
+      "  return db.from(\"tabel_c\").select(\"*\");",
+      "}",
+      "",
+      "export async function samen(db: any) {",
+      "  return laadC(db);",
+      "}",
+      "",
+    ].join("\n"));
+    writeFileSync(join(wortel, "app/route.ts"), [
+      "import { laadA, laadB, samen } from \"../lib/lezers\";",
+      "// laadB(db) wordt hier niet aangeroepen",
+      "export async function POST(db: any) {",
+      "  await laadA(db);",
+      "  await samen(db);",
+      "  void laadB;",
+      "}",
+      "",
+    ].join("\n"));
+    const nep = tabellenBereikt(wortel, "app/route.ts");
+    check("U7 (zelftest) een aangeroepen lezer telt, ook via een tweede functie", nep.has("tabel_a") && nep.has("tabel_c"), [...nep].join(","));
+    check("U7 (zelftest) een lezer die alleen geïmporteerd is (of in commentaar staat), telt niet", !nep.has("tabel_b"), [...nep].join(","));
+    check("U7 (zelftest) de echte maandroute leest de kerntabellen", ["ads_account_monthly", "ads_campaign_monthly"].every((t) => gelezen.has(t)), [...gelezen].join(","));
+  }
+  // Lezers van punt 9 die de route nog niet aanroept. Drie daarvan staan als tabel in MAAND_LEEST_NIET (de ratel hierboven);
+  // laadApparatenCampagne en laadFeedKoppeling lezen een tabel die de route al via een andere lezer leest, dus alleen een melding.
+  const route = zonderCommentaarTs(readFileSync(MAANDROUTE, "utf8"));
   const open = ["laadVideoPlaatsingen", "laadRsaAssets", "laadApparatenCampagne", "laadFeedKoppeling", "laadCampagneDagen"].filter((f) => !new RegExp(`\\b${f}\\(`).test(route));
   if (open.length > 0) console.log(`  (nog aan te sluiten in de maandroute: ${open.join(", ")})`);
 }
 
-/** Alle tabellen met een letterlijke .from("x") in de importketen van `start` (zoals lib/terugtest/__tijdregels_dekking_test.ts). */
-function tabellenInKeten(start: string): Set<string> {
-  const wortel = process.cwd();
+const zonderCommentaarTs = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+
+/** Een run van syncClient tegen de nep-API waarin de uurschemavraag `antwoord` krijgt; de rest leeg. */
+async function syncMetUurschema(antwoord: { status?: number; json: unknown } | null): Promise<SyncResult> {
+  wisKanaalEnv();
+  const nep = installeerNepFetch([]);
+  const isStroom = (v: NepVerzoek) => v.url.includes("googleAds:searchStream");
+  nep.zet([
+    { naam: "token", past: (v: NepVerzoek) => v.url.includes("oauth2"), antwoord: { json: { access_token: "at", expires_in: 3600, token_type: "Bearer" } } },
+    ...(antwoord ? [{ naam: "uurschema", past: (v: NepVerzoek) => isStroom(v) && /segments\.hour/.test(gaql(v)), antwoord }] : []),
+    { naam: "rest", past: (v: NepVerzoek) => isStroom(v), antwoord: { json: [{ results: [] }] } },
+  ]);
+  const sb = new FakeSupabase({ upsertOpSleutel: true });
+  sb.faalOp("google_dag_stand", "Could not find the table 'public.google_dag_stand' in the schema cache");
+  const res = await syncClient({
+    supabase: sb as never,
+    credentials: { clientId: "a", clientSecret: "b", refreshToken: `rt-u8-${Math.random()}`, developerToken: "d" },
+    clientId: "gads-5556667778", customerId: "5556667778", syncType: "scheduled", triggeredBy: "cron", nu: new Date("2026-12-14T01:07:00Z"),
+  });
+  await nep.wachtTotStil();
+  return res;
+}
+
+async function u8(): Promise<void> {
+  const basis = await syncMetUurschema(null);
+  const weiger = await syncMetUurschema(weigering("PROHIBITED_SEGMENT_IN_SELECT_OR_WHERE_CLAUSE"));
+  const storing = await syncMetUurschema({ status: 503, json: { error: { code: 503, status: "UNAVAILABLE", message: "backend" } } });
+  const rij = (r: SyncResult) => r.datasetResults.find((d) => d.name === "ads_ad_schedule_performance");
+  check("U8 (zelftest) zonder weigering slaagt de run en het uurschema", basis.status === "success" && rij(basis)?.success === true, `${basis.status} ${JSON.stringify(basis.datasetResults.filter((d) => !d.success))}`);
+  check("U8 Google weigert de uurschemavraag: de dataset mislukt, met de queryError erbij", rij(weiger)?.success === false && /PROHIBITED_SEGMENT_IN_SELECT_OR_WHERE_CLAUSE/.test(rij(weiger)?.error ?? ""), JSON.stringify(rij(weiger)));
+  check("U8 ... maar de run blijft success (analyseVensterBesluit wacht anders elke nacht op nachtsync_onvolledig)", weiger.status === "success" && Boolean(rij(weiger)?.buitenStatus), `${weiger.status} ${JSON.stringify(rij(weiger))}`);
+  check("U8 ... en de foutsamenvatting en datasets_failed noemen hem wel", weiger.datasetsFailed === 1 && /ads_ad_schedule_performance/.test(weiger.errorSummary ?? ""), `${weiger.datasetsFailed} ${weiger.errorSummary}`);
+  check("U8 ... en uurschemaVan wordt niet genoteerd (de eigen stand blijft open)", !weiger.datasetResults.some((d) => d.laag?.uurschemaVan), JSON.stringify(weiger.datasetResults.filter((d) => d.laag?.uurschemaVan).map((d) => d.name)));
+  check("U8 een storing (503) op dezelfde vraag is geen weigering: de run is partial zoals altijd", storing.status === "partial" && !rij(storing)?.buitenStatus, `${storing.status} ${JSON.stringify(rij(storing))}`);
+  check("U8 runStatusUit: een weigering op een andere dataset telt wel (alleen VRAAGWEIGERING_BUITEN_STATUS)",
+    runStatusUit([{ name: "ads_account_monthly", rows: 1, success: true }, { name: "ads_keyword_performance_monthly", rows: 0, success: false, error: "ophalen mislukt: x (queryError.PROHIBITED_SEGMENT_IN_SELECT_OR_WHERE_CLAUSE: ...)" }]) === "partial"
+      && VRAAGWEIGERING_BUITEN_STATUS.join() === "ads_ad_schedule_performance");
+  check("U8 isVraagWeigering: alleen een queryError, niet een quotum-, toegangs- of netwerkfout",
+    isVraagWeigering("ophalen mislukt: getAdSchedulePerformance (queryError.PROHIBITED_SEGMENT_IN_SELECT_OR_WHERE_CLAUSE: x)")
+      && !isVraagWeigering("Google Ads API error (429): RESOURCE_EXHAUSTED quotaError.RESOURCE_EXHAUSTED") && !isVraagWeigering("authorizationError.USER_PERMISSION_DENIED") && !isVraagWeigering("fetch failed") && !isVraagWeigering(undefined));
+  check("U8 alleen de weigering valt buiten de status: als alles anders ook mislukt, is de run failed", runStatusUit([{ name: "a", rows: 0, success: false, error: "x" }, { name: "ads_ad_schedule_performance", rows: 0, success: false, error: "queryError.X" }]) === "failed");
+}
+
+/**
+ * De tabellen met een letterlijke .from("x") in code die vanaf `start` BEREIKT wordt. Bestanden: de importketen (zoals
+ * lib/terugtest/__tijdregels_dekking_test.ts). Code: `start` helemaal, en daarna tot een vast punt elk blok op het hoogste
+ * niveau (vanaf een regel die in kolom 0 met export, function, async, const of let begint, tot de volgende) waarvan de
+ * naam als aanroep `naam(` in al bereikte code staat. Commentaar telt niet. Grof (namen zijn niet per bestand gescheiden),
+ * maar het telt geen lezer die nergens aangeroepen wordt.
+ */
+function tabellenBereikt(wortel: string, start: string): Set<string> {
   const los = (spec: string, van: string): string | null => {
     let basis: string;
     if (spec.startsWith("@/")) basis = join(wortel, spec.slice(2));
@@ -199,21 +299,42 @@ function tabellenInKeten(start: string): Set<string> {
     for (const k of [basis, `${basis}.ts`, `${basis}.tsx`, join(basis, "index.ts")]) if (existsSync(k) && statSync(k).isFile()) return k;
     return null;
   };
+  const zonderCommentaar = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
   const bezocht = new Set<string>();
-  const stapel = [join(wortel, start)];
-  const tabellen = new Set<string>();
+  const startPad = join(wortel, start);
+  const stapel = [startPad];
+  const blokken: Array<{ naam: string; code: string }> = [];
+  let bereikt = "";
   while (stapel.length > 0) {
     const f = stapel.pop()!;
     if (bezocht.has(f) || /\/__[^/]*$/.test(f)) continue;
     bezocht.add(f);
-    const code = readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+    const code = zonderCommentaar(readFileSync(f, "utf8"));
     for (const m of code.matchAll(/(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g)) {
       const doel = los(m[1], f);
       if (doel && !bezocht.has(doel)) stapel.push(doel);
     }
-    for (const m of code.matchAll(/\.from\(\s*["']([a-z_0-9]+)["']/g)) tabellen.add(m[1]);
+    if (f === startPad) { bereikt += code; continue; }
+    const regels = code.split("\n");
+    let huidig: { naam: string; code: string } | null = null;
+    for (const r of regels) {
+      const kop = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+|const\s+|let\s+)([A-Za-z_$][\w$]*)/.exec(r);
+      if (kop) { huidig = { naam: kop[1], code: "" }; blokken.push(huidig); }
+      else if (/^\S/.test(r) && !/^[}\])]/.test(r)) huidig = null;
+      if (huidig) huidig.code += `${r}\n`;
+    }
   }
-  return tabellen;
+  const gedaan = new Set<number>();
+  for (let veranderd = true; veranderd;) {
+    veranderd = false;
+    blokken.forEach((b, i) => {
+      if (gedaan.has(i) || !new RegExp(`(^|[^\\w$.])${b.naam.replace(/\$/g, "\\$")}\\s*\\(`).test(bereikt)) return;
+      gedaan.add(i);
+      bereikt += b.code;
+      veranderd = true;
+    });
+  }
+  return new Set([...bereikt.matchAll(/\.from\(\s*["']([a-z_0-9]+)["']/g)].map((m) => m[1]));
 }
 
 main().then(() => {

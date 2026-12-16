@@ -213,6 +213,12 @@ export interface DatasetResult {
   overgeslagen?: string;
   /** De stand van de wekelijkse laag of de maandlaag (lib/sync/wekelijkse-laag.ts): wanneer laatst volledig opgehaald. */
   laag?: LaagInfo;
+  /**
+   * Mislukt, maar telt niet mee voor de status van de run (runStatusUit), met de reden. Alleen een vraag die Google
+   * WEIGERT (een queryError: de vraag zelf is fout) op een dataset uit VRAAGWEIGERING_BUITEN_STATUS. De dataset blijft
+   * mislukt: de eigen stand blijft open en de volledigheidscontrole zegt "ophalen mislukt" met de fout.
+   */
+  buitenStatus?: string;
 }
 
 export interface SyncResult {
@@ -712,6 +718,44 @@ export const DETAIL_DATASETS: readonly string[] = Object.keys(FETCH_SOURCE_BY_DA
 export const DETAIL_STAND_DATASETS: readonly string[] = [...DETAIL_DATASETS, "ads_conversion_action_monthly"];
 /** Wat er moet slagen voordat uurschemaVan genoteerd wordt (lib/sync/wekelijkse-laag.ts, UURSCHEMA_GETTER). */
 export const UURSCHEMA_STAND_DATASETS: readonly string[] = ["ads_ad_schedule_performance"];
+
+/**
+ * Datasets waarvan een WEIGERING van de vraag door Google de run niet "partial" maakt (review 16 december 2026). Het
+ * uurschema per maand (segments.month naast segments.day_of_week en segments.hour) is niet live nagekeken. Weigert Google
+ * die combinatie, dan was zonder deze regel elke Google-run van elke klant elke nacht partial: analyseVensterBesluit
+ * (lib/scheduler/sop-venster.ts) start dan geen enkele Google-analyse meer (nachtsync_onvolledig) en elke klant staat in
+ * de bel als onvolledige sync. Nu blijft alleen de eigen stand (uurschemaVan) open, zoals de kop van UURSCHEMA_GETTER
+ * belooft, en zegt check-datavolledig "ophalen mislukt" met de queryError erbij.
+ *
+ * ALLEEN een weigering (isVraagWeigering): een netwerkfout, 5xx, quotum- of toegangsfout maakt de run gewoon partial. En
+ * alleen voor een dataset met een EIGEN stand die verder niets ophoudt; een dataset die de maandlaag of het detail draagt,
+ * hoort hier nooit.
+ */
+export const VRAAGWEIGERING_BUITEN_STATUS: readonly string[] = ["ads_ad_schedule_performance"];
+
+/** Weigerde Google de VRAAG (een queryError uit de foutdetails, zie foutKern), en niet het verzoek? Puur. */
+export function isVraagWeigering(fout: string | undefined | null): boolean {
+  return typeof fout === "string" && /\bqueryError\.[A-Z_]+/.test(fout);
+}
+
+/**
+ * De status van een run uit zijn datasets. Een mislukte dataset uit VRAAGWEIGERING_BUITEN_STATUS met een weigering krijgt
+ * `buitenStatus` en telt niet mee; de rest zoals altijd: niets mislukt success, niets geslaagd failed, anders partial. Puur
+ * op de status; de resultaten krijgen het veld (muteert).
+ */
+export function runStatusUit(resultaten: DatasetResult[]): SyncStatus {
+  for (const d of resultaten) {
+    if (!d.success && VRAAGWEIGERING_BUITEN_STATUS.includes(d.name) && isVraagWeigering(d.error)) {
+      d.buitenStatus = "Google weigert de vraag (queryError); alleen de eigen stand blijft open, de run telt hem niet";
+    }
+  }
+  const tellen = resultaten.filter((d) => !d.buitenStatus);
+  const mislukt = tellen.filter((d) => !d.success).length;
+  const gelukt = tellen.filter((d) => d.success).length;
+  if (mislukt === 0) return "success";
+  if (gelukt === 0) return "failed";
+  return "partial";
+}
 
 /** Het tijdbudget van de dagsync per run. De route heeft maxDuration 120 en de maandsync gaat voor;
  *  wat in dit budget niet past, haalt de volgende run op (lib/sync/google-dagen.ts). */
@@ -1959,10 +2003,12 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
   const failed = datasetResults.filter((d) => !d.success).length;
   const totalRows = datasetResults.reduce((s, d) => s + d.rows, 0);
 
-  let status: SyncStatus;
-  if (failed === 0) status = "success";
-  else if (succeeded === 0) status = "failed";
-  else status = "partial";
+  // Een geweigerde vraag op een dataset met een eigen stand telt niet voor de status (VRAAGWEIGERING_BUITEN_STATUS);
+  // datasets_failed en de foutsamenvatting noemen hem wel.
+  const status: SyncStatus = runStatusUit(datasetResults);
+  for (const d of datasetResults) {
+    if (d.buitenStatus) logger.error(`[sync] ${clientId}: ${d.name} geweigerd door Google, run niet partial gemaakt: ${String(d.error).slice(0, 300)}`);
+  }
 
   const finishedAt = new Date().toISOString();
   const errors = datasetResults.filter((d) => d.error).map((d) => `${d.name}: ${d.error}`);

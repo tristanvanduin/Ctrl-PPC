@@ -655,7 +655,9 @@ export const DETAIL_GETTERS: readonly string[] = [
 // venster van de maandlaag en alleen die maanden vervangen. NIET in DETAIL_GETTERS en niet in MAANDVENSTER_GETTERS: een
 // weigering van deze ene vraag mag de detailstand en de versheid van de maandlaag niet tegenhouden (de les van de
 // PMax-plaatsingen, 12 december 2026: één geweigerde vraag hield detailVan elke nacht open). Hij houdt alleen zijn eigen
-// stand open.
+// stand open. En de RUN: een weigering (queryError) maakt hem niet partial (VRAAGWEIGERING_BUITEN_STATUS in de
+// orchestrator, review 16 december 2026), anders startte analyseVensterBesluit voor geen enkele Google-klant meer een
+// analyse (nachtsync_onvolledig) en stond elke klant in de bel. Een storing (5xx, quotum, netwerk) maakt de run wel partial.
 //
 // QUOTUM: 0 operaties extra (één vraag, zoals voorheen). Wel grotere antwoorden op een volle of inhaalnacht.
 

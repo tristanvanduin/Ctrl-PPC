@@ -544,6 +544,13 @@ export const MAAND_LEEST_NIET: Readonly<Record<string, string>> = {
   ads_region_daily: "de regio's per maand (ads_region_monthly) dekken de maandanalyse",
   google_ads_checkout_funnel_daily: "de checkouttrechter per maand (google_ads_checkout_funnel) dekt de maandanalyse",
   ads_geo_performance_monthly: "de landen per maand (ads_country_monthly) komen uit dezelfde vraag (getGeoPerformanceByMonth) en dekken de maandanalyse; de locaties zelf leest ze niet",
+  // NOG NIET AANGESLOTEN (review 16 december 2026). De lezer staat klaar in lib/analysis/maand-v3/bronnen-laden.ts, maar de
+  // maandroute roept hem niet aan, dus leest de analyse de tabel niet en hoort een gat erin geen automatische maandrun tegen
+  // te houden. Sluit het maandonderdeel de lezer aan, dan faalt U7 (lib/sync/__uurschema_maand_test.ts) tot de regel hier
+  // weg is: dan eist de maandanalyse de tabel weer.
+  ads_campaign_daily: "nog niet aangesloten: laadCampagneDagen en wekenPerCampagne (weken per campagne) staan klaar, de maandroute roept ze nog niet aan",
+  google_ads_rsa_assets: "nog niet aangesloten: laadRsaAssets staat klaar, de maandroute roept hem nog niet aan",
+  ads_video_placements: "nog niet aangesloten: laadVideoPlaatsingen en plaatsingenTotaal staan klaar, de maandroute roept ze nog niet aan",
 };
 
 /** De datasets die een cadans leest; een gat daarin houdt een automatische run tegen. Elke cadans eist ook AFGESLOTEN. */

@@ -615,7 +615,11 @@ videoplaatsingen stonden allemaal onder één maand, en `ads_dimension_availabil
   maandlaag: een weigering van deze ene vraag houdt alleen die stand open); de eerste nacht haalt 24 maanden in en ruimt het
   oude totaal op. Tot dan staat het uurschema in de volledigheidscontrole als "inhalen loopt". Toets:
   `lib/sync/__uurschema_maand_test.ts`. Wat de maandanalyse niet leest, staat met reden in `MAAND_LEEST_NIET` (niet in
-  `BENODIGD.monthly`); de toets legt de rest naast de leesketen van de maandroute.
+  `BENODIGD.monthly`), ook een tabel waarvan de lezer klaarstaat maar die de route nog niet aanroept; de toets (U7) telt
+  alleen een `.from` in code die vanaf de maandroute AANGEROEPEN wordt en faalt zodra een aangesloten tabel nog in die lijst
+  staat. Een vraag die Google WEIGERT (queryError) op het uurschema maakt de run niet partial (`VRAAGWEIGERING_BUITEN_STATUS`
+  in de orchestrator; anders wachtte elke Google-analyse op `nachtsync_onvolledig`); een storing wel. De vraag met uur naast
+  maand is niet live nagekeken: kijk na de eerste nacht `sync_runs.dataset_results` na voor `ads_ad_schedule_performance`.
 - **De volledigheidscontrole** (`lib/sync/volledigheid.ts`, zuiver; lezer `lib/sync/volledigheid-lezen.ts`): per klant en
   dataset verwacht tegen aanwezig, met als uitkomst volledig, account jonger, niet van toepassing, Google levert het niet
   (met de vaste zin), bewaarregel, inhalen loopt of ophalen mislukt. Bron: de tabellen zelf en `google_dag_stand`, niet

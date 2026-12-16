@@ -328,7 +328,9 @@ const nlGetal = (x: number): string => x.toLocaleString("nl-NL");
 // ads_campaign_metadata: "of de campagne dynamisch is ... staat niet in de data" terwijl het er staat). Plus de weken per
 // campagne uit ads_campaign_daily ("er is geen weekdata per campagne" terwijl de tabel de maand dekt). Hieronder de
 // lezers: alleen SELECT, gepagineerd met een unieke volgorde, met `afgekapt` als ze op hun plafond stoppen. Het
-// aansluiten op het blad en de prompt doet de route (een ander onderdeel).
+// aansluiten op het blad en de prompt doet de route (een ander onderdeel). Tot dan staan de tabellen die alleen via deze
+// lezers gelezen zouden worden in MAAND_LEEST_NIET (niet geëist); U7 in lib/sync/__uurschema_maand_test.ts telt alleen een
+// lezer die de route AANROEPT en faalt zodra er een aangesloten is die nog in die lijst staat.
 
 /** Plafond van de dagrijen per campagne (ads_campaign_daily): ruim boven 24 maanden maal 60 campagnes. */
 export const MAX_CAMPAGNE_DAGRIJEN = 50_000;
