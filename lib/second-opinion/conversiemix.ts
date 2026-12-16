@@ -85,6 +85,11 @@ export interface ActieMaandRij {
   conversion_action_name: string | null;
   conversions: number | string | null;
   conversions_value: number | string | null;
+  /**
+   * Alle conversies (ook secundaire, buiten de conversiekolom). Ontbreekt op oudere rijen en in oudere aanroepen: dan is
+   * niet te zien of een actie die in de kolom stopt, als secundaire actie doorteldt.
+   */
+  all_conversions?: number | string | null;
 }
 
 const n = (v: unknown): number => {
@@ -215,8 +220,8 @@ export interface ActieReeks {
   naam: string;
   soort: ConversieSoort;
   import: boolean;
-  /** Telling en waarde per maand ("YYYY-MM-01"), over alle campagnes. */
-  perMaand: Map<string, { telling: number; waarde: number }>;
+  /** Telling en waarde per maand ("YYYY-MM-01"), over alle campagnes; `alle`: all_conversions (null als onbekend). */
+  perMaand: Map<string, { telling: number; waarde: number; alle: number | null }>;
   telling12: number;
   waarde12: number;
 }
@@ -234,6 +239,13 @@ export interface Meetbreuk {
   begint: string | null;
   /** Laatste maand met conversies, als het venster daarna aantoonbaar leeg eindigt (de actie stopt of de import is leeg). */
   stopt: string | null;
+  /**
+   * Laatste maand in de conversiekolom, als de actie daarna uit de kolom is gehaald maar als secundaire actie
+   * (all_conversions) doortelt: geen kapotte meting, wel een voorbehoud bij vergelijkingen (review 12 december 2026:
+   * een GA4-belactie heette "telt niets meer sinds februari", terwijl hij elke maand als secundaire actie doortelde).
+   * Dan is `stopt` null.
+   */
+  uitKolom: string | null;
   aandeelTelling: number;
   aandeelWaarde: number;
   telling12: number;
@@ -280,9 +292,10 @@ function reeksenVan(rijen: readonly ActieMaandRij[], acties: readonly ActieInfo[
       waarde12: 0,
     };
     const m = String(r.month).slice(0, 10);
-    const t = reeks.perMaand.get(m) ?? { telling: 0, waarde: 0 };
+    const t = reeks.perMaand.get(m) ?? { telling: 0, waarde: 0, alle: null };
     t.telling += n(r.conversions);
     t.waarde += n(r.conversions_value);
+    if (r.all_conversions !== undefined && r.all_conversions !== null) t.alle = (t.alle ?? 0) + n(r.all_conversions);
     reeks.perMaand.set(m, t);
     per.set(id, reeks);
   }
@@ -363,8 +376,14 @@ export function perActieAnalyse(rijen: readonly ActieMaandRij[], acties: readonl
     const na = venster.filter((m) => m > laatste);
     const genoegLeeg = na.length >= BREUK_MIN_LEGE_MAANDEN || (r.import && na.length >= 1);
     const verwachtNa = genoegLeeg ? verwachting(r, span, na, kosten) : { telling: 0, waarde: 0 };
-    const stopt = genoegLeeg && verwachtNa.telling >= minVerwacht ? laatste : null;
-    if (!begint && !stopt) continue;
+    const leegInKolom = genoegLeeg && verwachtNa.telling >= minVerwacht;
+    // Telt de actie in die lege maanden als secundaire actie door (all_conversions bij zijn tempo), dan is hij uit de
+    // kolom gehaald, niet kapot. Zonder all_conversions blijft het een stop: dat is niet te onderscheiden.
+    const alleNa = na.reduce((s, m) => s + (r.perMaand.get(m)?.alle ?? 0), 0);
+    const alleBekend = na.some((m) => r.perMaand.get(m)?.alle != null);
+    const uitKolom = leegInKolom && alleBekend && alleNa >= minVerwacht && alleNa >= verwachtNa.telling / 2 ? laatste : null;
+    const stopt = leegInKolom && !uitKolom ? laatste : null;
+    if (!begint && !stopt && !uitKolom) continue;
 
     const soortTekst = `${r.import ? "offline import, " : ""}${SOORT_LABEL[r.soort]}`;
     const delen: string[] = [];
@@ -374,8 +393,9 @@ export function perActieAnalyse(rijen: readonly ActieMaandRij[], acties: readonl
         ? `is leeg in ${maandNaam(eindMaand)} (laatste upload: ${maandNaam(stopt)})`
         : `telt niets meer sinds ${maandNaam(plusMaanden(stopt, 1))}`);
     }
+    if (uitKolom) delen.push(`is sinds ${maandNaam(plusMaanden(uitKolom, 1))} uit de conversiekolom gehaald en telt nog als secundaire conversie (${eenDecimaal(alleNa)} in ${maandBereik(na[0], na[na.length - 1])})`);
     breuken.push({
-      actieId: r.id, naam: r.naam, soort: r.soort, import: r.import, begint, stopt,
+      actieId: r.id, naam: r.naam, soort: r.soort, import: r.import, begint, stopt, uitKolom,
       aandeelTelling, aandeelWaarde, telling12: r.telling12, waarde12: r.waarde12,
       gemisteWaarde: stopt ? verwachtNa.waarde : 0,
       tekst: `'${r.naam}' (${soortTekst}) ${delen.join(" en ")}`,
@@ -425,10 +445,28 @@ export function onvergelijkbareActies(pa: PerActie, a: readonly string[], b: rea
 }
 
 /** "jul t/m okt 2026" voor de maanden waarin een actie iets telde binnen het venster. */
-export function actieveMaandenTekst(pa: PerActie, actieId: string): string | null {
+/** De maanden van het venster waarin een actie iets telde (telling of waarde), oplopend; leeg als hij niets telde. */
+export function actieveMaanden(pa: PerActie, actieId: string): string[] {
   const r = pa.reeksen.find((x) => x.id === actieId);
-  if (!r) return null;
-  const actief = pa.venster.filter((m) => actiefIn(r, m));
+  return r ? pa.venster.filter((m) => actiefIn(r, m)) : [];
+}
+
+export function actieveMaandenTekst(pa: PerActie, actieId: string): string | null {
+  const actief = actieveMaanden(pa, actieId);
   if (actief.length === 0) return null;
   return maandBereik(actief[0], actief[actief.length - 1]);
+}
+
+/**
+ * Ingeschakelde acties die in alle rijen (24 maanden) nooit iets telden: geen conversie, geen waarde en geen enkele
+ * all_conversion. null als all_conversions niet gelezen is (oudere rijen): dan telt een secundaire actie altijd 0 en is
+ * "nooit geteld" niet te onderscheiden van "telt buiten de kolom" (review 12 december 2026: drie imports van een belkoppeling
+ * en een CRM stonden ingeschakeld en telden in 24 maanden niets).
+ */
+export function nooitGeteld(acties: readonly ActieInfo[], rijen: readonly ActieMaandRij[]): ActieInfo[] | null {
+  if (!rijen.some((r) => r.all_conversions !== undefined && r.all_conversions !== null)) return null;
+  const geteld = new Set(rijen
+    .filter((r) => n(r.conversions) > 0 || n(r.conversions_value) > 0 || n(r.all_conversions) > 0)
+    .map((r) => String(r.conversion_action_id)));
+  return acties.filter((a) => a.status === "ENABLED" && !geteld.has(String(a.id)));
 }

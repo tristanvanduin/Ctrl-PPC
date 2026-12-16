@@ -245,7 +245,8 @@ async function main() {
 
   console.log("5. #18/#30: de uitsluitingen gelezen, drempels, merktermen, alleen eigen type");
   // Jury: "#18 en #30 geven 'Onvoldoende' op negatives zonder naar negatives te kijken. #30 is een kopie van #18."
-  check("#18 leest ads_negative_keywords", rij(18).comments.includes("Uitsluitingen:") && rij(18).comments.includes("via uitsluitingslijsten"), rij(18).comments);
+  // Sinds 12 december 2026 in de actieve campagnes, met de eenheid erbij (koppelingen van lijsten, niet "via lijsten").
+  check("#18 leest ads_negative_keywords", rij(18).comments.includes("Uitsluitingen in de") && rij(18).comments.includes("koppelingen van uitsluitingslijsten"), rij(18).comments);
   check("#18 zegt nergens 'waste'", !/waste/i.test(rij(18).comments) && rij(18).comments.includes("zonder geregistreerde conversie"), rij(18).comments);
   // Eigenaar, vraag 5 (10 dec 2026): een kandidaat pas met bewijs (kosten van ~3x de CPA van het type bij nul conversies).
   // "cheap couch near me" (520) en "ikea leather chair" (410) bij een Search-CPA van 351 zijn volgen, geen kandidaat (was:

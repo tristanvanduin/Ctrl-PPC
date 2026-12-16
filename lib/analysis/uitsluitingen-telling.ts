@@ -114,6 +114,9 @@ interface FunctieRij { soort: string; niveau: string | null; match_type: string 
 /** De rijen van uitsluitingen_inventaris (migratie 133) als inventaris; null als de vorm niet klopt. */
 export function inventarisUitFunctie(rijen: readonly FunctieRij[], campagnes: number): UitsluitingenInventaris | null {
   if (!Array.isArray(rijen)) return null;
+  // De functie geeft altijd de vijf samenvattende rijen (uniek_los en verder), ook zonder één uitsluiting. Een antwoord
+  // zonder is niet de functie (een nep, een lege rpc): dan zouden alle tellingen 0 lezen. Terug naar de tellingen.
+  if (!rijen.some((r) => r.soort === "uniek_los")) return null;
   const inv: UitsluitingenInventaris = {
     campagnes,
     rijen: { campaign: leegPerMatch(), ad_group: leegPerMatch(), shared_set: leegPerMatch() },
