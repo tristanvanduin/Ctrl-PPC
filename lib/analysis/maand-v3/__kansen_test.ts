@@ -66,7 +66,9 @@ check("de rangorde over juni t/m oktober: Alfa (30.000 op 10.000), Beta, Shoppin
 const k = bouwKansen(basis());
 const rend = k.filter((x) => x.soort === "rendement_verkopen");
 check("rendement: de bovenste drie, met het aantal verkopen erbij", rend.length === 3 && rend.every((x) => /\d verkop/.test(x.onderbouwing)) && /Plaats 1 van 4 campagnes met minstens 2 verkopen/.test(rend[0].onderbouwing), rend.map((x) => x.onderbouwing).join(" || "));
-check("onder 30 verkopen geen omzetbedrag (geen US$)", k.every((x) => !/US\$|\$\s?\d/.test(x.onderbouwing)), k.map((x) => x.onderbouwing).join(" || "));
+// Per campagne geen omzetbedrag onder de 30 verkopen; de winstgevendheid van het HELE account noemt de bedragen wel (jury
+// maandrun 12 december 2026, verbeterpunt 5: kosten per verkoop en ROAS op gemeten verkopen, tegen break-even).
+check("onder 30 verkopen geen omzetbedrag per campagne (geen US$)", k.filter((x) => x.soort !== "winstgevendheid").every((x) => !/US\$|\$\s?\d/.test(x.onderbouwing)), k.map((x) => x.onderbouwing).join(" || "));
 check("elke kans eindigt op een vraag", k.every((x) => x.vraag.trim().endsWith("?")));
 const budget = k.find((x) => x.soort === "budgetverlies");
 check("verlies door budget: alleen bij een campagne in de bovenste helft (Alfa, niet GAMMA_MERK)", !!budget && budget.object === ALFA && !k.some((x) => x.soort === "budgetverlies" && x.object === GAMMA_MERK), JSON.stringify(k.map((x) => [x.soort, x.object])));
@@ -124,6 +126,22 @@ check("geen kansen: geen sectie", kansenSectie([]) === "");
   check("rood: het opschalen wacht op de meetfix", /meetfix/i.test(kansRood?.gevolgen.kandidaatActies[0]?.wanneer ?? ""), kansRood?.gevolgen.kandidaatActies[0]?.wanneer);
   // In de keten (stelDiagnoses) met een gezonde meting: ongewijzigd.
   check("(de keten met een gezonde meting: ongewijzigd)", stelDiagnoses(blad, ctx({ doelenIngesteld: true })).diagnoses.some((d) => d.detector === "budget" && d.uitkomst === "oranje"));
+}
+
+// ── Jury maandrun 12 december 2026, verbeterpunten 5 en 6 ──────────────────────
+// Op de oude code: geen winstgevendheid, geen break-even, plaats 5 van 9 heette "bovenste helft", en een verliespost of een
+// campagne "zonder kans om op te schalen" kon toch een budgetkans krijgen.
+{
+  const winst = bouwKansen(basis({ marge: { fractie: 0.3, opgegeven: false } }));
+  const w = winst.find((x) => x.soort === "winstgevendheid");
+  check("5: winstgevendheid bovenaan, met kosten per verkoop en break-even uit de marge", winst[0]?.soort === "winstgevendheid" && !!w && /ROAS op verkopen 1,59, kosten per verkoop US\$\s4\.474, ONDER break-even \(ROAS 3,33 bij 30% marge\)/.test(w.onderbouwing) && /De marge is een aanname/.test(w.onderbouwing), w?.onderbouwing);
+  check("5: elke rendementskans staat tegen break-even", winst.filter((x) => x.soort === "rendement_verkopen").every((x) => /break-even \(ROAS 3,33/.test(x.onderbouwing)), winst.filter((x) => x.soort === "rendement_verkopen").map((x) => x.onderbouwing).join(" || "));
+  check("5: zonder marge geen oordeel over winst", /Zonder marge is er geen break-even/.test(bouwKansen(basis()).find((x) => x.soort === "winstgevendheid")?.onderbouwing ?? ""));
+  const budgetKans = k.find((x) => x.soort === "budgetverlies");
+  check("6: de bovenste helft noemt de plaats (1 van 4)", !!budgetKans && /plaats 1 van 4/.test(budgetKans.onderbouwing), budgetKans?.onderbouwing);
+  check("6: plaats 3 van 4 (onder floor(n/2)) is niet de bovenste helft", !k.some((x) => x.soort === "budgetverlies" && /plaats [34] van 4/.test(x.onderbouwing)));
+  const zonder = bouwKansen(basis({ geenSchaalkans: new Map([[budgetKans?.object.toLowerCase() ?? "", "verliespost"]]) }));
+  check("6: een campagne die een diagnose geen schaalkans geeft, krijgt geen budgetkans", !!budgetKans && !zonder.some((x) => x.soort === "budgetverlies" && x.object === budgetKans.object));
 }
 
 // ── Review ronde 3 ──────────────────────────────────────────────────────────

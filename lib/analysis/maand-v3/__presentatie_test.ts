@@ -7,6 +7,7 @@
 // S-02) en in elke actierij hetzelfde meetvenster ("Wijzig niets anders aan X in dezelfde twee weken"). Op de oude code
 // faalt elk blok (geen stapAlineas, klantTekst of WANNEER_KOP; de tabel had de zin in elke rij). Namen verzonnen.
 
+import { geenSchaalkansUit } from "./kansen";
 import { actieTabel, klantTekst, MEETVENSTER_VOETNOOT, stapAlineas, stapAlineaTekst, STAPPEN_KORT_KOP, WANNEER_KOP } from "./format";
 import type { Actierij } from "./format";
 
@@ -75,6 +76,19 @@ check("K4: een feitelijke verleden tijd is geen advies", stapAlineaTekst("De cam
 check("klein 4: een conversieactie met underscores blijft zoals in Google Ads", klantTekst("De actie chat_widget_click GTM telde 40 keer.").includes("chat_widget_click GTM"));
 check("klein 4: 'account gads-123: x' wordt 'het account: x'", klantTekst("Op account gads-123: de meting is rood.") === "Op het account: de meting is rood.", klantTekst("Op account gads-123: de meting is rood."));
 check("klein 4: 'Waarde: null' wordt 'Waarde: onbekend'", klantTekst("Waarde: null") === "Waarde: onbekend", klantTekst("Waarde: null"));
+
+// Jury maandrun 12 december 2026, punten 6, 8 en 10: een stapsamenvatting spreekt "bewust niet" niet tegen, zonder Engels
+// jargon, en "veilingvraag" voor de groei van de vertoningen. Op de oude code bleven deze zinnen staan.
+check("6: 'directe containment via productuitsluitingen is noodzakelijk' gaat uit de stapalinea", stapAlineaTekst("Er zijn 300 producten zonder verkoop. Directe containment via productuitsluitingen is noodzakelijk om budget vrij te spelen.") === "Er zijn 300 producten zonder verkoop.", stapAlineaTekst("Er zijn 300 producten zonder verkoop. Directe containment via productuitsluitingen is noodzakelijk om budget vrij te spelen."));
+check("10: geen Engels jargon in de stapalinea", !/containment|CVR-lekkage|creative fatigue/i.test(stapAlineaTekst("De teksten kampen met CVR-lekkage. Demand Gen kampt met creative fatigue.")), stapAlineaTekst("De teksten kampen met CVR-lekkage. Demand Gen kampt met creative fatigue."));
+check("8: 'veilingvraag' wordt 'het aantal vertoningen'", /het aantal vertoningen binnen Search/i.test(stapAlineaTekst("De veilingvraag binnen Search groeide (+68,8%).")), stapAlineaTekst("De veilingvraag binnen Search groeide (+68,8%)."));
+check("6: een verliespost en 'geen kans om op te schalen' geven geen schaalkans", (() => {
+  const m = geenSchaalkansUit([
+    { id: "D1", regel: "B-04", detector: "verlies", uitkomst: "oranje", label: "mogelijke verliespost", toelichting: "", bewijs: [], zekerheid: "laag", campagnes: ["Zoek Een"], gevolgen: { verboden: [], verplicht: [], vragen: [], kandidaatActies: [] } },
+    { id: "D2", regel: "A-13", detector: "budget", uitkomst: "groen", label: "budgetverlies, maar geen kans om op te schalen", toelichting: "", bewijs: [], zekerheid: "middel", campagnes: ["Zoek Twee"], gevolgen: { verboden: [], verplicht: [], vragen: [], kandidaatActies: [] } },
+  ]);
+  return m.get("zoek een") === "een (mogelijke) verliespost" && m.get("zoek twee") === "geen kans om op te schalen";
+})());
 
 console.log(`presentatie: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

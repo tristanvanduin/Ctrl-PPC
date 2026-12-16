@@ -39,6 +39,7 @@ import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/week
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
 import { eigenWijzigingen, negatievenNaFocus } from "@/lib/analysis/maand-v3/recente-wijzigingen";
 import { productKostenUit } from "@/lib/analysis/maand-aanbevelingen";
+import { geenSchaalkansUit, margeVoorKansen } from "@/lib/analysis/maand-v3/kansen";
 import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
 import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 import { addDays } from "@/lib/reporting-date";
@@ -4145,6 +4146,9 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       impressieAandeel: isData as Record<string, unknown>[], campagneMeta: campaignMetaData as Record<string, unknown>[],
       catalogus: syncStand.catalogus, campagnesMetDoelgroep: await laadCampagnesMetDoelgroep(supabase, clientId, monthsAgo(3), periodEnd),
       metingRood: metingRoodVoorPoort, wijzigingen: recenteWijzigingen, vandaag: vandaagKans,
+      // Jury 12 december, verbeterpunten 5 en 6: break-even uit de marge van het blad (D19), en één oordeel per campagne.
+      marge: margeVoorKansen(feitenblad),
+      geenSchaalkans: geenSchaalkansUit(diagnoses),
     });
     const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen), evaluatiepunten });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).

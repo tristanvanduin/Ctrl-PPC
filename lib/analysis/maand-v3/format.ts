@@ -474,10 +474,16 @@ const KLANTWOORDEN: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bspend\b/gi, "kosten"],
   [/\b(?:ad|advertentie)\s+\d{6,}\b/gi, "een advertentie"],
   [/\bDESKTOP\b/g, "desktop"], [/\bMOBILE\b/g, "mobiel"], [/\bTABLET\b/g, "tablet"],
+  // Jury maandrun 12 december 2026, punten 8 en 10: Engels jargon en een label dat iets anders zegt dan het getal. "De
+  // veilingvraag is gezond (+68,8%)" ging over de groei van de vertoningen, niet over de vraag.
+  [/\bcontainment\b/gi, "inperken"],
+  [/\bCVR-lekkage\b/gi, "een lagere conversieratio"],
+  [/\bcreative fatigue\b/gi, "slijtage van de advertenties"],
+  [/\bveilingvraag\b/gi, "het aantal vertoningen"],
 ];
 
 /** Een zin die een ingreep voorschrijft: die hoort in de actietabel (door de actiepoort), niet in een stapalinea. */
-const ADVIESZIN = /\b(?:vereist|vereisen|moet(?:en)?\s+(?:\w+\s+){0,3}(?:worden|verhoogd|verlaagd|gepauzeerd|uitgesloten|aangepast)|stop(?=\s|$)|stoppen\b|stopzet\w*|sluit\s+(?:\w+\s+){0,6}uit\b|uitsluiten\b|uitsluiting\s+van|verhoog\b|verhogen\b|verlaag\b|verlagen\b|pauzeer\b|pauzeren\b|schaal\s+(?:\w+\s+){0,3}op\b|opschalen\b|bodcorrectie\w*|biedaanpassing\w*|aanbevolen|raden?\s+(?:\w+\s+){0,3}aan\b|advies\s*:)/i;
+const ADVIESZIN = /\b(?:vereist|vereisen|moet(?:en)?\s+(?:\w+\s+){0,3}(?:worden|verhoogd|verlaagd|gepauzeerd|uitgesloten|aangepast)|stop(?=\s|$)|stoppen\b|stopzet\w*|sluit\s+(?:\w+\s+){0,6}uit\b|uitsluiten\b|uitsluiting\s+van|verhoog\b|verhogen\b|verlaag\b|verlagen\b|pauzeer\b|pauzeren\b|schaal\s+(?:\w+\s+){0,3}op\b|opschalen\b|bodcorrectie\w*|biedaanpassing\w*|aanbevolen|raden?\s+(?:\w+\s+){0,3}aan\b|advies\s*:|noodzakelijk\b|is\s+nodig\b|dient\s+(?:\w+\s+){0,3}te\b|\w*uitsluiting(?:en)?\s+(?:\w+\s+){0,4}(?:is|zijn)\s+(?:\w+\s+){0,2}(?:nodig|noodzakelijk|gewenst))/i;
 /** Een oordeel over apparaten of ROAS: bij een rode meting niet in het klantdocument (jury punt 168). */
 const APPARAAT_OF_ROAS = /\b(?:desktop|mobiel\w*|mobile|tablet\w*|apparaat\w*|apparaten|device\w*|roas)\b/i;
 
