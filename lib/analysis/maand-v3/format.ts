@@ -52,6 +52,7 @@ import type { Diagnose, KandidaatActie, MeetLichten, PoortRegelId } from "./diag
 import { meetLichtenUit } from "./meting-lichten";
 import { VRAAG_VERDWENEN_KERN } from "./detectoren-blok-c-data";
 import { BASIS_YOY_GELIJKE_DEFINITIE } from "./diagnose-feiten";
+import { CATCH_VRAAG_KERN } from "./detector-catch";
 import { genoemdeCampagnes, isPortfolio, keurBiedOverstap, stapOverOpSlimBieden, strengsteBand } from "./biedlat";
 import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
@@ -752,7 +753,9 @@ export function kiesVragen(diagnoses: readonly Diagnose[], vasteVragen: readonly
   // Een verdwenen verkoopactie (de maand is niet te lezen tot de import binnen is) gaat vóór elke andere vraag.
   const meet = [...new Set(uit(true))].sort((a, b) => Number(b.includes(VRAAG_VERDWENEN_KERN)) - Number(a.includes(VRAAG_VERDWENEN_KERN)));
   const doel = diagnoses.some((d) => d.gevolgen.vragen.includes(DOELVRAAG)) ? [DOELVRAAG] : [];
-  const volgorde = [...new Set([...meet.slice(0, MAX_MEETVRAGEN_VOORAAN), ...doel, ...vasteVragen, ...meet.slice(MAX_MEETVRAGEN_VOORAAN), ...uit(false)])];
+  // Jury 12 december, verbeterpunt 4: een vastgesteld Catch-mechanisme is een harde vraag in de top drie, na de eerste meetvraag.
+  const hard = uit(false).filter((q) => q.includes(CATCH_VRAAG_KERN));
+  const volgorde = [...new Set([...meet.slice(0, 1), ...hard, ...meet.slice(1, MAX_MEETVRAGEN_VOORAAN), ...doel, ...vasteVragen, ...meet.slice(MAX_MEETVRAGEN_VOORAAN), ...uit(false)])];
   return { vragen: volgorde.slice(0, MAX_VRAGEN), overloop: volgorde.slice(MAX_VRAGEN) };
 }
 

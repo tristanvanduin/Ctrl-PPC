@@ -12,6 +12,8 @@
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__detector_catch_test.ts.
 
 import { maandPlus } from "@/lib/eval/cijfercontrole";
+import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
+import { metValutateken } from "@/lib/format/bedrag";
 import { naamKern } from "./actieregels";
 import type { Diagnose } from "./diagnose-types";
 import { maandTekst, type FeitenBlad } from "./feitenblad";
@@ -58,17 +60,114 @@ export function catchParen(blad: FeitenBlad, krimp: readonly string[], nietMee: 
 export const CATCH_VRAAG = (p: readonly CatchPaar[]): string =>
   `Sinds ${maandTekst(p[0].vanaf)} staan er nieuwe campagnes naast de Shopping-campagnes van dezelfde merken (${p.slice(0, 3).map((x) => `"${x.nieuw}" naast "${x.hoofd}"`).join(", ")}). Die nieuwe campagnes doen vrijwel niet mee, en de hoofdcampagnes verloren in dezelfde maanden veilingen. Is het non-brand-verkeer bewust naar de nieuwe campagnes geleid (uitsluitingen of prioriteit), en met welk bod?`;
 
+// ── Het mechanisme STELLIG (jury maandrun 12 december 2026, verbeterpunt 4) ─────────────────
+//
+// De vraag "wordt het verkeer weggeleid?" stond er, terwijl de data het antwoord had: de drie Catch-campagnes op
+// shopping_priority 2 tegen 0 voor de hoofdcampagnes (Google kiest bij overlap de hoogste prioriteit, wat het bod ook is),
+// 243 productgroepen met een bod van 0,05 in de wijzigingsgeschiedenis, en 209 geschikte producten met de Google-issue
+// "low_manual_bids". Met de prioriteit en een laag bod (uit de geschiedenis of als Google-issue) is het een vastgesteld
+// mechanisme, met een actie en een harde vraag.
+
+type Rij = Record<string, unknown>;
+
+/** Een productgroepbod tot en met dit bedrag heet laag: een bod dat in een veiling voor meubels niets wint. Herkomst: eigen afleiding, de 0,05 van de run is ruim tien keer lager dan de laagste CPC van de hoofdcampagnes. */
+export const CATCH_BOD_LAAG_MAX = 0.1;
+/** Het herkenbare deel van de harde vraag: kiesVragen (format.ts) zet die vraag direct na de eerste meetvraag. */
+export const CATCH_VRAAG_KERN = "staat op een hogere Shopping-prioriteit dan";
+
+export interface CatchMechanisme {
+  paar: CatchPaar;
+  prioriteitNieuw: number;
+  prioriteitHoofd: number;
+  /** Het laagste productgroepbod in de nieuwe campagne uit de wijzigingsgeschiedenis, met het aantal groepen en de datum. */
+  bod: { bedrag: number; groepen: number; datum: string } | null;
+  /** Geschikte producten met de Google-issue "low_manual_bids" (ads_shopping_products); null: niet gemeten. */
+  lageBiedingen: number | null;
+}
+
+const num = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/**
+ * Het mechanisme van een catch-paar: de nieuwe campagne staat op een HOGERE Shopping-prioriteit dan de hoofdcampagne, en
+ * biedt laag (productgroepen op hoogstens CATCH_BOD_LAAG_MAX in de geschiedenis, of producten met "low_manual_bids").
+ * Null als een van beide niet vast te stellen is: dan blijft het een vraag.
+ */
+export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly CampagneStrategie[] | null; wijzigingen?: readonly Rij[] | null; catalogus?: readonly Rij[] | null }): CatchMechanisme | null {
+  const prio = (naam: string) => opts.strategieen?.find((c) => c.naam.toLowerCase() === naam.toLowerCase())?.shoppingPrioriteit ?? null;
+  const pn = prio(paar.nieuw), ph = prio(paar.hoofd);
+  if (pn === null || pn === undefined || ph === null || ph === undefined || !(pn > ph)) return null;
+  // De productgroepen van de nieuwe campagne met hun bod (AD_GROUP_CRITERION met een listingGroup en cpcBidMicros).
+  const biedingen: Array<{ bod: number; datum: string }> = [];
+  for (const r of opts.wijzigingen ?? []) {
+    if (String(r.campaign_name ?? "").trim().toLowerCase() !== paar.nieuw.toLowerCase()) continue;
+    if (String(r.resource_type ?? "").toUpperCase() !== "AD_GROUP_CRITERION") continue;
+    const nv = String(r.new_value ?? "");
+    if (!/listingGroup/.test(nv)) continue;
+    const m = nv.match(/"cpcBidMicros"\s*:\s*"?(\d+)/);
+    if (m) biedingen.push({ bod: Number(m[1]) / 1_000_000, datum: String(r.change_datetime ?? "").slice(0, 10) });
+  }
+  const laag = biedingen.filter((b) => b.bod <= CATCH_BOD_LAAG_MAX);
+  const bod = laag.length > 0 ? { bedrag: Math.min(...laag.map((b) => b.bod)), groepen: laag.length, datum: laag.map((b) => b.datum).sort()[0] } : null;
+  const lageBiedingen = opts.catalogus ? opts.catalogus.filter((p) => /low_manual_bids/i.test(String(p.issues ?? "")) && String(p.status ?? "").toUpperCase() !== "NOT_ELIGIBLE").length : null;
+  if (!bod && !(lageBiedingen && lageBiedingen > 0)) return null;
+  return { paar, prioriteitNieuw: pn, prioriteitHoofd: ph, bod, lageBiedingen };
+}
+
+const nl = (v: number, dec = 2) => new Intl.NumberFormat("nl-NL", { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
+
+/** De vaststelling in gewone taal. */
+export function catchVaststelling(m: CatchMechanisme, valuta: string | null): string {
+  return [
+    `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}" (${m.prioriteitNieuw} tegen ${m.prioriteitHoofd}): bij overlap wint de campagne met de hoogste prioriteit, wat het bod ook is`,
+    m.bod ? `en haar productgroepen bieden ${metValutateken(nl(m.bod.bedrag), valuta)} (${m.bod.groepen} groepen, aangemaakt op ${m.bod.datum})` : "",
+    m.lageBiedingen && m.lageBiedingen > 0 ? `Google meldt bij ${m.lageBiedingen} geschikte producten "low_manual_bids" (bod te laag om te vertonen)` : "",
+  ].filter(Boolean).join("; ");
+}
+
 /**
  * Het aanbod (S-02) met de catch-opzet erbij: de toelichting noemt het verband, de vraag komt vooraan en de actie loopt
  * eerst de nieuwe opzet na. Zonder paar: het aanbod ongewijzigd.
  */
-export function koppelCatchAanAanbod(aanbod: readonly Concept[], budget: readonly Concept[], blad: FeitenBlad): Concept[] {
+export function koppelCatchAanAanbod(aanbod: readonly Concept[], budget: readonly Concept[], blad: FeitenBlad, mechanismeOpts: Parameters<typeof catchMechanisme>[1] = {}): Concept[] {
   const nietMee = budget.filter((d) => d.regel === "A-14" && d.uitkomst === "rood").flatMap((d) => d.campagnes ?? []);
   if (nietMee.length === 0) return [...aanbod];
   return aanbod.map((d) => {
     if (d.regel !== "S-02" || d.uitkomst !== "rood") return d;
     const paren = catchParen(blad, d.campagnes ?? [], nietMee);
     if (paren.length === 0) return d;
+    // Stellig als de data het mechanisme laat zien (prioriteit plus een laag bod): een vastgesteld feit, een actie die
+    // het bod of de prioriteit terugzet als het niet bewust is, en een harde vraag vooraan.
+    const mech = paren.map((p) => catchMechanisme(p, mechanismeOpts)).filter((x): x is CatchMechanisme => !!x);
+    if (mech.length > 0) {
+      const vast = mech.slice(0, 3).map((m) => catchVaststelling(m, blad.valuta)).join(". ");
+      const hard = `${mech.slice(0, 3).map((m) => `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}"`).join("; ")}, met een bod dat niets wint. Is dat bewust? Zo niet, dan zetten wij het bod of de prioriteit terug, want de hoofdcampagnes krijgen dat verkeer nu niet.`;
+      return {
+        ...d,
+        label: `Shopping wordt afgeknepen door de Catch-opzet: de nieuwe campagnes staan op een hogere prioriteit met een bod dat niet meedoet (${mech.slice(0, 3).map((m) => m.paar.hoofd).join(", ")})`,
+        toelichting: `${d.toelichting}. Vastgesteld: ${vast}.`,
+        zekerheid: "hoog",
+        campagnes: [...new Set([...(d.campagnes ?? []), ...mech.map((m) => m.paar.nieuw)])],
+        gevolgen: {
+          ...d.gevolgen,
+          vragen: [hard, ...d.gevolgen.vragen],
+          kandidaatActies: [{
+            object: mech[0].paar.nieuw,
+            ingreep: `Bevestigen of de Catch-opzet bewust is; zo niet, het bod van de productgroepen in ${mech.slice(0, 3).map((m) => `"${m.paar.nieuw}"`).join(", ")} naar het niveau van de hoofdcampagne, of de prioriteit terug naar die van ${mech.slice(0, 3).map((m) => `"${m.paar.hoofd}"`).join(", ")}`,
+            waarom: "De nieuwe campagnes staan op een hogere Shopping-prioriteit dan de hoofdcampagnes en bieden te laag om te vertonen: het verkeer dat ze vangen, verliest het account",
+            verwachtEffect: "De hoofdcampagnes krijgen hun veilingen terug; geen bedrag te noemen",
+            risico: "Laag: een bod of prioriteit terugzetten is met één wijziging terug te draaien",
+            wanneer: "nu, na de bevestiging",
+            laag: "structuur",
+            waaromNuZo: `Gemeten: ${vast}`,
+            conflicten: [],
+            bijSucces: "De geschikte vertoningen van de hoofdcampagnes herstellen",
+            bijMislukking: "De vorige prioriteit en het vorige bod terugzetten",
+            bewijs: d.bewijs,
+            wie: "Bureau, met de klant",
+          }, ...d.gevolgen.kandidaatActies],
+        },
+      };
+    }
     const zin = `Samen met de nieuwe opzet: ${paren.slice(0, 3).map((p) => `"${p.nieuw}" (nieuw sinds ${maandTekst(p.vanaf)}, doet niet mee) naast "${p.hoofd}"`).join("; ")}: wordt het non-brand-verkeer weggeleid naar een campagne die niet meebiedt? Een vraag, geen oorzaak: de timing valt samen, de reden staat niet in de data`;
     return {
       ...d,

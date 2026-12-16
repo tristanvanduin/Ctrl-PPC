@@ -141,6 +141,11 @@ export interface DiagnoseContext {
    * campagnes dezelfde acties gebruiken (eigenaar, vraag 4). Weggelaten of null: niet gesynct, dan onbekend.
    */
   conversieactieMaanden?: readonly Rij[] | null;
+  /**
+   * ads_shopping_products (pakket 1): de catalogus met de issues per product. De Catch-detector telt de geschikte producten
+   * met "low_manual_bids" (jury 12 december, verbeterpunt 4). Weggelaten of null: niet gemeten.
+   */
+  catalogus?: readonly Rij[] | null;
 }
 
 export interface DiagnoseUitslag {
@@ -1468,7 +1473,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     ...breuk,
     seizoen.concept,
     diagnoseMix(blad, meetbreuken),
-    ...koppelCatchAanAanbod(aanbod, budgetConcepten, blad),
+    ...koppelCatchAanAanbod(aanbod, budgetConcepten, blad, { strategieen: ctx.strategieen, wijzigingen: ctx.wijzigingen, catalogus: ctx.catalogus }),
     ...budgetConcepten,
     wijzigingenConcept,
     ...diagnoseVerlies(blad, metingRood, leads, "deze maand", meting.lichten?.telling === "rood", metingGroen),

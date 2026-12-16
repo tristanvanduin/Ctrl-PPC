@@ -2652,6 +2652,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       doelgroeplijsten,
       // Auto-Apply (besluit eigenaar 11 december 2026): AA-01; null = niet beoordeeld.
       autoApply: syncStand.autoApply,
+      // Jury 12 december, verbeterpunt 4: de Catch-detector telt de producten met "low_manual_bids".
+      catalogus: syncStand.catalogus,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;
