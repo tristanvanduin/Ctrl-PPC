@@ -148,8 +148,8 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
-import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, regioSectie, productenGeaggregeerd, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN } from "@/lib/analysis/maand-segmenten";
-import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, afgekapteInvoer, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
+import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, regioSectie, productenGeaggregeerd, productStaartRegels, advertentiesGeaggregeerd, advertentieStaartRegels, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN, MAX_PRODUCTRIJEN_ALLE } from "@/lib/analysis/maand-segmenten";
+import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
 import { poortVoorAnalyse, bewaakUitvoer, metExtraOordeel } from "@/lib/sync/volledigheid-lezen";
 import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
 import { zoektermenJaarOpJaar } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
@@ -157,7 +157,7 @@ import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
@@ -2102,7 +2102,8 @@ export async function POST(request: NextRequest) {
         : supabase.from("ads_campaign_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd).order("month"),
       supabase.from("ads_campaign_metadata").select("*").eq("client_id", clientId),
       // Dimensional data for new steps
-      supabase.from("ads_creative_performance").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("impressions", { ascending: false }).limit(100),
+      // Alle advertentierijen (gepagineerd), niet de 100 met de meeste vertoningen (besluit eigenaar 13 december 2026).
+      laadAdvertentiesMaanden(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("advertenties")),
       supabase.from("ads_audience_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
       // Alleen het account (level = 'account'): de tabel heeft per maand ook een rij per campagne en apparaat, en de tabel
       // in de prompt van stap 10 telde het account zo twee keer (oktober 2026: 5 accountrijen plus 38 campagnerijen).
@@ -2123,7 +2124,7 @@ export async function POST(request: NextRequest) {
       // Alle productrijen van de drie maanden, met alleen de kolommen die stap 6 leest; stap 6 krijgt ze per product
       // opgeteld (productenGeaggregeerd). Tot 11 december: de 300 duurste DAGrijen met select * (91k tokens, een deel van
       // de producten; jury verbeterpunt 10).
-      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select(PRODUCT_KOLOMMEN).eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).order("id").range(van, tot), "google_ads_product_performance", { max: 20_000 })
+      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select(PRODUCT_KOLOMMEN).eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).order("id").range(van, tot), "google_ads_product_performance", { max: MAX_PRODUCTRIJEN_ALLE })
         .then((r) => ({ data: r.rijen, afgekapt: r.afgekapt }), (e: unknown) => { logger.warn("[monthly] productrijen niet geladen", e); return { data: [] as Record<string, unknown>[], afgekapt: false }; }),
       supabase.from("google_ads_checkout_funnel").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("date"),
       fetchClientContext(supabase, clientId),
@@ -2359,6 +2360,7 @@ export async function POST(request: NextRequest) {
     const keywordData = keywordRes.data ?? [];
     const enrichedProductData = enrichedProductRes.data ?? [];
     const productenStap6 = productenGeaggregeerd(enrichedProductData as Record<string, unknown>[], MAX_PRODUCT_RIJEN, { focusMaand: analysisMonth });
+    const advertentiesStap8 = advertentiesGeaggregeerd(creativeData as Record<string, unknown>[], undefined, { focusMaand: analysisMonth });
     // G4: live-termenset (campagnenamen, zoektermen, productnamen) voor de wereldkennis-check.
     const liveTermSet = Array.from(new Set([
       ...campaignData.map((row: Record<string, unknown>) => String(row.campaign_name || "")),
@@ -2507,7 +2509,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     // Welke bronnen op hun limiet stopten: hun feiten krijgen status "afgekapt" (feitenblad.ts).
     const afgekapt: Partial<Record<FeitNiveau, Afkapping>> = {};
     const zetAfgekapt = (niveau: FeitNiveau, a: Afkapping | null) => { if (a) afgekapt[niveau] = a; };
-    zetAfgekapt("advertentie", afkappingBijLimiet("ads_creative_performance", creativeData, 100));
+    if (creativeRes.afgekapt) zetAfgekapt("advertentie", { bron: "ads_creative_performance", geladen: creativeData.length, limiet: null });
     zetAfgekapt("doelgroep", afkappingBijLimiet("ads_audience_performance_monthly", audienceData, 100));
     zetAfgekapt("netwerk", afkappingBijLimiet("ads_network_performance_monthly", networkData, 100));
     // Uit de lezer zelf (ronde 3): een bron die op zijn plafond stopte, niet "precies de limiet van de query".
@@ -3670,8 +3672,9 @@ ${adgroupSection}`);
 ## Merchant snapshot status
 ${merchantSync.message}
 
-## Product Performance (verrijkt, per product en campagne; de ${productenStap6.rijen.length} duurste van ${productenStap6.totaal} in ${analysisMonth}${enrichedProductRes.afgekapt ? ", de productrijen zelf afgekapt" : ""})
+## Product Performance (verrijkt, per product en campagne; de ${productenStap6.rijen.length} duurste van ${productenStap6.totaal} in ${analysisMonth}${enrichedProductRes.afgekapt ? ", de productrijen zelf afgekapt in de database-lezer" : ""})
 De kolommen met een maand (${analysisMonth} en de maand ervoor) zijn die maand; kosten, conversies, waarde en roas ZONDER maand zijn de som over de laatste 3 maanden, geen cijfer van ${analysisMonth}.
+${productStaartRegels(productenStap6.staart)}
 \`\`\`
 ${toPromptTable(productenStap6.rijen)}
 \`\`\``
@@ -3794,9 +3797,10 @@ ${jaarOpJaar.sectie}`);
     } else {
       await runNarrativeStep(8, "Creative Performance", `Analyseer de creative performance voor client "${clientId}".
 
-## Creative Performance (laatste 3 maanden)
+## Creative Performance (per advertentie en campagne opgeteld, laatste 3 maanden; de ${advertentiesStap8.rijen.length} duurste van ${advertentiesStap8.totaal} in ${analysisMonth})
+${advertentieStaartRegels(advertentiesStap8.staart)}
 \`\`\`
-${toPromptTable(creativeData)}
+${toPromptTable(advertentiesStap8.rijen)}
 \`\`\``);
     }
 
@@ -4060,9 +4064,10 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       // Met de volledigheid (de tabellen zelf) de echte gaten; zonder (demo, terugtest) het oude dimensieprofiel.
       ...(enrichment.volledigheid ? ontbrekendUitVolledigheid(enrichment.volledigheid.oordelen) : ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax })),
       ...dekkingUitBlad(feitenblad.afgekapt, { uurschema: scheduleRes, focusMaand: analysisMonth }),
-      ...afgekapteInvoer([
-        { naam: "productprestaties (stap 6)", geladen: productenStap6.totaal, limiet: MAX_PRODUCT_RIJEN, op: "kosten", afgekapt: productenStap6.totaal > MAX_PRODUCT_RIJEN || !!enrichedProductRes.afgekapt },
-      ]),
+      // Besluit eigenaar (13 december 2026): de prompt toont de duurste producten en daaronder de totalen en de staart van
+      // ALLE producten; "deels bekeken" alleen nog als de database-lezer zelf op zijn plafond stopte.
+      ...(enrichedProductRes.afgekapt ? [{ naam: "productprestaties (stap 6)", reden: `deels: de lezer stopte op zijn plafond van ${MAX_PRODUCTRIJEN_ALLE} rijen; de rest niet bekeken` }] : []),
+      ...(creativeRes.afgekapt ? [{ naam: "advertenties (stap 8)", reden: "deels: de lezer stopte op zijn plafond; de rest niet bekeken" }] : []),
     ]);
     // Bovenaan een samenvatting van hooguit tien regels uit berekende cijfers en de eindaanbevelingen,
     // daarna de nabewerking (geen "target" zonder ingestelde doelen, geen weekclaim zonder weekdata)

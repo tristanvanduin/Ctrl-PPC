@@ -42,7 +42,7 @@ check("geen weekclaim zonder weekdata", (src.match(/\$\{GEEN_WEEKDATA_INSTRUCTIE
 console.log("\nDatagaten");
 check("stap 6 krijgt de Shopping-spend", /buildStep6NoDataFallback\(\{\s*shoppingKosten: shopping\.shopping/.test(src));
 // Sinds 11 december 2026 eerst de volledigheidscontrole (de tabellen zelf); zonder (demo, terugtest) het dimensieprofiel.
-check("de dekkingsregel krijgt de ontbrekende dimensies (en de afgekapte invoer)", /dekkingsRegel\(googleNarrativeSteps, \[[\s\S]{0,200}?\.\.\.\(enrichment\.volledigheid \? ontbrekendUitVolledigheid\(enrichment\.volledigheid\.oordelen\) : ontbrekendeDimensies\(/.test(src) && /\.\.\.afgekapteInvoer\(/.test(src));
+check("de dekkingsregel krijgt de ontbrekende dimensies (en de afgekapte invoer)", /dekkingsRegel\(googleNarrativeSteps, \[[\s\S]{0,200}?\.\.\.\(enrichment\.volledigheid \? ontbrekendUitVolledigheid\(enrichment\.volledigheid\.oordelen\) : ontbrekendeDimensies\(/.test(src) && /\.\.\.\(enrichedProductRes\.afgekapt \?/.test(src));
 const metShopping = buildStep6NoDataFallback({ shoppingKosten: 4781.80, totaleKosten: 28758.10 });
 check("stap 6 met Shopping-spend: geen 'Merchant Center koppeling', wel het aandeel", !/Merchant Center/.test(JSON.stringify(metShopping)) && /16,6%/.test(metShopping.narrative), metShopping.narrative);
 const validatie = validateStepOutput(6, {
@@ -76,7 +76,7 @@ check("het poortrapport staat in de kwaliteitspoort", /cijferpoort: cijferpoortS
 // Review B1 (GO4 #21, #59, #86): het blad rekent niet met een deel van de rijen.
 check("zoekwoorden volledig geladen (laadZoekwoordenMaanden), niet de 300 duurste", /laadZoekwoordenMaanden\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && !/ads_keyword_performance_monthly"\)[^\n]*\.limit\(300\)/.test(src));
 check("advertentiegroepen gepagineerd (laadAdvertentiegroepenMaanden)", /laadAdvertentiegroepenMaanden\(supabase, clientId, periodStart, periodEnd\)/.test(src) && !/from\("ads_adgroup_monthly"\)/.test(src));
-check("bronnen op hun limiet gaan als afgekapt naar het blad", /zetAfgekapt\("advertentie", afkappingBijLimiet\("ads_creative_performance", creativeData, 100\)\)/.test(src) && /zetAfgekapt\("doelgroep"/.test(src) && /if \(termsRes\.afgekapt\) zetAfgekapt\("zoekterm"/.test(src) && /afgekapt,\s*\n/.test(src));
+check("bronnen op hun limiet gaan als afgekapt naar het blad", /if \(creativeRes\.afgekapt\) zetAfgekapt\("advertentie"/.test(src) && /zetAfgekapt\("doelgroep"/.test(src) && /if \(termsRes\.afgekapt\) zetAfgekapt\("zoekterm"/.test(src) && /afgekapt,\s*\n/.test(src));
 check("de tabellen van de route staan op het blad (aggregate-adgroups, biedstrategie, maandreeks)", /advertentiegroepAggregatie: aggregateAdGroups\(adgroupData as never\[\], \[\]\)\.ad_group_details,\s*biedstrategieen: strategieen,\s*maandreeks,/.test(src));
 const invariantPos = src.search(/if \(feitenblad\.inconsistenties\.length > 0\) \{/);
 check("een inconsistent blad (R14) stopt de run vóór de eerste modelaanroep", invariantPos > 0 && invariantPos < src.indexOf("metFeiten(await runStep({") && /markProgressFailed\(supabase, \{ jobId, errorMessage: reden \}\);\s*return Response\.json\(\{ error: reden, inconsistenties/.test(src));

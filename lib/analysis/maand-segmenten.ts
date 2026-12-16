@@ -561,6 +561,8 @@ export function regioSectie(rijen: readonly Record<string, unknown>[], focusMaan
 
 /** Hoeveel producten stap 6 ziet: de duurste over de geladen maanden. Herkomst: eigen afleiding: ruim de helft van een catalogus van een paar honderd actieve producten, klein genoeg voor de prompt. */
 export const MAX_PRODUCT_RIJEN = 150;
+/** Het plafond van de database-lezer voor de productrijen van stap 6: ruim boven elke catalogus (besluit eigenaar 13 december 2026: alles lezen). */
+export const MAX_PRODUCTRIJEN_ALLE = 100_000;
 /** De kolommen die stap 6 leest uit google_ads_product_performance (geen select *: 35 kolommen per dagrij). */
 export const PRODUCT_KOLOMMEN = "id, date, campaign_name, product_item_id, product_title, product_brand, product_type_l1, product_type_l2, custom_label_0, custom_label_1, custom_label_2, custom_label_3, custom_label_4, mc_price, impressions, clicks, cost, conversions, conversion_value";
 
@@ -579,7 +581,23 @@ function vorigeMaand(maand: string): string {
  * de volgorde die van de kosten in de focusmaand: met alleen een driemaandsom zag stap 6 geen november tegen oktober meer,
  * en kon een driemaandsom als novembercijfer in de tekst komen (review 11 december, I4).
  */
-export function productenGeaggregeerd(rijen: readonly Record<string, unknown>[], max = MAX_PRODUCT_RIJEN, opts: { focusMaand?: string } = {}): { rijen: Record<string, unknown>[]; totaal: number } {
+/**
+ * De totalen en de staart van ALLE producten (besluit eigenaar 13 december 2026): de prompt krijgt de duurste producten
+ * als tabel, en hiermee wat daarbuiten valt. Zo is een leesgrens van de prompt geen "deels bekeken" meer: elke rij is
+ * gelezen en meegeteld, alleen de tabel is ingekort. `maand`: de focusmaand als die er is, anders het hele venster.
+ */
+export interface ProductStaart {
+  maand: string | null;
+  producten: number;
+  kosten: number;
+  conversies: number;
+  /** Producten met kosten en 0 conversies (in `maand`): aantal en hun kosten. */
+  zonderConversies: { aantal: number; kosten: number };
+  /** Wat buiten de tabel van de prompt valt (in `maand`): aantal, kosten en conversies. */
+  buitenTabel: { aantal: number; kosten: number; conversies: number };
+}
+
+export function productenGeaggregeerd(rijen: readonly Record<string, unknown>[], max = MAX_PRODUCT_RIJEN, opts: { focusMaand?: string } = {}): { rijen: Record<string, unknown>[]; totaal: number; staart: ProductStaart } {
   const focus = opts.focusMaand && /^\d{4}-\d{2}$/.test(opts.focusMaand) ? opts.focusMaand : null;
   const vorige = focus ? vorigeMaand(focus) : null;
   type Som = { kosten: number; klikken: number; conversies: number; waarde: number };
@@ -606,11 +624,100 @@ export function productenGeaggregeerd(rijen: readonly Record<string, unknown>[],
     [`kosten ${focus}`]: r2(t.f.kosten), [`conversies ${focus}`]: r2(t.f.conversies), [`waarde ${focus}`]: r2(t.f.waarde), [`klikken ${focus}`]: t.f.klikken,
     [`kosten ${vorige}`]: r2(t.v.kosten), [`conversies ${vorige}`]: r2(t.v.conversies), [`waarde ${vorige}`]: r2(t.v.waarde),
   };
+  const maandSom = (t: { f: Som } & Som): Som => (focus ? t.f : t);
+  const metKosten = alle.filter((t) => maandSom(t).kosten > 0);
+  const buiten = alle.slice(max);
+  const staart: ProductStaart = {
+    maand: focus,
+    producten: alle.length,
+    kosten: r2(alle.reduce((x, t) => x + maandSom(t).kosten, 0)),
+    conversies: r2(alle.reduce((x, t) => x + maandSom(t).conversies, 0)),
+    zonderConversies: {
+      aantal: metKosten.filter((t) => !(maandSom(t).conversies > 0)).length,
+      kosten: r2(metKosten.filter((t) => !(maandSom(t).conversies > 0)).reduce((x, t) => x + maandSom(t).kosten, 0)),
+    },
+    buitenTabel: { aantal: buiten.length, kosten: r2(buiten.reduce((x, t) => x + maandSom(t).kosten, 0)), conversies: r2(buiten.reduce((x, t) => x + maandSom(t).conversies, 0)) },
+  };
   return {
     totaal: alle.length,
+    staart,
     rijen: alle.slice(0, max).map(({ f, v, ...t }) => leegWeg({
       ...t, ...maandKolommen({ f, v }),
       kosten: r2(t.kosten), conversies: r2(t.conversies), waarde: r2(t.waarde), roas: t.kosten > 0 ? r2(t.waarde / t.kosten) : null,
     })),
   };
+}
+
+/** De regels onder de producttabel van stap 6: alle producten opgeteld, de staart zonder conversies, en wat buiten de tabel valt. */
+export function productStaartRegels(staart: ProductStaart, valutaZin = "in de valuta van het account"): string {
+  const wanneer = staart.maand ? `in ${staart.maand}` : "over de geladen maanden";
+  return [
+    `Alle ${nl(staart.producten)} producten (per product en campagne) zijn gelezen en meegeteld; de tabel toont de duurste. ${wanneer[0].toUpperCase()}${wanneer.slice(1)} samen: kosten ${nl(staart.kosten, 2)}, conversies ${nl(staart.conversies, 2)} (bedragen ${valutaZin}).`,
+    `Producten met kosten en 0 conversies ${wanneer}: ${nl(staart.zonderConversies.aantal)}, samen kosten ${nl(staart.zonderConversies.kosten, 2)}.`,
+    staart.buitenTabel.aantal > 0 ? `Buiten de tabel: ${nl(staart.buitenTabel.aantal)} producten met samen kosten ${nl(staart.buitenTabel.kosten, 2)} en ${nl(staart.buitenTabel.conversies, 2)} conversies ${wanneer}.` : "",
+  ].filter(Boolean).join("\n");
+}
+
+// ── Advertenties voor stap 8, per advertentie opgeteld (besluit eigenaar 13 december 2026) ──
+
+/** Hoeveel advertenties stap 8 als tabel ziet; de rest staat als totaal eronder. Herkomst: eigen afleiding, de omvang van de vroegere limiet van 100 rijen. */
+export const MAX_ADVERTENTIE_RIJEN = 80;
+
+/** Een lijst uit een jsonb-kolom of een jsonb-string, de eerste `max` teksten. */
+function eersteTeksten(x: unknown, max: number): string {
+  let lijst: unknown = x;
+  if (typeof x === "string") { try { lijst = JSON.parse(x); } catch { return x.slice(0, 120); } }
+  if (!Array.isArray(lijst)) return "";
+  return lijst.map((t) => (typeof t === "string" ? t : s((t as Record<string, unknown>)?.text))).filter(Boolean).slice(0, max).join(" / ");
+}
+
+/**
+ * Alle advertentierijen (ads_creative_performance, per advertentie per maand) opgeteld per advertentie, de duurste in de
+ * focusmaand eerst, hoogstens `max` in de tabel; de totalen en de staart over ALLE advertenties. Tot 13 december las de
+ * route de 100 rijen met de meeste vertoningen (van 926), en zei de dekking "deels bekeken".
+ */
+export function advertentiesGeaggregeerd(rijen: readonly Record<string, unknown>[], max = MAX_ADVERTENTIE_RIJEN, opts: { focusMaand?: string } = {}): { rijen: Record<string, unknown>[]; totaal: number; staart: ProductStaart } {
+  const focus = opts.focusMaand && /^\d{4}-\d{2}$/.test(opts.focusMaand) ? opts.focusMaand : null;
+  type Som = { kosten: number; klikken: number; vertoningen: number; conversies: number; waarde: number };
+  const nul = (): Som => ({ kosten: 0, klikken: 0, vertoningen: 0, conversies: 0, waarde: 0 });
+  const per = new Map<string, { info: Record<string, unknown>; alles: Som; f: Som }>();
+  for (const r of rijen) {
+    const id = s(r.ad_id).trim();
+    if (!id) continue;
+    const k = `${id}|${s(r.campaign_id ?? r.campaign_name)}`;
+    const t = per.get(k) ?? {
+      info: { advertentie: id, campagne: s(r.campaign_name), groep: s(r.ad_group_name), type: s(r.ad_type), koppen: eersteTeksten(r.headlines, 3), url: eersteTeksten(r.final_urls, 1) },
+      alles: nul(), f: nul(),
+    };
+    for (const som of [t.alles, ...(focus && s(r.month).slice(0, 7) === focus ? [t.f] : [])]) {
+      som.kosten += n(r.cost); som.klikken += n(r.clicks); som.vertoningen += n(r.impressions); som.conversies += n(r.conversions); som.waarde += n(r.conversions_value);
+    }
+    per.set(k, t);
+  }
+  const maandSom = (t: { alles: Som; f: Som }) => (focus ? t.f : t.alles);
+  const alle = [...per.values()].sort((a, b) => maandSom(b).kosten - maandSom(a).kosten || b.alles.kosten - a.alles.kosten || String(a.info.advertentie).localeCompare(String(b.info.advertentie)));
+  const metKosten = alle.filter((t) => maandSom(t).kosten > 0);
+  const zonder = metKosten.filter((t) => !(maandSom(t).conversies > 0));
+  const buiten = alle.slice(max);
+  const leegWeg = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).filter(([, w]) => w !== "" && w !== null && w !== undefined));
+  return {
+    totaal: alle.length,
+    staart: {
+      maand: focus, producten: alle.length,
+      kosten: r2(alle.reduce((x, t) => x + maandSom(t).kosten, 0)), conversies: r2(alle.reduce((x, t) => x + maandSom(t).conversies, 0)),
+      zonderConversies: { aantal: zonder.length, kosten: r2(zonder.reduce((x, t) => x + maandSom(t).kosten, 0)) },
+      buitenTabel: { aantal: buiten.length, kosten: r2(buiten.reduce((x, t) => x + maandSom(t).kosten, 0)), conversies: r2(buiten.reduce((x, t) => x + maandSom(t).conversies, 0)) },
+    },
+    rijen: alle.slice(0, max).map((t) => leegWeg({
+      ...t.info,
+      ...(focus ? { [`kosten ${focus}`]: r2(t.f.kosten), [`klikken ${focus}`]: t.f.klikken, [`vertoningen ${focus}`]: t.f.vertoningen, [`conversies ${focus}`]: r2(t.f.conversies) } : {}),
+      kosten: r2(t.alles.kosten), klikken: t.alles.klikken, vertoningen: t.alles.vertoningen, conversies: r2(t.alles.conversies),
+      ctr: t.alles.vertoningen > 0 ? r2((t.alles.klikken / t.alles.vertoningen) * 100) : null,
+    })),
+  };
+}
+
+/** De regels onder de advertentietabel van stap 8 (zoals productStaartRegels, met "advertenties"). */
+export function advertentieStaartRegels(staart: ProductStaart): string {
+  return productStaartRegels(staart).replace(/producten \(per product en campagne\)/, "advertenties (per advertentie en campagne)").replace(/Producten met/, "Advertenties met").replace(/ producten met samen/, " advertenties met samen");
 }

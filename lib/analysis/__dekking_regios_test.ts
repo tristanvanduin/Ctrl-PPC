@@ -31,7 +31,9 @@ check("de dekkingsregel noemt de afkapping als deels bekeken, in een eigen zin",
 const route = readFileSync("app/api/analysis/monthly/route.ts", "utf8");
 // Ronde 3: stap 7 en 8 komen uit de afkappingen van het blad (dekkingUitBlad, __bronnen_laden_test.ts); het plafond
 // van de prompt van stap 6 blijft een eigen regel.
-check("de maandroute geeft het plafond van stap 6 en de afkappingen van het blad aan de dekking", /afgekapteInvoer\(\[/.test(route) && /limiet: MAX_PRODUCT_RIJEN/.test(route) && /dekkingUitBlad\(feitenblad\.afgekapt/.test(route));
+// Besluit eigenaar (13 december 2026): de tabel van stap 6 is geen leesgrens meer (alle producten zijn gelezen en
+// opgeteld, de staart staat eronder); "deels" alleen nog als de database-lezer zelf afkapte.
+check("de maandroute geeft de afkapping van de productlezer en de afkappingen van het blad aan de dekking", /enrichedProductRes\.afgekapt \? \[\{ naam: "productprestaties \(stap 6\)"/.test(route) && !/limiet: MAX_PRODUCT_RIJEN/.test(route) && /dekkingUitBlad\(feitenblad\.afgekapt/.test(route));
 check("een opgeteld totaal boven de limiet telt als afgekapt, ook als geladen kleiner lijkt", afgekapteInvoer([{ naam: "p", geladen: 120, limiet: 150, op: "kosten", afgekapt: true }]).length === 1
   && afgekapteInvoer([{ naam: "p", geladen: 150, limiet: 150, op: "kosten", afgekapt: false }]).length === 0);
 

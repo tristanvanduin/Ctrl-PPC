@@ -153,6 +153,20 @@ export async function laadProductenMaanden(supabase: SupabaseClient, clientId: s
 }
 
 /**
+ * Alle advertentierijen (ads_creative_performance) van van t/m tot, gepagineerd op (maand, id), niet de 100 met de meeste
+ * vertoningen (besluit eigenaar 13 december 2026: bij de klant van de jury 100 van 926 rijen, "deels bekeken"). Stap 8
+ * krijgt ze per advertentie opgeteld (advertentiesGeaggregeerd); afgekapt alleen als de lezer zelf op zijn plafond stopt.
+ */
+export async function laadAdvertentiesMaanden(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_creative_performance").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    "ads_creative_performance",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
  * De apparaten van het ACCOUNT (level = 'account') van van t/m tot. De tabel heeft per maand ook een rij per campagne en
  * apparaat; zonder dit filter telde elke som die de niveaus niet scheidt (de prompt van stap 10, de drempelsectie) het
  * account twee keer.
