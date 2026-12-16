@@ -2,7 +2,9 @@
 
 Stand: 12 november 2026, op de werkbranch. Hoort bij fase 6 van het bouwplan "een Overzicht dat niet statisch overkomt". Dit document zegt wat de schakelaar doet, waar elk blok gebleven is, wat er moet gebeuren voor de schakelaar standaard aan kan, en hoe je terugdraait.
 
-De schakelaar staat standaard **uit**. Dat verandert niet zonder een besluit van de eigenaar (zie "Voor de schakelaar standaard aan kan").
+De schakelaar staat sinds 16 december 2026 standaard **aan** (besluit eigenaar, met Jesse: "de nieuwe weergave moet de standaard worden"; `STANDAARD_WEERGAVE` in `lib/weergave.ts`). Wie niets koos, ziet de nieuwe weergave, ook in de eerste verf (de serverpagina en het script in de `<head>` lezen dezelfde standaard). Wie zelf "oud" koos (`localStorage` of de cookie), houdt de vertrouwde weergave; `?weergave=oud` blijft werken. Daarvoor stond hij standaard uit.
+
+De meetscripts (rookproef, cijfercontrole, kaartoverloop, kaarthoogte, uitlijning, `meet-overzicht.mjs`) openen een klantpagina sindsdien altijd met een expliciete `?weergave=`: zonder mat een "vertrouwde" pagina stil de nieuwe. `lib/__weergave_standaard_scripts_test.ts` houdt dat vast.
 
 ## Wat de schakelaar doet
 
@@ -168,7 +170,7 @@ Een eerdere opzet hield de rij bij elke onbekende klant vrij. Dat haalde de spro
 Van klein naar groot.
 
 1. **Eén kijker**: de schakelaar uitzetten. Of `?weergave=oud` achter het adres.
-2. **Iedereen, zonder uitrol**: zolang de standaard "oud" is, ziet niemand de nieuwe weergave die hem niet zelf aanzette. Staat de standaard al om, zet dan in `lib/weergave.ts` de laatste terugval van `kiesWeergave` terug naar `"oud"`. Wie de schakelaar zelf aanzette, houdt de nieuwe weergave tot hij hem uitzet.
+2. **Iedereen terug naar de vertrouwde standaard**: zet `STANDAARD_WEERGAVE` in `lib/weergave.ts` terug op `"oud"` (de ene plek: `kiesWeergave` en het script in de `<head>` lezen hem allebei), en draai de tests van de standaard (`lib/__overzicht_bovenkant_test.ts`, `__overzicht_fase6_test.ts`, `__overzicht_onderin_test.ts`) mee terug. Wie de schakelaar zelf aanzette, houdt de nieuwe weergave tot hij hem uitzet.
 3. **De nieuwe weergave onbereikbaar maken**: laat `kiesWeergave` altijd `"oud"` teruggeven. De schakelaar doet dan niets meer; haal hem weg in `components/dashboard/client-dashboard.tsx` (de const `schakelaar`). De nieuwe weergave zelf staat achter `nieuweWeergave`, de prop `nieuw` en de context `SectieKopBijeen` en wordt dan niet meer gerenderd. Wat blijft draaien staat onder "Wat er ook met de schakelaar uit draait": het script in de `<head>` (zet dan nooit meer iets), de regel CSS, en de kenmerken voor de meting.
 4. **De code weg**: de commits van fase 2 tot en met 6 op deze branch terugdraaien. De nieuwe bestanden: `lib/weergave.ts`, `lib/weergave-init.ts`, `lib/use-weergave.ts`, alles onder `lib/overzicht/`, `components/dashboard/overzicht-*.tsx`, `components/dashboard/kanaalkaarten.tsx`, `components/dashboard/pacing-jaaroverzicht.tsx`, `components/dashboard/kanaal-overzicht-nieuw.tsx`, `components/dashboard/weergave-schakelaar.tsx`, `app/api/overzicht/`, de scripts `scripts/meet-overzicht.mjs`, `scripts/oordeel-overzicht.mjs` en `scripts/overzicht-normen.mjs` met de metingen in `scripts/metingen/`, en de tests `lib/__overzicht_*_test.ts`. Het script in `app/layout.tsx` en de regel in `app/globals.css` gaan mee terug.
 

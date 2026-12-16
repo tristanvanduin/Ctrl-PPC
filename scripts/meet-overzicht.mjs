@@ -8,7 +8,8 @@
 //
 // Omgeving: BASIS_URL (http://localhost:3190), DEMO_CLIENT (demo-greentech), FASE (label in de
 // bestandsnaam), THROTTLES ("1,4": CPU-vertraging per run), CHROMIUM (pad naar de browser),
-// WEERGAVE ("nieuw": meet de nieuwe bovenkant van fase 3 via ?weergave=nieuw; leeg: de vertrouwde).
+// WEERGAVE ("nieuw": meet de nieuwe bovenkant van fase 3 via ?weergave=nieuw; leeg of "oud": de
+// vertrouwde, ook die altijd via ?weergave=oud, want sinds 16 december 2026 is "nieuw" de standaard).
 // Uitvoer: scripts/metingen/<datum>-<FASE>.json plus een leesbare samenvatting op stdout.
 //
 // Wat er gemeten wordt, en waarom juist dit:
@@ -58,10 +59,12 @@ const FASE = process.env.FASE ?? "meting";
 const THROTTLES = (process.env.THROTTLES ?? "1,4").split(",").map(Number);
 const MOBIEL = process.env.MOBIEL !== "0";
 const CHROOM = process.env.CHROMIUM ?? "/opt/pw-browsers/chromium";
-// De nieuwe weergave staat achter een schakelaar per gebruiker (lib/weergave.ts); een schone
-// browser heeft die keuze niet, dus de meting zet hem aan via de adresbalk.
-const WEERGAVE = process.env.WEERGAVE ?? "";
-const URL_KLANT = `${BASIS}/client/${KLANT}?demo=1${WEERGAVE ? `&weergave=${WEERGAVE}` : ""}`;
+// De weergave staat achter een schakelaar per gebruiker (lib/weergave.ts); een schone browser heeft
+// geen keuze en krijgt dus de standaard, sinds 16 december 2026 de nieuwe. De meting kiest daarom
+// altijd via de adresbalk, zodat een lege WEERGAVE de vertrouwde blijft meten zoals in de eerdere
+// metingen in scripts/metingen/.
+const WEERGAVE = process.env.WEERGAVE || "oud";
+const URL_KLANT = `${BASIS}/client/${KLANT}?demo=1&weergave=${WEERGAVE}`;
 const RUST_MS = 1200;
 
 const browser = await chromium.launch({ executablePath: CHROOM });

@@ -8,7 +8,8 @@ import { CHROME_ATTRIBUUT, KLANTPAD, STANDAARD_WEERGAVE, WEERGAVE_PARAM, WEERGAV
 /**
  * Dezelfde regel als chromeIsNieuw, als script voor de <head>: het pad, dan ?weergave=, dan
  * localStorage, dan de cookie, en zonder keuze de standaard uit lib/weergave.ts (STANDAARD_WEERGAVE,
- * niet hier nog eens uitgeschreven). Als string omdat het vóór React moet draaien. De test voert dit
+ * niet hier nog eens uitgeschreven; sinds 16 december 2026 "nieuw", dus zonder keuze zet het script het
+ * kenmerk en is de eerste verf meteen de nieuwe chrome). Als string omdat het vóór React moet draaien. De test voert dit
  * script uit tegen nagemaakte `location`, `localStorage` en `document` en legt de uitkomst naast
  * chromeIsNieuw: de twee mogen niet uiteenlopen.
  */

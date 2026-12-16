@@ -103,7 +103,8 @@ async function main(): Promise<void> {
     // De bestaande kanaalpagina's staan op de standaard: een kanaalindeling op de demo verandert ze niet.
     check("de rookproef: de kanaaltabbladen van altijd op ?kanaalindeling=standaard",
       /klant\(weergave, `&kanaal=\$\{kanaal\}&kanaalindeling=standaard`\)/.test(rook));
-    check("de kaartoverloop: idem", ["Google Ads", "Meta", "LinkedIn", "Microsoft"].every((n) => new RegExp(`\\$\\{KLANT_URL\\}&kanaalindeling=standaard\`, \\[/\\^${n}\\$/\\]`).test(kaart)));
+    // Sinds 16 december 2026 (nieuwe weergave standaard) op KLANT_URL_OUD: de vertrouwde weergave expliciet.
+    check("de kaartoverloop: idem", ["Google Ads", "Meta", "LinkedIn", "Microsoft"].every((n) => new RegExp(`\\$\\{KLANT_URL_OUD\\}&kanaalindeling=standaard\`, \\[/\\^${n}\\$/\\]`).test(kaart)));
   }
 
   // Besluit eigenaar 12 december 2026: bij één kanaal zet het sjabloon het kanaaltabblad. De rookproef opent

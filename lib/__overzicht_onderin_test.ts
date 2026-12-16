@@ -469,7 +469,12 @@ console.log("De bedrading: de schakelaar bereikt elk tabblad");
     /\{!nieuweChrome && \(\s*<button[\s\S]{0,700}Zoeken/.test(balk) && /\{!nieuweChrome && \(\s*<span data-chrome-oud className="hidden shrink-0 whitespace-nowrap text-sm text-muted-foreground md:inline lg:max-xl:hidden">/.test(balk) && /\n\s*<CommandPalette \/>/.test(balk));
   check("alleen op een klantpagina: elders blijft de chrome wat hij was",
     chromeIsNieuw({ pad: "/client/demo-greentech", url: "nieuw", bewaard: null }) && !chromeIsNieuw({ pad: "/portfolio", url: "nieuw", bewaard: "nieuw" })
-      && !chromeIsNieuw({ pad: "/client/demo-greentech", url: null, bewaard: null }) && !chromeIsNieuw({ pad: null, url: "nieuw", bewaard: null }));
+      && !chromeIsNieuw({ pad: "/portfolio", url: null, bewaard: null }) && !chromeIsNieuw({ pad: null, url: "nieuw", bewaard: null }));
+  // Sinds 16 december 2026 is de nieuwe weergave de standaard: zonder keuze volgt de chrome op een
+  // klantpagina hem; wie zelf "oud" koos (of ?weergave=oud), houdt de vertrouwde chrome.
+  check("op een klantpagina zonder keuze de nieuwe chrome, met een bewaarde of gevraagde 'oud' de vertrouwde",
+    chromeIsNieuw({ pad: "/client/demo-greentech", url: null, bewaard: null })
+      && !chromeIsNieuw({ pad: "/client/demo-greentech", url: null, bewaard: "oud" }) && !chromeIsNieuw({ pad: "/client/demo-greentech", url: "oud", bewaard: "nieuw" }));
 }
 
 console.warn = waarschuw;

@@ -111,30 +111,34 @@ const DETECTOR = () => {
 };
 
 const KLANT_URL = `${BASIS}/client/${KLANT}?demo=1`;
+// De tabbladen hieronder in de VERTROUWDE weergave, expliciet: sinds 16 december 2026 is de nieuwe
+// weergave de standaard (lib/weergave.ts), en zonder &weergave= mat deze lijst dan stil iets anders
+// dan hij altijd mat. De nieuwe weergave van deze tabbladen meten check-kaarthoogte en check-uitlijning.
+const KLANT_URL_OUD = `${KLANT_URL}&weergave=oud`;
 // Het Overzicht per indeling: elk blok in een rastercel met automatische hoogte (indeling-raster.tsx),
 // en hier de proef dat er niets uit zijn kaart steekt.
 
 /** Naam, url, de knoppen die je moet indrukken om er te komen, en (optioneel) een selector die er moet staan. */
 const SCHERMEN = [
   ["klanten", `${BASIS}/clients?demo=1`, []],
-  ["overzicht", KLANT_URL, []],
+  ["overzicht", KLANT_URL_OUD, []],
   // De kanaaltabbladen op de standaard vastgezet (fase 7): ?kanaalindeling=standaard geldt voor het
   // kanaal dat na de klik getoond wordt, ook als er op de demo een eigen kanaalindeling staat.
-  ["google", `${KLANT_URL}&kanaalindeling=standaard`, [/^Google Ads$/]],
-  ["meta", `${KLANT_URL}&kanaalindeling=standaard`, [/^Meta$/]],
-  ["linkedin", `${KLANT_URL}&kanaalindeling=standaard`, [/^LinkedIn$/]],
-  ["microsoft", `${KLANT_URL}&kanaalindeling=standaard`, [/^Microsoft$/]],
-  ["campagnes", KLANT_URL, [/^Campagnes$/]],
-  ["prognose", KLANT_URL, [/^Prognose$/]],
-  ["analyse", KLANT_URL, [/Analyse & advies/]],
-  ["bevindingen", KLANT_URL, [/Analyse & advies/, /^Bevindingen$/]],
-  ["sprint", KLANT_URL, [/Planning & rapportage/]],
-  ["doelen", KLANT_URL, [/Planning & rapportage/, /Doelen & voortgang/]],
-  ["instellingen", KLANT_URL, [/^Instellingen$/]],
+  ["google", `${KLANT_URL_OUD}&kanaalindeling=standaard`, [/^Google Ads$/]],
+  ["meta", `${KLANT_URL_OUD}&kanaalindeling=standaard`, [/^Meta$/]],
+  ["linkedin", `${KLANT_URL_OUD}&kanaalindeling=standaard`, [/^LinkedIn$/]],
+  ["microsoft", `${KLANT_URL_OUD}&kanaalindeling=standaard`, [/^Microsoft$/]],
+  ["campagnes", KLANT_URL_OUD, [/^Campagnes$/]],
+  ["prognose", KLANT_URL_OUD, [/^Prognose$/]],
+  ["analyse", KLANT_URL_OUD, [/Analyse & advies/]],
+  ["bevindingen", KLANT_URL_OUD, [/Analyse & advies/, /^Bevindingen$/]],
+  ["sprint", KLANT_URL_OUD, [/Planning & rapportage/]],
+  ["doelen", KLANT_URL_OUD, [/Planning & rapportage/, /Doelen & voortgang/]],
+  ["instellingen", KLANT_URL_OUD, [/^Instellingen$/]],
   ["portfolio", `${BASIS}/portfolio?demo=1`, []],
   ["app-instellingen", `${BASIS}/settings?demo=1`, []],
   ["beheer", `${BASIS}/admin?demo=1`, []],
-  // In BEIDE weergaven: zonder &weergave= opent de pagina de standaardweergave (oud), en dan liepen
+  // In BEIDE weergaven: zonder &weergave= opende de pagina tot 16 december 2026 de oude weergave, en dan liepen
   // het raster met de compacte vormen en de bovenkant zonder grafiek (de nieuwe weergave)
   // nooit door deze controle, terwijl de lijst wel "elke indeling" beloofde.
   ...["oud", "nieuw"].flatMap((weergave) => INDELING_PROEFPAGINAS.map(([naam, waarde]) =>
@@ -181,7 +185,7 @@ async function main() {
 
   // ── De zelftest ──────────────────────────────────────────────────────────
   console.log("\nZelftest: de bug terugzetten en kijken of de detector hem vindt.");
-  await ga(p, KLANT_URL, [/Planning & rapportage/, /Doelen & voortgang/]);
+  await ga(p, KLANT_URL_OUD, [/Planning & rapportage/, /Doelen & voortgang/]);
   const gewijzigd = await p.evaluate(() => {
     const kop = [...document.querySelectorAll("h2")].find((h) =>
       /Voortgang trajectdoelen/i.test(h.textContent || ""));
