@@ -38,6 +38,7 @@ import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maa
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
 import { eigenWijzigingen, negatievenNaFocus } from "@/lib/analysis/maand-v3/recente-wijzigingen";
+import { productKostenUit } from "@/lib/analysis/maand-aanbevelingen";
 import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
 import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 import { addDays } from "@/lib/reporting-date";
@@ -2545,6 +2546,10 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       laadCampagneDagen(supabase, clientId, addDays(dagVan, -WEEK_JAAR_DAGEN), addDays(periodEnd, -WEEK_JAAR_DAGEN)),
     ]).then(([nu, vj]) => [...nu.data, ...vj.data], (e: unknown) => { logger.warn("[monthly] dagcijfers per campagne niet geladen; geen weektabel", e); return [] as Record<string, unknown>[]; });
     const weekPerCampagne = weekCampagnes(dagRijen, analysisMonth);
+    // De productrijen van de lopende maand (na de focusmaand): het verwachte effect van een productactie noemt ook wat die
+    // producten sindsdien al kostten (jury 12 december, verbeterpunt 2).
+    const lopendeProductRijen = await alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select("id,date,product_item_id,product_title,cost").eq("client_id", clientId).gt("date", periodEnd).order("date").order("id").range(van, tot), "google_ads_product_performance", { max: MAX_PRODUCTRIJEN_ALLE })
+      .then((r) => r.rijen, (e: unknown) => { logger.warn("[monthly] productrijen van de lopende maand niet geladen", e); return [] as Record<string, unknown>[]; });
     const weekdataPerEntiteit = weekPerCampagne !== null;
     const feitenblad = bouwFeitenblad({
       focusMaand: analysisMonth,
@@ -4060,6 +4065,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
           schemaBlokken: schemaBlokkenMetAdvies(schemaSamenvatting(scheduleData as Record<string, unknown>[])),
         },
         kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
+        // Jury 12 december, fout b: een actie op producten krijgt alleen de kosten van die producten (focusmaand en lopende maand).
+        productKosten: productKostenUit(enrichedProductData as Record<string, unknown>[], analysisMonth, lopendeProductRijen),
         focusMaand: analysisMonth,
         stapactieLijst,
         keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent }),

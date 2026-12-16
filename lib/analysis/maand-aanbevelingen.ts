@@ -105,8 +105,64 @@ const nl2 = (v: number): string => new Intl.NumberFormat("nl-NL", { minimumFract
  * 1.208). Bij een pauzeeractie komt de besparing uit de maandtabel (de kosten van het object in de
  * focusmaand); in alle andere gevallen gaat het bedrag eruit.
  */
-function doelVoor(handeling: string, object: string, impact: string, metriek: string, kosten: ReadonlyMap<string, number> | undefined, focusMaand: string | undefined): string {
+/**
+ * De kosten per product (google_ads_product_performance), voor het verwachte effect van een actie op producten (jury
+ * maandrun 12 december 2026, fatale fout b en verbeterpunt 2): "Pauzeer of sluit product X en Y uit in Shopping Z" kreeg
+ * "Bespaart de kosten van Shopping Z: 1.559,53", de kosten van de hele CAMPAGNE, terwijl de twee producten samen 1.001,78
+ * kostten. Sleutel: het product-id en de producttitel, klein.
+ */
+export interface ProductKosten {
+  focus: ReadonlyMap<string, number>;
+  /** De lopende maand (na de focusmaand), tot `lopendTot`; leeg of weggelaten: niet gelezen. */
+  lopend?: ReadonlyMap<string, number>;
+  lopendTot?: string;
+}
+
+/** Maakt de kaarten van ProductKosten uit productrijen (per dag of per maand), focusmaand en lopende maand apart. */
+export function productKostenUit(rijen: readonly Record<string, unknown>[], focusMaand: string, lopendeRijen: readonly Record<string, unknown>[] = []): ProductKosten {
+  const tel = (lijst: readonly Record<string, unknown>[], filter: (m: string) => boolean) => {
+    const m = new Map<string, number>();
+    for (const r of lijst) {
+      const maand = String(r.date ?? r.month ?? "").slice(0, 7);
+      if (!filter(maand)) continue;
+      const k = Number(r.cost) || 0;
+      for (const sleutel of [r.product_item_id ?? r.product_id, r.product_title]) {
+        const s = String(sleutel ?? "").trim().toLowerCase();
+        if (s) m.set(s, (m.get(s) ?? 0) + k);
+      }
+    }
+    return m;
+  };
+  const datums = lopendeRijen.map((r) => String(r.date ?? r.month ?? "").slice(0, 10)).filter(Boolean).sort();
+  return { focus: tel(rijen, (m) => m === focusMaand), lopend: tel(lopendeRijen, (m) => m > focusMaand), lopendTot: datums[datums.length - 1] };
+}
+
+/** Het product-id in een Shopping-actie: de vorm van de feed ("shopify_us_..."), of een sleutel uit de kaart. */
+const PRODUCT_ID = /\b(?:shopify_[a-z]{2}_\d+_\d+|[a-z]{2,}_[a-z0-9_]{6,})\b/gi;
+/** Een actie die kosten op producten wegneemt of verlaagt (pauzeren, uitsluiten, een laag bod, een eigen groep). */
+const BESPAAR_OP_PRODUCT = /\bpauzeer\w*|\buitsluit\w*|\bsluit\b[^.;]*\buit\b|\bexclu\w*|\blaag\s+bod|\bverlaag\w*\s+(?:\w+\s+){0,3}bod|\bbucket|\beigen\s+(?:product)?groep/i;
+const PRODUCTACTIE = /\bproduct(?:en|groep\w*)?\b|\bsku\b|\bitem\b/i;
+
+/** Het verwachte effect van een actie op producten: alleen uit de rijen van die producten, nooit uit de campagne. */
+export function productEffect(handeling: string, kosten: ProductKosten | undefined, focusMaand: string | undefined): string | null {
+  if (!PRODUCTACTIE.test(handeling) || !BESPAAR_OP_PRODUCT.test(handeling)) return null;
+  const tekst = handeling.toLowerCase();
+  const ids = [...new Set([...tekst.matchAll(PRODUCT_ID)].map((m) => m[0].toLowerCase()))];
+  const sleutels = kosten ? [...new Set([...ids.filter((i) => kosten.focus.has(i) || kosten.lopend?.has(i))])] : [];
+  if (!kosten || sleutels.length === 0) {
+    return "Minder kosten op deze producten; geen bedrag: de producten staan niet in de productrijen van de focusmaand.";
+  }
+  const focus = sleutels.reduce((x, k) => x + (kosten.focus.get(k) ?? 0), 0);
+  const lopend = sleutels.reduce((x, k) => x + (kosten.lopend?.get(k) ?? 0), 0);
+  const zacht = /\blaag\s+bod|\bbucket|\beigen\s+(?:product)?groep|\bverlaag\w*\s+(?:het\s+)?bod/i.test(handeling);
+  return `${zacht ? "Hoogstens de" : "De"} kosten van ${sleutels.length === 1 ? "dit product" : `deze ${sleutels.length} producten`}: €${nl2(focus)}${focusMaand ? ` in ${focusMaand}` : " in de focusmaand"} (berekend uit de productrijen, niet uit de campagne)${kosten.lopend && kosten.lopendTot ? `; in de lopende maand tot ${kosten.lopendTot} al €${nl2(lopend)}` : ""}${zacht ? "; met een laag bod blijft een deel van die kosten, dit is een bovengrens" : ""}, tenzij een ander product of een andere campagne dat verkeer overneemt.`;
+}
+
+function doelVoor(handeling: string, object: string, impact: string, metriek: string, kosten: ReadonlyMap<string, number> | undefined, focusMaand: string | undefined, productKosten?: ProductKosten): string {
   const generiek = `Beter resultaat op ${object}, gemeten via ${metriek}.`;
+  // Een actie op producten krijgt nooit het bedrag van de campagne (het kind draagt geen bedrag van zijn ouder).
+  const product = productEffect(handeling, productKosten, focusMaand);
+  if (product) return product;
   const pauze = /\bpauzeer\b/i.test(handeling);
   const k = kosten?.get(object);
   if (pauze && k != null && k > 0) {
@@ -199,6 +255,8 @@ export interface StapAanbevelingOpties {
   segmentAdvies?: SegmentAdvies;
   /** De kosten per campagne in de focusmaand (ads_campaign_monthly), voor de besparing van een pauze. */
   kostenFocusmaand?: ReadonlyMap<string, number>;
+  /** De kosten per product (productKostenUit): het verwachte effect van een productactie komt alleen hieruit. */
+  productKosten?: ProductKosten;
   focusMaand?: string;
   /**
    * De genummerde stapacties die stap 13 kreeg (lib/analysis/stapacties.ts). Met deze lijst geldt het
@@ -337,7 +395,7 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
       route,
       handeling,
       object,
-      doel: poort?.doel ?? doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand),
+      doel: poort?.doel ?? doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand, opties.productKosten),
       meet_via: metriek,
       voorwaarde: poort?.voorwaarde ? `${basisVoorwaarde} ${poort.voorwaarde}` : basisVoorwaarde,
       beslisregel: beslisregelVoor(route, object, metriek),
