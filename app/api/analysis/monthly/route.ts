@@ -46,6 +46,7 @@ import { addDays } from "@/lib/reporting-date";
 import { beoordeelKern, cijferpoortSamenvatting, pasCijferpoortToe, stapAlsUitvoer, type StapPoortRapport } from "@/lib/analysis/maand-v3/cijferpoort";
 import { notify } from "@/lib/notifications";
 import { getAdapter, type ChannelAdapter } from "@/lib/analysis/channel-adapter";
+import { metSopBestand } from "@/lib/analysis/sop-bestand";
 import { googleAdsAdapter } from "@/lib/analysis/adapters/google-ads";
 import "@/lib/analysis/adapters/meta-ads"; // registreert de Meta-adapter zodat getAdapter("meta_ads") resolvet
 import { buildMetaAnalysisData, thirteenMonthStart } from "@/lib/meta/analysis-data";
@@ -4639,7 +4640,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
   if (peildatum) {
     return draaiTerugtest({ supabase, peildatum, cadans: "monthly", clientId, jobId, maxEuro, voerUit });
   }
-  return voerUit(supabase);
+  // Geslaagd: de analyse ook in Bestanden > SOP's (lib/analysis/sop-bestand.ts), voor elke aanroeper.
+  return metSopBestand(await voerUit(supabase), { supabase, clientId, channel: adapter.channel, cadans: "monthly" });
 }
 
 /** Wat de Merchant-sync in een terugtest teruggeeft: niets, met de reden (geen aanroep). */

@@ -12,7 +12,6 @@
 
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { verwerkDueItem, voerSopUit, triggerCrossChannelSynthesis, DataNietCompleet, type DueItem, type Vervolgstap } from "./sop-cron-stappen";
 import { maakTijdbudget, analyseTimeoutMs, EINDMARGE_S } from "./sop-tijdbudget";
 import { verlaagFetchHeadersTimeout } from "./__fetch_drempel";
@@ -171,29 +170,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-/** Legt vast wat er naar Storage en client_files gaat; elke query geeft een lege lijst terug. */
-function nepSupabase() {
-  const uploads: string[] = [];
-  const inserts: Record<string, unknown>[] = [];
-  const keten = (): unknown => {
-    const q: Record<string, unknown> = {};
-    for (const m of ["select", "eq", "in", "delete"]) q[m] = () => q;
-    q.insert = (rij: Record<string, unknown>) => { inserts.push(rij); return Promise.resolve({ error: null }); };
-    q.then = (ok: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(ok);
-    return q;
-  };
-  const supabase = {
-    from: () => keten(),
-    storage: {
-      from: () => ({
-        upload: (pad: string) => { uploads.push(pad); return Promise.resolve({ error: null }); },
-        remove: () => Promise.resolve({ error: null }),
-      }),
-    },
-  } as unknown as SupabaseClient;
-  return { supabase, uploads, inserts };
-}
-
 async function trageRoute(): Promise<void> {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -204,21 +180,20 @@ async function trageRoute(): Promise<void> {
   const viaFetch = await fetch(`${origin}/api/analysis/biweekly`, { method: "POST", body: "{}" }).then(() => "geen fout", (e) => String(e?.cause?.code ?? e));
   check("fetch faalt op de trage route (de proef werkt)", viaFetch === "UND_ERR_HEADERS_TIMEOUT", viaFetch);
 
-  const { supabase, uploads, inserts } = nepSupabase();
-  const datum = await voerSopUit(supabase, origin, "demo-greentech", "google_ads", "biweekly", 10_000).catch((e: Error) => e);
+  // Het bestand schrijft de analyse-route zelf (lib/analysis/sop-bestand.ts); voerSopUit krijgt geen
+  // Supabase-client meer en kan dus niet zelf uploaden (dat bewaakt lib/analysis/__sop_bestand_test.ts).
+  const datum = await voerSopUit(origin, "demo-greentech", "google_ads", "biweekly", 10_000).catch((e: Error) => e);
   check("voerSopUit wacht de trage analyse af", datum === "2026-11-14", datum instanceof Error ? datum.message : String(datum));
-  check("en uploadt daarna de markdown", uploads.length === 1 && inserts.length === 1
-    && inserts[0].file_name === "2026-11-14-biweekly-analyse.md", JSON.stringify({ uploads, inserts }));
   const verzoek = ontvangen.find((o) => o.pad === "/api/analysis/biweekly" && o.body.client_id === "demo-greentech");
   check("met het CRON_SECRET en automatisch: true (dan telt de run als gepland)",
     verzoek?.auth === "Bearer geheim" && verzoek.body.automatisch === true, JSON.stringify(verzoek));
 
   // Review 11 december 2026: een 409 met `uitgesteld` (wacht op data) is uitgesteld, geen mislukking.
-  const wacht = await voerSopUit(supabase, origin, "demo-greentech", "google_ads", "weekly", 10_000).then(() => null, (e: Error) => e);
+  const wacht = await voerSopUit(origin, "demo-greentech", "google_ads", "weekly", 10_000).then(() => null, (e: Error) => e);
   check("voerSopUit: 409 met uitgesteld gooit DataNietCompleet met de reden", wacht instanceof DataNietCompleet && /Nog niet compleet/.test(wacht.message), String(wacht));
   const r = await verwerkDueItem({
     item: { ...item, cadence: "weekly" }, getriggerd: 0, limit: 1, budget: maakTijdbudget(800, Date.now()), nu: Date.now,
-    voerUit: (ms) => voerSopUit(supabase, origin, "demo-greentech", "google_ads", "weekly", ms), vervolgstappen: () => [],
+    voerUit: (ms) => voerSopUit(origin, "demo-greentech", "google_ads", "weekly", ms), vervolgstappen: () => [],
   });
   check("verwerkDueItem: wachten op data is due_deferred met uitstelreden data, niet failed",
     r.uitkomst.status === "due_deferred" && r.uitkomst.uitstelreden === "data" && /Nog niet compleet/.test(r.uitkomst.error ?? ""), JSON.stringify(r.uitkomst));

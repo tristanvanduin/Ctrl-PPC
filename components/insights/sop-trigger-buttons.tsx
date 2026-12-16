@@ -2,12 +2,10 @@
 
 import { useState, useEffect } from "react";
 import { Loader2, Calendar, CheckCircle2, AlertCircle, FileDown } from "lucide-react";
-import { supabase } from "@/lib/supabase";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { useAnalysis } from "@/lib/analysis-context";
 import { getAllClients } from "@/lib/clients";
 import { useGenerationProgress } from "@/lib/use-generation-progress";
-import { dbInsert, dbDelete } from "@/lib/data-access/client-write";
 import { GenerationProgressCard } from "@/components/ui/generation-progress-card";
 import { today } from "@/lib/reporting-date";
 // Verplaatst naar lib/analysis/sop-channel-config.ts (nightly-cron-werk) zodat de cron
@@ -167,51 +165,6 @@ export function SopTriggerButtons({ clientId, onAnalysisComplete, onAnalysisErro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientId, channel]);
 
-  async function uploadSopFile(sopType: SopType, analysisDate: string, markdownContent: string) {
-    const sb = supabase;
-    if (!sb) return;
-
-    const fileName = `${analysisDate}-${channelCfg.sopTypeKey[sopType]}-analyse.md`;
-    const storagePath = `${clientId}/SOP's/${Date.now()}-${fileName}`;
-    const blob = new Blob([markdownContent], { type: "text/markdown" });
-
-    const { error: storageErr } = await sb.storage
-      .from("client-files")
-      .upload(storagePath, blob);
-
-    if (storageErr) {
-      console.error("SOP upload error:", storageErr.message);
-      return;
-    }
-
-    // Zelfde dedup als de PDF-route en de cron-tegenhanger van deze functie (voerSopUit in
-    // app/api/cron/trigger-sops/route.ts, 20 augustus 2026): handmatig twee keer dezelfde
-    // analyse dezelfde dag draaien maakte tot nu toe een tweede, identiek genummerd bestand
-    // -- de bestaande rij (en zijn storage-object) hoort vervangen te worden, niet verdubbeld.
-    const { data: verouderdeBestanden } = await dbSelect<{ id: string; storage_path: string }>("client_files", {
-      select: "id, storage_path", clientId,
-      filters: [
-        { op: "eq", column: "folder", value: "SOP's" },
-        { op: "eq", column: "file_name", value: fileName },
-      ],
-    });
-    if (verouderdeBestanden.length > 0) {
-      const oudePaden = verouderdeBestanden.map((f) => f.storage_path).filter(Boolean);
-      if (oudePaden.length > 0) {
-        await sb.storage.from("client-files").remove(oudePaden).catch(() => {});
-      }
-      await dbDelete("client_files", clientId, { folder: "SOP's", file_name: fileName });
-    }
-
-    await dbInsert("client_files", clientId, {
-      folder: "SOP's",
-      file_name: fileName,
-      file_size: blob.size,
-      content_type: "text/markdown",
-      storage_path: storagePath,
-    });
-  }
-
   function runSop(type: SopType) {
     // Geen live SOP's in demo-modus, ook niet als iemand de knop toch bereikt -- zie de
     // toelichting bij demoModus hierboven.
@@ -239,17 +192,20 @@ export function SopTriggerButtons({ clientId, onAnalysisComplete, onAnalysisErro
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Analyse mislukt");
 
-        // Build markdown from response. De executive summary (fullOutput / deliverable_markdown)
-        // is de synthese, niet de losse stappen -- die laatste zijn backend-redenering en horen
-        // niet als "Stap 1: ..., Stap 2: ..."-dump in het bestand dat de specialist opent.
+        // Het bestand in Bestanden > SOP's schrijft de analyse-route zelf (lib/analysis/sop-bestand.ts,
+        // sinds 16 december 2026): ook als dit tabblad dichtgaat of de run via de API of de cron start.
+        // Hier dus geen upload meer (anders dubbel). Lukte de opslag niet, dan zeggen we dat, in plaats
+        // van het stil in de console te laten.
         const analysisDate = data.analysisDate || today();
-        const period = type === "monthly" ? data.period : { start: data.periodStart, end: data.periodEnd };
-        const cadenceLabel = type === "monthly" ? "Maandelijkse" : type === "weekly" ? "Wekelijkse" : "Tweewekelijkse";
-        const typeLabel = `${cadenceLabel} ${channelCfg.headerLabel}`;
-        const header = `# ${typeLabel} Analyse\n**Client:** ${clientId}\n**Datum:** ${analysisDate}\n**Periode:** ${period?.start} t/m ${period?.end}\n**Model:** ${data.model}\n\n---\n\n`;
-        const markdown = header + (data.fullOutput || data.output || "Geen output");
-
-        await uploadSopFile(type, analysisDate, markdown);
+        if (data.bestandOpgeslagen === false) {
+          onAnalysisError?.({
+            id: `${type}-bestand-${Date.now()}`,
+            type,
+            label: config.label,
+            error: "De analyse is klaar, maar staat niet in Bestanden. Hij staat wel bij de inzichten.",
+            timestamp: new Date().toISOString(),
+          });
+        }
 
         // Cross-channel hoort bij elke maandanalyse (masterplan 16.4: "cross channel moet de
         // basis zijn in de maandanalyse"), niet alleen bij een handmatige klik op de losse

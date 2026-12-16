@@ -9,7 +9,7 @@
 import {
   type DueBeslissing,
   maakTijdbudget, resterendMs, magAnalyseStarten, analyseTimeoutMs, vervolgTimeoutMs, beslisDueItem,
-  ANALYSE_MAX_DUUR_S, UPLOAD_MARGE_S, EINDMARGE_S, VERVOLG_MIN_S,
+  ANALYSE_MAX_DUUR_S, NA_ANALYSE_MARGE_S, EINDMARGE_S, VERVOLG_MIN_S,
 } from "./sop-tijdbudget";
 
 let passed = 0, failed = 0;
@@ -26,7 +26,7 @@ const nieuw = maakTijdbudget(800, T0);
 const oud = maakTijdbudget(300, T0);
 
 // ── de oude instelling ───────────────────────────────────────────────────────
-// Met 300 s past geen enkele analyse gegarandeerd: het restant dekt nooit 600 + upload. Dit is de
+// Met 300 s past geen enkele analyse gegarandeerd: het restant dekt nooit 600 + marge. Dit is de
 // reden voor maxDuration 800 op de route.
 check("maxDuration 300: geen analyse past, ook niet op t=0", !magAnalyseStarten(oud, T0));
 check("maxDuration 300: due item wordt uitgesteld om de tijd",
@@ -36,8 +36,8 @@ check("maxDuration 300: due item wordt uitgesteld om de tijd",
 check("maxDuration 800: op t=0 past een analyse", magAnalyseStarten(nieuw, T0));
 check("de timeout voor de analyse is ruimer dan zijn eigen maxDuration",
   (analyseTimeoutMs(nieuw, T0) ?? 0) >= ANALYSE_MAX_DUUR_S * 1000, String(analyseTimeoutMs(nieuw, T0)));
-check("en laat ruimte voor upload en eindmarge binnen de 800 s",
-  T0 + (analyseTimeoutMs(nieuw, T0) ?? 0) + (UPLOAD_MARGE_S + EINDMARGE_S) * 1000 <= s(800));
+check("en laat ruimte voor de marge na de analyse en de eindmarge binnen de 800 s",
+  T0 + (analyseTimeoutMs(nieuw, T0) ?? 0) + (NA_ANALYSE_MARGE_S + EINDMARGE_S) * 1000 <= s(800));
 
 // Na een analyse van 508 s (de gemeten traagste biweekly) start er geen tweede: hij zou niet af kunnen.
 check("na 508 s geen tweede analyse", !magAnalyseStarten(nieuw, s(508)));
@@ -47,7 +47,7 @@ check("na 508 s: due item uitgesteld om de tijd, ook met een ruime limit",
 check("na 120 s past met limit 2 nog een analyse",
   beslisDueItem({ getriggerd: 1, limit: 2, budget: nieuw, nuMs: s(120) }).soort === "starten");
 // De grens precies: 800 - 15 - 600 - 30 = 155 s.
-const grens = 800 - EINDMARGE_S - ANALYSE_MAX_DUUR_S - UPLOAD_MARGE_S;
+const grens = 800 - EINDMARGE_S - ANALYSE_MAX_DUUR_S - NA_ANALYSE_MARGE_S;
 check("grens op 155 s: daar nog wel, een seconde later niet",
   magAnalyseStarten(nieuw, s(grens)) && !magAnalyseStarten(nieuw, s(grens + 1)), String(grens));
 check("analyseTimeoutMs is null als de analyse niet past", analyseTimeoutMs(nieuw, s(grens + 1)) === null);
@@ -64,8 +64,8 @@ check("limit bereikt: uitgesteld om de limit, ook als de tijd ruim is",
   isUitgesteld(beslisDueItem({ getriggerd: 1, limit: 1, budget: nieuw, nuMs: T0 }), "limiet"));
 
 // ── vervolgstappen ───────────────────────────────────────────────────────────
-// Na de traagste analyse (600 s) plus upload blijft er ruim tijd voor cross-channel en de PDF.
-const naTraagste = vervolgTimeoutMs(nieuw, s(ANALYSE_MAX_DUUR_S + UPLOAD_MARGE_S));
+// Na de traagste analyse (600 s) plus de marge blijft er ruim tijd voor cross-channel en de PDF.
+const naTraagste = vervolgTimeoutMs(nieuw, s(ANALYSE_MAX_DUUR_S + NA_ANALYSE_MARGE_S));
 check("na 630 s krijgt een vervolgstap nog ruim twee minuten",
   naTraagste !== null && naTraagste >= 150_000, String(naTraagste));
 check("de timeout van een vervolgstap eindigt op de eindmarge, niet erna",

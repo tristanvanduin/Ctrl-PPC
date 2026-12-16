@@ -51,6 +51,7 @@ import {
 import { gestartDoorUitVerzoek } from "@/lib/progress/gestart-door";
 import { buildGeheugenMetTaken, alsContextBlok } from "@/lib/analysis/geheugen-grounding";
 import { ALLE_SOP_CHANNELS, type SopChannel } from "@/lib/analysis/sop-channel-config";
+import { metSopBestand } from "@/lib/analysis/sop-bestand";
 import { magSopDraaien } from "@/lib/tenancy/sop-dekking";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { controleerPlafond, schatSopRunKosten } from "@/lib/analysis/uitgavenplafond";
@@ -1616,7 +1617,7 @@ export async function POST(request: NextRequest) {
   const triggeredBy = gestartDoorUitVerzoek(request.headers, automatisch);
 
   try {
-    return await metVastlegging(vastlegging, async () => {
+    const antwoord = await metVastlegging(vastlegging, async () => {
       if (channel === "meta_ads") {
         return await runMetaBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
       }
@@ -1628,6 +1629,8 @@ export async function POST(request: NextRequest) {
       }
       return await runGoogleBiWeeklyAnalysis(supabase, apiKey, clientId, jobId, triggeredBy);
     });
+    // Geslaagd: de analyse ook in Bestanden > SOP's (lib/analysis/sop-bestand.ts), voor elke aanroeper.
+    return await metSopBestand(antwoord, { supabase, clientId, channel: channel as SopChannel, cadans: "biweekly" });
   } catch (err) {
     await markProgressFailed(supabase, {
       jobId,

@@ -25,7 +25,7 @@ import {
 } from "./sop-venster";
 import { isSopDue } from "./sop-cadence";
 import { laatsteGeslaagdUitRijen, leesKanaalStand } from "../sync/kanaal-stand-lezen";
-import { maakTijdbudget, magAnalyseStarten, ANALYSE_MAX_DUUR_S, UPLOAD_MARGE_S, EINDMARGE_S } from "./sop-tijdbudget";
+import { maakTijdbudget, magAnalyseStarten, ANALYSE_MAX_DUUR_S, NA_ANALYSE_MARGE_S, EINDMARGE_S } from "./sop-tijdbudget";
 import { lokaal, nachtBesluit, nachtStandUitRuns, NACHT_TOT_UUR, KANAAL_UUR_UTC, type NachtKlantStand } from "../sync/nacht-tijdzone";
 
 let passed = 0, failed = 0;
@@ -227,8 +227,8 @@ const code = route.replace(/^\s*\/\/.*$/gm, "");
   check("V5 de laatste invocatie in het venster (06:45) is klaar vóór 07:00, ook als hij zijn volle 800 s nodig heeft",
     minuut * 60 + maxDuur <= 3600, `${minuut * 60 + maxDuur}`);
   const t0 = U(2026, 11, 14, 5, 45);
-  check("V5 het tijdbudget laat in elke invocatie een volledige analyse toe (600 + upload + eindmarge <= 800)",
-    magAnalyseStarten(maakTijdbudget(maxDuur, t0), t0) && ANALYSE_MAX_DUUR_S + UPLOAD_MARGE_S + EINDMARGE_S <= maxDuur);
+  check("V5 het tijdbudget laat in elke invocatie een volledige analyse toe (600 + marge + eindmarge <= 800)",
+    magAnalyseStarten(maakTijdbudget(maxDuur, t0), t0) && ANALYSE_MAX_DUUR_S + NA_ANALYSE_MARGE_S + EINDMARGE_S <= maxDuur);
   const syncCron = readFileSync("app/api/sync/cron/route.ts", "utf8");
   const syncMaxDuur = Number(/export const maxDuration = (\d+);/.exec(syncCron)?.[1]);
   check("V5 de kanaalronde (10:07 UTC, maxDuration van /api/sync/cron) is klaar vóór de eerste kanaalinvocatie (11:45)",

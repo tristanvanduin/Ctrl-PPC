@@ -422,6 +422,7 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   // De meldingen aan het platform (lib/notifications.ts): de maandroute meldt een weggevallen kern van de
   // cijferpoort, maar niet in een terugtest (peildatum); komt hij er toch, dan geblokkeerd.
   alerts_log: { soort: "geblokkeerd", reden: "meldingen aan het platform: een terugtest meldt niets", uitleg: "geblokkeerd" },
+  client_files: { soort: "geblokkeerd", reden: "het bestand in Bestanden > SOP's (lib/analysis/sop-bestand.ts): een terugtest schrijft zijn uitvoer naar een eigen bestand, niet naar de klant", uitleg: "geblokkeerd" },
   agency_connections: { soort: "geblokkeerd", reden: "koppelingen: geen live aanroepen in een terugtest", uitleg: "geblokkeerd" },
   meta_app_gebruikers: { soort: "geblokkeerd", reden: "alleen Meta", uitleg: "geblokkeerd" },
   // Het geheugen van de automatische Google-ontdekking (migratie 124): beheerdata van vandaag, niet van P. Op het
