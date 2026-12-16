@@ -39,10 +39,43 @@ export interface ZoektermRij {
 }
 
 export interface Uitsluitingen {
-  /** Regels per niveau: shared_set (lijsten), campaign, ad_group. */
+  /**
+   * Regels per niveau in de actieve Search- en Shopping-campagnes: shared_set (KOPPELINGEN: een lijst aan drie campagnes
+   * telt drie keer), campaign, ad_group.
+   */
   perNiveau: Record<string, number>;
   /** Regels per campagne (alle niveaus), voor de actieve campagnes van Search en Shopping. */
   perCampagne: Record<string, number>;
+  /** Over hoeveel actieve campagnes geteld is; ontbreekt bij een oudere aanroeper. */
+  campagnes?: number;
+  /** Unieke losse uitsluitingen (tekst en matchtype, campagne en advertentiegroep samen); null of ontbrekend: onbekend. */
+  uniekLos?: number | null;
+  /** Unieke termen in de lijsten (per lijst); null of ontbrekend: onbekend. */
+  uniekInLijsten?: number | null;
+  /** Aantal gedeelde lijsten aan de actieve campagnes; null of ontbrekend: onbekend. */
+  lijsten?: number | null;
+}
+
+/**
+ * De uitsluitingen in gewone taal, met de eenheid erbij: unieke termen waar die bekend zijn, en koppelingen van lijst
+ * maal campagne los genoemd (review 12 december 2026: de getelde "via uitsluitingslijsten" waren koppelingen, ruim
+ * vijf keer het aantal unieke lijstwoorden). Puur.
+ */
+export function uitsluitingenTekst(u: Uitsluitingen): string {
+  const lijsten = u.perNiveau.shared_set ?? 0;
+  const los = (u.perNiveau.campaign ?? 0) + (u.perNiveau.ad_group ?? 0);
+  const waar = u.campagnes != null ? ` in de ${getal(u.campagnes)} actieve Search- en Shopping-campagne(s)` : "";
+  const delen: string[] = [];
+  if (lijsten > 0) {
+    delen.push(u.uniekInLijsten != null
+      ? `${getal(u.uniekInLijsten)} unieke termen in ${u.lijsten != null ? `${getal(u.lijsten)} ` : ""}uitsluitingslijst(en) (${getal(lijsten)} koppelingen van lijst maal campagne)`
+      : `${getal(lijsten)} koppelingen van uitsluitingslijsten aan campagnes (een lijst aan drie campagnes telt drie keer; unieke termen niet geteld)`);
+  }
+  if (los > 0) {
+    const regels = `${getal(u.perNiveau.campaign ?? 0)} op campagne- en ${getal(u.perNiveau.ad_group ?? 0)} op advertentiegroepniveau`;
+    delen.push(u.uniekLos != null ? `${getal(u.uniekLos)} unieke losse uitsluitingen (${regels})` : `losse uitsluitingen: ${regels} (regels, niet uniek geteld)`);
+  }
+  return `Uitsluitingen${waar}: ${delen.join("; ")}`;
 }
 
 export interface ZoektermInvoer {
@@ -63,6 +96,13 @@ export interface ZoektermInvoer {
   geld: (bedrag: number) => string;
   /** De kosten van de campagnes van dit type in het venster (ads_campaign_monthly), voor de dekking; null als onbekend. */
   campagneKosten?: number | null;
+  /**
+   * De CPA van het campagnetype in het venster uit de campagnecijfers (ads_campaign_monthly). Zonder valt de toets terug op
+   * de CPA binnen het zoektermrapport, en zegt hij dat. Hier stond altijd die laatste, "de CPA van het type" genoemd, en
+   * zo stonden er in één rapport twee verschillende CPA's van Shopping, en voor Search een die ver boven die van de
+   * campagnes lag (review 12 december 2026).
+   */
+  cpaType?: number | null;
 }
 
 export interface ZoektermOordeel {
@@ -152,24 +192,25 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
   const zonder = inv.actieveCampagnes.filter((c) => (inv.uitsluitingen.perCampagne[c] ?? 0) === 0);
   const delen: string[] = [];
   if (totaal === 0) {
-    delen.push(`Geen uitsluitingszoekwoorden in het account: niet op lijsten, niet op campagne- en niet op advertentiegroepniveau.`);
+    delen.push(`Geen uitsluitingszoekwoorden in de actieve campagnes: niet op lijsten, niet op campagne- en niet op advertentiegroepniveau.`);
   } else {
-    const niveaus = [
-      lijsten > 0 ? `${getal(lijsten)} via uitsluitingslijsten` : null,
-      opCampagne > 0 ? `${getal(opCampagne)} op campagneniveau` : null,
-      opGroep > 0 ? `${getal(opGroep)} op advertentiegroepniveau` : null,
-    ].filter(Boolean);
     const dekking = zonder.length === 0
       ? `alle ${inv.actieveCampagnes.length} actieve ${typeLabel}-campagnes hebben uitsluitingen`
       : `${zonder.length} van ${inv.actieveCampagnes.length} actieve ${typeLabel}-campagnes zonder enige uitsluiting (${zonder.slice(0, 3).join(", ")}${zonder.length > 3 ? ", ..." : ""})`;
-    delen.push(`Uitsluitingen: ${niveaus.join(", ")}; ${dekking}.`);
+    delen.push(`${uitsluitingenTekst(inv.uitsluitingen)}; ${dekking}.`);
   }
 
   // ── De zoektermen van dit campagnetype ──
   const vanType = inv.zoektermen.filter((t) => inv.typeVanCampagne.get(t.campaign_name) === inv.type);
   const typeKosten = vanType.reduce((s, t) => s + (Number(t.cost) || 0), 0);
   const typeConv = vanType.reduce((s, t) => s + (Number(t.conversions) || 0), 0);
-  const cpa = safeDiv(typeKosten, typeConv);
+  const cpaRapport = safeDiv(typeKosten, typeConv);
+  const cpaUitCampagnes = inv.cpaType != null && inv.cpaType > 0;
+  // De lat per term: de CPA van het type uit de campagnecijfers (alle conversies van het type, ook die buiten het
+  // zoektermrapport). De groep fabrikanttermen wordt BINNEN het rapport vergeleken (zelfde populatie), en dat staat erbij.
+  const cpa = cpaUitCampagnes ? inv.cpaType! : cpaRapport;
+  const cpaNaam = cpaUitCampagnes ? "de CPA van het type" : "de CPA binnen het zoektermrapport";
+  const cpaHerkomst = cpaUitCampagnes ? ` uit de campagnecijfers van ${inv.vensterKort}` : "";
   // Eigenaar, vraag 5 (10 dec 2026), keuze B: een term zonder conversie is pas een uitsluitingskandidaat met bewijs
   // (bewijsZonderOpbrengst: kosten van minstens ~3x de referentie-CPA, hier de CPA van het campagnetype). Daaronder volgen.
   // Was: 10 klikken en max(20, 0,5x de CPA) (NUL_CONV_*), zonder rekenregel.
@@ -193,7 +234,7 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
     // Alleen generieke termen kunnen een uitsluitingskandidaat worden; de drempel gaat dus over die.
     const duurste = nul.filter((t) => soort(t) === "overig").sort((a, b) => b.cost - a.cost)[0];
     const drempelTekst = drempel != null
-      ? `drempel ${inv.geld(drempel)}: ${BEWIJS_FACTOR_NUL}x de CPA van het type (${inv.geld(cpa!)})`
+      ? `drempel ${inv.geld(drempel)}: ${BEWIJS_FACTOR_NUL}x ${cpaNaam} (${inv.geld(cpa!)})${cpaHerkomst}`
       : "geen drempel: het type heeft geen conversies, dus geen CPA";
     delen.push(
       `Zoektermen ${inv.vensterKort} (${typeLabel}, ${getal(vanType.length)} termen, ${inv.geld(typeKosten)} kosten): ` +
@@ -224,10 +265,10 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
     // (bewijsZonderOpbrengst op de groepskosten en -conversies, en CPA boven DREMPELS.verliesCpaFactor x die van het
     // type) telt hij als prestatieprobleem; het bedrag is dan de kosten boven de CPA van het type.
     const cwCpa = safeDiv(cwKosten, cwConv);
-    const cwBewijs = cpa != null && cwKosten > 0
-      && (cwConv === 0 || (cwCpa != null && cwCpa > cpa * DREMPELS.verliesCpaFactor))
-      && bewijsZonderOpbrengst({ kosten: cwKosten, conversies: cwConv, referentieCpa: cpa }, DREMPELS.bewijsMaxKans).oordeel === "bewijs";
-    const cwBoven = cwBewijs && cpa != null ? Math.max(0, cwKosten - cwConv * cpa) : 0;
+    const cwBewijs = cpaRapport != null && cwKosten > 0
+      && (cwConv === 0 || (cwCpa != null && cwCpa > cpaRapport * DREMPELS.verliesCpaFactor))
+      && bewijsZonderOpbrengst({ kosten: cwKosten, conversies: cwConv, referentieCpa: cpaRapport }, DREMPELS.bewijsMaxKans).oordeel === "bewijs";
+    const cwBoven = cwBewijs && cpaRapport != null ? Math.max(0, cwKosten - cwConv * cpaRapport) : 0;
     campagnewoordAandeel = cwBewijs ? cwBoven / typeKosten : 0;
     const nietGeteld: string[] = [];
     if (eigenMerk.length > 0 && Math.round(eigenMerkKosten) >= 1) nietGeteld.push(`${eigenMerk.length} eigen-merkterm(en) zonder conversie (${inv.geld(eigenMerkKosten)}; dat is een landingsvraag, geen uitsluiting)`);
@@ -235,9 +276,9 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
     if (onder.length > 0) nietGeteld.push(`${getal(onder.length)} term(en) onder de drempel van het bewijs, te volgen (grootste: ${onder.slice(0, 3).map((t) => `"${t.search_term}" (${inv.geld(t.cost)})`).join(", ")})`);
     if (nietGeteld.length > 0) delen.push(`Niet meegeteld: ${nietGeteld.join(" en ")}.`);
     if (campagnewoord.length > 0 && cwKosten > 0) {
-      const groep = `${getal(campagnewoord.length)} termen, ${inv.geld(cwKosten)} kosten, ${eenDecimaal(cwConv)} conversies${cwWaarde > 0 ? `, ${inv.geld(cwWaarde)} waarde` : ""}, CPA ${cwCpa != null ? inv.geld(cwCpa) : "geen (0 conversies)"} tegen ${cpa != null ? inv.geld(cpa) : "geen CPA"} voor het type`;
+      const groep = `${getal(campagnewoord.length)} termen, ${inv.geld(cwKosten)} kosten, ${eenDecimaal(cwConv)} conversies${cwWaarde > 0 ? `, ${inv.geld(cwWaarde)} waarde` : ""}, CPA ${cwCpa != null ? inv.geld(cwCpa) : "geen (0 conversies)"} tegen ${cpaRapport != null ? `${inv.geld(cpaRapport)} voor het type binnen het zoektermrapport` : "geen CPA binnen het zoektermrapport"}`;
       const oordeel = cwBewijs
-        ? `De groep als geheel converteert aantoonbaar slechter: ${inv.geld(cwBoven)} kosten boven de CPA van het type (${Math.round(campagnewoordAandeel * 100)}% van de ${typeLabel}-kosten). In die veiling concurreert het account; uitsluiten zet de campagne stil, dus dit is een bod-, prijs- of landingsvraag.`
+        ? `De groep als geheel converteert aantoonbaar slechter: ${inv.geld(cwBoven)} kosten boven de CPA van het type binnen het zoektermrapport (${Math.round(campagnewoordAandeel * 100)}% van de ${typeLabel}-kosten). In die veiling concurreert het account; uitsluiten zet de campagne stil, dus dit is een bod-, prijs- of landingsvraag.`
         : `De groep als geheel converteert niet aantoonbaar slechter dan het type${cwNul.length > 0 ? `; dat ${getal(cwNul.length)} termen afzonderlijk geen conversie hebben (${inv.geld(cwNulKosten)}), is bij dit volume een staart, geen bewijs` : ""}.`;
       delen.push(`Termen met een fabrikant-, product- of themawoord uit de campagnenaam (geen eigen merk): ${groep}. ${oordeel}`);
     }

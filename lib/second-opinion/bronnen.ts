@@ -19,6 +19,11 @@ export type BronSleutel =
   | "conversiePerActie"
   | "campagnes"
   | "zoekwoorden"
+  | "zoekwoordInventaris"
+  | "shoppingProducten"
+  | "campagneHistorie"
+  | "doelgroepen"
+  | "videoPlaatsingen"
   | "impressieaandeel"
   | "netwerk"
   | "advertenties"
@@ -59,6 +64,12 @@ export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
   conversiePerActie: { label: "conversies per conversieactie", kern: false, venster: true },
   campagnes: { label: "campagne-instellingen", kern: true, venster: false },
   zoekwoorden: { label: "zoekwoorden", kern: false, venster: true },
+  // De stand van nu (ads_keyword_inventaris): alle zoekwoorden, ook zonder verkeer (review 12 december 2026).
+  zoekwoordInventaris: { label: "zoekwoordinventaris", kern: false, venster: false },
+  shoppingProducten: { label: "Merchant Center-producten", kern: false, venster: false },
+  campagneHistorie: { label: "campagnecijfers over 12 maanden", kern: false, venster: false },
+  doelgroepen: { label: "doelgroepen per maand", kern: false, venster: false },
+  videoPlaatsingen: { label: "plaatsingen per maand", kern: false, venster: false },
   impressieaandeel: { label: "vertoningsaandeel", kern: false, venster: true },
   netwerk: { label: "prestaties per netwerk", kern: false, venster: true },
   advertenties: { label: "advertenties", kern: false, venster: true },
@@ -104,7 +115,7 @@ export const BRONNEN_PER_PUNT: Record<number, readonly BronSleutel[]> = {
   26: ["producten", "campagnes"],
   27: ["campagnes", "campagneMaand", "producten"],
   28: ["campagnes"],
-  29: ["producten", "campagnes"],
+  29: ["producten", "campagnes", "shoppingProducten"],
   30: ["zoektermen", "uitsluitingen", "campagnes"],
   31: ["shoppingPrioriteit", "campagnes"],
   32: ["netwerk", "campagnes"],
@@ -117,7 +128,9 @@ export const BRONNEN_PER_PUNT: Record<number, readonly BronSleutel[]> = {
   39: ["frequentie", "campagnes"],
   40: ["campagnes"],
   42: ["campagnes"],
-  43: ["locatietargeting"],
+  // De locatieoptie (PRESENCE) staat in ads_campaign_metadata; de live lijst met locaties is een aanvulling (#43
+  // rust dus niet meer alleen op de live lezing, review 12 december 2026).
+  43: ["campagnes"],
   44: ["campagnes", "conversieacties"],
   45: ["geo"],
   46: ["pmaxNetwerk", "campagnes"],
@@ -172,6 +185,55 @@ export function bronFoutTekst(onbruikbaar: readonly BronInfo[]): string {
     delen.push(`bron niet opgehaald: ${nietOpgehaald.map((b) => (b.detail ? `${bronLabel(b.sleutel)} (${b.detail})` : bronLabel(b.sleutel))).join("; ")}`);
   }
   return `Niet beoordeeld (${delen.join("; ")}). Dit zegt niets over het account; draai de audit opnieuw als de bron weer beschikbaar is.`;
+}
+
+/**
+ * De tabel achter elke bron, voor de bronvermelding per controlepunt (evidenceSources) en de volledigheidscontrole
+ * (databasisRedenVoorBronnen vergelijkt op tabelnaam). Een live bron heeft de naam van zijn instelling.
+ */
+export const TABEL_VAN_BRON: Record<BronSleutel, string> = {
+  accountMaand: "ads_account_monthly",
+  conversieacties: "ads_conversion_actions",
+  conversiePerActie: "ads_conversion_action_monthly",
+  campagnes: "ads_campaign_metadata",
+  zoekwoorden: "ads_keyword_performance_monthly",
+  zoekwoordInventaris: "ads_keyword_inventaris",
+  shoppingProducten: "ads_shopping_products",
+  campagneHistorie: "ads_campaign_monthly",
+  doelgroepen: "ads_audience_performance_monthly",
+  videoPlaatsingen: "ads_video_placements",
+  impressieaandeel: "ads_campaign_impression_share",
+  netwerk: "ads_network_performance_monthly",
+  advertenties: "ads_creative_performance",
+  producten: "ads_product_performance_monthly",
+  assetgroepen: "ads_asset_group_performance_monthly",
+  zoektermen: "ads_search_terms_monthly",
+  uitsluitingen: "ads_negative_keywords",
+  campagneMaand: "ads_campaign_monthly",
+  geo: "ads_geo_performance_monthly",
+  pmaxNetwerk: "ads_pmax_network_breakdown",
+  pmaxAssets: "ads_pmax_asset_performance",
+  pmaxPlaatsingen: "ads_pmax_placements",
+  locatietargeting: "campaign_criterion.location (live)",
+  urlUitbreiding: "campaign.asset_automation_settings (live)",
+  shoppingPrioriteit: "ads_campaign_metadata",
+  targetingInstellingen: "ad_group.targeting_setting (live)",
+  frequentie: "campaign.frequency_caps (live)",
+};
+
+/**
+ * De bronnen die een controlepunt echt gebruikte: de bronnen van het punt (BRONNEN_PER_PUNT plus `extra`) die in deze
+ * run gelezen werden (geladen of leeg; een mislukte bron staat in de opmerking), als tabelnaam, uniek en in volgorde.
+ * Hier stond de vaste lijst uit template.ts, met "client_settings.conversion_actions" bij #9 en #10 voor een klant
+ * zonder rij in client_settings (review 12 december 2026). Een bron die buiten de statussen om gelezen werd (zoals de
+ * klantinstellingen) geeft de aanroeper als tabelnaam in `vast`.
+ */
+export function bronnenVanPunt(templateId: number, bronnen: BronStatussen, extra: readonly BronSleutel[] = [], vast: readonly string[] = []): string[] {
+  const sleutels = [...(BRONNEN_PER_PUNT[templateId] ?? []), ...extra];
+  const tabellen = sleutels
+    .filter((s) => bronnen[s] && (bronnen[s]!.status === "geladen" || bronnen[s]!.status === "leeg"))
+    .map((s) => TABEL_VAN_BRON[s]);
+  return [...new Set([...vast, ...tabellen])];
 }
 
 /** Rust dit punt op een maandtabel? Dan hoort het venster in de opmerking. */
