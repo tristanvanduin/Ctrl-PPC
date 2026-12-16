@@ -46,7 +46,7 @@ import { median } from "@/lib/util/stats";
 import { opsomming } from "@/lib/util/tekst";
 import { BASIS_BIEDSTRATEGIE, BASIS_DOEL, maandTekst, MAANDNAMEN, zoekFeiten, type BladFeit, type FeitenBlad, type Periodefeit } from "./feitenblad";
 import {
-  BASIS_AOV_OMZET, BASIS_CA_WAARDE, BASIS_CAT_LABEL, BASIS_GESCHIKT_VERSCHIL, BASIS_LABEL_DEKKING, BASIS_PMAX_KANS_TERMEN, BASIS_LEADRIJEN, BASIS_MEERKOSTEN, BASIS_MIX_MOM, BASIS_MIX_YOY, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, structuurVenster,
+  BASIS_AOV_OMZET, BASIS_CA_WAARDE, BASIS_CAT_LABEL, BASIS_GESCHIKT_VERSCHIL, BASIS_LABEL_DEKKING, BASIS_PMAX_KANS_TERMEN, BASIS_LEADRIJEN, BASIS_MEERKOSTEN, BASIS_MIX_MOM, BASIS_MIX_YOY, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, BASIS_YOY_GELIJKE_DEFINITIE, structuurVenster, uitKolomGehaald, type UitKolomGehaald,
 } from "./diagnose-feiten";
 import { DREMPELS } from "./drempels";
 import { koppelCatchAanAanbod } from "./detector-catch";
@@ -538,7 +538,13 @@ const LICHT_NAAM: Record<Licht, string> = { groen: "groen", oranje: "oranje", ro
 
 // ── Breuk of schommeling (A-02) ─────────────────────────────────────────────
 
-export function diagnoseBreuk(blad: FeitenBlad): Concept[] {
+/** De zin over een meetbreuk van primair naar secundair (uitKolomGehaald); leeg zonder breuk. */
+function meetbreukZin(breuken: readonly UitKolomGehaald[]): string {
+  if (breuken.length === 0) return "";
+  return `${opsomming(breuken.map((b) => `"${b.naam}"`))} ${breuken.length === 1 ? "telt" : "tellen"} sinds ${opsomming([...new Set(breuken.map((b) => maandTekst(b.vanaf)))])} niet meer in de kolom Conversies (wel in alle conversies: uit de kolom gehaald, geen stille meting)`;
+}
+
+export function diagnoseBreuk(blad: FeitenBlad, breuken: readonly UitKolomGehaald[] = []): Concept[] {
   const metrieken: Metriek[] = ["conversies", "waarde", "aov"];
   const spreidingen = metrieken.map((m) => blad.spreiding.find((s) => s.metriek === m)).filter((s): s is NonNullable<typeof s> => !!s);
   if (spreidingen.length === 0) {
@@ -565,10 +571,15 @@ export function diagnoseBreuk(blad: FeitenBlad): Concept[] {
   } else {
     const gevolgen = leeg();
     gevolgen.verboden.push("geen_woord_breuk");
+    // Jury maandrun 12 december 2026, verbeterpunt 3: loopt de reeks over een actie die uit de kolom Conversies is
+    // gehaald, dan is de rangorde over twaalf maanden niet vergelijkbaar: geen groene "schommeling", maar oranje met de reden.
+    const meetbreuk = meetbreukZin(breuken);
     uit.push({
-      regel: "A-02", detector: "breuk", uitkomst: zonderJaar.length > 0 ? "oranje" : "groen",
-      label: zonderJaar.length > 0 ? "uitschieter zonder vorig jaar: geen breuk vast te stellen" : "schommeling binnen de spreiding van twaalf maanden, geen breuk",
-      toelichting: `${plaatsen.map(v).join("; ")}.${zonderJaar.length > 0 ? " Dezelfde maand vorig jaar staat niet in de data." : ""}`,
+      regel: "A-02", detector: "breuk", uitkomst: zonderJaar.length > 0 || meetbreuk ? "oranje" : "groen",
+      label: zonderJaar.length > 0 ? "uitschieter zonder vorig jaar: geen breuk vast te stellen"
+        : meetbreuk ? "de reeks van twaalf maanden loopt over een meetbreuk: de rangorde van de conversies is niet vergelijkbaar"
+        : "schommeling binnen de spreiding van twaalf maanden, geen breuk",
+      toelichting: `${plaatsen.map(v).join("; ")}.${zonderJaar.length > 0 ? " Dezelfde maand vorig jaar staat niet in de data." : ""}${meetbreuk ? ` Niet vergelijkbaar: ${meetbreuk}.` : ""}`,
       bewijs: [...plaatsen, ...ids(...uitschieters.map((u) => u.yoy))], zekerheid: "hoog", gevolgen,
     });
   }
@@ -606,7 +617,10 @@ export function diagnoseBreuk(blad: FeitenBlad): Concept[] {
 
 // ── Mix per campagnetype (G-02) ─────────────────────────────────────────────
 
-export function diagnoseMix(blad: FeitenBlad): Concept {
+export function diagnoseMix(blad: FeitenBlad, breuken: readonly UitKolomGehaald[] = []): Concept {
+  // Jury 12 december, verbeterpunt 3: jaar op jaar ook op gelijke definitie, als er een actie uit de kolom is gehaald.
+  const gelijk = blad.feiten.find((f) => f.niveau === "account" && f.metriek === "conversies" && f.relatie === "yoy" && f.basis === BASIS_YOY_GELIJKE_DEFINITIE && f.periode === blad.focusMaand) ?? null;
+  const gelijkZin = gelijk && breuken.length > 0 ? ` Jaar op jaar loopt over een meetbreuk (${meetbreukZin(breuken)}); op gelijke definitie ${v(gelijk.id)}.` : "";
   for (const [relatie, basis, woord] of [["yoy", BASIS_MIX_YOY, "jaar op jaar"], ["mom", BASIS_MIX_MOM, "maand op maand"]] as const) {
     const acc = accountFeit(blad, "conversies", relatie);
     const aandelen = blad.feiten.filter((f) => f.niveau === "campagnetype" && f.metriek === "conversies" && f.relatie === "aandeel" && f.basis === basis);
@@ -627,7 +641,7 @@ export function diagnoseMix(blad: FeitenBlad): Concept {
     if (!eenType) {
       return {
         regel: "G-02", detector: "mix", uitkomst: "groen", label: `de ${richting} van de conversies ${woord} is breed over de campagnetypes`,
-        toelichting: `Conversies ${v(acc.id)}; aandeel per type: ${gesorteerd.map((f) => `${f.naam} ${v(f.id)}`).join(", ")}.`, bewijs, zekerheid: "middel", gevolgen: leeg(),
+        toelichting: `Conversies ${v(acc.id)}; aandeel per type: ${gesorteerd.map((f) => `${f.naam} ${v(f.id)}`).join(", ")}.${relatie === "yoy" ? gelijkZin : ""}`, bewijs: relatie === "yoy" && gelijk ? [...bewijs, gelijk.id] : bewijs, zekerheid: "middel", gevolgen: leeg(),
       };
     }
     const gevolgen = leeg();
@@ -635,8 +649,8 @@ export function diagnoseMix(blad: FeitenBlad): Concept {
     return {
       regel: "G-02", detector: "mix", uitkomst: "oranje",
       label: `de ${richting} van de conversies ${woord} zit vooral in ${drager.naam}, niet breed over het account (geen marktbeweging)`,
-      toelichting: `Conversies ${v(acc.id)}; ${drager.naam} draagt ${v(drager.id)}${tegen.length > 0 ? `, terwijl ${tegen.map((f) => `${f.naam} ${v(f.id)}`).join(", ")} de andere kant op ging` : ""}.${cpcAcc && cpcTypes.length > 0 ? ` CPC ${woord}: account ${v(cpcAcc.id)}, per type ${cpcTypes.map((f) => `${f.naam} ${v(f.id)}`).join(", ")}.` : ""}`,
-      bewijs, zekerheid: "hoog", gevolgen,
+      toelichting: `Conversies ${v(acc.id)}; ${drager.naam} draagt ${v(drager.id)}${tegen.length > 0 ? `, terwijl ${tegen.map((f) => `${f.naam} ${v(f.id)}`).join(", ")} de andere kant op ging` : ""}.${cpcAcc && cpcTypes.length > 0 ? ` CPC ${woord}: account ${v(cpcAcc.id)}, per type ${cpcTypes.map((f) => `${f.naam} ${v(f.id)}`).join(", ")}.` : ""}${relatie === "yoy" ? gelijkZin : ""}`,
+      bewijs: relatie === "yoy" && gelijk ? [...bewijs, gelijk.id] : bewijs, zekerheid: "hoog", gevolgen,
     };
   }
   return nietBeoordeeld("mix", "G-02", "mix per campagnetype niet te ontleden", "Geen campagnecijfers voor dezelfde maand vorig jaar of de maand ervoor.");
@@ -1398,7 +1412,9 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const at = diagnoseAccounttype(blad, ctx);
   const seizoen = diagnoseSeizoen(blad, nieuwePeriode, at.type);
   const wanneer = seizoen.naPiek ? `na de piek, vanaf ${seizoen.naPiek}` : "deze maand";
-  const breuk = diagnoseBreuk(blad);
+  // Jury 12 december, verbeterpunt 3: acties die uit de kolom Conversies zijn gehaald (primair naar secundair).
+  const meetbreuken = uitKolomGehaald(ctx.conversieactieMaanden ?? null, blad.focusMaand);
+  const breuk = diagnoseBreuk(blad, meetbreuken);
   const signalen = meetSignalen({ instellingen: ctx.accountInstellingen, acties: ctx.conversieacties, strategieen: ctx.strategieen, vandaag: ctx.vandaag });
   const meting = diagnoseMeting(blad, at.type, { ...ctx, klantfeiten: kf, signalen }, seizoen.naPiek ? `nalopen nu; de primaire acties wijzigen ${wanneer}` : "deze maand",
     breuk.some((d) => d.uitkomst === "rood"), seizoen.naPiek);
@@ -1451,7 +1467,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
     meting,
     ...breuk,
     seizoen.concept,
-    diagnoseMix(blad),
+    diagnoseMix(blad, meetbreuken),
     ...koppelCatchAanAanbod(aanbod, budgetConcepten, blad),
     ...budgetConcepten,
     wijzigingenConcept,

@@ -1,0 +1,55 @@
+// Test: de meetbreuk van primair naar secundair (jury maandrun 12 december 2026, verbeterpunt 3).
+// Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/maand-v3/__meetbreuk_test.ts
+//
+// "Conversies -45,6% jaar op jaar" liep over een meetbreuk: een belactie telde in november 2025 nog mee (36,68), sinds
+// februari 2026 niet meer in de kolom Conversies (0), wel in alle conversies (39,10). Op gelijke definitie was het -27,7%.
+// En de rangorde over twaalf maanden heette "groen, binnen de spreiding". Op de oude code: geen uitKolomGehaald, geen
+// feit op gelijke definitie, en een groene breukdiagnose. Verzonnen actienamen.
+
+import { bouwFeitenblad } from "./feitenblad";
+import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
+import { BASIS_YOY_GELIJKE_DEFINITIE, uitKolomGehaald } from "./diagnose-feiten";
+import { kiesActies, renderKlantFormat } from "./format";
+import { vulVerwijzingenIn } from "./feit-render";
+import { maandPlus } from "@/lib/eval/cijfercontrole";
+import { diagnoseContext, lfDiagnoseInvoer } from "./__lf_vorm";
+
+let passed = 0, failed = 0;
+function check(naam: string, ok: boolean, detail = ""): void {
+  if (ok) passed += 1;
+  else { failed += 1; console.error(`  FAIL  ${naam}  ${detail}`); }
+}
+
+const BEL = "Belactie GA4";
+const rij = (m: string, naam: string, conversions: number, all_conversions: number) => ({ month: `${m}-01`, campaign_id: "1", conversion_action_id: naam, conversion_action_name: naam, conversions, all_conversions, conversions_value: 0 });
+const maanden = Array.from({ length: 13 }, (_, i) => maandPlus("2026-11", -12 + i));
+const reeks = maanden.flatMap((m) => [
+  rij(m, BEL, m < "2026-02" ? 36.68 : 0, m < "2026-02" ? 36.68 : 39.1),
+  rij(m, "Chat", 50, 50),
+]);
+
+const b = uitKolomGehaald(reeks, "2026-11");
+check("de belactie is uit de kolom gehaald sinds februari 2026", b.length === 1 && b[0].naam === BEL && b[0].vanaf === "2026-02" && b[0].vorigJaar === 36.68, JSON.stringify(b));
+check("tegenvoorbeeld: een actie die stilviel (ook geen alle conversies) is geen kolomwissel", uitKolomGehaald(reeks.map((r) => (r.conversion_action_name === BEL && r.month >= "2026-02" ? { ...r, all_conversions: 0 } : r)), "2026-11").length === 0);
+check("tegenvoorbeeld: een actie die vorig jaar niet meetelde, niet", uitKolomGehaald(reeks.filter((r) => !(r.conversion_action_name === BEL && r.month < "2026-02")), "2026-11").length === 0);
+
+// Op het blad en in de diagnoses, op de vorm van de run.
+const invoer = { ...lfDiagnoseInvoer(), conversieactieMaanden: reeks };
+const blad = bouwFeitenblad(invoer);
+const gelijk = blad.feiten.find((f) => f.basis === BASIS_YOY_GELIJKE_DEFINITIE);
+const accYoy = blad.feiten.find((f) => f.niveau === "account" && f.metriek === "conversies" && f.relatie === "yoy" && f.basis === "2025-11" && f.periode === blad.focusMaand);
+check("vooraf: de vorm heeft een jaar-op-jaarfeit van het account", !!accYoy, String(accYoy?.waarde));
+check("het feit op gelijke definitie staat op het blad en is minder negatief dan het gewone", !!gelijk && !!accYoy && gelijk.waarde > accYoy.waarde, `${gelijk?.waarde} tegen ${accYoy?.waarde}`);
+const uitslag = stelDiagnoses(blad, diagnoseContext({ conversieactieMaanden: reeks }));
+koppelDiagnoses(blad, uitslag);
+const D = uitslag.diagnoses;
+const breuk = D.find((d) => d.detector === "breuk" && /spreiding|meetbreuk|uitschieter/.test(d.label));
+check("de breukdiagnose is niet groen over een meetbreuk, met de reden", !!breuk && breuk.uitkomst !== "groen" && /Niet vergelijkbaar: "Belactie GA4" telt sinds februari 2026 niet meer in de kolom Conversies/.test(breuk.toelichting), `${breuk?.uitkomst} | ${breuk?.toelichting}`);
+const mix = D.find((d) => d.detector === "mix");
+check("de mixdiagnose noemt jaar op jaar op gelijke definitie", !!mix && /op gelijke definitie \{A\d+\}/.test(mix.toelichting) && !!gelijk && mix.bewijs.includes(gelijk.id), mix?.toelichting);
+const md = renderKlantFormat({ cijferregels: ["- 2026-11: kosten 28.758, 80,6 conversies.", "- Tegen 2025-11: conversies -45,6%, kosten +5,0%, impressies +1,0%."], diagnoses: D, acties: kiesActies({ aanbevelingen: [], diagnoses: D }), onbesprokenVerliesposten: [], blad });
+check("de samenvatting: jaar op jaar met de kanttekening en het getal op gelijke definitie", /- Tegen 2025-11: conversies -45,6%[^\n]*\(kanttekening: de vergelijking loopt over een meetbreuk[^\n]*op gelijke definitie conversies [-+]?\d/.test(md), md.split("\n").find((r) => r.startsWith("- Tegen")));
+check("geen open verwijzing", !/\{A\d+\}/.test(vulVerwijzingenIn(mix?.toelichting ?? "", blad).tekst));
+
+console.log(`\nmeetbreuk: ${passed} geslaagd, ${failed} gefaald`);
+if (failed > 0) process.exit(1);

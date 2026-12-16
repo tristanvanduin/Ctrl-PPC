@@ -51,6 +51,7 @@ import type { FeitenBlad } from "./feitenblad";
 import type { Diagnose, KandidaatActie, MeetLichten, PoortRegelId } from "./diagnose-types";
 import { meetLichtenUit } from "./meting-lichten";
 import { VRAAG_VERDWENEN_KERN } from "./detectoren-blok-c-data";
+import { BASIS_YOY_GELIJKE_DEFINITIE } from "./diagnose-feiten";
 import { genoemdeCampagnes, isPortfolio, keurBiedOverstap, stapOverOpSlimBieden, strengsteBand } from "./biedlat";
 import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
@@ -806,7 +807,11 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const metingDiag = invoer.diagnoses.find((d) => d.detector === "meting");
   const waardeRegel = waardeVerborgen(metingRood, lichtenNu) && metingDiag && metingDiag.uitkomst === "rood" ? waardeRegelNietTeLezen(invoer.cijferregels, metingDiag.label) : null;
   const kanttekening = [lichtenNu?.telling === "rood" ? "het aantal is nu niet betrouwbaar, lees het als richting" : "", metingDiag?.kanttekeningTelling ?? ""].filter(Boolean).join("; ");
-  const cijfers = [...metTelKanttekening(cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu), kanttekening), ...(waardeRegel ? [waardeRegel] : [])].slice(0, 4);
+  // Jury 12 december, verbeterpunt 3: jaar op jaar over een meetbreuk krijgt het getal op gelijke definitie erbij.
+  const gelijk = invoer.blad.feiten.find((f) => f.niveau === "account" && f.metriek === "conversies" && f.relatie === "yoy" && f.basis === BASIS_YOY_GELIJKE_DEFINITIE && f.periode === invoer.blad.focusMaand);
+  const jaarKanttekening = gelijk ? `de vergelijking loopt over een meetbreuk (een conversieactie is sindsdien uit de kolom Conversies gehaald); op gelijke definitie conversies ${vulVerwijzingenIn(`{${gelijk.id}}`, invoer.blad).tekst}` : "";
+  const metJaar = (regels: string[]) => regels.map((r) => (jaarKanttekening && /^-\s*Tegen\b/.test(r) ? `${r.replace(/[.\s]+$/, "")} (kanttekening: ${jaarKanttekening}).` : r));
+  const cijfers = [...metJaar(metTelKanttekening(cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu), kanttekening)), ...(waardeRegel ? [waardeRegel] : [])].slice(0, 4);
   const ruimte = MAX_SAMENVATTING_REGELS - cijfers.length - Math.min(aannames.length, 2);
   const samenvatting = [
     "## Samenvatting", "",

@@ -130,6 +130,9 @@ export const BASIS_AA_ONGEWENST = "automatisch toegepaste aanbevelingen aan die 
  */
 export const BASIS_AA_WIJZIGINGEN = "wijzigingen door Auto-Apply die niet onder de toegestane vallen (sinds het begin van de focusmaand, wijzigingsgeschiedenis)";
 
+/** Jaar op jaar op gelijke definitie: zonder de acties die sindsdien uit de kolom Conversies zijn gehaald (uitKolomGehaald). */
+export const BASIS_YOY_GELIJKE_DEFINITIE = "op gelijke definitie: zonder de conversieacties die sindsdien uit de kolom Conversies zijn gehaald";
+
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_LEADRIJEN, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, BASIS_MIX_YOY, BASIS_MIX_MOM,
@@ -148,6 +151,7 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN,
   // Auto-Apply: stonden er tot de review van 11 december 2026 niet in (geen label, nummering niet achteraan).
   BASIS_AA_ACTIEF, BASIS_AA_ONGEWENST, BASIS_AA_WIJZIGINGEN,
+  BASIS_YOY_GELIJKE_DEFINITIE,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -583,6 +587,66 @@ function conversieactieAandelen(rijen: readonly Rij[], focus: string): Feit[] {
   return uit;
 }
 
+/**
+ * Een MEETBREUK van primair naar secundair (jury maandrun 12 december 2026, verbeterpunt 3): een actie die in dezelfde
+ * maand vorig jaar meetelde in de kolom Conversies, en in de focusmaand 0 conversies telt terwijl haar alle conversies
+ * (all_conversions) doorlopen. Ze is uit de kolom gehaald, niet stilgevallen; een vergelijking jaar op jaar loopt over die
+ * breuk heen. De klant van de jury: een belactie telde in november 2025 36,68 mee, sinds februari 2026 0 (en 39,10 in
+ * alle conversies): jaar op jaar -45,6%, op gelijke definitie -27,7%.
+ */
+export interface UitKolomGehaald {
+  naam: string;
+  /** De eerste maand van de aaneengesloten reeks met 0 conversies en wel alle conversies, tot en met de focusmaand. */
+  vanaf: string;
+  /** De conversies van de actie in dezelfde maand vorig jaar (in de kolom Conversies). */
+  vorigJaar: number;
+}
+
+export function uitKolomGehaald(maanden: readonly Rij[] | null | undefined, focus: string): UitKolomGehaald[] {
+  if (!maanden || maanden.length === 0 || !/^\d{4}-\d{2}$/.test(focus)) return [];
+  const vj = maandPlus(focus, -12);
+  const per = new Map<string, Map<string, { c: number; a: number }>>();
+  for (const r of maanden) {
+    const m = maandVan(r.month);
+    const naam = String(r.conversion_action_name ?? "").trim();
+    if (!naam || m < vj || m > focus) continue;
+    const reeks = per.get(naam) ?? new Map<string, { c: number; a: number }>();
+    const t = reeks.get(m) ?? { c: 0, a: 0 };
+    t.c += n(r.conversions); t.a += n(r.all_conversions);
+    reeks.set(m, t);
+    per.set(naam, reeks);
+  }
+  const uit: UitKolomGehaald[] = [];
+  for (const [naam, reeks] of per) {
+    const nu = reeks.get(focus);
+    const toen = reeks.get(vj);
+    if (!nu || nu.c > 0 || !(nu.a > 0) || !toen || !(toen.c > 0)) continue;
+    let vanaf = focus;
+    for (let m = maandPlus(focus, -1); m > vj; m = maandPlus(m, -1)) {
+      const t = reeks.get(m);
+      if (!t || t.c > 0 || !(t.a > 0)) break;
+      vanaf = m;
+    }
+    uit.push({ naam, vanaf, vorigJaar: toen.c });
+  }
+  return uit.sort((a, b) => b.vorigJaar - a.vorigJaar);
+}
+
+/**
+ * De verandering van de conversies jaar op jaar op GELIJKE DEFINITIE (jury maandrun 12 december 2026, verbeterpunt 3):
+ * de conversies van dezelfde maand vorig jaar zonder de acties die nu uit de kolom Conversies zijn gehaald. Alleen als er
+ * zo'n actie is; het accountcijfer komt uit de accountrijen, zoals het gewone jaar-op-jaarfeit.
+ */
+function gelijkeDefinitieFeiten(rijen: readonly SegmentRij[], actieMaanden: readonly Rij[], focus: string): Feit[] {
+  const breuken = uitKolomGehaald(actieMaanden, focus);
+  if (breuken.length === 0) return [];
+  const account = (m: string) => rijen.filter((r) => r.niveau === "account" && r.periode === m).reduce((x, r) => x + r.conversies, 0);
+  const nu = account(focus);
+  const vj = account(maandPlus(focus, -12)) - breuken.reduce((x, b) => x + b.vorigJaar, 0);
+  if (!(vj > 0)) return [];
+  return [{ niveau: "account", naam: "account", periode: focus, soort: "percentage", metriek: "conversies", relatie: "yoy", waarde: ((nu - vj) / vj) * 100, basis: BASIS_YOY_GELIJKE_DEFINITIE }];
+}
+
 // ── C5: de custom labels in de productdata ──────────────────────────────────
 
 /**
@@ -816,6 +880,7 @@ export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
     ...uitsluitingFeiten(invoer.uitsluitingen, invoer.focusMaand),
     // Blok C-c.
     ...conversieactieAandelen(invoer.conversieactieMaanden ?? [], invoer.focusMaand),
+    ...gelijkeDefinitieFeiten(invoer.rijen, invoer.conversieactieMaanden ?? [], invoer.focusMaand),
     ...labelDekking(invoer.productLabels ?? [], invoer.focusMaand, campagnesVanType(/^SHOPPING$/), invoer.productLabelsAfgekapt === true),
     // Pakket 1 (migratie 135).
     ...syncStandFeiten(invoer),
