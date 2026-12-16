@@ -43,7 +43,7 @@ const CRED = { clientId: "a", clientSecret: "b", refreshToken: "rt-datavolledig"
   // De GAQL-vragen in een functie (template literals), zonder commentaar.
   const vragenIn = (body: string): string[] => [...body.split("\n").map((r) => r.replace(/^\s*\/\/.*$/, "")).join("\n").matchAll(/`([^`]*)`/g)].map((m) => m[1]).filter((q) => /\bFROM\b/.test(q));
   // getGeo-, getRegion- en getCheckoutFunnelByMonth zijn omhulsels; de vragen staan in de gedeelde helpers.
-  const metVenster = [...DETAIL_GETTERS, "geoPerformance", "regionPerformance", "getCheckoutFunnel", "getPmaxAssetPerformanceByMonth", "getPmaxPlacementsByMonth", "getAdSchedulePerformance", "getSearchTermsByMonth", "getPmaxSearchCategoriesByMonth"];
+  const metVenster = [...DETAIL_GETTERS, "geoPerformance", "regionPerformance", "getCheckoutFunnel", "getPmaxAssetPerformanceByMonth", "getPmaxPlacementsByMonth", "uurschemaVraag", "getSearchTermsByMonth", "getPmaxSearchCategoriesByMonth"];
   // Alleen de vragen met een datumvenster (segments.date): een tekstopzoeking van advertenties is een momentopname.
   const metFilter = metVenster.filter((g) => vragenIn(lichaam(g)).some((q) => /segments\.date/.test(q) && /campaign\.status\s*(=|IN\s*\()/.test(q)));
   check("D1 geen campaign.status = / IN (...) in de vragen over een venster", metFilter.length === 0, metFilter.join(", "));

@@ -73,8 +73,8 @@
 // een maandvraag MISLUKTE (noteerLaag: dan is de maandlaag niet vers, ook niet als ads_account_monthly slaagde).
 // BESPARING IN OPERATIES: NUL. Elke maandvraag blijft één verzoek; alleen de antwoorden (zoektermen: tot 68.000 rijen
 // per nacht voor één account) en het schrijfwerk worden kleiner. Tabellen die een TOTAAL over het venster bewaren
-// (uurschema, PMax-assets, -plaatsingen, videoplaatsingen) houden elke nacht het volle venster: een kort venster zou
-// hun betekenis veranderen.
+// (PMax-assets, -plaatsingen) houden elke nacht het volle venster: een kort venster zou hun betekenis veranderen. Het
+// uurschema en de videoplaatsingen staan sinds 16 en 11 december 2026 per maand (UURSCHEMA_GETTER, DETAIL_GETTERS).
 //
 // DE STAND (leesLaagStand). Geen nieuwe tabel: elke run schrijft per eenheid in sync_runs.dataset_results wanneer
 // die eenheid laatst VOLLEDIG is opgehaald (`laag.volledigOp`), ook als hij werd overgeslagen (dan de oude datum),
@@ -232,6 +232,12 @@ export interface LaagInfo {
    */
   detailVan?: string | null;
   /**
+   * Alleen de maandlaag: het begin van de laatste GESLAAGDE uurschemavraag per maand (UURSCHEMA_GETTER, 24 maanden; jury
+   * maandrun 12 december 2026). Een eigen stand, zoals detailVan: het uurschema stond tot 16 december als één totaal
+   * over het venster, en elke klant moet zijn maanden één keer inhalen, ook met het detail al compleet.
+   */
+  uurschemaVan?: string | null;
+  /**
    * Alleen de maandlaag: customer.time_zone van het account (uit de maandvraag, 0 operaties; taak 33). De nachtsync per
    * accounttijdzone (lib/sync/nacht-tijdzone.ts) en de einddatum van de sync (getDateRange13Months) lezen hem.
    */
@@ -247,6 +253,8 @@ export interface EenheidStand {
   historieVan?: string | null;
   /** Alleen de maandlaag: het vroegste begin van een geslaagde detailvraag (planHistorie met "detailVan"). */
   detailVan?: string | null;
+  /** Alleen de maandlaag: het vroegste begin van een geslaagde uurschemavraag per maand (planHistorie met "uurschemaVan"). */
+  uurschemaVan?: string | null;
   /** Alleen de maandlaag: de tijdzone van het account uit de NIEUWSTE run die hem draagt. */
   tijdzone?: string | null;
 }
@@ -282,14 +290,16 @@ export function laagStandUitRuns(runs: ReadonlyArray<{ dataset_results?: unknown
       const datumVan = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
       const historieVan = datumVan(laag?.historieVan);
       const detailVan = datumVan(laag?.detailVan);
+      const uurschemaVan = datumVan(laag?.uurschemaVan);
       const tijdzone = typeof laag?.tijdzone === "string" && laag.tijdzone.trim() ? laag.tijdzone.trim() : null;
       if (!bestaand) {
         const deelMislukt = Array.isArray(laag?.mislukt) && laag.mislukt.length > 0;
-        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null, ...(historieVan ? { historieVan } : {}), ...(detailVan ? { detailVan } : {}), ...(tijdzone ? { tijdzone } : {}) });
+        uit.set(naam, { volledigOp, laatsteMislukt: !succes || deelMislukt, selectie: laag?.selectie ?? null, ...(historieVan ? { historieVan } : {}), ...(detailVan ? { detailVan } : {}), ...(uurschemaVan ? { uurschemaVan } : {}), ...(tijdzone ? { tijdzone } : {}) });
       } else {
         if (volledigOp && (!bestaand.volledigOp || volledigOp > bestaand.volledigOp)) bestaand.volledigOp = volledigOp;
         if (historieVan && (!bestaand.historieVan || historieVan < bestaand.historieVan)) bestaand.historieVan = historieVan;
         if (detailVan && (!bestaand.detailVan || detailVan < bestaand.detailVan)) bestaand.detailVan = detailVan;
+        if (uurschemaVan && (!bestaand.uurschemaVan || uurschemaVan < bestaand.uurschemaVan)) bestaand.uurschemaVan = uurschemaVan;
         // De runs komen nieuwste eerst: een oudere run vult de tijdzone alleen aan als de nieuwere hem niet droeg.
         if (tijdzone && !bestaand.tijdzone) bestaand.tijdzone = tijdzone;
       }
@@ -611,7 +621,8 @@ export const HISTORIE_GETTERS: readonly string[] = ["getAccountMetricsByMonth", 
 // WELKE. De maandvragen van het detail (DETAIL_GETTERS). NIET de zoektermen (ads_search_terms_monthly, de verspillende
 // termen, de PMax-zoektermen): die hebben een bewaarregel van twee maanden (migratie 077/135, privacyverklaring 2.3 en
 // 7); langer bewaren is een besluit over een bewaartermijn, geen inhaalslag. NIET wat een totaal over het venster
-// bewaart (uurschema, PMax-assets, PMax-plaatsingen via group_placement_view, PMax-zoekcategorieën).
+// bewaart (PMax-assets, PMax-plaatsingen via group_placement_view, PMax-zoekcategorieën). Het uurschema staat sinds 16
+// december 2026 per maand, met een eigen stand (UURSCHEMA_GETTER, verderop).
 //
 // HOE. Precies zoals de historie (planHistorie met sleutel "detailVan"): op de volle maandlaag 24 maanden, op een gewone
 // nacht het korte venster tenzij de stand nog geen geslaagde detailvraag tot historieStart kent; dan die ene nacht 24
@@ -630,6 +641,33 @@ export const DETAIL_GETTERS: readonly string[] = [
   "getCreativePerformanceByMonth", "getAssetGroupPerformanceByMonth", "getAudiencePerformanceByMonth", "getCheckoutFunnelByMonth",
   "getPmaxNetworkBreakdownByMonth", "getRsaAssetMetricsByMonth", "getVideoPlacementsByMonth", "getPmaxPlacementViewByMonth",
 ];
+
+// ── Het uurschema per maand (jury maandrun 12 december 2026) ────────────────────────────────────────────────────────
+//
+// WAAROM. Het uurschema (ads_ad_schedule_performance) stond tot 16 december 2026 als één totaal over het venster (14
+// maanden tot vandaag), en de maandanalyse zei daarom elke maand "uurschema niet in deze periode beschikbaar". Nu per
+// maand (segments.month), met period_start = de 1e van de maand en period_end = de laatste dag (of de einddatum van de
+// sync voor de lopende maand): de tabel kent die kolommen al, dus GEEN migratie, en de lezer van de maandanalyse
+// (laadUurschema) vindt de focusmaand met zijn bestaande filter.
+//
+// HOE. Zoals het detail (planHistorie, maar met een EIGEN stand `uurschemaVan`): op de volle maandlaag en bij het eenmalig
+// inhalen 24 maanden en de tabel per klant vervangen (dat ruimt ook het oude totaal op), op een gewone nacht het korte
+// venster van de maandlaag en alleen die maanden vervangen. NIET in DETAIL_GETTERS en niet in MAANDVENSTER_GETTERS: een
+// weigering van deze ene vraag mag de detailstand en de versheid van de maandlaag niet tegenhouden (de les van de
+// PMax-plaatsingen, 12 december 2026: één geweigerde vraag hield detailVan elke nacht open). Hij houdt alleen zijn eigen
+// stand open.
+//
+// QUOTUM: 0 operaties extra (één vraag, zoals voorheen). Wel grotere antwoorden op een volle of inhaalnacht.
+
+/** De getter van het uurschema per maand (de toets legt hem naast de aanroep in de orchestrator). */
+export const UURSCHEMA_GETTER = "getAdSchedulePerformance";
+
+/** period_end van een uurschemarij: de laatste dag van de maand, of `eind` als die eerder valt (de lopende maand). Puur. */
+export function uurschemaPeriodeEinde(maand: string, eind: string): string {
+  const j = Number(maand.slice(0, 4)), m = Number(maand.slice(5, 7));
+  const laatste = new Date(Date.UTC(j, m, 0)).toISOString().slice(0, 10);
+  return eind < laatste ? eind : laatste;
+}
 
 /**
  * De maanden ("YYYY-MM") waarvoor getPmaxPlacementViewByMonth een vraag stelt: de maanden van het detailvenster
@@ -713,7 +751,7 @@ export interface HistorieBesluit {
  */
 export function planHistorie(
   inp: { maand: MaandBesluit; eind: string; stand: EenheidStand | null },
-  sleutel: "historieVan" | "detailVan" = "historieVan",
+  sleutel: "historieVan" | "detailVan" | "uurschemaVan" = "historieVan",
 ): HistorieBesluit {
   const doel = historieStart(inp.eind);
   if (inp.maand.volledig) {

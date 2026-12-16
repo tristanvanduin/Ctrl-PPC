@@ -120,7 +120,7 @@ export async function leesVolledigheidInvoer(supabase: SupabaseClient, clientId:
   return {
     eind, accountStart: /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : null,
     aanwezig, dagStand, profiel, laatsteOphaal,
-    historieVan: laag?.historieVan ?? null, detailVan: laag?.detailVan ?? null,
+    historieVan: laag?.historieVan ?? null, detailVan: laag?.detailVan ?? null, uurschemaVan: laag?.uurschemaVan ?? null,
     ...(typeRes.error || typeRijen.length >= 5000 ? {} : { kostenPerType, detailKosten }),
     tijdzone, laatsteSyncStart: typeof laatsteSyncStart === "string" ? laatsteSyncStart : null,
   };

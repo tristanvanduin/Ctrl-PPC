@@ -4326,6 +4326,8 @@ export async function getAudiencePerformanceByMonth(
 // ── Ad Schedule Performance (hour + day) ──────────────────────────────────
 
 export interface AdScheduleRow {
+  /** De maand (segments.month, "YYYY-MM-01"). Sinds 16 december 2026: daarvoor één totaal over het hele venster. */
+  month: string;
   campaignId: string;
   campaignName: string;
   dayOfWeek: string;
@@ -4537,17 +4539,29 @@ export async function getAutoApplyAbonnementen(credentials: GoogleAdsCredentials
   return autoApplyAbonnementenUitRijen(rows);
 }
 
-export async function getAdSchedulePerformance(
-  credentials: GoogleAdsCredentials,
-  customerId: string,
-  startDate: string,
-  endDate: string
-): Promise<AdScheduleRow[]> {
-  try {
-    const rows = await queryGoogleAds(credentials, customerId, `
+/**
+ * Het uurschema PER MAAND (segments.month naast segments.day_of_week en segments.hour, FROM campaign).
+ *
+ * WAAROM (jury maandrun 12 december 2026). Tot 16 december vroeg deze getter één totaal over het hele venster (14 maanden
+ * tot vandaag), en de sync schreef dat onder period_start/period_end van dat venster. De maandanalyse leest alleen een
+ * uurschema BINNEN de focusmaand (lib/analysis/maand-v3/bronnen-laden.ts, laadUurschema), dus stond in elke maandrun
+ * "uurschema niet in deze periode beschikbaar": dat lag aan onze uitvraag, niet aan Google.
+ *
+ * GAQL: segments.hour en segments.day_of_week zijn segmenten van de resource campaign en mogen naast een datumsegment
+ * (segments.date, segments.month); dezelfde vraag met segments.date is het gangbare uurrapport. NIET in deze vraag:
+ * metriek die Google niet per uur levert (het vertoningsaandeel) en een tweede datumsegment. Niet live nagekeken tegen een
+ * echt account (geen live vraag in deze bouw); de nep-API in lib/sync/__uurschema_maand_test.ts weigert een verboden
+ * combinatie, en een weigering van Google komt hier als ophaalfout binnen (recordFetchFailure): de dataset faalt, de
+ * oude rijen blijven staan, en de eigen stand (uurschemaVan, lib/sync/wekelijkse-laag.ts) blijft ongenoteerd.
+ *
+ * QUOTUM: ongewijzigd, één verzoek (één operatie, ongeacht het aantal rijen of maanden; kop van lib/sync/quotum.ts).
+ */
+export function uurschemaVraag(startDate: string, endDate: string): string {
+  return `
       SELECT
         campaign.id,
         campaign.name,
+        segments.month,
         segments.day_of_week,
         segments.hour,
         metrics.impressions,
@@ -4558,7 +4572,17 @@ export async function getAdSchedulePerformance(
       FROM campaign
       WHERE segments.date BETWEEN '${startDate}' AND '${endDate}'
         AND metrics.impressions > 0
-    `);
+    `;
+}
+
+export async function getAdSchedulePerformance(
+  credentials: GoogleAdsCredentials,
+  customerId: string,
+  startDate: string,
+  endDate: string
+): Promise<AdScheduleRow[]> {
+  try {
+    const rows = await queryGoogleAds(credentials, customerId, uurschemaVraag(startDate, endDate));
 
     return rows.map((row) => {
       const c = row.campaign as Record<string, string>;
@@ -4566,15 +4590,16 @@ export async function getAdSchedulePerformance(
       const m = row.metrics as Record<string, number>;
 
       return {
+        month: String(s.month || "").slice(0, 10),
         campaignId: c.id || "",
         campaignName: c.name || "",
         dayOfWeek: String(s.dayOfWeek || s.day_of_week || "UNSPECIFIED"),
         hourOfDay: Number(s.hour || 0),
-        impressions: m.impressions || 0,
-        clicks: m.clicks || 0,
-        cost: (m.costMicros || m.cost_micros || 0) / 1_000_000,
-        conversions: m.conversions || 0,
-        conversionsValue: m.conversionsValue || m.conversions_value || 0,
+        impressions: Number(m.impressions || 0),
+        clicks: Number(m.clicks || 0),
+        cost: Number(m.costMicros || m.cost_micros || 0) / 1_000_000,
+        conversions: Number(m.conversions || 0),
+        conversionsValue: Number(m.conversionsValue || m.conversions_value || 0),
       };
     });
   } catch (e) { recordFetchFailure("getAdSchedulePerformance", e); return []; }

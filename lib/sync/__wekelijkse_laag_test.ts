@@ -346,7 +346,10 @@ async function keten(): Promise<void> {
   check("W6 nacht 2: de conversielijst overgeslagen (geen nieuwe actie)", r(n2.res, "ads_conversion_actions")?.overgeslagen !== undefined);
   const kortStart = n2.res.dateRangeStart;
   check("W6 nacht 2: de maandvragen over het korte venster", kortStart > volStart && n2.vragen.filter((q) => /FROM keyword_view/.test(q)).every((q) => q.includes(`'${kortStart}'`)), `${kortStart} / ${volStart}`);
-  check("W6 nacht 2: de totaalvragen (uurschema) houden het volle venster", n2.vragen.filter((q) => /segments\.hour/.test(q)).every((q) => q.includes(`'${volStart}'`)));
+  // Het uurschema staat sinds 16 december 2026 per maand met een eigen stand (uurschemaVan, genoteerd in nacht 1): op
+  // nacht 2 het korte venster, zoals de maandvragen (lib/sync/__uurschema_maand_test.ts).
+  const uurVragen2 = n2.vragen.filter((q) => /segments\.hour/.test(q));
+  check("W6 nacht 2: het uurschema per maand over het korte venster (eigen stand uit nacht 1)", uurVragen2.length === 1 && uurVragen2.every((q) => q.includes(`'${kortStart}'`) && /segments\.month/.test(q)), uurVragen2.join(" | "));
   check("W6 nacht 2: de maandlaag noemt het korte venster en houdt de volledige datum van nacht 1",
     r(n2.res, MAANDLAAG)?.laag?.venster?.volledig === false && r(n2.res, MAANDLAAG)?.laag?.volledigOp === d1.toISOString());
   check("W7 nacht 2: de afgesloten maand van een vervangtabel staat er nog (kort venster vervangt alleen zijn maanden)",

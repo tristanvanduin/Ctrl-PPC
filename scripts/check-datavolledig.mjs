@@ -95,7 +95,7 @@ const uitslag = [];
 for (const k of klanten) {
   const t = typen[k] ?? new Set();
   const laatsteOphaal = {};
-  let historieVan = null, detailVan = null;
+  let historieVan = null, detailVan = null, uurschemaVan = null;
   for (const run of runs[k] ?? []) {
     for (const d of Array.isArray(run.dataset_results) ? run.dataset_results : []) {
       if (!d?.name) continue;
@@ -103,13 +103,14 @@ for (const k of klanten) {
       if (d.name === "ads_account_monthly" && d.laag) {
         if (d.laag.historieVan && (!historieVan || d.laag.historieVan < historieVan)) historieVan = d.laag.historieVan;
         if (d.laag.detailVan && (!detailVan || d.laag.detailVan < detailVan)) detailVan = d.laag.detailVan;
+        if (d.laag.uurschemaVan && (!uurschemaVan || d.laag.uurschemaVan < uurschemaVan)) uurschemaVan = d.laag.uurschemaVan;
       }
     }
   }
   const oordelen = beoordeelVolledigheid({
     eind: gisteren, accountStart: start[k] ?? null, aanwezig: bereik[k] ?? {}, dagStand: dag[k] ?? {},
     profiel: profielUitTypen(t, { checkout: !!checkout[k], regio: vs.has(k) }),
-    laatsteOphaal, historieVan, detailVan,
+    laatsteOphaal, historieVan, detailVan, uurschemaVan,
     kostenPerType: kostenPerType[k] ?? {}, detailKosten: Object.fromEntries(VERWACHT.filter((x) => x.dekking).map((x) => [x.tabel, detailKosten[k]?.[x.tabel] ?? {}])),
   });
   const gat = oordelen.filter(isGat);

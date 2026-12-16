@@ -609,6 +609,13 @@ videoplaatsingen stonden allemaal onder één maand, en `ads_dimension_availabil
   (instellingen, uitsluitingen, structuur) houden hun filter. Videoplaatsingen per maand (`segments.month`), de
   PMax-zoekcategorieën voor elke PMax-campagne met vertoningen. `ads_dimension_availability` schrijft de maanden die echt
   kwamen (geen "13 maanden" voor een momentopname). Toets: `lib/sync/__datavolledig_sync_test.ts`.
+- **Uurschema per maand** (sinds 16 december 2026; jury maandrun 12 december 2026): `getAdSchedulePerformance` vraagt
+  `segments.month` naast dag en uur (FROM campaign, nog steeds één operatie) en de sync schrijft per maand (`period_start` de
+  1e, `period_end` de laatste dag of de einddatum; geen migratie). Een EIGEN stand `uurschemaVan` (niet in het detail of de
+  maandlaag: een weigering van deze ene vraag houdt alleen die stand open); de eerste nacht haalt 24 maanden in en ruimt het
+  oude totaal op. Tot dan staat het uurschema in de volledigheidscontrole als "inhalen loopt". Toets:
+  `lib/sync/__uurschema_maand_test.ts`. Wat de maandanalyse niet leest, staat met reden in `MAAND_LEEST_NIET` (niet in
+  `BENODIGD.monthly`); de toets legt de rest naast de leesketen van de maandroute.
 - **De volledigheidscontrole** (`lib/sync/volledigheid.ts`, zuiver; lezer `lib/sync/volledigheid-lezen.ts`): per klant en
   dataset verwacht tegen aanwezig, met als uitkomst volledig, account jonger, niet van toepassing, Google levert het niet
   (met de vaste zin), bewaarregel, inhalen loopt of ophalen mislukt. Bron: de tabellen zelf en `google_dag_stand`, niet

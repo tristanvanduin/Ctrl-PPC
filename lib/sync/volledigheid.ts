@@ -80,6 +80,11 @@ export interface DatasetVerwachting {
   dekking?: { typen: readonly string[]; som?: boolean };
   /** Een momentopname over een korter venster dan de diepte (de PMax-assets: de 13 maanden van de gewone sync). */
   vensterMaanden?: number;
+  /**
+   * De stand van de sync die zegt vanaf wanneer deze tabel het laatst GESLAAGD gevraagd is. Standaard historieVan voor
+   * account en campagne en detailVan voor de rest; het uurschema per maand heeft een eigen stand (uurschemaVan).
+   */
+  stand?: "uurschemaVan";
 }
 
 /** De campagnetypes met advertentiegroepen (ad_group, ad_group_ad): alles behalve PMax, Smart, App en Hotel. */
@@ -116,6 +121,11 @@ export const VERWACHT: readonly DatasetVerwachting[] = [
   { tabel: "ads_pmax_network_breakdown", label: "PMax per netwerk per maand", korrel: "maand", diepte: 24, datumkolom: "month", voorwaarde: "pmax", dekking: { typen: ["PERFORMANCE_MAX"] }, woorden: ["pmax", "performance max", "kanaalverdeling"] },
   { tabel: "ads_conversion_action_monthly", label: "conversieacties per maand", korrel: "maand", diepte: 24, datumkolom: "month", woorden: ["conversieactie", "conversieacties", "conversion action", "conversion actions"] },
   { tabel: "ads_country_monthly", label: "landen per maand", korrel: "maand", diepte: 24, datumkolom: "month", woorden: ["land", "landen", "country", "countries"] },
+  // Het uurschema per maand (sinds 16 december 2026; jury maandrun 12 december 2026: "de volledigheidscontrole toetst die
+  // tabel niet, en meldt toch 0 gaten"). period_end is de laatste dag van de maand (de lopende maand: de einddatum van de
+  // sync); het bereik wordt per maand gelezen (maandBegin). Een oud totaal over 14 maanden (period_end de dag van die
+  // sync) telt zo als één recente maand, en het begin mist: inhalen loopt, tot de eerste nacht met het uurschema per maand.
+  { tabel: "ads_ad_schedule_performance", label: "uurschema per maand", korrel: "maand", diepte: 24, datumkolom: "period_end", stand: "uurschemaVan", woorden: ["uurschema", "dagdeel", "dagdelen", "ad schedule", "weekdag", "weekdagen", "tijdstip", "tijdstippen"] },
   { tabel: "ads_video_placements", label: "video- en PMax-plaatsingen per maand", korrel: "maand", diepte: 24, datumkolom: "month", voorwaarde: "video", woorden: ["plaatsing", "plaatsingen", "placement", "placements", "youtube"] },
   {
     tabel: "ads_search_terms_monthly", label: "zoektermen per maand", korrel: "maand", diepte: 24, datumkolom: "month", voorwaarde: "zoektermen", bewaarMaanden: 2,
@@ -178,6 +188,8 @@ export interface VolledigheidInvoer {
    */
   historieVan?: string | null;
   detailVan?: string | null;
+  /** Idem voor het uurschema per maand (de eigen stand `uurschemaVan` van de maandlaag, lib/sync/wekelijkse-laag.ts). */
+  uurschemaVan?: string | null;
   /** Kosten per campagnetype per maand (ads_campaign_monthly, "YYYY-MM-01"): de dekkingstoets. Ontbreekt: geen toets. */
   kostenPerType?: Readonly<Record<string, Readonly<Record<string, number>>>>;
   /** Kosten per maand per tabel met een dekkingstoets ("YYYY-MM-01" -> som); ontbreekt een tabel: geen toets. */
@@ -253,6 +265,8 @@ function maandagVan(d: string): string {
   return dagTerug(d, dag);
 }
 const s10 = (v: string | null | undefined) => (v ? String(v).slice(0, 10) : null);
+/** De 1e van de maand van `d` ("YYYY-MM-DD"). */
+const maandBegin = (d: string) => `${d.slice(0, 7)}-01`;
 
 function periodeTekst(b: Bereik, korrel: Korrel): string {
   if (!b.van || !b.tot) return "geen rijen";
@@ -276,7 +290,9 @@ function verwachtEinde(korrel: Korrel, eind: string): string {
 export function beoordeelDataset(v: DatasetVerwachting, inp: VolledigheidInvoer): DatasetOordeel {
   const ophaal = inp.laatsteOphaal?.[v.tabel];
   const bron = v.korrel === "dag" ? inp.dagStand[v.tabel] : inp.aanwezig[v.tabel];
-  const aanwezig: Bereik = { van: s10(bron?.van), tot: s10(bron?.tot) };
+  // Een maandtabel per maand: de 1e van de maand (het uurschema leest period_end, de laatste dag van de maand).
+  const alsMaand = (d: string | null) => (d && v.korrel === "maand" ? maandBegin(d) : d);
+  const aanwezig: Bereik = { van: alsMaand(s10(bron?.van)), tot: alsMaand(s10(bron?.tot)) };
   const heeftRijen = !!aanwezig.van && !!aanwezig.tot;
   const oordeel = (uitkomst: Uitkomst, verwacht: Bereik, zin: string): DatasetOordeel => ({ tabel: v.tabel, label: v.label, uitkomst, verwacht, aanwezig, zin });
   const gezegd = `${v.label}: ${periodeTekst(aanwezig, v.korrel)}`;
@@ -371,7 +387,8 @@ export function beoordeelDataset(v: DatasetVerwachting, inp: VolledigheidInvoer)
   }
 
   // Maand en week. Was de laatste geslaagde vraag tot het verwachte begin, dan is wat er staat wat Google gaf.
-  const opgehaaldVan = HISTORIE_TABELLEN.has(v.tabel) ? inp.historieVan ?? null : inp.detailVan ?? null;
+  const opgehaaldVan = v.stand === "uurschemaVan" ? inp.uurschemaVan ?? null
+    : HISTORIE_TABELLEN.has(v.tabel) ? inp.historieVan ?? null : inp.detailVan ?? null;
   // De vraag begint op een datum (de vloer, de 1e van de maand); een week-dataset verwacht vanaf de maandag van die week.
   // Vergelijk dus de maandag van het begin van de vraag (review 11 december 2026: 2024-12-01 > maandag 2024-11-25, en
   // een oud account dat in augustus stopte bleef zo voor altijd "inhalen loopt").
@@ -515,11 +532,25 @@ export function zoektermenVorigJaarOordeel(
   return { tabel: ZOEKTERMEN_VORIG_JAAR, label, uitkomst: "live_niet_gelukt", verwacht: bereik, aanwezig: { van: null, tot: null }, zin: `${label} (${maandLabel(`${uitkomst.maand}-01`)}): ${uitkomst.zin}` };
 }
 
+/**
+ * De tabellen van VERWACHT die de MAANDANALYSE niet leest, met de reden (jury maandrun 12 december 2026, punt 9: "benodigde
+ * tabellen ook lezen, of uit BENODIGD halen"). Een gat hierin houdt een automatische maandrun dus niet meer tegen. De
+ * toets (lib/sync/__uurschema_maand_test.ts) legt elke andere tabel van BENODIGD.monthly naast de leesketen van de
+ * maandroute: een tabel die de maandanalyse eist, moet ze ook lezen.
+ */
+export const MAAND_LEEST_NIET: Readonly<Record<string, string>> = {
+  ads_account_daily: "de maandanalyse rekent op maanden (ads_account_monthly); de dagen van het account voegen daar niets aan toe",
+  ads_country_daily: "de landen per maand (ads_country_monthly) dekken de maandanalyse",
+  ads_region_daily: "de regio's per maand (ads_region_monthly) dekken de maandanalyse",
+  google_ads_checkout_funnel_daily: "de checkouttrechter per maand (google_ads_checkout_funnel) dekt de maandanalyse",
+  ads_geo_performance_monthly: "de landen per maand (ads_country_monthly) komen uit dezelfde vraag (getGeoPerformanceByMonth) en dekken de maandanalyse; de locaties zelf leest ze niet",
+};
+
 /** De datasets die een cadans leest; een gat daarin houdt een automatische run tegen. Elke cadans eist ook AFGESLOTEN. */
 export const BENODIGD: Readonly<Record<Cadans, readonly string[]>> = {
   weekly: [AFGESLOTEN, "ads_account_weekly", "ads_campaign_monthly", "ads_account_monthly", "ads_campaign_daily", "ads_campaign_impression_share", "ads_search_terms_wasteful"],
   biweekly: [AFGESLOTEN, "ads_account_monthly", "ads_campaign_monthly", "ads_adgroup_monthly", "ads_device_performance_monthly", "ads_search_terms_monthly"],
-  monthly: [AFGESLOTEN, ...VERWACHT.map((v) => v.tabel), ZOEKTERMEN_VORIG_JAAR],
+  monthly: [AFGESLOTEN, ...VERWACHT.map((v) => v.tabel).filter((t) => !(t in MAAND_LEEST_NIET)), ZOEKTERMEN_VORIG_JAAR],
   second_opinion: [
     AFGESLOTEN, "ads_account_monthly", "ads_campaign_monthly", "ads_keyword_performance_monthly", "ads_search_terms_monthly", "google_ads_rsa_assets",
     "ads_change_history", "ads_campaign_impression_share", "ads_asset_group_performance_monthly", "ads_conversion_action_monthly", "ads_pmax_asset_performance",

@@ -16,6 +16,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { addDays } from "@/lib/reporting-date";
+import { maandagVanWeek } from "@/lib/api/google-weekvensters";
 import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 import { productOphalenMislukt } from "@/lib/analysis/maand-dekking";
 import type { Afkapping } from "./feitenblad";
@@ -170,8 +171,12 @@ export async function laadApparatenAccount(supabase: SupabaseClient, clientId: s
 export interface GelezenUurschema extends Gelezen {
   /** Valt een venster van de sync binnen de focusmaand? Nee: `data` is leeg en `beschikbaar` zegt welk venster er is. */
   past: boolean;
-  /** Het venster dat de sync heeft (het laatste), als het niet past; null: geen uurschema gesynct. */
-  beschikbaar: { van: string; tot: string } | null;
+  /**
+   * Wat de sync heeft, als het niet past; null: geen uurschema gesynct. `perMaand`: de sync schrijft het uurschema per
+   * maand (sinds 16 december 2026) en `van`/`tot` zijn de eerste en de laatste maand; anders het oude totaal over één
+   * venster (alleen het laatste).
+   */
+  beschikbaar: { van: string; tot: string; perMaand?: boolean } | null;
 }
 
 /**
@@ -181,10 +186,10 @@ export interface GelezenUurschema extends Gelezen {
  * is: "niet in deze periode beschikbaar", niet stil een ander venster.
  *
  * GEVOLG (review ronde 3, K6): op 11 december 2026 had de database voor alle 26 klanten precies één venster
- * (2025-10-01 t/m 2026-12-11), dus krijgt elke maandrun nu "niet in deze periode beschikbaar" in stap 12 en in de
- * dekking. Dat is eerlijk, maar het zet het uurschema van stap 12 in de praktijk uit. OPEN, in de sync: een venster per
- * kalendermaand naast het lange venster (ads_ad_schedule_performance met period_start/period_end van die maand). Pas dan
- * heeft stap 12 weer een uurschema.
+ * (2025-10-01 t/m 2026-12-11), dus kreeg elke maandrun "niet in deze periode beschikbaar" in stap 12 en in de dekking
+ * (jury maandrun 12 december 2026: dat lag aan onze uitvraag, niet aan Google). OPGELOST IN DE SYNC (16 december 2026):
+ * het uurschema staat per maand (period_start de 1e, period_end de laatste dag of de einddatum van de sync), dus vindt
+ * het filter hieronder de focusmaand zonder wijziging. Een oud totaal over het venster valt er nog steeds buiten.
  */
 export async function laadUurschema(supabase: SupabaseClient, clientId: string, focusMaand: string, tot: string, max = 10_000): Promise<GelezenUurschema> {
   const { rijen, afgekapt } = await alleRijen<Rij>(
@@ -195,8 +200,15 @@ export async function laadUurschema(supabase: SupabaseClient, clientId: string, 
   if (rijen.length > 0) return { data: rijen, afgekapt, past: true, beschikbaar: null };
   const laatste = await supabase.from("ads_ad_schedule_performance").select("period_start, period_end").eq("client_id", clientId).order("period_end", { ascending: false }).limit(1);
   const r = (laatste.data ?? [])[0] as Rij | undefined;
-  const beschikbaar = r && r.period_start && r.period_end ? { van: String(r.period_start).slice(0, 10), tot: String(r.period_end).slice(0, 10) } : null;
-  return { data: [], afgekapt: false, past: false, beschikbaar };
+  if (!r || !r.period_start || !r.period_end) return { data: [], afgekapt: false, past: false, beschikbaar: null };
+  const lVan = String(r.period_start).slice(0, 10), lTot = String(r.period_end).slice(0, 10);
+  if (lVan.slice(0, 7) !== lTot.slice(0, 7)) return { data: [], afgekapt: false, past: false, beschikbaar: { van: lVan, tot: lTot } };
+  // Per maand: de vroegste maand erbij (een oud totaal van vóór 16 december begint ook op een 1e; alleen een maandrij telt).
+  const eerste = await supabase.from("ads_ad_schedule_performance").select("period_start, period_end").eq("client_id", clientId).order("period_start", { ascending: true }).limit(1);
+  const e = (eerste.data ?? [])[0] as Rij | undefined;
+  const eVan = e?.period_start ? String(e.period_start).slice(0, 10) : lVan;
+  const eTot = e?.period_end ? String(e.period_end).slice(0, 10) : lTot;
+  return { data: [], afgekapt: false, past: false, beschikbaar: { van: eVan.slice(0, 7) === eTot.slice(0, 7) ? eVan : lVan, tot: lTot, perMaand: true } };
 }
 
 /**
@@ -284,16 +296,212 @@ export function dekkingUitBlad(
   }
   const u = opties.uurschema;
   if (u && !u.past) {
-    uit.push({ naam: "uurschema (stap 12)", reden: u.beschikbaar ? `niet in deze periode beschikbaar: de sync heeft ${u.beschikbaar.van} t/m ${u.beschikbaar.tot}${opties.focusMaand ? `, geen venster binnen ${opties.focusMaand}` : ""}` : "niet gesynct" });
+    uit.push({
+      naam: "uurschema (stap 12)",
+      reden: !u.beschikbaar ? "niet gesynct"
+        : u.beschikbaar.perMaand
+          ? `geen rijen${opties.focusMaand ? ` voor ${opties.focusMaand}` : ""}: de sync heeft het uurschema per maand van ${u.beschikbaar.van.slice(0, 7)} t/m ${u.beschikbaar.tot.slice(0, 7)} (geen vertoningen in die maand, of de maand is nog niet opgehaald)`
+          : `niet in deze periode beschikbaar: de sync heeft ${u.beschikbaar.van} t/m ${u.beschikbaar.tot}${opties.focusMaand ? `, geen venster binnen ${opties.focusMaand}` : ""}`,
+    });
   }
   return uit;
 }
 
 /** De sectie van stap 12 als het uurschema niet in de focusmaand valt: geen ander venster in de plaats. */
-export function uurschemaNietInPeriode(focusMaand: string, beschikbaar: { van: string; tot: string } | null): string {
+export function uurschemaNietInPeriode(focusMaand: string, beschikbaar: { van: string; tot: string; perMaand?: boolean } | null): string {
+  if (beschikbaar?.perMaand) {
+    return `## Ad Schedule Performance\nGeen uurschema voor ${focusMaand}: de sync heeft het uurschema per maand van ${beschikbaar.van.slice(0, 7)} t/m ${beschikbaar.tot.slice(0, 7)}, maar geen rijen voor deze maand (geen vertoningen, of de maand is nog niet opgehaald). Geef GEEN oordeel en geen advies over dagen, dagdelen of uren, en noem geen cijfers uit een andere maand.`;
+  }
   return beschikbaar
     ? `## Ad Schedule Performance\nNiet in deze periode beschikbaar: de sync heeft alleen een uurschema van ${beschikbaar.van} t/m ${beschikbaar.tot}, geen venster binnen ${focusMaand}. Geef GEEN oordeel en geen advies over dagen, dagdelen of uren, en noem geen cijfers uit een ander venster.`
     : `## Ad Schedule Performance\nGeen uurschema gesynct. Geef GEEN oordeel en geen advies over dagen, dagdelen of uren.`;
 }
 
 const nlGetal = (x: number): string => x.toLocaleString("nl-NL");
+
+// ── De benodigde tabellen die de maandanalyse nog niet las (jury maandrun 12 december 2026, punt 9) ──────────────────
+//
+// BENODIGD.monthly (lib/sync/volledigheid.ts) eist elke tabel van VERWACHT, en een automatische maandrun wacht op een gat
+// daarin. Vier daarvan las de maandanalyse niet, terwijl de jury er een bevinding in vond: de video- en
+// Display-plaatsingen (ads_video_placements: het Display-lek), de RSA-assets (google_ads_rsa_assets), de apparaten PER
+// CAMPAGNE (alleen het accounttotaal werd gelezen) en de feedkoppeling van een campagne (shopping_merchant_id in
+// ads_campaign_metadata: "of de campagne dynamisch is ... staat niet in de data" terwijl het er staat). Plus de weken per
+// campagne uit ads_campaign_daily ("er is geen weekdata per campagne" terwijl de tabel de maand dekt). Hieronder de
+// lezers: alleen SELECT, gepagineerd met een unieke volgorde, met `afgekapt` als ze op hun plafond stoppen. Het
+// aansluiten op het blad en de prompt doet de route (een ander onderdeel).
+
+/** Plafond van de dagrijen per campagne (ads_campaign_daily): ruim boven 24 maanden maal 60 campagnes. */
+export const MAX_CAMPAGNE_DAGRIJEN = 50_000;
+
+/**
+ * De dagrijen per campagne (ads_campaign_daily) van van t/m tot, gepagineerd op (date, campaign_id): de unieke sleutel
+ * van de tabel (client_id, date, campaign_id). Voor de weken per campagne (wekenPerCampagne).
+ */
+export async function laadCampagneDagen(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_CAMPAGNE_DAGRIJEN): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_campaign_daily").select("date, campaign_id, campaign_name, campaign_type, impressions, clicks, cost, conversions, conversions_value").eq("client_id", clientId).gte("date", van).lte("date", tot).order("date").order("campaign_id").range(a, b),
+    "ads_campaign_daily",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/** Een week van een campagne: de som van zijn dagen, met de maandag als sleutel. */
+export interface CampagneWeek {
+  campagne: string;
+  campagneId: string;
+  /** De maandag van de week ("YYYY-MM-DD"). */
+  week: string;
+  /** Hoeveel dagen van de week in de rijen stonden (7: een hele week binnen het gelezen venster). */
+  dagen: number;
+  kosten: number;
+  conversies: number;
+  waarde: number;
+  klikken: number;
+  vertoningen: number;
+}
+
+/**
+ * De weken per campagne uit de dagrijen (laadCampagneDagen). Een week die maar deels in het venster valt, staat er met
+ * minder dan 7 `dagen`: de aanroeper beslist of hij hem toont (een week over het einde van de maand hoort niet bij de
+ * maand). Zuiver; op campagne-id, dan week.
+ */
+export function wekenPerCampagne(dagRijen: readonly Rij[]): CampagneWeek[] {
+  const uit = new Map<string, CampagneWeek>();
+  const dagenPer = new Map<string, Set<string>>();
+  for (const r of dagRijen) {
+    const datum = String(r.date ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(datum)) continue;
+    const id = String(r.campaign_id ?? "");
+    const week = maandagVanWeek(datum);
+    const sleutel = `${id}|${week}`;
+    const w = uit.get(sleutel) ?? { campagne: String(r.campaign_name ?? ""), campagneId: id, week, dagen: 0, kosten: 0, conversies: 0, waarde: 0, klikken: 0, vertoningen: 0 };
+    w.kosten += Number(r.cost) || 0;
+    w.conversies += Number(r.conversions) || 0;
+    w.waarde += Number(r.conversions_value) || 0;
+    w.klikken += Number(r.clicks) || 0;
+    w.vertoningen += Number(r.impressions) || 0;
+    const dagen = dagenPer.get(sleutel) ?? new Set<string>();
+    dagen.add(datum);
+    dagenPer.set(sleutel, dagen);
+    w.dagen = dagen.size;
+    uit.set(sleutel, w);
+  }
+  return [...uit.values()].sort((a, b) => a.campagneId.localeCompare(b.campagneId) || a.week.localeCompare(b.week));
+}
+
+/**
+ * De video-, Display- en PMax-plaatsingen per maand (ads_video_placements) van van t/m tot, gepagineerd op (month, id).
+ * Rijen met `metrics_complete` false (de PMax-plaatsingen) hebben alleen vertoningen: Google geeft daar geen kosten of
+ * conversies per plaatsing.
+ */
+export async function laadVideoPlaatsingen(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_video_placements").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    "ads_video_placements",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/** Een plaatsing opgeteld over de gelezen maanden. */
+export interface PlaatsingTotaal {
+  plaatsing: string;
+  naam: string;
+  soort: string;
+  campagnes: string[];
+  kosten: number;
+  conversies: number;
+  klikken: number;
+  vertoningen: number;
+  /** Alle rijen met kosten en conversies van Google (geen PMax-plaatsing met alleen vertoningen). */
+  compleet: boolean;
+}
+
+/** De plaatsingen opgeteld per plaatsing, duurste eerst (dan op naam). Zuiver. */
+export function plaatsingenTotaal(rijen: readonly Rij[]): PlaatsingTotaal[] {
+  const uit = new Map<string, PlaatsingTotaal>();
+  for (const r of rijen) {
+    const plaatsing = String(r.placement ?? "");
+    if (!plaatsing) continue;
+    const p = uit.get(plaatsing) ?? { plaatsing, naam: String(r.display_name ?? plaatsing), soort: String(r.placement_type ?? ""), campagnes: [], kosten: 0, conversies: 0, klikken: 0, vertoningen: 0, compleet: true };
+    const campagne = String(r.campaign_name ?? "");
+    if (campagne && !p.campagnes.includes(campagne)) p.campagnes.push(campagne);
+    p.kosten += Number(r.cost) || 0;
+    p.conversies += Number(r.conversions) || 0;
+    p.klikken += Number(r.clicks) || 0;
+    p.vertoningen += Number(r.impressions) || 0;
+    if (r.metrics_complete === false) p.compleet = false;
+    uit.set(plaatsing, p);
+  }
+  return [...uit.values()].sort((a, b) => b.kosten - a.kosten || a.plaatsing.localeCompare(b.plaatsing));
+}
+
+/**
+ * De RSA-assets per maand (google_ads_rsa_assets) van van t/m tot, gepagineerd op (month, ad_id, asset_id): de
+ * primaire sleutel van de tabel (client_id, month, ad_id, asset_id); de tabel heeft geen id-kolom.
+ */
+export async function laadRsaAssets(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("google_ads_rsa_assets").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("ad_id").order("asset_id").range(a, b),
+    "google_ads_rsa_assets",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
+ * De apparaten PER CAMPAGNE (level = 'campaign') van van t/m tot. De tegenhanger van laadApparatenAccount: tel deze
+ * twee nooit bij elkaar op (dan staat het account er twee keer in).
+ */
+export async function laadApparatenCampagne(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_device_performance_monthly").select("*").eq("client_id", clientId).eq("level", "campaign").gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    "ads_device_performance_monthly",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/** De feedkoppeling van een campagne (ads_campaign_metadata, de stand van de laatste sync). */
+export interface FeedKoppeling {
+  campagne: string;
+  campagneId: string;
+  type: string;
+  /** Het Merchant Center-account achter de campagne (shopping_setting.merchant_id), of null: geen feed gekoppeld. */
+  merchantId: string | null;
+  feedLabel: string | null;
+  prioriteit: number | null;
+}
+
+/**
+ * De feedkoppeling per campagne uit ads_campaign_metadata (shopping_merchant_id, shopping_feed_label en
+ * shopping_priority; migratie 135). Een Display- of remarketingcampagne met een merchant-id is dynamisch (de productfeed
+ * gekoppeld): dat staat in de data. Null bij een leesfout of zonder de kolommen (migratie 135 niet gedraaid): dan is het
+ * onbekend, niet "geen feed". De metadata is een stand van de actieve campagnes, geen maandreeks.
+ */
+export async function laadFeedKoppeling(supabase: SupabaseClient, clientId: string): Promise<FeedKoppeling[] | null> {
+  try {
+    const { rijen } = await alleRijen<Rij>(
+      (a, b) => supabase.from("ads_campaign_metadata").select("campaign_id, campaign_name, campaign_type, shopping_merchant_id, shopping_feed_label, shopping_priority").eq("client_id", clientId).order("campaign_id").range(a, b),
+      "ads_campaign_metadata",
+      { max: 5_000 },
+    );
+    return feedKoppelingUit(rijen);
+  } catch {
+    return null;
+  }
+}
+
+/** Zuiver deel van laadFeedKoppeling. Een lege of "0" merchant-id is geen koppeling. */
+export function feedKoppelingUit(rijen: readonly Rij[]): FeedKoppeling[] {
+  const tekst = (v: unknown) => (v === null || v === undefined || String(v).trim() === "" || String(v).trim() === "0" ? null : String(v).trim());
+  return rijen.map((r) => ({
+    campagne: String(r.campaign_name ?? ""),
+    campagneId: String(r.campaign_id ?? ""),
+    type: String(r.campaign_type ?? "").toUpperCase(),
+    merchantId: tekst(r.shopping_merchant_id),
+    feedLabel: tekst(r.shopping_feed_label),
+    prioriteit: r.shopping_priority === null || r.shopping_priority === undefined || !Number.isFinite(Number(r.shopping_priority)) ? null : Number(r.shopping_priority),
+  }));
+}
