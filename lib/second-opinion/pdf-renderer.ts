@@ -1,17 +1,17 @@
 /**
- * Second Opinion PDF renderer — Final Premium Edition.
+ * Second Opinion PDF.
  *
- * Fixes:
- * - Unicode symbols replaced with ASCII-safe equivalents (Helvetica font limitation)
- * - Time horizons on priority blocks (0-7d, 0-14d, 7-30d)
- * - Business impact labels (waste, schaal, risico)
- * - Visual distinction between weak (red), unknown (gray), manual review (blue) in detail table
- * - Cleaner typography and spacing
+ * Opbouw:
+ *   Pagina 1: samenvatting (oordeel als kernzin met hoogstens drie punten, tellingen, top acties op bedrag)
+ *   Pagina 2: prioriteiten (drie kaarten, breken nooit over de paginagrens) en score per categorie
+ *   Daarna:   de handmatige checklist (buiten de score) en de tabel met alle controlepunten (scorechip, nummer)
  *
- * Structure:
- *   Page 1: Executive summary (verdict, confidence, stats, priorities with time horizons)
- *   Page 2: Category overview with enhanced scoring + confidence
- *   Page 3+: Detail checklist table with visual state distinction
+ * Vormgeving (12 december 2026, na het bekijken van een echte run): de ondertitel en de eerste actie van de top
+ * acties stonden over elkaar (flex 1 in een kolom), de nummers 1/2/3 over de tekst, de staart van de drie kaarten op
+ * een verder lege pagina, het oordeel was één alinea van vijftien regels, en de tabel had een gekleurde balk zonder
+ * woord. De zuivere opbouw (oordeelOpbouw, zinnenVan, rijMagBreken) en de geometrie staan in __pdf_opmaak_test.ts.
+ *
+ * Helvetica kent geen Unicode-symbolen buiten Latin-1: geen pijlen of vinkjes in de tekst.
  */
 
 import React from "react";
@@ -24,12 +24,15 @@ import {
   calculateFinalSummaries,
   computeExecutiveSummary,
   TOP_ACTIES_UITLEG,
-  isScored,
+  MEETCONTROLE_ID,
   type AuditRowResult,
+  type ExecutiveSummary,
+  type PriorityItem,
   type AuditRunContext,
   type SectionSummary,
   type AuditScore,
 } from "./types";
+import { splitsZinnen } from "@/lib/analysis/maand-v3/cijferpoort";
 
 // ── Colors ─────────────────────────────────────────────────────────────────
 
@@ -47,26 +50,11 @@ const gray = "#6b7280";
 const grayLight = "#f9fafb";
 const grayBorder = "#e5e7eb";
 const dark = "#111827";
+/** Toelichtingen: donkerder dan het grijs van labels, anders is 7,5 pt op een lichte rij slecht leesbaar. */
+const textMid = "#374151";
 const blueDark = "#1e40af";
 const blueLight = "#eff6ff";
 const blueBorder = "#93c5fd";
-
-const SCORE_COLOR: Record<AuditScore, string> = {
-  "Goed": green,
-  "Voldoende": amber,
-  "Onvoldoende": red,
-  "Niet beoordeeld": blueDark,
-  "Niet van toepassing": gray,
-};
-
-// Row background color based on score state
-const ROW_BG: Record<AuditScore, string> = {
-  "Goed": "#f0fdf4",
-  "Voldoende": "#fffbeb",
-  "Onvoldoende": "#fef2f2",
-  "Niet beoordeeld": blueLight,
-  "Niet van toepassing": grayLight,
-};
 
 const VERDICT_STYLE: Record<string, { bg: string; text: string; border: string }> = {
   "Sterk": { bg: greenLight, text: green, border: greenBorder },
@@ -75,73 +63,189 @@ const VERDICT_STYLE: Record<string, { bg: string; text: string; border: string }
   "Kritiek": { bg: redLight, text: red, border: redBorder },
 };
 
+// ── Opbouw (zuiver, getoetst in __pdf_opmaak_test.ts) ──────────────────────
+
+/** Zoveel zinnen van de falende meetcontrole staan als punten in het oordeelblok; de rest staat bij #50 in de tabel. */
+export const MAX_OORDEEL_PUNTEN = 3;
+
+/**
+ * Vanaf zoveel tekens (controlepunt plus toelichting) mag een rij van de tabel over de paginagrens breken. Daaronder
+ * nooit (wrap false): een rij die halverwege afbreekt, leest als twee punten. Daarboven wel, want een rij die hoger is
+ * dan een pagina past met wrap false nergens en wordt dan afgekapt. De toelichting is ~39% van 770 pt breed op 7,5 pt:
+ * ~80 tekens per regel van ~10 pt, en een pagina heeft ~450 pt voor rijen; 2.400 tekens is ~30 regels, ruim eronder.
+ */
+export const RIJ_BREEKT_VANAF_TEKENS = 2400;
+
+/**
+ * De zinnen van een toelichting, met de gedeelde zinssplitser van de cijferpoort (`splitsZinnen`): die kent de
+ * afkortingen ("ca. 40%", "nr. 1", "o.b.v. een", maanden), zodat een punt in het oordeelblok niet halverwege een zin
+ * stopt en "nog N zinnen" klopt. Bedragen (1.256) en decimalen (0,83) splitsen niet: daar volgt geen spatie.
+ */
+export function zinnenVan(tekst: string): string[] {
+  return splitsZinnen(tekst).map(([a, b]) => tekst.slice(a, b));
+}
+
+export interface OordeelOpbouw {
+  /** De kernzin: het oordeel in één of twee zinnen, zonder bedragen van de meetcontrole. */
+  kern: string;
+  /** Hoogstens MAX_OORDEEL_PUNTEN punten uit de falende meetcontrole. */
+  punten: string[];
+  /** Waar de rest staat (de volledige toelichting van #50), of null. */
+  verwijzing: string | null;
+}
+
+/**
+ * Het oordeelblok scanbaar: een kernzin, hoogstens drie punten, en een verwijzing naar de volledige toelichting van de
+ * meetcontrole in de tabel met alle controlepunten (daar staat hij woord voor woord, dus er verdwijnt niets). Op een
+ * echte run (12 december 2026) was dit één alinea van vijftien regels met tientallen bedragen.
+ */
+export function oordeelOpbouw(exec: Pick<ExecutiveSummary, "verdictKern" | "meetcontroleToelichting">): OordeelOpbouw {
+  if (!exec.meetcontroleToelichting) return { kern: exec.verdictKern, punten: [], verwijzing: null };
+  const alle = zinnenVan(exec.meetcontroleToelichting);
+  const punten = alle.slice(0, MAX_OORDEEL_PUNTEN);
+  const rest = alle.length - punten.length;
+  const verwijzing = rest > 0
+    ? `De volledige toelichting (nog ${rest} ${rest === 1 ? "zin" : "zinnen"}) staat bij controlepunt #${MEETCONTROLE_ID} in de tabel met alle controlepunten.`
+    : `Zie ook controlepunt #${MEETCONTROLE_ID} in de tabel met alle controlepunten.`;
+  return { kern: exec.verdictKern, punten, verwijzing };
+}
+
+/** Of een rij van de tabel over de paginagrens mag breken (zie RIJ_BREEKT_VANAF_TEKENS). */
+export function rijMagBreken(row: Pick<AuditRowResult, "controlPoint" | "comments">): boolean {
+  return row.controlPoint.length + row.comments.length >= RIJ_BREEKT_VANAF_TEKENS;
+}
+
+/**
+ * Geen afbreking met een streepje (op de render van 12 december stond "Remar-keting" en "ge-reg-istreerde"). Per tekst,
+ * via T(), zodat deze PDF het zelf regelt en niet afhangt van wat een andere module globaal zet:
+ * lib/client-reports/pdf-renderer.ts roept Font.registerHyphenationCallback al aan, maar alleen in een proces dat die
+ * module laadt, dus dat is geen garantie voor deze PDF. Per tekst hangt het niet af van welke modules geladen zijn.
+ */
+function geenAfbreking(woord: string): string[] {
+  return [woord];
+}
+
+/** Een Text zonder afbreking met een streepje. */
+function T(props: React.ComponentProps<typeof Text>, ...kinderen: React.ReactNode[]) {
+  return React.createElement(Text, { ...props, hyphenationCallback: geenAfbreking }, ...kinderen);
+}
+
 // ── Styles ─────────────────────────────────────────────────────────────────
 
+/** Eén maat voor de zijmarge, de afstand tussen secties en die binnen een kaart: zo staat alles op dezelfde lijnen. */
+const MARGE = 36;
+const SECTIE = 14;
+const KAART_PAD = 10;
+const CEL_PAD = 4;
+
 const s = StyleSheet.create({
-  page: { padding: 36, fontFamily: "Helvetica", fontSize: 9, color: dark },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 },
+  page: { paddingTop: MARGE, paddingHorizontal: MARGE, paddingBottom: MARGE + 14, fontFamily: "Helvetica", fontSize: 9, color: dark },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 },
   title: { fontSize: 22, fontWeight: "bold", color: orange },
   subtitle: { fontSize: 9, color: gray, marginTop: 3 },
   brand: { fontSize: 13, fontWeight: "bold", color: orange },
   brandSub: { fontSize: 7, color: gray },
-  divider: { height: 2, backgroundColor: orange, marginBottom: 14, borderRadius: 1 },
-  // Verdict
-  verdictCard: { padding: 12, borderRadius: 6, borderWidth: 1, marginBottom: 12 },
-  verdictTitle: { fontSize: 15, fontWeight: "bold", marginBottom: 2 },
-  verdictText: { fontSize: 8.5, lineHeight: 1.4 },
-  // Stats
-  statsRow: { flexDirection: "row", gap: 8, marginBottom: 12 },
-  statBox: { flex: 1, borderRadius: 4, padding: 8, borderWidth: 0.5, borderColor: grayBorder, backgroundColor: grayLight, alignItems: "center" },
+  divider: { height: 2, backgroundColor: orange, marginBottom: 12, borderRadius: 1 },
+  // Paginakop (pagina 2 en verder)
+  paginaTitel: { fontSize: 14, fontWeight: "bold", color: orange },
+  paginaUitleg: { fontSize: 8, color: gray, marginTop: 3, lineHeight: 1.35 },
+  paginaKop: { marginBottom: 10 },
+  // Oordeel
+  verdictCard: { flexDirection: "row", padding: KAART_PAD + 2, borderRadius: 6, borderWidth: 1, marginBottom: SECTIE },
+  verdictLinks: { flexGrow: 1, flexShrink: 1, flexBasis: 0, paddingRight: 20 },
+  verdictRechts: { width: 190, flexShrink: 0, alignItems: "flex-end" },
+  verdictTitle: { fontSize: 15, fontWeight: "bold", marginBottom: 4 },
+  verdictKern: { fontSize: 9.5, lineHeight: 1.4, fontWeight: "bold", color: dark },
+  verdictPunt: { flexDirection: "row", marginTop: 4 },
+  verdictPuntStip: { width: 10, flexShrink: 0, fontSize: 8.5, lineHeight: 1.4 },
+  verdictPuntTekst: { flexGrow: 1, flexShrink: 1, flexBasis: 0, fontSize: 8.5, lineHeight: 1.4 },
+  verdictVerwijzing: { fontSize: 7.5, color: gray, marginTop: 5, lineHeight: 1.35 },
+  // Tellingen
+  statsRow: { flexDirection: "row", gap: 8, marginBottom: SECTIE },
+  statBox: { flexGrow: 1, flexBasis: 0, borderRadius: 4, paddingVertical: 8, borderWidth: 0.5, borderColor: grayBorder, backgroundColor: grayLight, alignItems: "center" },
   statNumber: { fontSize: 20, fontWeight: "bold" },
   statLabel: { fontSize: 7, color: gray, marginTop: 1 },
-  // Priority blocks
-  priorityBlock: { flex: 1, borderRadius: 4, padding: 10, borderWidth: 0.5, marginBottom: 4 },
-  priorityTitle: { fontSize: 9, fontWeight: "bold", marginBottom: 1 },
-  priorityHorizon: { fontSize: 7, marginBottom: 5 },
-  priorityItem: { flexDirection: "row", marginBottom: 2.5, paddingLeft: 2 },
-  priorityBullet: { width: 5, height: 5, borderRadius: 2.5, marginTop: 2, marginRight: 5 },
-  priorityText: { fontSize: 7.5, flex: 1, lineHeight: 1.3 },
-  priorityTag: { fontSize: 6.5, color: gray, marginLeft: 4 },
-  // Summary table
-  summaryHeader: { flexDirection: "row", borderBottomWidth: 1.5, borderBottomColor: orange, paddingVertical: 6, marginBottom: 2 },
-  summaryRow: { flexDirection: "row", borderBottomWidth: 0.5, borderBottomColor: grayBorder, paddingVertical: 6 },
-  sCol1: { width: "22%" },
-  sCol2: { width: "8%", textAlign: "center" },
-  sCol3: { width: "8%", textAlign: "center" },
-  sCol4: { width: "14%", textAlign: "center" },
-  sCol5: { width: "48%" },
-  headerText: { fontSize: 7.5, fontWeight: "bold", color: orange },
-  cellText: { fontSize: 7.5 },
-  // Legend
-  legend: { flexDirection: "row", gap: 14, marginTop: 8, marginBottom: 12 },
+  // Top acties (GEEN flex: als kind van de pagina lost flex 1 op naar hoogte 0 en schuiven de regels over elkaar)
+  topBlok: { borderRadius: 4, borderWidth: 0.5, borderColor: orange, padding: KAART_PAD, marginBottom: SECTIE },
+  topTitel: { fontSize: 9, fontWeight: "bold", color: orange },
+  topUitleg: { fontSize: 7, color: gray, marginTop: 2, marginBottom: 4 },
+  topRij: { flexDirection: "row", alignItems: "flex-start", paddingVertical: 4, borderTopWidth: 0.5, borderTopColor: grayBorder },
+  topNummer: { width: 16, flexShrink: 0, fontSize: 8, fontWeight: "bold", color: orange, lineHeight: 1.35 },
+  topTekst: { flexGrow: 1, flexShrink: 1, flexBasis: 0, fontSize: 8, lineHeight: 1.35, paddingRight: 12 },
+  topLabel: { width: 120, flexShrink: 0, fontSize: 7, color: gray, textAlign: "right", lineHeight: 1.35 },
+  // Prioriteiten
+  prioriteitenRij: { flexDirection: "row", gap: 10, marginBottom: SECTIE + 4 },
+  priorityBlock: { flexGrow: 1, flexShrink: 1, flexBasis: 0, borderRadius: 4, padding: KAART_PAD, borderWidth: 0.5 },
+  priorityTitle: { fontSize: 9, fontWeight: "bold" },
+  priorityHorizon: { fontSize: 7, marginTop: 1, marginBottom: 6 },
+  priorityItem: { flexDirection: "row", alignItems: "flex-start", marginBottom: 4 },
+  priorityBullet: { width: 4, height: 4, borderRadius: 2, marginTop: 3.5, marginRight: 6, flexShrink: 0 },
+  priorityText: { flexGrow: 1, flexShrink: 1, flexBasis: 0, fontSize: 7.5, lineHeight: 1.35 },
+  priorityTag: { flexShrink: 0, fontSize: 6.5, color: gray, marginLeft: 8, lineHeight: 1.55 },
+  // Legenda
+  legend: { flexDirection: "row", gap: 14, marginBottom: 8 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 3 },
   legendDot: { width: 7, height: 7, borderRadius: 3.5 },
   legendText: { fontSize: 6.5, color: gray },
-  // Detail table
-  tableHeader: { flexDirection: "row", backgroundColor: orange, paddingVertical: 5, paddingHorizontal: 4, borderRadius: 2, marginTop: 6 },
-  tableHeaderText: { fontSize: 7, fontWeight: "bold", color: "white" },
-  tableRow: { flexDirection: "row", borderBottomWidth: 0.5, borderBottomColor: grayBorder, paddingVertical: 4, paddingHorizontal: 4, minHeight: 20 },
-  colType: { width: "12%" },
-  colCheck: { width: "34%" },
-  colImpact: { width: "6%" },
-  colComplexity: { width: "8%" },
-  colScore: { width: "12%" },
-  colComments: { width: "28%" },
-  // Score indicator bar
-  scoreBar: { width: 3, borderRadius: 1.5, marginRight: 4, minHeight: 14 },
-  // Footer
-  footer: { position: "absolute", bottom: 22, left: 36, right: 36, flexDirection: "row", justifyContent: "space-between" },
+  // Tabellen: één kop, één rij, dezelfde celpadding in kop en rij (zo staan kop en inhoud op één lijn)
+  tableHeader: { flexDirection: "row", backgroundColor: orange, paddingVertical: 5, borderRadius: 2 },
+  tableHeaderText: { fontSize: 7, fontWeight: "bold", color: "white", paddingHorizontal: CEL_PAD },
+  tableRow: { flexDirection: "row", alignItems: "flex-start", borderBottomWidth: 0.5, borderBottomColor: grayBorder, paddingVertical: 5 },
+  cellText: { fontSize: 7.5, lineHeight: 1.35, paddingHorizontal: CEL_PAD },
+  cel: { paddingHorizontal: CEL_PAD },
+  // Kolommen van de tabel met alle controlepunten (samen 100%)
+  colId: { width: "5%" },
+  colType: { width: "11%" },
+  colCheck: { width: "27%" },
+  colImpact: { width: "7%" },
+  colScore: { width: "11%" },
+  colComments: { width: "39%" },
+  // Kolommen van de categorietabel (samen 100%)
+  sCol1: { width: "22%" },
+  sCol2: { width: "8%", textAlign: "center" },
+  sCol3: { width: "10%", textAlign: "center" },
+  sCol4: { width: "14%" },
+  sCol5: { width: "46%" },
+  // Kolommen van de handmatige checklist (samen 100%)
+  hCol1: { width: "5%" },
+  hCol2: { width: "11%" },
+  hCol3: { width: "72%" },
+  hCol4: { width: "12%" },
+  vinkvak: { width: 8, height: 8, borderWidth: 0.75, borderColor: gray, borderRadius: 1, marginTop: 1, marginLeft: CEL_PAD },
+  // Scorechip: de kleur met het woord erin (de gekleurde balk zonder label zei niets op een zwart-witafdruk)
+  chip: { alignSelf: "flex-start", borderRadius: 3, borderWidth: 0.5, paddingVertical: 1.5, paddingHorizontal: 5 },
+  chipText: { fontSize: 6.5, fontWeight: "bold" },
+  // Voet
+  footer: { position: "absolute", bottom: 22, left: MARGE, right: MARGE, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   footerText: { fontSize: 6.5, color: gray },
 });
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-function scoreBarColor(score: AuditScore): string {
-  if (score === "Goed") return green;
-  if (score === "Voldoende") return amber;
-  if (score === "Onvoldoende") return red;
-  if (score === "Niet van toepassing") return grayBorder;
-  return blueDark; // Niet beoordeeld = blue (unknown/manual)
+const CHIP_STIJL: Record<AuditScore, { bg: string; border: string; text: string }> = {
+  "Goed": { bg: greenLight, border: greenBorder, text: green },
+  "Voldoende": { bg: amberLight, border: amberBorder, text: amber },
+  "Onvoldoende": { bg: redLight, border: redBorder, text: red },
+  "Niet beoordeeld": { bg: blueLight, border: blueBorder, text: blueDark },
+  "Niet van toepassing": { bg: grayLight, border: grayBorder, text: gray },
+};
+
+function scoreChip(score: AuditScore) {
+  const c = CHIP_STIJL[score];
+  return React.createElement(View, { style: { ...s.chip, backgroundColor: c.bg, borderColor: c.border } },
+    T({ style: { ...s.chipText, color: c.text } }, score),
+  );
+}
+
+function impactKleur(impact: string): string {
+  return impact === "Hoog" ? red : impact === "Midden" ? amber : gray;
+}
+
+function paginaKop(titel: string, uitleg?: string) {
+  return React.createElement(View, { style: s.paginaKop },
+    T({ style: s.paginaTitel }, titel),
+    uitleg ? T({ style: s.paginaUitleg }, uitleg) : null,
+  );
 }
 
 // ── PDF Document ───────────────────────────────────────────────────────────
@@ -167,16 +271,16 @@ interface PdfProps {
 function runContextBlok(context: AuditRunContext | null | undefined) {
   if (!context) return null;
   const mislukt = context.bronnen.filter((b) => b.status === "mislukt");
-  return React.createElement(View, { style: { marginBottom: 10 } },
-    React.createElement(Text, { style: { fontSize: 8, color: dark } }, `Venster: ${context.venster.label}.`),
-    context.kopregel ? React.createElement(Text, { style: { fontSize: 8, color: dark, marginTop: 2 } }, context.kopregel) : null,
+  return React.createElement(View, { style: { marginBottom: 12 } },
+    T({ style: { fontSize: 8, color: dark, lineHeight: 1.35 } }, `Venster: ${context.venster.label}.`),
+    context.kopregel ? T({ style: { fontSize: 8, color: dark, marginTop: 2, lineHeight: 1.35 } }, context.kopregel) : null,
     context.onvolledig
       ? React.createElement(View, { style: { marginTop: 6, padding: 8, borderRadius: 4, borderWidth: 1, borderColor: redBorder, backgroundColor: redLight } },
-          React.createElement(Text, { style: { fontSize: 9, fontWeight: "bold", color: red } }, "Onvolledige run"),
-          React.createElement(Text, { style: { fontSize: 7.5, color: dark, marginTop: 2, lineHeight: 1.3 } }, context.onvolledigReden ?? "Een kernbron kon niet worden geladen."),
+          T({ style: { fontSize: 9, fontWeight: "bold", color: red } }, "Onvolledige run"),
+          T({ style: { fontSize: 7.5, color: dark, marginTop: 2, lineHeight: 1.3 } }, context.onvolledigReden ?? "Een kernbron kon niet worden geladen."),
         )
       : mislukt.length > 0
-        ? React.createElement(Text, { style: { fontSize: 7, color: gray, marginTop: 2 } }, `Niet geladen: ${mislukt.map((b) => b.label).join(", ")}. De punten die daarop rusten staan op Niet beoordeeld.`)
+        ? T({ style: { fontSize: 7, color: gray, marginTop: 2 } }, `Niet geladen: ${mislukt.map((b) => b.label).join(", ")}. De punten die daarop rusten staan op Niet beoordeeld.`)
         : null,
   );
 }
@@ -190,209 +294,188 @@ try {
   }
 } catch { /* no logo */ }
 
+/** Eén voet op elke pagina (fixed): klant, soort en datum links; merk en paginanummer rechts. */
+function voet(links: string) {
+  return React.createElement(View, { style: s.footer, fixed: true },
+    T({ style: s.footerText }, links),
+    React.createElement(View, { style: { flexDirection: "row", alignItems: "center", gap: 4 } },
+      brandLogoDataUri
+        ? React.createElement(Image, { src: brandLogoDataUri, style: { height: 12, width: 12, objectFit: "contain" as const } })
+        : null,
+      T({
+        style: s.footerText,
+        render: ({ pageNumber, totalPages }: { pageNumber: number; totalPages: number }) => `${BRAND_NAME}  |  Second Opinion  |  Pagina ${pageNumber} / ${totalPages}`,
+      }),
+    ),
+  );
+}
+
+function prioriteitKaart(titel: string, horizon: string, kleur: string, rand: string, achtergrond: string, items: PriorityItem[], sleutel: string) {
+  return React.createElement(View, { key: sleutel, style: { ...s.priorityBlock, borderColor: rand, backgroundColor: achtergrond } },
+    T({ style: { ...s.priorityTitle, color: kleur } }, titel),
+    T({ style: { ...s.priorityHorizon, color: kleur } }, horizon),
+    ...items.map((item, i) =>
+      React.createElement(View, { key: `${sleutel}-${i}`, style: s.priorityItem },
+        React.createElement(View, { style: { ...s.priorityBullet, backgroundColor: kleur } }),
+        // De categorie rechts op zijn eigen breedte (geen vaste smalle kolom, geen geneste tekst: een vaste kolom brak
+        // de tekst in lettergrepen, een geneste tekst zette bij de regelval een streepje achter het punt).
+        T({ style: s.priorityText }, item.controlPoint),
+        T({ style: s.priorityTag }, item.section),
+      )
+    ),
+  );
+}
+
 function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfProps) {
   const dateStr = new Date(generatedAt).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" });
   const modeLabel = mode === "quick" ? "Snelle Audit" : "Volledige Audit";
   const exec = computeExecutiveSummary(rows);
   const vc = VERDICT_STYLE[exec.verdict] ?? VERDICT_STYLE["Voldoende"];
-  const { visibleRows, nvtBySection, excludedBySection } = filterRowsForPdf(rows);
+  const { visibleRows } = filterRowsForPdf(rows);
+  const oordeel = oordeelOpbouw(exec);
+  const voetLinks = `${clientName}  |  ${modeLabel}  |  ${dateStr}`;
+  const vertrouwenKleur = exec.auditConfidence === "Hoog" ? green : exec.auditConfidence === "Gemiddeld" ? amber : red;
+
+  const kaarten = [
+    exec.directActions.length > 0
+      ? prioriteitKaart("Direct verbeteren", "Tijdshorizon: 0-7 dagen  |  Impact: Hoog", red, redBorder, redLight, exec.directActions, "da")
+      : null,
+    exec.investigateFirst.length > 0
+      ? prioriteitKaart("Eerst onderzoeken", "Tijdshorizon: 0-14 dagen  |  Impact: Hoog", amber, amberBorder, amberLight, exec.investigateFirst, "if")
+      : null,
+    exec.manualReviewItems.length > 0
+      ? prioriteitKaart("Handmatige review nodig", "Niet automatisch beoordeelbaar  |  Data ontbreekt", blueDark, blueBorder, blueLight, exec.manualReviewItems.slice(0, 4), "mr")
+      : null,
+  ].filter((k) => k !== null);
 
   return React.createElement(Document, {},
 
     // ══════════════════════════════════════════════════════════════════
-    // PAGE 1: EXECUTIVE SUMMARY
+    // PAGINA 1: SAMENVATTING (oordeel, tellingen, top acties)
     // ══════════════════════════════════════════════════════════════════
     React.createElement(Page, { size: "A4", orientation: "landscape", style: s.page },
-      // Header
       React.createElement(View, { style: s.header },
         React.createElement(View, {},
-          React.createElement(Text, { style: s.title }, "Second Opinion"),
-          React.createElement(Text, { style: s.subtitle }, `${clientName}  |  ${modeLabel}  |  ${dateStr}`),
+          T({ style: s.title }, "Second Opinion"),
+          T({ style: s.subtitle }, `${clientName}  |  ${modeLabel}  |  ${dateStr}`),
         ),
         React.createElement(View, { style: { flexDirection: "row", alignItems: "center", gap: 8 } },
           brandLogoDataUri
             ? React.createElement(Image, { src: brandLogoDataUri, style: { height: 32, width: 32, objectFit: "contain" as const } })
             : null,
           React.createElement(View, { style: { alignItems: "flex-end" as const } },
-            React.createElement(Text, { style: s.brand }, BRAND_NAME),
+            T({ style: s.brand }, BRAND_NAME),
             // Alleen als er een regel ís. Zie BRAND_TAGLINE: hier stond een superlatief zonder
             // onderbouwing in een document dat naar de klant gaat.
-            BRAND_TAGLINE ? React.createElement(Text, { style: s.brandSub }, BRAND_TAGLINE) : null,
+            BRAND_TAGLINE ? T({ style: s.brandSub }, BRAND_TAGLINE) : null,
           ),
         ),
       ),
       React.createElement(View, { style: s.divider }),
       runContextBlok(context),
 
-      // Verdict card
-      React.createElement(View, { style: { ...s.verdictCard, backgroundColor: vc.bg, borderColor: vc.border } },
-        React.createElement(View, { style: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" } },
-          React.createElement(View, { style: { flex: 1 } },
-            React.createElement(Text, { style: { ...s.verdictTitle, color: vc.text } }, `Verdict: ${exec.verdict}`),
-            React.createElement(Text, { style: { ...s.verdictText } }, exec.verdictExplanation),
+      // Oordeel: kernzin, hoogstens drie punten, verwijzing naar de volledige toelichting (oordeelOpbouw)
+      React.createElement(View, { style: { ...s.verdictCard, backgroundColor: vc.bg, borderColor: vc.border }, wrap: false },
+        React.createElement(View, { style: s.verdictLinks },
+          T({ style: { ...s.verdictTitle, color: vc.text } }, `Verdict: ${exec.verdict}`),
+          T({ style: s.verdictKern }, oordeel.kern),
+          ...oordeel.punten.map((punt, i) =>
+            React.createElement(View, { key: `op-${i}`, style: s.verdictPunt },
+              T({ style: { ...s.verdictPuntStip, color: vc.text } }, "-"),
+              T({ style: s.verdictPuntTekst }, punt),
+            )
           ),
-          React.createElement(View, { style: { alignItems: "flex-end", marginLeft: 20 } },
-            React.createElement(Text, { style: { fontSize: 8, fontWeight: "bold", color: exec.auditConfidence === "Hoog" ? green : exec.auditConfidence === "Gemiddeld" ? amber : red } }, `Vertrouwen: ${exec.auditConfidence}`),
-            React.createElement(Text, { style: { fontSize: 7, color: gray, marginTop: 2, textAlign: "right", maxWidth: 200 } }, exec.confidenceExplanation),
-          ),
+          oordeel.verwijzing ? T({ style: s.verdictVerwijzing }, oordeel.verwijzing) : null,
+        ),
+        React.createElement(View, { style: s.verdictRechts },
+          T({ style: { fontSize: 8, fontWeight: "bold", color: vertrouwenKleur } }, `Vertrouwen: ${exec.auditConfidence}`),
+          T({ style: { fontSize: 7, color: gray, marginTop: 2, textAlign: "right", lineHeight: 1.35 } }, exec.confidenceExplanation),
         ),
       ),
 
-      // Stats row
-      React.createElement(View, { style: s.statsRow },
-        React.createElement(View, { style: s.statBox },
-          React.createElement(Text, { style: { ...s.statNumber, color: dark } }, String(exec.totalChecks)),
-          React.createElement(Text, { style: s.statLabel }, "Totaal"),
-        ),
-        React.createElement(View, { style: { ...s.statBox, borderColor: greenBorder } },
-          React.createElement(Text, { style: { ...s.statNumber, color: green } }, String(exec.goodCount)),
-          React.createElement(Text, { style: s.statLabel }, "Goed"),
-        ),
-        React.createElement(View, { style: { ...s.statBox, borderColor: amberBorder } },
-          React.createElement(Text, { style: { ...s.statNumber, color: amber } }, String(exec.voldoendeCount)),
-          React.createElement(Text, { style: s.statLabel }, "Voldoende"),
-        ),
-        React.createElement(View, { style: { ...s.statBox, borderColor: redBorder } },
-          React.createElement(Text, { style: { ...s.statNumber, color: red } }, String(exec.onvoldoendeCount)),
-          React.createElement(Text, { style: s.statLabel }, "Onvoldoende"),
-        ),
-        React.createElement(View, { style: { ...s.statBox, borderColor: blueBorder } },
-          React.createElement(Text, { style: { ...s.statNumber, color: blueDark } }, String(exec.unscoredChecks)),
-          React.createElement(Text, { style: s.statLabel }, "Niet beoordeeld"),
-        ),
-        React.createElement(View, { style: s.statBox },
-          React.createElement(Text, { style: { ...s.statNumber, color: gray } }, String(exec.handmatigeChecklist.length)),
-          React.createElement(Text, { style: s.statLabel }, "Handmatig (buiten score)"),
+      // Tellingen
+      React.createElement(View, { style: s.statsRow, wrap: false },
+        ...([
+          [String(exec.totalChecks), "Totaal", dark, grayBorder],
+          [String(exec.goodCount), "Goed", green, greenBorder],
+          [String(exec.voldoendeCount), "Voldoende", amber, amberBorder],
+          [String(exec.onvoldoendeCount), "Onvoldoende", red, redBorder],
+          [String(exec.unscoredChecks), "Niet beoordeeld", blueDark, blueBorder],
+          [String(exec.handmatigeChecklist.length), "Handmatig (buiten score)", gray, grayBorder],
+        ] as const).map(([getal, label, kleur, rand]) =>
+          React.createElement(View, { key: label, style: { ...s.statBox, borderColor: rand } },
+            T({ style: { ...s.statNumber, color: kleur } }, getal),
+            T({ style: s.statLabel }, label),
+          )
         ),
       ),
 
-      // Top 5 van acties met een bedrag (types.ts, topActies): uit de punten met de grootste geldwaarde.
+      // Top acties met een bedrag (types.ts, topActies): uit de punten met de grootste geldwaarde.
       exec.topActies.length > 0
-        ? React.createElement(View, { style: { ...s.priorityBlock, borderColor: orange, backgroundColor: "white", marginBottom: 10 } },
-            React.createElement(Text, { style: { ...s.priorityTitle, color: orange } }, `Top ${exec.topActies.length} acties, op bedrag`),
-            React.createElement(Text, { style: { ...s.priorityText, flex: 0, marginBottom: 3 } }, TOP_ACTIES_UITLEG),
+        ? React.createElement(View, { style: s.topBlok, wrap: false },
+            T({ style: s.topTitel }, `Top ${exec.topActies.length} acties, op bedrag`),
+            T({ style: s.topUitleg }, TOP_ACTIES_UITLEG),
             ...exec.topActies.map((t, i) =>
-              React.createElement(View, { key: `ta-${i}`, style: s.priorityItem },
-                React.createElement(Text, { style: { ...s.priorityText, flex: 0, width: 12, fontWeight: "bold" } }, `${i + 1}.`),
-                React.createElement(Text, { style: s.priorityText }, t.actie),
-                React.createElement(Text, { style: s.priorityTag }, `#${t.templateId} ${t.section}`),
+              React.createElement(View, { key: `ta-${i}`, style: s.topRij },
+                T({ style: s.topNummer }, `${i + 1}.`),
+                T({ style: s.topTekst }, t.actie),
+                T({ style: s.topLabel }, `#${t.templateId}  ${t.section}`),
               )
             ),
           )
         : null,
 
-      // Priority columns with time horizons
-      React.createElement(View, { style: { flexDirection: "row", gap: 10 } },
-        // Direct verbeteren (0-7 dagen)
-        exec.directActions.length > 0 && React.createElement(View, { style: { ...s.priorityBlock, borderColor: redBorder, backgroundColor: redLight, flex: 1 } },
-          React.createElement(Text, { style: { ...s.priorityTitle, color: red } }, "Direct verbeteren"),
-          React.createElement(Text, { style: { ...s.priorityHorizon, color: red } }, "Tijdshorizon: 0-7 dagen  |  Impact: Hoog"),
-          ...exec.directActions.map((item, i) =>
-            React.createElement(View, { key: `da-${i}`, style: s.priorityItem },
-              React.createElement(View, { style: { ...s.priorityBullet, backgroundColor: red } }),
-              React.createElement(Text, { style: s.priorityText }, item.controlPoint),
-              React.createElement(Text, { style: s.priorityTag }, item.section),
-            )
-          ),
-        ),
-        // Eerst onderzoeken (0-14 dagen)
-        exec.investigateFirst.length > 0 && React.createElement(View, { style: { ...s.priorityBlock, borderColor: amberBorder, backgroundColor: amberLight, flex: 1 } },
-          React.createElement(Text, { style: { ...s.priorityTitle, color: amber } }, "Eerst onderzoeken"),
-          React.createElement(Text, { style: { ...s.priorityHorizon, color: amber } }, "Tijdshorizon: 0-14 dagen  |  Impact: Hoog"),
-          ...exec.investigateFirst.map((item, i) =>
-            React.createElement(View, { key: `if-${i}`, style: s.priorityItem },
-              React.createElement(View, { style: { ...s.priorityBullet, backgroundColor: amber } }),
-              React.createElement(Text, { style: s.priorityText }, item.controlPoint),
-              React.createElement(Text, { style: s.priorityTag }, item.section),
-            )
-          ),
-        ),
-        // Handmatige review (geen tijdshorizon — afhankelijk van auditor)
-        exec.manualReviewItems.length > 0 && React.createElement(View, { style: { ...s.priorityBlock, borderColor: blueBorder, backgroundColor: blueLight, flex: 1 } },
-          React.createElement(Text, { style: { ...s.priorityTitle, color: blueDark } }, "Handmatige review nodig"),
-          React.createElement(Text, { style: { ...s.priorityHorizon, color: blueDark } }, "Niet automatisch beoordeelbaar  |  Data ontbreekt"),
-          ...exec.manualReviewItems.slice(0, 4).map((item, i) =>
-            React.createElement(View, { key: `mr-${i}`, style: s.priorityItem },
-              React.createElement(View, { style: { ...s.priorityBullet, backgroundColor: blueDark } }),
-              React.createElement(Text, { style: s.priorityText }, item.controlPoint),
-              React.createElement(Text, { style: s.priorityTag }, item.section),
-            )
-          ),
-        ),
-      ),
-
-      // Footer
-      React.createElement(View, { style: s.footer },
-        React.createElement(Text, { style: s.footerText }, `Gegenereerd: ${dateStr}`),
-        React.createElement(View, { style: { flexDirection: "row", alignItems: "center", gap: 4 } },
-          brandLogoDataUri
-            ? React.createElement(Image, { src: brandLogoDataUri, style: { height: 14, width: 14, objectFit: "contain" as const } })
-            : null,
-          React.createElement(Text, { style: s.footerText }, `${BRAND_NAME}  |  Second Opinion`),
-        ),
-      ),
+      voet(voetLinks),
     ),
 
     // ══════════════════════════════════════════════════════════════════
-    // PAGE 2: CATEGORY OVERVIEW
+    // PAGINA 2: PRIORITEITEN EN SCORE PER CATEGORIE
     // ══════════════════════════════════════════════════════════════════
-    React.createElement(Page, { size: "A4", orientation: "landscape", style: s.page },
-      React.createElement(Text, { style: { fontSize: 14, fontWeight: "bold", color: orange, marginBottom: 6 } }, "Score per categorie"),
+    React.createElement(Page, { size: "A4", orientation: "landscape", style: s.page, wrap: true },
+      kaarten.length > 0 ? paginaKop("Prioriteiten", "De onvoldoende punten met een hoge impact, en wat niet automatisch te beoordelen is.") : null,
+      // De rij kaarten breekt nooit over de paginagrens: op een echte run stond de staart van alle drie op een verder lege pagina.
+      kaarten.length > 0 ? React.createElement(View, { style: s.prioriteitenRij, wrap: false }, ...kaarten) : null,
 
-      // Legend — ASCII-safe, no Unicode symbols
-      React.createElement(View, { style: s.legend },
-        React.createElement(View, { style: s.legendItem },
-          React.createElement(View, { style: { ...s.legendDot, backgroundColor: green } }),
-          React.createElement(Text, { style: s.legendText }, "Goed (>=90% van max)"),
-        ),
-        React.createElement(View, { style: s.legendItem },
-          React.createElement(View, { style: { ...s.legendDot, backgroundColor: amber } }),
-          React.createElement(Text, { style: s.legendText }, "Voldoende (50-90%)"),
-        ),
-        React.createElement(View, { style: s.legendItem },
-          React.createElement(View, { style: { ...s.legendDot, backgroundColor: red } }),
-          React.createElement(Text, { style: s.legendText }, "Onvoldoende (<50%)"),
-        ),
-        React.createElement(View, { style: s.legendItem },
-          React.createElement(View, { style: { ...s.legendDot, backgroundColor: blueDark } }),
-          React.createElement(Text, { style: s.legendText }, "Niet beoordeeld (handmatige review)"),
-        ),
-      ),
-
-      // Enhanced summary table
-      React.createElement(View, { style: s.summaryHeader },
-        React.createElement(Text, { style: { ...s.sCol1, ...s.headerText } }, "Categorie"),
-        React.createElement(Text, { style: { ...s.sCol2, ...s.headerText } }, "Totaal"),
-        React.createElement(Text, { style: { ...s.sCol3, ...s.headerText } }, "Beoordeeld"),
-        React.createElement(Text, { style: { ...s.sCol4, ...s.headerText } }, "Score"),
-        React.createElement(Text, { style: { ...s.sCol5, ...s.headerText } }, "Toelichting"),
-      ),
-      ...exec.enhancedSummaries.map((sum) =>
-        React.createElement(View, { key: sum.section, style: s.summaryRow },
-          React.createElement(Text, { style: { ...s.sCol1, ...s.cellText, fontWeight: "bold" } }, sum.section),
-          React.createElement(Text, { style: { ...s.sCol2, ...s.cellText } }, String(sum.itemCount)),
-          React.createElement(Text, { style: { ...s.sCol3, ...s.cellText } }, `${sum.scoredCount}/${sum.itemCount}`),
-          React.createElement(View, { style: s.sCol4 },
-            React.createElement(Text, { style: { ...s.cellText, color: SCORE_COLOR[sum.averageScore], fontWeight: "bold" } }, sum.averageScore),
+      // De hele categorietabel als één blok (hoogstens een tiental rijen): past hij niet meer onder de kaarten, dan gaat
+      // hij in zijn geheel naar de volgende pagina in plaats van één rij op een verder lege pagina achter te laten.
+      React.createElement(View, { wrap: false },
+        paginaKop("Score per categorie"),
+        React.createElement(View, { style: s.legend },
+          ...([
+            [green, "Goed (>=90% van max)"],
+            [amber, "Voldoende (50-90%)"],
+            [red, "Onvoldoende (<50%)"],
+            [blueDark, "Niet beoordeeld (handmatige review)"],
+          ] as const).map(([kleur, tekst]) =>
+            React.createElement(View, { key: tekst, style: s.legendItem },
+              React.createElement(View, { style: { ...s.legendDot, backgroundColor: kleur } }),
+              T({ style: s.legendText }, tekst),
+            )
           ),
-          React.createElement(Text, { style: { ...s.sCol5, ...s.cellText, color: gray } },
+        ),
+        React.createElement(View, { style: s.tableHeader },
+          T({ style: { ...s.sCol1, ...s.tableHeaderText } }, "Categorie"),
+          T({ style: { ...s.sCol2, ...s.tableHeaderText } }, "Totaal"),
+          T({ style: { ...s.sCol3, ...s.tableHeaderText } }, "Beoordeeld"),
+          T({ style: { ...s.sCol4, ...s.tableHeaderText } }, "Score"),
+          T({ style: { ...s.sCol5, ...s.tableHeaderText } }, "Toelichting"),
+        ),
+        ...exec.enhancedSummaries.map((sum, i) =>
+        React.createElement(View, { key: sum.section, style: { ...s.tableRow, backgroundColor: i % 2 === 1 ? grayLight : "white" }, wrap: false },
+          T({ style: { ...s.sCol1, ...s.cellText, fontWeight: "bold" } }, sum.section),
+          T({ style: { ...s.sCol2, ...s.cellText } }, String(sum.itemCount)),
+          T({ style: { ...s.sCol3, ...s.cellText } }, `${sum.scoredCount}/${sum.itemCount}`),
+          React.createElement(View, { style: { ...s.sCol4, ...s.cel } }, scoreChip(sum.averageScore)),
+          T({ style: { ...s.sCol5, ...s.cellText, color: textMid } },
             sum.manualReviewCount > 0
               ? `${sum.confidenceNote}. ${sum.manualReviewCount} check(s) vereisen handmatige review.`
               : sum.confidenceNote
           ),
         )
-      ),
-
-      // Footer
-      React.createElement(View, { style: s.footer },
-        React.createElement(Text, { style: s.footerText }, `${clientName}  |  ${modeLabel}`),
-        React.createElement(View, { style: { flexDirection: "row", alignItems: "center", gap: 4 } },
-          brandLogoDataUri
-            ? React.createElement(Image, { src: brandLogoDataUri, style: { height: 14, width: 14, objectFit: "contain" as const } })
-            : null,
-          React.createElement(Text, { style: s.footerText }, `${BRAND_NAME}  |  Second Opinion`),
         ),
       ),
+
+      voet(voetLinks),
     ),
 
     // ══════════════════════════════════════════════════════════════════
@@ -400,61 +483,58 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
     // ══════════════════════════════════════════════════════════════════
     exec.handmatigeChecklist.length > 0
       ? React.createElement(Page, { size: "A4", orientation: "landscape", style: s.page, wrap: true },
-          React.createElement(Text, { style: { fontSize: 14, fontWeight: "bold", color: orange, marginBottom: 4 } }, "Handmatige checklist"),
-          React.createElement(Text, { style: { fontSize: 8, color: gray, marginBottom: 8 } }, "Deze punten zijn niet uit de accountdata te beoordelen en tellen niet mee in de score of het vertrouwen. Loop ze na met de klant of op de website."),
+          paginaKop("Handmatige checklist", "Deze punten zijn niet uit de accountdata te beoordelen en tellen niet mee in de score of het vertrouwen. Loop ze na met de klant of op de website."),
+          React.createElement(View, { style: s.tableHeader, fixed: true },
+            T({ style: { ...s.hCol1, ...s.tableHeaderText } }, ""),
+            T({ style: { ...s.hCol2, ...s.tableHeaderText } }, "Categorie"),
+            T({ style: { ...s.hCol3, ...s.tableHeaderText } }, "Controlepunt"),
+            T({ style: { ...s.hCol4, ...s.tableHeaderText } }, "Impact"),
+          ),
           ...exec.handmatigeChecklist.map((item, i) =>
             React.createElement(View, { key: `hc-${i}`, style: { ...s.tableRow, backgroundColor: i % 2 === 1 ? grayLight : "white" }, wrap: false },
-              React.createElement(Text, { style: { width: "4%", ...s.cellText } }, "[ ]"),
-              React.createElement(Text, { style: { ...s.colType, ...s.cellText, color: gray } }, item.section),
-              React.createElement(Text, { style: { width: "72%", ...s.cellText } }, item.controlPoint),
-              React.createElement(Text, { style: { width: "12%", ...s.cellText, color: item.impact === "Hoog" ? red : item.impact === "Midden" ? amber : gray } }, item.impact),
+              React.createElement(View, { style: s.hCol1 }, React.createElement(View, { style: s.vinkvak })),
+              T({ style: { ...s.hCol2, ...s.cellText, color: gray } }, item.section),
+              T({ style: { ...s.hCol3, ...s.cellText } }, item.controlPoint),
+              T({ style: { ...s.hCol4, ...s.cellText, color: impactKleur(item.impact) } }, item.impact),
             )
           ),
-          React.createElement(View, { style: s.footer, fixed: true },
-            React.createElement(Text, { style: s.footerText }, `${clientName}  |  ${modeLabel}`),
-            React.createElement(Text, { style: s.footerText }, `${BRAND_NAME}  |  Second Opinion`),
-          ),
+          voet(voetLinks),
         )
       : null,
 
     // ══════════════════════════════════════════════════════════════════
-    // PAGE 3+: DETAIL CHECKLIST TABLE
+    // ALLE CONTROLEPUNTEN
     // ══════════════════════════════════════════════════════════════════
     React.createElement(Page, { size: "A4", orientation: "landscape", style: s.page, wrap: true },
-      // Table header (fixed on every page)
+      paginaKop("Alle controlepunten", "Elk beoordeeld punt met zijn score en toelichting. Het nummer is het nummer van het controlepunt (zoals bij de top acties)."),
+      // Kop op elke pagina van de tabel
       React.createElement(View, { style: s.tableHeader, fixed: true },
-        React.createElement(Text, { style: { width: "3%", ...s.tableHeaderText } }, ""),
-        React.createElement(Text, { style: { ...s.colType, ...s.tableHeaderText } }, "Type"),
-        React.createElement(Text, { style: { ...s.colCheck, ...s.tableHeaderText } }, "Controle punt"),
-        React.createElement(Text, { style: { ...s.colImpact, ...s.tableHeaderText } }, "Impact"),
-        React.createElement(Text, { style: { ...s.colScore, ...s.tableHeaderText } }, "Score"),
-        React.createElement(Text, { style: { ...s.colComments, ...s.tableHeaderText } }, "Toelichting"),
+        T({ style: { ...s.colId, ...s.tableHeaderText } }, "#"),
+        T({ style: { ...s.colType, ...s.tableHeaderText } }, "Categorie"),
+        T({ style: { ...s.colCheck, ...s.tableHeaderText } }, "Controlepunt"),
+        T({ style: { ...s.colImpact, ...s.tableHeaderText } }, "Impact"),
+        T({ style: { ...s.colScore, ...s.tableHeaderText } }, "Score"),
+        T({ style: { ...s.colComments, ...s.tableHeaderText } }, "Toelichting"),
       ),
-      // Detail rows — only assessed/relevant rows (filtered)
+      // Alleen beoordeelde of handmatig ingevulde punten (filterRowsForPdf)
       ...visibleRows.map((row, i) => {
         const bg = i % 2 === 1 ? grayLight : "white";
-        const barColor = scoreBarColor(row.score);
-        // For "Niet beoordeeld" rows: show different comment style
         const isUnknown = row.score === "Niet beoordeeld";
-        const commentColor = isUnknown ? blueDark : gray;
+        const commentColor = isUnknown ? blueDark : textMid;
         const commentPrefix = isUnknown && row.method === "unsupported" ? "Geen data: " : "";
+        const breekt = rijMagBreken(row);
 
-        return React.createElement(View, { key: row.templateId, style: { ...s.tableRow, backgroundColor: bg }, wrap: false },
-          // Score indicator bar (left edge color)
-          React.createElement(View, { style: { ...s.scoreBar, backgroundColor: barColor, width: "3%" } }),
-          React.createElement(Text, { style: { ...s.colType, ...s.cellText, color: gray } }, row.section),
-          React.createElement(Text, { style: { ...s.colCheck, ...s.cellText } }, row.controlPoint),
-          React.createElement(Text, { style: { ...s.colImpact, ...s.cellText, color: row.impact === "Hoog" ? red : row.impact === "Midden" ? amber : gray } }, row.impact),
-          React.createElement(Text, { style: { ...s.colScore, ...s.cellText, color: SCORE_COLOR[row.score], fontWeight: "bold" } }, row.score),
-          React.createElement(Text, { style: { ...s.colComments, ...s.cellText, color: commentColor, fontStyle: isUnknown ? "italic" : "normal" } }, `${commentPrefix}${row.comments}`),
+        return React.createElement(View, { key: row.templateId, style: { ...s.tableRow, backgroundColor: bg }, wrap: breekt, minPresenceAhead: breekt ? 40 : undefined },
+          T({ style: { ...s.colId, ...s.cellText, color: gray } }, `#${row.templateId}`),
+          T({ style: { ...s.colType, ...s.cellText, color: gray } }, row.section),
+          T({ style: { ...s.colCheck, ...s.cellText } }, row.controlPoint),
+          T({ style: { ...s.colImpact, ...s.cellText, color: impactKleur(row.impact) } }, row.impact),
+          React.createElement(View, { style: { ...s.colScore, ...s.cel } }, scoreChip(row.score)),
+          T({ style: { ...s.colComments, ...s.cellText, color: commentColor, fontStyle: isUnknown ? "italic" : "normal" } }, `${commentPrefix}${row.comments}`),
         );
       }),
 
-      // Footer
-      React.createElement(View, { style: s.footer, fixed: true },
-        React.createElement(Text, { style: s.footerText }, `${clientName}  |  ${modeLabel}`),
-        React.createElement(Text, { style: s.footerText, render: ({ pageNumber, totalPages }: { pageNumber: number; totalPages: number }) => `Pagina ${pageNumber} / ${totalPages}` }),
-      ),
+      voet(voetLinks),
     ),
   );
 }

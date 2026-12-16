@@ -269,6 +269,13 @@ export function topActies(rows: AuditRowResult[], max = TOP_ACTIES): TopActie[] 
 export interface ExecutiveSummary {
   verdict: Verdict;
   verdictExplanation: string;
+  /**
+   * De uitleg ZONDER de volledige toelichting van de meetcontrole: de kernzin voor de PDF (het oordeelblok was een
+   * alinea van vijftien regels met tientallen bedragen). Zonder falende meetcontrole gelijk aan verdictExplanation.
+   */
+  verdictKern: string;
+  /** De toelichting van de falende meetcontrole (#50), of null. De PDF zet er hoogstens drie zinnen van als punten. */
+  meetcontroleToelichting: string | null;
   auditConfidence: "Hoog" | "Gemiddeld" | "Beperkt";
   confidenceExplanation: string;
   totalChecks: number;
@@ -329,10 +336,14 @@ export function computeExecutiveSummary(rows: AuditRowResult[]): ExecutiveSummar
   // over 12 maanden verlies draait, is niet "Sterk" of "Voldoende" omdat de matchtypes kloppen: op
   // Meubelvoorbeeld.com (ROAS 0,83, waarde per conversie van 8 tot 1.256) zei de audit daar niets over.
   const meet = finalRows.find((r) => r.templateId === MEETCONTROLE_ID);
+  let verdictKern = verdictExplanation;
+  const meetcontroleToelichting = meet && meet.score === "Onvoldoende" ? meet.comments : null;
   if (meet && meet.score === "Onvoldoende" && (verdict === "Sterk" || verdict === "Voldoende")) {
     verdict = "Aandacht nodig";
+    verdictKern = `De meetcontrole (#${MEETCONTROLE_ID}) faalt. De overige oordelen rusten op die meting. ${verdictExplanation}`;
     verdictExplanation = `De meetcontrole faalt: ${meet.comments} De overige oordelen rusten op die meting. ${verdictExplanation}`;
   } else if (meet && meet.score === "Onvoldoende") {
+    verdictKern = `De meetcontrole (#${MEETCONTROLE_ID}) faalt. ${verdictExplanation}`;
     verdictExplanation = `De meetcontrole faalt: ${meet.comments} ${verdictExplanation}`;
   }
 
@@ -414,6 +425,8 @@ export function computeExecutiveSummary(rows: AuditRowResult[]): ExecutiveSummar
   return {
     verdict,
     verdictExplanation,
+    verdictKern,
+    meetcontroleToelichting,
     auditConfidence,
     confidenceExplanation,
     totalChecks: rows.length,
