@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, Fragment } from "react";
 import { OWNER_TEAM, OWNER_CLIENT, ownerLabel, toewijzingLabel, normalizeSoort } from "@/lib/branding/brand";
 import { EigenaarKiezer, haalTeam, type Teamlid } from "./eigenaar-kiezer";
-import { Download, ChevronDown, ChevronUp, Loader2, Calendar, Plus, X, Upload } from "lucide-react";
+import { Download, ChevronDown, ChevronUp, Loader2, Calendar, Plus, X, Upload, FileText } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { dbSelect } from "@/lib/data-access/client-read";
 import { channelOfSource, CHANNEL_LABEL, type InsightChannel } from "@/lib/insights/channel-of";
@@ -15,6 +15,8 @@ import { iceGetal, toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/ana
 import { ScrollVak } from "@/components/ui/scrollhint";
 import { parseHypothesis } from "@/lib/learning/hypothesis-parser";
 import { importSprintCsv, type SprintCsvImportSummary } from "@/lib/learning/sprint-csv-import";
+import { SPRINT_STATUS_LABEL, huidigeSprintWeek } from "@/lib/sprintplanning/sprint-pdf-opbouw";
+import { sprintPdfUrl } from "@/lib/sprintplanning/sprint-pdf-knop";
 
 interface SprintItem {
   id: string;
@@ -46,13 +48,14 @@ interface HypothesisRef {
   expected_result: string | null;
 }
 
+// De labels komen uit dezelfde bron als de PDF (lib/sprintplanning/sprint-pdf-opbouw.ts).
 const STATUS_OPTIONS = [
-  { value: "todo", label: "Te doen", color: "bg-blue-100 text-blue-700" },
-  { value: "in_planning", label: "Gepland", color: "bg-yellow-100 text-yellow-700" },
-  { value: "ongoing", label: "Bezig", color: "bg-purple-100 text-purple-700" },
-  { value: "done", label: "Klaar", color: "bg-emerald-100 text-emerald-700" },
-  { value: "backlog", label: "Later", color: "bg-gray-100 text-gray-600" },
-  { value: "expired", label: "Verlopen", color: "bg-red-100 text-red-600" },
+  { value: "todo", label: SPRINT_STATUS_LABEL.todo, color: "bg-blue-100 text-blue-700" },
+  { value: "in_planning", label: SPRINT_STATUS_LABEL.in_planning, color: "bg-yellow-100 text-yellow-700" },
+  { value: "ongoing", label: SPRINT_STATUS_LABEL.ongoing, color: "bg-purple-100 text-purple-700" },
+  { value: "done", label: SPRINT_STATUS_LABEL.done, color: "bg-emerald-100 text-emerald-700" },
+  { value: "backlog", label: SPRINT_STATUS_LABEL.backlog, color: "bg-gray-100 text-gray-600" },
+  { value: "expired", label: SPRINT_STATUS_LABEL.expired, color: "bg-red-100 text-red-600" },
 ];
 
 const STATUS_COLOR = (status: string) =>
@@ -96,6 +99,8 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
   const [newOwner, setNewOwner] = useState(OWNER_TEAM);
   const [importing, setImporting] = useState(false);
   const [importSummary, setImportSummary] = useState<SprintCsvImportSummary | null>(null);
+  const [pdfBezig, setPdfBezig] = useState(false);
+  const [pdfFout, setPdfFout] = useState<string | null>(null);
   // Eén keer voor de hele tabel, niet per rij — zie haalTeam.
   const [team, setTeam] = useState<Teamlid[]>([]);
   // ok=false betekent "niet opgehaald", niet "leeg". De kiezer zegt daardoor iets anders.
@@ -106,7 +111,8 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
     return () => { levend = false; };
   }, []);
 
-  const currentWeek = Math.ceil((Date.now() - new Date(new Date().getFullYear(), 0, 1).getTime()) / (7 * 24 * 60 * 60 * 1000));
+  // Dezelfde rekensom als de PDF, uit één bron.
+  const currentWeek = huidigeSprintWeek();
 
   const refresh = useCallback(async () => {
     if (!supabase) { setLoading(false); return; }
@@ -208,7 +214,8 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
 
   async function addHypothesisWithTask() {
     if (!supabase || !newHypothesis.trim()) return;
-    const currentWeek = Math.ceil((Date.now() - new Date(new Date().getFullYear(), 0, 1).getTime()) / (7 * 24 * 60 * 60 * 1000));
+    // Dezelfde rekensom als de PDF, uit één bron.
+  const currentWeek = huidigeSprintWeek();
 
     const { data: hypRows } = await dbInsert("sprint_hypotheses", clientId, {
       hypothesis: newHypothesis.trim(),
@@ -243,7 +250,8 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
 
   async function addTaskToHypothesis(hypothesisId: string | null) {
     if (!supabase || !newTask.trim()) return;
-    const currentWeek = Math.ceil((Date.now() - new Date(new Date().getFullYear(), 0, 1).getTime()) / (7 * 24 * 60 * 60 * 1000));
+    // Dezelfde rekensom als de PDF, uit één bron.
+  const currentWeek = huidigeSprintWeek();
 
     await dbInsert("sprint_items", clientId, {
       hypothesis_id: hypothesisId,
@@ -328,6 +336,34 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
     a.download = `sprintplanning-${clientId}-${today()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  // De PDF maakt de server (zelfde selectie als het scherm: statusfilter en kanaal), met een kopie in
+  // Bestanden, zoals de andere PDF's. Zie lib/sprintplanning/sprint-pdf-route.ts.
+  async function exportPDF() {
+    setPdfBezig(true);
+    setPdfFout(null);
+    try {
+      const res = await fetch(sprintPdfUrl(clientId, filter, channelFilter));
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        setPdfFout(body?.error || "De PDF kon niet worden gemaakt.");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.headers.get("Content-Disposition")?.match(/filename="(.+)"/)?.[1] ?? `sprintplanning-${today()}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      setPdfFout("De PDF kon niet worden gemaakt.");
+    } finally {
+      setPdfBezig(false);
+    }
   }
 
   // Kanaal per taak: via de bron van zijn hypothese; losse taken hebben geen kanaal (—).
@@ -446,8 +482,23 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
           >
             <Download className="w-3 h-3" /> CSV Export
           </button>
+          <button
+            onClick={exportPDF}
+            disabled={pdfBezig}
+            data-sprint-pdf
+            className="flex items-center gap-1.5 px-3 py-1.5 text-micro font-medium rounded-md border border-border hover:bg-gray-50 transition-colors disabled:opacity-50"
+          >
+            {pdfBezig ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileText className="w-3 h-3" />} PDF
+          </button>
         </div>
       </div>
+
+      {pdfFout && (
+        <div className="px-5 py-3 border-b border-border bg-amber-50 flex items-start justify-between gap-3">
+          <p className="text-meta text-amber-800">{pdfFout}</p>
+          <button onClick={() => setPdfFout(null)} className="p-1 hover:bg-amber-100 rounded" aria-label="Sluiten"><X className="w-3 h-3 text-amber-700" /></button>
+        </div>
+      )}
 
       {/* Import-samenvatting: niet-blokkerend. De import zelf is al klaar op het moment dat dit
           staat -- dit meldt alleen hoeveel hypotheses de H1-evaluator nooit kan toetsen omdat
