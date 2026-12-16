@@ -176,6 +176,12 @@ const GEDEELD = {
   // verzoeken -- het soort verschil waarmee safeDiv aan drie gedragingen kwam. Nieuwe lezers
   // nemen dit hulpje; een tweede fabriek met deze naam houdt de poort tegen.
   maakBronCache: "lib/data-access/bron-cache.ts",
+  // De PDF van de sprintplanning (16 december 2026) kreeg een eigen isInsightChannel (op de sleutels
+  // van CHANNEL_LABEL) naast die in channel-of.ts (op een vaste lijst): komt er een kanaal bij in de
+  // ene lijst en niet in de andere, dan keurt de route een kanaal af dat het scherm toont.
+  isInsightChannel: "lib/insights/channel-of.ts",
+  // Het weeknummer van de sprintplanning: scherm en PDF moeten dezelfde week noemen (in Amsterdam).
+  huidigeSprintWeek: "lib/sprintplanning/sprint-pdf-opbouw.ts",
 };
 
 // ── Bestanden verzamelen ───────────────────────────────────────────────────

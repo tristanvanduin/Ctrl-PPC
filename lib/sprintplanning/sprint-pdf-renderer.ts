@@ -34,6 +34,10 @@ const STATUS_KLEUR: Record<string, string> = {
 };
 
 const RAND = 40;
+/** Bovenmarge van elke pagina: ruimte voor de vervolgkop (zie VervolgKop). */
+const BOVEN = 60;
+/** De voorpagina begint waar hij zonder vervolgkop begon. */
+const VOORKOP_OMHOOG = 26;
 
 /** Kolommen van de takentabel: breedte in punten, of flex voor de taak. */
 const KOLOMMEN: ReadonlyArray<{ kop: string; breedte?: number; sleutel: keyof SprintPdfRij }> = [
@@ -67,7 +71,7 @@ function kolomStijl(breedte?: number) {
 
 function Kop({ p }: { p: SprintPdfProps }) {
   const selectie = [p.opbouw.filterLabel, p.opbouw.kanaalLabel ? `kanaal ${p.opbouw.kanaalLabel}` : null].filter(Boolean).join(", ");
-  return E(View, { style: { marginBottom: 18 } },
+  return E(View, { style: { marginBottom: 18, marginTop: -VOORKOP_OMHOOG } },
     E(View, { style: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" } },
       E(View, { style: { flex: 1 } },
         E(Text, { style: { fontSize: 7.5, fontWeight: "bold", color: k.oranje, letterSpacing: 1.2, textTransform: "uppercase", marginBottom: 6 } }, "Sprintplanning"),
@@ -101,8 +105,59 @@ function Kolomkop() {
   );
 }
 
-function Rij({ r }: { r: SprintPdfRij }) {
+// ── Vervolgkop ──────────────────────────────────────────────────────────────
+//
+// Review 16 december 2026: een sectie die over een pagina doorliep (Verlopen), begon op de volgende
+// pagina zonder sectiekop en zonder kolomkoppen. react-pdf kent geen kop die per blok herhaalt (een
+// `fixed` kind binnen een sectie-View tekende hij op pagina's waar de sectie niet stond, en de
+// sectie-View brak minPresenceAhead van de koppen), dus in twee rondes:
+//   1. opmaken met onzichtbare merktekens die per sectiekop en per taak de pagina noteren;
+//   2. opnieuw opmaken, nu met per pagina de kop van de sectie die er doorloopt.
+// De vervolgkop staat absoluut in de bovenmarge, die op elke pagina even groot is: ronde 2 breekt
+// dus op precies dezelfde plekken als ronde 1.
+
+type Opname = (sleutel: string, status: string, pagina: number) => void;
+
+function Merkteken({ sleutel, status, opname }: { sleutel: string; status: string; opname?: Opname }) {
+  if (!opname) return null;
+  return E(Text, {
+    style: { position: "absolute", top: 0, left: 0, fontSize: 1, color: k.wit },
+    render: ({ pageNumber }: { pageNumber: number }) => { opname(sleutel, status, pageNumber); return ""; },
+  });
+}
+
+/** Per pagina de status van de sectie die bovenaan doorloopt, uit de merktekens van ronde 1. Puur. */
+export function vervolgPerPagina(
+  koppen: ReadonlyMap<string, number>,
+  taken: ReadonlyArray<{ status: string; pagina: number }>,
+  volgorde: readonly string[],
+): Map<number, string> {
+  const uit = new Map<number, string>();
+  for (const { status, pagina } of taken) {
+    const kop = koppen.get(status);
+    if (kop === undefined || kop >= pagina) continue;
+    const huidig = uit.get(pagina);
+    // Op één pagina kan maar één sectie doorlopen: de eerste in de volgorde.
+    if (huidig === undefined || volgorde.indexOf(status) < volgorde.indexOf(huidig)) uit.set(pagina, status);
+  }
+  return uit;
+}
+
+function VervolgKop({ p, vervolg }: { p: SprintPdfProps; vervolg?: ReadonlyMap<number, string> }) {
+  return E(View, {
+    fixed: true,
+    style: { position: "absolute", top: 22, left: RAND, right: RAND },
+    render: ({ pageNumber }: { pageNumber: number }) => {
+      const status = vervolg?.get(pageNumber);
+      const s = status ? p.opbouw.secties.find((x) => x.status === status) : undefined;
+      return s ? E(View, null, ...sectiekopInhoud(s, true)) : null;
+    },
+  });
+}
+
+function Rij({ r, status, opname }: { r: SprintPdfRij; status: string; opname?: Opname }) {
   return E(View, { wrap: false, style: { flexDirection: "row", paddingVertical: 5, paddingHorizontal: 8, borderBottomWidth: 0.5, borderBottomColor: k.g100 } },
+    E(Merkteken, { sleutel: `taak:${r.id}`, status, opname }),
     ...KOLOMMEN.map((kol) => {
       const tekst = String(r[kol.sleutel]);
       if (kol.sleutel === "week") {
@@ -130,16 +185,23 @@ function Groepskop({ g }: { g: SprintPdfGroep }) {
   );
 }
 
-function Sectiekop({ s }: { s: SprintPdfSectie }) {
+function sectiekopInhoud(s: SprintPdfSectie, vervolg: boolean): React.ReactElement[] {
   const kleur = STATUS_KLEUR[s.status] ?? k.g400;
-  // Sectiekop en kolomkoppen samen, en alleen met ruimte voor een groepskop en een taak eronder.
-  return E(View, { wrap: false, minPresenceAhead: 80, style: { marginTop: 14 } },
-    E(View, { style: { flexDirection: "row", alignItems: "center", marginBottom: 4 } },
+  return [
+    E(View, { key: "kop", style: { flexDirection: "row", alignItems: "center", marginBottom: 4 } },
       E(View, { style: { width: 4, height: 14, backgroundColor: kleur, borderRadius: 1, marginRight: 8 } }),
-      E(Text, { style: { fontSize: 11, fontWeight: "bold", color: k.navy } }, s.label),
+      E(Text, { style: { fontSize: 11, fontWeight: "bold", color: k.navy } }, vervolg ? `${s.label} (vervolg)` : s.label),
       E(Text, { style: { fontSize: 9, color: k.g500, marginLeft: 6 } }, `${s.aantal} ${s.aantal === 1 ? "taak" : "taken"}`),
     ),
-    E(Kolomkop, null),
+    E(Kolomkop, { key: "kolommen" }),
+  ];
+}
+
+function Sectiekop({ s, opname }: { s: SprintPdfSectie; opname?: Opname }) {
+  // Sectiekop en kolomkoppen samen, en alleen met ruimte voor een groepskop en een taak eronder.
+  return E(View, { wrap: false, minPresenceAhead: 80, style: { marginTop: 14 } },
+    E(Merkteken, { sleutel: `kop:${s.status}`, status: s.status, opname }),
+    ...sectiekopInhoud(s, false),
   );
 }
 
@@ -148,12 +210,12 @@ function Sectiekop({ s }: { s: SprintPdfSectie }) {
  * eerste rij in één wrap=false) legde react-pdf onderaan een pagina over elkaar heen in plaats van ze
  * door te schuiven (gezien bij de eerste render); minPresenceAhead op de koppen doet hetzelfde werk.
  */
-function sectieElementen(s: SprintPdfSectie): React.ReactElement[] {
-  const uit: React.ReactElement[] = [E(Sectiekop, { key: `kop-${s.status}`, s })];
+function sectieElementen(s: SprintPdfSectie, opname?: Opname): React.ReactElement[] {
+  const uit: React.ReactElement[] = [E(Sectiekop, { key: `kop-${s.status}`, s, opname })];
   for (const g of s.groepen) {
     const sleutel = `${s.status}-${g.hypotheseId ?? "los"}`;
     uit.push(E(Groepskop, { key: `g-${sleutel}`, g }));
-    for (const r of g.rijen) uit.push(E(Rij, { key: `r-${sleutel}-${r.id}`, r }));
+    for (const r of g.rijen) uit.push(E(Rij, { key: `r-${sleutel}-${r.id}`, r, status: s.status, opname }));
   }
   return uit;
 }
@@ -169,20 +231,40 @@ function Voet({ p }: { p: SprintPdfProps }) {
 }
 
 /** Het document als React-element (de test leest de boom, de route rendert hem). */
-export function SprintPdfDocument(p: SprintPdfProps) {
+export function SprintPdfDocument(p: SprintPdfProps, ronde: { opname?: Opname; vervolg?: ReadonlyMap<number, string> } = {}) {
   return E(Document, { title: `Sprintplanning ${p.klantNaam}`, author: "", creator: "", producer: "" },
-    E(Page, { size: "A4", orientation: "landscape", wrap: true, style: { paddingTop: 34, paddingBottom: 52, paddingHorizontal: RAND, fontFamily: "Helvetica", color: k.inkt } },
+    E(Page, { size: "A4", orientation: "landscape", wrap: true, style: { paddingTop: BOVEN, paddingBottom: 52, paddingHorizontal: RAND, fontFamily: "Helvetica", color: k.inkt } },
+      E(VervolgKop, { p, vervolg: ronde.vervolg }),
       E(Kop, { p }),
       p.opbouw.secties.length === 0
         ? E(Text, { style: { fontSize: 10, color: k.g500, marginTop: 12 } }, "Geen taken voor deze selectie.")
         : null,
-      ...p.opbouw.secties.flatMap(sectieElementen),
+      ...p.opbouw.secties.flatMap((s) => sectieElementen(s, ronde.opname)),
       E(Voet, { p }),
     ),
   );
 }
 
+type RenderInvoer = Parameters<typeof renderToBuffer>[0];
+
+/** Ronde 1: op welke pagina staat elke sectiekop en elke taak. */
+export async function meetPaginas(p: SprintPdfProps): Promise<Map<number, string>> {
+  // react-pdf vraagt een render-prop soms eerst op een pagina waar het blok daarna niet blijft
+  // (minPresenceAhead schuift een kop door): de LAATSTE pagina per merkteken is de echte.
+  const laatste = new Map<string, { status: string; pagina: number }>();
+  const opname: Opname = (sleutel, status, pagina) => { laatste.set(sleutel, { status, pagina }); };
+  await renderToBuffer(SprintPdfDocument(p, { opname }) as unknown as RenderInvoer);
+  const koppen = new Map<string, number>();
+  const taken: Array<{ status: string; pagina: number }> = [];
+  for (const [sleutel, waarde] of laatste) {
+    if (sleutel.startsWith("kop:")) koppen.set(waarde.status, waarde.pagina);
+    else taken.push(waarde);
+  }
+  return vervolgPerPagina(koppen, taken, p.opbouw.secties.map((s) => s.status));
+}
+
 export async function renderSprintPdf(p: SprintPdfProps): Promise<Buffer> {
+  const vervolg = p.opbouw.secties.length > 0 ? await meetPaginas(p) : new Map<number, string>();
   // react-pdf verwacht een Document-element; de cast is dezelfde als in de andere renderers.
-  return renderToBuffer(SprintPdfDocument(p) as unknown as Parameters<typeof renderToBuffer>[0]);
+  return renderToBuffer(SprintPdfDocument(p, { vervolg }) as unknown as RenderInvoer);
 }

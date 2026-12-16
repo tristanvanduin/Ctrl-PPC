@@ -215,7 +215,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
   async function addHypothesisWithTask() {
     if (!supabase || !newHypothesis.trim()) return;
     // Dezelfde rekensom als de PDF, uit één bron.
-  const currentWeek = huidigeSprintWeek();
+    const currentWeek = huidigeSprintWeek();
 
     const { data: hypRows } = await dbInsert("sprint_hypotheses", clientId, {
       hypothesis: newHypothesis.trim(),
@@ -251,7 +251,7 @@ export function SprintPlanning({ clientId, refreshKey }: Props) {
   async function addTaskToHypothesis(hypothesisId: string | null) {
     if (!supabase || !newTask.trim()) return;
     // Dezelfde rekensom als de PDF, uit één bron.
-  const currentWeek = huidigeSprintWeek();
+    const currentWeek = huidigeSprintWeek();
 
     await dbInsert("sprint_items", clientId, {
       hypothesis_id: hypothesisId,

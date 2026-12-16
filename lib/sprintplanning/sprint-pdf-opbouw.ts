@@ -15,6 +15,8 @@
 
 import { toewijzingLabel, normalizeSoort } from "@/lib/branding/brand";
 import { channelOfSource, CHANNEL_LABEL, type InsightChannel } from "@/lib/insights/channel-of";
+import { REPORTING_TIMEZONE } from "@/lib/reporting-date";
+import { lokaal, sindsLokaleMiddernachtMs } from "@/lib/sync/nacht-tijdzone";
 import { iceGetal, toonAnalyseTekst, toonAnalyseTitel } from "@/lib/weergave/analysetekst";
 import { metriekLabel } from "@/lib/util/tekst";
 
@@ -43,16 +45,21 @@ export function isSprintFilter(v: unknown): v is SprintFilter {
   return v === "active" || v === "done" || v === "all";
 }
 
-export function isInsightChannel(v: unknown): v is InsightChannel {
-  return typeof v === "string" && Object.prototype.hasOwnProperty.call(CHANNEL_LABEL, v);
-}
-
 /**
  * Het weeknummer dat het scherm "nu" noemt. Dezelfde rekensom als de sprintplanning altijd had
- * (geen ISO-week): dagen sinds 1 januari, per zeven, naar boven.
+ * (geen ISO-week): tijd sinds 1 januari 00:00, per zeven dagen, naar boven.
+ *
+ * Altijd in Amsterdam (REPORTING_TIMEZONE), niet in de tijdzone van het proces: de server draait in
+ * UTC, de browser in die van de gebruiker. Met de lokale klok gaf de PDF tussen 00:00 en 01:00
+ * (zomer 02:00) Nederlandse tijd op een weekgrens een week minder dan het scherm, en op 1 januari
+ * week 53 van het vorige jaar (review 16 december 2026). Voor een browser in Nederland is de
+ * uitkomst gelijk aan de oude rekensom met `new Date(jaar, 0, 1)`.
  */
 export function huidigeSprintWeek(nu: Date = new Date()): number {
-  return Math.ceil((nu.getTime() - new Date(nu.getFullYear(), 0, 1).getTime()) / (7 * 24 * 60 * 60 * 1000));
+  const jaar = Number(lokaal(nu.getTime(), REPORTING_TIMEZONE).datum.slice(0, 4));
+  const middagNieuwjaar = Date.UTC(jaar, 0, 1, 12); // op 1 januari in elke zone tussen -11 en +11
+  const begin = middagNieuwjaar - sindsLokaleMiddernachtMs(middagNieuwjaar, REPORTING_TIMEZONE);
+  return Math.ceil((nu.getTime() - begin) / (7 * 24 * 60 * 60 * 1000));
 }
 
 export interface SprintPdfItem {
@@ -145,6 +152,9 @@ export function sprintPdfOpbouw(
   const hypMap = new Map(hypothesen.map((h) => [h.id, h]));
   // Zelfde regel als het scherm: een taak hoort bij het kanaal van zijn hypothese; een losse taak,
   // of een taak waarvan de hypothese niet (meer) geaccepteerd is, heeft geen kanaal.
+  // Groeperen gaat wel op hypothesis_id, zoals de tabel (`grouped`): een taak waarvan de hypothese
+  // niet in de geaccepteerde set zit, krijgt een eigen groep met de kop "Hypothese" (zonder kanaal
+  // en ICE), niet de groep Losse taken.
   const kanaalVan = (item: SprintPdfItem): InsightChannel | null => {
     const hyp = item.hypothesis_id ? hypMap.get(item.hypothesis_id) : undefined;
     return hyp ? channelOfSource(hyp.source) : null;
@@ -194,20 +204,22 @@ export function sprintPdfOpbouw(
     const groepen = new Map<string, SprintPdfGroep>();
     const losse: SprintPdfRij[] = [];
     for (const { item } of inSectie) {
-      const hyp = item.hypothesis_id ? hypMap.get(item.hypothesis_id) : undefined;
-      if (!hyp) { losse.push(rijVan(item, status)); continue; }
-      let groep = groepen.get(hyp.id);
+      const hypId = item.hypothesis_id;
+      if (!hypId) { losse.push(rijVan(item, status)); continue; }
+      let groep = groepen.get(hypId);
       if (!groep) {
-        const kanaal = channelOfSource(hyp.source);
-        groep = {
-          hypotheseId: hyp.id,
-          titel: toonAnalyseTekst(hyp.hypothesis) || "Hypothese",
-          verwachtResultaat: toonAnalyseTekst(hyp.expected_result) || null,
-          kanaal: CHANNEL_LABEL[kanaal],
-          ice: typeof hyp.ice_total === "number" && Number.isFinite(hyp.ice_total) ? iceGetal(hyp.ice_total) : null,
-          rijen: [],
-        };
-        groepen.set(hyp.id, groep);
+        const hyp = hypMap.get(hypId);
+        groep = hyp
+          ? {
+            hypotheseId: hypId,
+            titel: toonAnalyseTekst(hyp.hypothesis) || "Hypothese",
+            verwachtResultaat: toonAnalyseTekst(hyp.expected_result) || null,
+            kanaal: CHANNEL_LABEL[channelOfSource(hyp.source)],
+            ice: typeof hyp.ice_total === "number" && Number.isFinite(hyp.ice_total) ? iceGetal(hyp.ice_total) : null,
+            rijen: [],
+          }
+          : { hypotheseId: hypId, titel: "Hypothese", verwachtResultaat: null, kanaal: null, ice: null, rijen: [] };
+        groepen.set(hypId, groep);
       }
       groep.rijen.push(rijVan(item, status));
     }

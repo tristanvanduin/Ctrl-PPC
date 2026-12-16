@@ -13,13 +13,17 @@
 //
 // De namen van personen (toewijzing 'persoon') komen alleen in de PDF voor wie ze op het scherm ook
 // krijgt: de teamlijst (/api/team) eist sprint:write en toont alleen collega's binnen de eigen
-// bureaus (zichtbaarInLijst). Een meekijker ziet op het scherm de kant ("Intern"), en in de PDF ook.
+// bureaus (zichtbaarInLijst), en geen gedeactiveerde accounts (banned_until, zelfde regel als
+// /api/team). Een meekijker ziet op het scherm de kant ("Intern"), en in de PDF ook; een
+// toegewezen collega die gedeactiveerd is, staat op het scherm als de kant, en in de PDF ook.
 //
 // ── OPSLAAN ─────────────────────────────────────────────────────────────────
 //
 // Zoals de andere PDF-routes (klantrapport, Second Opinion, analyse): de PDF gaat ook in Bestanden,
 // map "Sprintplanning" (client-files/<klant>/Sprintplanning/...). Mislukt de upload, dan komt er
-// geen rij in client_files die naar niets wijst, en krijgt de gebruiker de PDF toch.
+// geen rij in client_files die naar niets wijst, en krijgt de gebruiker de PDF toch. Mislukt de rij
+// in client_files, dan gaat het bestand weer uit de opslag (anders een bestand zonder rij dat
+// niemand ziet) en staat de fout in de log; de gebruiker krijgt de PDF ook dan.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { can } from "@/lib/auth/roles";
@@ -28,10 +32,11 @@ import { zichtbaarInLijst } from "@/lib/auth/bureaugrens";
 import { weergavenaam } from "@/lib/auth/weergavenaam";
 import { normalizeSoort } from "@/lib/branding/brand";
 import type { RapportMerk } from "@/lib/client-reports/rapport-merk";
+import { isInsightChannel } from "@/lib/insights/channel-of";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { logger } from "@/lib/logger";
 import {
-  huidigeSprintWeek, isInsightChannel, isSprintFilter, sprintPdfBestandsnaam, sprintPdfOpbouw,
+  huidigeSprintWeek, isSprintFilter, sprintPdfBestandsnaam, sprintPdfOpbouw,
   type SprintPdfHypothese, type SprintPdfItem,
 } from "./sprint-pdf-opbouw";
 import type { SprintPdfProps } from "./sprint-pdf-renderer";
@@ -72,12 +77,17 @@ export async function personenVoorSprintPdf(
     logger.warn("[sprintplanning/pdf] bureaugrens niet te lezen, geen namen", { fout: filter.error });
     return uit;
   }
-  for (const id of ids.filter((i) => filter.toon(i))) {
+  // Naast elkaar: één netwerkronde in plaats van één per persoon.
+  const gevonden = await Promise.all(ids.filter((i) => filter.toon(i)).map(async (id) => {
     try {
       const { data, error } = await db.auth.admin.getUserById(id);
-      if (!error && data?.user) uit.set(id, weergavenaam(data.user));
-    } catch { /* zonder naam: de kant, zoals op het scherm bij een mislukte teamlijst */ }
-  }
+      if (error || !data?.user) return null;
+      // Gedeactiveerd: de teamlijst (/api/team) laat hem weg, dus toont het scherm de kant.
+      if ((data.user as { banned_until?: string | null }).banned_until) return null;
+      return [id, weergavenaam(data.user)] as const;
+    } catch { return null; /* zonder naam: de kant, zoals op het scherm bij een mislukte teamlijst */ }
+  }));
+  for (const paar of gevonden) if (paar) uit.set(paar[0], paar[1]);
   return uit;
 }
 
@@ -146,8 +156,11 @@ export async function sprintPdfAntwoord(params: URLSearchParams, deps: SprintPdf
       logger.error("[sprintplanning/pdf] upload mislukt, geen rij in client_files", { clientId, fout: uploadFout.message });
     } else {
       const { data: map } = await db.from("client_folders").select("id").eq("client_id", clientId).eq("name", SPRINT_PDF_MAP).maybeSingle();
-      if (!map) await db.from("client_folders").insert({ client_id: clientId, name: SPRINT_PDF_MAP });
-      await db.from("client_files").insert({
+      if (!map) {
+        const { error: mapFout } = await db.from("client_folders").insert({ client_id: clientId, name: SPRINT_PDF_MAP });
+        if (mapFout) logger.error("[sprintplanning/pdf] map niet aangemaakt", { clientId, fout: mapFout.message });
+      }
+      const { error: rijFout } = await db.from("client_files").insert({
         client_id: clientId,
         folder: SPRINT_PDF_MAP,
         file_name: bestandsnaam,
@@ -155,6 +168,15 @@ export async function sprintPdfAntwoord(params: URLSearchParams, deps: SprintPdf
         content_type: "application/pdf",
         storage_path: pad,
       });
+      if (rijFout) {
+        logger.error("[sprintplanning/pdf] rij in client_files mislukt, bestand weer verwijderd", { clientId, fout: rijFout.message });
+        try {
+          const { error: weg } = await db.storage.from("client-files").remove([pad]);
+          if (weg) logger.error("[sprintplanning/pdf] verwijderen na mislukte rij mislukt", { clientId, pad, fout: weg.message });
+        } catch (e) {
+          logger.error("[sprintplanning/pdf] verwijderen na mislukte rij mislukt", { clientId, pad, fout: e instanceof Error ? e.message : String(e) });
+        }
+      }
     }
 
     return new Response(new Uint8Array(pdf), {
