@@ -80,7 +80,8 @@ check("geen valutateken buiten de valuta van het account", !/€/.test(md));
 
 // Review B2: bij een rode meting opent de samenvatting niet met ROAS (A-01: "geen ROAS als nieuws bij rood").
 check("rode meting: geen ROAS-cijfer of ROAS-spreiding in de samenvatting", !/ROAS\s+[-\d]|ROAS valt/.test(samenvatting), samenvatting);
-check("rode meting: de maandcijfers blijven, zonder het ROAS-deel", /kosten 28\.758, 80,6 conversies, conversiewaarde 3\.861\./.test(samenvatting), samenvatting);
+// Besluit eigenaar (13 december 2026): bij een rode meting gaat ook de conversiewaarde eruit; het aantal blijft.
+check("rode meting: de maandcijfers blijven, zonder ROAS en zonder conversiewaarde", /kosten 28\.758, 80,6 conversies\./.test(samenvatting) && !/conversiewaarde 3\.861/.test(samenvatting), samenvatting);
 // De lichten zijn de bron (vraag 1): de groene variant zet ze ook op groen.
 const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const, lichten: { telling: "groen" as const, waarde: "groen" as const, waardeTelt: true, actiesBekend: true } } : d));
 const mdGroen = renderKlantFormat({ cijferregels, diagnoses: groen, acties: keuze, onbesprokenVerliesposten: onbesproken, blad });

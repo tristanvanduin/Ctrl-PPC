@@ -167,6 +167,11 @@ export interface Diagnose {
   afspraken?: Afspraak[];
   /** Alleen op de diagnose "meting": de twee meetlichten (vraag 1). */
   lichten?: MeetLichten;
+  /**
+   * Alleen op de diagnose "meting" (besluit eigenaar 13 december 2026): het aantal conversies blijft zichtbaar; deze zin
+   * zegt welke actie er mogelijk in ontbreekt (een primaire actie die normaal telt en nu 0 is). Leeg: geen kanttekening.
+   */
+  kanttekeningTelling?: string;
   /** Alleen op de diagnose "bieden": elke campagne tegen de lat (8c, vraag 4). */
   biedbanden?: Biedband[];
   /** Alleen op de diagnose "bieden": conversies per maand van het hele account over het venster (vraag 4). */

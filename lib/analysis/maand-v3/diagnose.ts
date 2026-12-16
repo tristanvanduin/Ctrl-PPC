@@ -59,7 +59,7 @@ import { meetaanvullingen, meetfixActies, meetfixVragen, meetgevolgen, slechtste
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
-import { conversieactieDeel, diagnoseProductdata, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
+import { conversieactieDeel, diagnoseProductdata, ontbrekendeTelacties, telKanttekening, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
 import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
 import type { AutoApplyBewijs } from "@/lib/analysis/auto-apply";
@@ -391,16 +391,25 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   const verdwenen = verdwenenWaardeacties(ctx.conversieactieMaanden ?? null, blad.focusMaand, { acties: ctx.conversieacties });
   const verdwenenFeiten = verdwenen.map((a) => blad.feiten.find((f) => f.niveau === "conversieactie" && f.basis === BASIS_CA_WAARDE && f.naam === a.naam && f.periode.includes("..")) ?? null);
   const verdwenenZin = verdwenen.length > 0
-    ? `${opsomming(verdwenen.map((a) => `"${a.naam}"`))} ${verdwenen.length === 1 ? "leverde" : "leverden"} in ${maandTekst(blad.focusMaand)} geen enkele conversie, terwijl ${verdwenen.length === 1 ? "die actie" : "die acties"} in de ${VERDWENEN_VENSTER_MAANDEN} maanden ervoor meer dan de helft van de conversiewaarde ${verdwenen.length === 1 ? "bracht" : "brachten"}${verdwenenFeiten.some(Boolean) ? ` (over twaalf maanden ${verdwenenFeiten.filter((f): f is BladFeit => !!f).map((f) => v(f.id)).join(", ")} van de waarde)` : ""}: ${maandTekst(blad.focusMaand)} is niet te lezen tot die conversies binnen zijn`
+    ? `${opsomming(verdwenen.map((a) => `"${a.naam}"`))} ${verdwenen.length === 1 ? "leverde" : "leverden"} in ${maandTekst(blad.focusMaand)} geen enkele conversie, terwijl ${verdwenen.length === 1 ? "die actie" : "die acties"} in de ${VERDWENEN_VENSTER_MAANDEN} maanden ervoor meer dan de helft van de conversiewaarde ${verdwenen.length === 1 ? "bracht" : "brachten"}${verdwenenFeiten.some(Boolean) ? ` (over twaalf maanden ${verdwenenFeiten.filter((f): f is BladFeit => !!f).map((f) => v(f.id)).join(", ")} van de waarde)` : ""}: de conversiewaarde en de ROAS van ${maandTekst(blad.focusMaand)} zijn niet te lezen tot die conversies binnen zijn; het aantal conversies telt wel, met die kanttekening`
     : "";
+  // Besluit eigenaar (13 december 2026): een primaire actie die normaal telt en nu 0 is, is een TELgat. Het aantal
+  // conversies blijft zichtbaar, met de kanttekening welke actie mogelijk ontbreekt; licht T wordt oranje, niet rood.
+  const telgat = ontbrekendeTelacties(ctx.conversieactieMaanden ?? null, blad.focusMaand, { acties: ctx.conversieacties });
+  const kanttekening = telKanttekening(telgat, blad.focusMaand);
+  // Een actie op "verkeerd ingesteld" die zelf het waardegat is (een import die niets leverde), maakt de WAARDE kapot,
+  // niet de telling van de andere acties: dan telt ze voor licht W (besluit eigenaar 13 december 2026).
+  const verkeerdTel = verkeerd.filter((x) => !verdwenen.some((a) => a.naam.trim().toLowerCase() === x.actie.trim().toLowerCase()));
 
   // ── Licht T: de telling ──
   const reeksVan = (m: Metriek) => new Map(accountReeks(blad, m).map((p) => [p.maand, p] as const));
   const convR = reeksVan("conversies"), kostR = reeksVan("kosten"), klikR = reeksVan("klikken");
   const telReeks = [...convR.values()].map((c) => ({ maand: c.maand, conversies: c.waarde, kosten: kostR.get(c.maand)?.waarde ?? null, klikken: klikR.get(c.maand)?.waarde ?? null }));
   const alarm = telAlarm(telReeks, blad.focusMaand);
-  const tRood = verkeerd.length > 0 || sig.rood.length > 0 || breukRood || alarm.licht === "rood" || verdwenen.length > 0;
-  const tel: Licht = tRood ? "rood" : slechtste(alarm.licht, acties?.ga4EnTag ? "oranje" : "groen");
+  // Een verdwenen waardeactie maakt de telling niet rood (besluit eigenaar 13 december 2026): het aantal blijft, met de
+  // kanttekening; de waarde is wel rood (hieronder).
+  const tRood = verkeerdTel.length > 0 || sig.rood.length > 0 || breukRood || alarm.licht === "rood";
+  const tel: Licht = tRood ? "rood" : slechtste(alarm.licht, acties?.ga4EnTag || telgat.some((a) => !a.secundair) || verdwenen.length > 0 ? "oranje" : "groen");
 
   // ── Licht W: de waarde (alleen maanden met minstens 15 conversies, uitvoering van vraag 9) ──
   const aovReeks = accountReeks(blad, "aov").filter((p) => p.maand >= maandPlus(blad.focusMaand, -11))
@@ -408,7 +417,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   const w = waardeLicht(aovReeks);
   const leadsEnOrders = !!type?.leads && !!type?.orders;
   const leads = !!type?.leads;
-  const wEigen: Licht = leads ? "rood" : slechtste(w.licht, acties?.ga4EnTag ? "oranje" : "groen");
+  const wEigen: Licht = leads || verdwenen.length > 0 || verkeerd.length > verkeerdTel.length ? "rood" : slechtste(w.licht, acties?.ga4EnTag ? "oranje" : "groen");
   // Wanneer W telt (eigen afleiding, beslisboom meting hoofdstuk 0): een actieve campagne biedt op waarde, of het account
   // is orders of gemengd, of het type is onbekend (onbekend is nooit "telt niet").
   const opWaarde = (ctx.strategieen ?? []).some((c) => c.actief && (c.strategie === "max_conversiewaarde" || c.strategie === "doel_roas"));
@@ -417,7 +426,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
 
   if (!sp && w.licht === "onbekend" && tel !== "rood" && alarm.licht === "onbekend") {
     const nb = nietBeoordeeld("meting", "A-01", "waardemeting niet te beoordelen", "Minder dan zes maanden met conversies en conversiewaarde.");
-    return { ...nb, toelichting: `${nb.toelichting}${actieZin}${sigZin}`, bewijs: [...(acties?.bewijs ?? []), ...kfIds], lichten, gevolgen: { ...leeg(), vragen: vragen([...(acties?.vragen ?? []), ...sig.vragen]) } };
+    return { ...nb, toelichting: `${nb.toelichting}${actieZin}${sigZin}`, bewijs: [...(acties?.bewijs ?? []), ...kfIds], lichten, ...(kanttekening ? { kanttekeningTelling: kanttekening } : {}), gevolgen: { ...leeg(), vragen: vragen([...(acties?.vragen ?? []), ...sig.vragen]) } };
   }
   const uitkomst = uitkomstUitLichten(lichten);
   const laag = w.laag, hoog = w.hoog;
@@ -446,8 +455,8 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
       regel: "A-01", detector: "meting", uitkomst: "groen",
       // Een leadaccount dat op telling biedt: T beslist, W telt niet mee; de verboden op ROAS en waardebieden gelden wel.
       label: lichten.waarde === "groen" ? "telling en waardemeting stabiel genoeg om op te sturen" : "telling stabiel genoeg om op te sturen; de waarde telt hier niet als stuurmaat",
-      toelichting: `${lichten.waarde !== "groen" && leads ? "De kolom Conversies telt leads met een vaste of lage waarde: de conversiewaarde is geen omzet, de telling wel bruikbaar. " : ""}${laag && hoog ? `De waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)}${med ? ` (mediaan ${v(med.id)})` : ""}.` : "De telling is stabiel."}${lichtZin}${actieZin}${sigZin}`,
-      bewijs, zekerheid: bekend ? "hoog" : "middel", lichten, gevolgen: { ...gevolgen, kandidaatActies: aanvulling.acties, vragen: [...gevolgen.vragen, ...aanvulling.vragen] },
+      toelichting: `${lichten.waarde !== "groen" && leads ? "De kolom Conversies telt leads met een vaste of lage waarde: de conversiewaarde is geen omzet, de telling wel bruikbaar. " : ""}${laag && hoog ? `De waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)}${med ? ` (mediaan ${v(med.id)})` : ""}.` : "De telling is stabiel."}${kanttekening ? ` Kanttekening: ${kanttekening}.` : ""}${lichtZin}${actieZin}${sigZin}`,
+      bewijs, zekerheid: bekend ? "hoog" : "middel", lichten, ...(kanttekening ? { kanttekeningTelling: kanttekening } : {}), gevolgen: { ...gevolgen, kandidaatActies: aanvulling.acties, vragen: [...gevolgen.vragen, ...aanvulling.vragen] },
     };
   }
   if (ctx.conversieactiesBekend && !acties && vraagActies && uitkomst === "rood") gevolgen.vragen.push(vraagActies);
@@ -459,7 +468,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     ingreep: eerstImport + (verkeerd.length > 0
       ? `De conversieacties op "verkeerd ingesteld" herstellen (${opsomming(verkeerd.map((x) => `"${x.actie}"`))}), dan de primaire acties${namen} nalopen: één leidende aankoopactie met de echte orderwaarde${leads ? ", leads en verkopen gescheiden" : ""}${buitenWebsite ? `, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`
       : `Primaire conversieacties${namen} nalopen: leads en verkopen scheiden, een leadwaarde die niet 0 is${buitenWebsite ? `, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`),
-    waarom: verdwenen.length > 0 ? `${opsomming(verdwenen.map((a) => `"${a.naam}"`))} leverde in ${maandTekst(blad.focusMaand)} niets, terwijl daar eerder het grootste deel van de conversiewaarde uit kwam: zonder die conversies is de maand niet te lezen`
+    waarom: verdwenen.length > 0 ? `${opsomming(verdwenen.map((a) => `"${a.naam}"`))} leverde in ${maandTekst(blad.focusMaand)} niets, terwijl daar eerder het grootste deel van de conversiewaarde uit kwam: zonder die conversies zijn de waarde en de ROAS van de maand niet te lezen`
       : verkeerd.length > 0 ? "Primaire aankoopacties staan op \"verkeerd ingesteld\": de kolom Conversies en de waarde zijn geen betrouwbare stuurmaat"
       : lichten.telling === "rood" ? "De telling van de conversies is niet betrouwbaar: geen oordeel op conversies, CPA of ROAS tot dit hersteld is"
         : "De waarde per conversie is niet stabiel genoeg om op ROAS te sturen",
@@ -491,6 +500,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   if (uitkomst === "rood") gevolgen.vragen.push(...meetfixVragen({ tellingRood: lichten.telling === "rood", storing: breukRood || alarm.licht === "rood", slimBieden }));
   const redenen = [
     verdwenenZin,
+    kanttekening,
     oorzaak,
     ...sig.rood,
     alarm.licht === "rood" ? `de conversies van ${maandTekst(blad.focusMaand)}${convFocus ? ` (${v(convFocus.id)})` : ""} vielen weg terwijl kosten en klikken gelijk bleven: ${alarm.reden}` : "",
@@ -508,7 +518,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   // correctheid, punt 1).
   const indicatie = lichten.telling !== "rood" && lichten.waarde !== "groen" && lichten.waardeTelt ? blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_AOV_OMZET) ?? null : null;
   const label = verdwenen.length > 0
-    ? `${maandTekst(blad.focusMaand)} is niet te lezen: ${opsomming(verdwenen.map((a) => `"${a.naam}"`))}, eerder het grootste deel van de conversiewaarde, ${verdwenen.length === 1 ? "leverde" : "leverden"} in ${maandTekst(blad.focusMaand)} niets (${verdwenenVermoeden(verdwenen)})`
+    ? `de conversiewaarde van ${maandTekst(blad.focusMaand)} is niet te lezen: ${opsomming(verdwenen.map((a) => `"${a.naam}"`))}, eerder het grootste deel van de conversiewaarde, ${verdwenen.length === 1 ? "leverde" : "leverden"} in ${maandTekst(blad.focusMaand)} niets (${verdwenenVermoeden(verdwenen)})`
     : uitkomst === "rood"
     ? lichten.telling === "rood"
       ? verkeerd.length > 0 ? "telling en waardemeting onbruikbaar om op te sturen: oorzaak bevestigd, conversieacties verkeerd ingesteld" : "telling en waardemeting onbruikbaar om op te sturen"
@@ -520,7 +530,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     regel: "A-01", detector: "meting", uitkomst,
     label,
     toelichting: `${(redenen.length > 0 ? redenen.join("; ") : laag && hoog ? `de waarde per conversie bleef over twaalf maanden tussen ${v(laag.id)} en ${v(hoog.id)}` : "geen rode oorzaak gevonden")}.${sp ? ` Plaats van de focusmaand: ${v(sp.plaatsId)}.` : ""}${lichtZin}${indicatie ? ` Indicatie, geschat en geen meting: omzet per conversie over de lange termijn ${v(indicatie.id)}.` : ""}${actieZin}${sigZin}`.replace(/^./, (c) => c.toUpperCase()),
-    bewijs: indicatie ? [...bewijs, indicatie.id] : bewijs, zekerheid: uitkomst === "rood" ? "hoog" : "middel", lichten, gevolgen,
+    bewijs: indicatie ? [...bewijs, indicatie.id] : bewijs, zekerheid: uitkomst === "rood" ? "hoog" : "middel", lichten, ...(kanttekening ? { kanttekeningTelling: kanttekening } : {}), gevolgen,
   };
 }
 

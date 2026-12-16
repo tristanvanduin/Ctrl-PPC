@@ -690,15 +690,44 @@ export function bronstatusRegel(blad: FeitenBlad): string {
 }
 
 // Bij een rode meting is ROAS geen nieuws (A-01): de ROAS-regels gaan uit de samenvatting, en uit de
-// regel met de maandcijfers alleen het ROAS-deel. 8 december opende de samenvatting met "ROAS 0,13".
+// regel met de maandcijfers het ROAS-deel en de conversiewaarde. 8 december opende de samenvatting met "ROAS 0,13".
+// Besluit eigenaar (13 december 2026): het AANTAL conversies blijft altijd staan, ook bij een kapotte telling; bij een
+// waardegat verdwijnen alleen de conversiewaarde en de ROAS.
 const ROAS_REGEL = /^-\s*ROAS\b/i;
 const ROAS_DEEL = /,\s*ROAS\s+(?:n\.v\.t(?:\.(?=\.))?|[-\d.,]*\d)/gi;
-// Eigenaar, vraag 1 (10 dec 2026): bij een kapotte TELLING gaan ook de regels met conversies en kosten per conversie eruit.
-const CONVERSIE_REGEL = /\bconversies\b|\bCPA\b|\bkosten\s+per\s+(?:conversie|lead|order|verkoop)\b|\bconversieratio\b/i;
+const WAARDE_DEEL = /,\s*conversiewaarde\s+(?:[^\d\s,]+\s?)?(?:n\.v\.t|\d(?:[\d.]*\d)?(?:,\d+)?)/gi;
+/** Waarde en ROAS zijn geen stuurmaat: bij een rode meting, een rode telling, of een waarde die niet groen is en telt. */
+export function waardeVerborgen(metingRood: boolean, lichten?: MeetLichten | null): boolean {
+  return metingRood || lichten?.telling === "rood" || !!(lichten && lichten.waarde !== "groen" && lichten.waardeTelt);
+}
 export function cijferregelsVoorMeting(regels: readonly string[], metingRood: boolean, lichten?: MeetLichten | null): string[] {
-  if (lichten?.telling === "rood") return regels.filter((r) => !ROAS_REGEL.test(r) && !CONVERSIE_REGEL.test(r)).map((r) => r.replace(ROAS_DEEL, "")).filter((r) => !/\bROAS\b/i.test(r));
-  if (!metingRood && !(lichten && lichten.waarde !== "groen" && lichten.waardeTelt)) return [...regels];
-  return regels.filter((r) => !ROAS_REGEL.test(r)).map((r) => r.replace(ROAS_DEEL, "")).filter((r) => !/\bROAS\b/i.test(r));
+  if (!waardeVerborgen(metingRood, lichten)) return [...regels];
+  return regels.filter((r) => !ROAS_REGEL.test(r)).map((r) => r.replace(ROAS_DEEL, "").replace(WAARDE_DEEL, "")).filter((r) => !/\bROAS\b/i.test(r));
+}
+
+/**
+ * De kanttekening achter de maandregel (besluit eigenaar 13 december 2026): bij een kapotte telling dat het aantal niet
+ * betrouwbaar is, en bij een primaire actie die normaal telt en nu 0 is, welke actie mogelijk ontbreekt. De eerste regel
+ * met "conversies" krijgt hem; zonder kanttekening ongewijzigd.
+ */
+export function metTelKanttekening(regels: readonly string[], kanttekening: string | null | undefined): string[] {
+  if (!kanttekening) return [...regels];
+  let gedaan = false;
+  return regels.map((r) => {
+    if (gedaan || !/\bconversies\b/.test(r)) return r;
+    gedaan = true;
+    return `${r.replace(/[.\s]+$/, "")} (kanttekening: ${kanttekening}).`;
+  });
+}
+
+/**
+ * De regel die zegt waarom conversiewaarde en ROAS niet in de samenvatting staan, met de reden. Het aantal conversies
+ * en de kosten staan in de maandregel zelf (besluit eigenaar 13 december 2026). Null zonder maandregel.
+ */
+export function waardeRegelNietTeLezen(regels: readonly string[], reden: string): string | null {
+  if (!regels.some((r) => /^-\s*[^:]+:\s*kosten\s/.test(r))) return null;
+  // Haakjes in de reden worden komma's: anders "(… (een import die nog niet binnen is?))" (review 11 december).
+  return `- Conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (${reden.replace(/\s*\(([^()]*)\)/g, ", $1")}).`;
 }
 
 /**
@@ -753,29 +782,15 @@ export function zonderRegelcodes(t: string): string {
   return t.replace(CODEGROEP, "").replace(CODE_ACHTER, " (");
 }
 
-/**
- * Bij een rode telling staan conversies, waarde en ROAS niet in de samenvatting (eigenaar, vraag 1). De kosten wel, met
- * de reden waarom de rest ontbreekt: een samenvatting zonder enig resultaat las als "er is niets gebeurd" (jury maandrun
- * 11 december 2026, verbeterpunt 6). Null als er geen maandregel met kosten is.
- */
-export function kostenregelBijRodeTelling(regels: readonly string[], reden: string): string | null {
-  for (const r of regels) {
-    // Een komma met een spatie scheidt de delen; "28.758,10" heeft een komma zonder spatie.
-    const m = /^-\s*([^:]+):\s*kosten\s+(.+?)(?:,\s|\.$)/.exec(r);
-    // Haakjes in de reden worden komma's: anders "(… (een import die nog niet binnen is?))" (review 11 december).
-    if (m) return `- ${m[1]}: kosten ${m[2]}. Conversies, conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (${reden.replace(/\s*\(([^()]*)\)/g, ", $1")}).`;
-  }
-  return null;
-}
-
 /** Samenvatting (hooguit tien regels), acties, vragen, wat we niet zagen, en de diagnoses als bijlage. */
 export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const aannames = invoer.diagnoses.filter((d) => d.aanname).map((d) => `- Aanname: ${d.aanname}`);
   const metingRood = invoer.diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
   const lichtenNu = meetLichtenUit(invoer.diagnoses);
   const metingDiag = invoer.diagnoses.find((d) => d.detector === "meting");
-  const kostenRegel = lichtenNu?.telling === "rood" && metingDiag ? kostenregelBijRodeTelling(invoer.cijferregels, metingDiag.label) : null;
-  const cijfers = [...(kostenRegel ? [kostenRegel] : []), ...cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu)].slice(0, 4);
+  const waardeRegel = waardeVerborgen(metingRood, lichtenNu) && metingDiag && metingDiag.uitkomst === "rood" ? waardeRegelNietTeLezen(invoer.cijferregels, metingDiag.label) : null;
+  const kanttekening = [lichtenNu?.telling === "rood" ? "het aantal is nu niet betrouwbaar, lees het als richting" : "", metingDiag?.kanttekeningTelling ?? ""].filter(Boolean).join("; ");
+  const cijfers = [...metTelKanttekening(cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu), kanttekening), ...(waardeRegel ? [waardeRegel] : [])].slice(0, 4);
   const ruimte = MAX_SAMENVATTING_REGELS - cijfers.length - Math.min(aannames.length, 2);
   const samenvatting = [
     "## Samenvatting", "",
