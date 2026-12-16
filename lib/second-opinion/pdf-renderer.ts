@@ -9,7 +9,7 @@
  * Vormgeving (12 december 2026, na het bekijken van een echte run): de ondertitel en de eerste actie van de top
  * acties stonden over elkaar (flex 1 in een kolom), de nummers 1/2/3 over de tekst, de staart van de drie kaarten op
  * een verder lege pagina, het oordeel was één alinea van vijftien regels, en de tabel had een gekleurde balk zonder
- * woord. De zuivere opbouw (oordeelOpbouw, rijMagBreken) en de geometrie staan in __pdf_opmaak_test.ts.
+ * woord. De zuivere opbouw (oordeelOpbouw, zinnenVan, rijMagBreken) en de geometrie staan in __pdf_opmaak_test.ts.
  *
  * Helvetica kent geen Unicode-symbolen buiten Latin-1: geen pijlen of vinkjes in de tekst.
  */
@@ -32,6 +32,7 @@ import {
   type SectionSummary,
   type AuditScore,
 } from "./types";
+import { splitsZinnen } from "@/lib/analysis/maand-v3/cijferpoort";
 
 // ── Colors ─────────────────────────────────────────────────────────────────
 
@@ -76,15 +77,12 @@ export const MAX_OORDEEL_PUNTEN = 3;
 export const RIJ_BREEKT_VANAF_TEKENS = 2400;
 
 /**
- * Splitst een toelichting in zinnen: op een punt, uitroep- of vraagteken gevolgd door een spatie en een hoofdletter,
- * cijfer, aanhalingsteken of haakje ("niet. 79% van de waarde"). Bedragen (1.256), decimalen (0,83) en afkortingen
- * (o.b.v. een) splitsen niet: daar volgt geen spatie, of een kleine letter.
+ * De zinnen van een toelichting, met de gedeelde zinssplitser van de cijferpoort (`splitsZinnen`): die kent de
+ * afkortingen ("ca. 40%", "nr. 1", "o.b.v. een", maanden), zodat een punt in het oordeelblok niet halverwege een zin
+ * stopt en "nog N zinnen" klopt. Bedragen (1.256) en decimalen (0,83) splitsen niet: daar volgt geen spatie.
  */
-export function zinnen(tekst: string): string[] {
-  return tekst
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9'"‘“(])/)
-    .map((z) => z.trim())
-    .filter((z) => z.length > 0);
+export function zinnenVan(tekst: string): string[] {
+  return splitsZinnen(tekst).map(([a, b]) => tekst.slice(a, b));
 }
 
 export interface OordeelOpbouw {
@@ -103,7 +101,7 @@ export interface OordeelOpbouw {
  */
 export function oordeelOpbouw(exec: Pick<ExecutiveSummary, "verdictKern" | "meetcontroleToelichting">): OordeelOpbouw {
   if (!exec.meetcontroleToelichting) return { kern: exec.verdictKern, punten: [], verwijzing: null };
-  const alle = zinnen(exec.meetcontroleToelichting);
+  const alle = zinnenVan(exec.meetcontroleToelichting);
   const punten = alle.slice(0, MAX_OORDEEL_PUNTEN);
   const rest = alle.length - punten.length;
   const verwijzing = rest > 0
@@ -118,11 +116,18 @@ export function rijMagBreken(row: Pick<AuditRowResult, "controlPoint" | "comment
 }
 
 /**
- * Geen afbreking met een streepje (op de render van 12 december stond "Remar-keting" en "ge-reg-istreerde"). Per tekst
- * en niet met Font.registerHyphenationCallback: dat is globaal en zou ook de andere renderers in hetzelfde proces raken.
+ * Geen afbreking met een streepje (op de render van 12 december stond "Remar-keting" en "ge-reg-istreerde"). Per tekst,
+ * via T(), zodat deze PDF het zelf regelt en niet afhangt van wat een andere module globaal zet:
+ * lib/client-reports/pdf-renderer.ts roept Font.registerHyphenationCallback al aan, maar alleen in een proces dat die
+ * module laadt, dus dat is geen garantie voor deze PDF. Per tekst hangt het niet af van welke modules geladen zijn.
  */
 function geenAfbreking(woord: string): string[] {
   return [woord];
+}
+
+/** Een Text zonder afbreking met een streepje. */
+function T(props: React.ComponentProps<typeof Text>, ...kinderen: React.ReactNode[]) {
+  return React.createElement(Text, { ...props, hyphenationCallback: geenAfbreking }, ...kinderen);
 }
 
 // ── Styles ─────────────────────────────────────────────────────────────────
@@ -228,7 +233,7 @@ const CHIP_STIJL: Record<AuditScore, { bg: string; border: string; text: string 
 function scoreChip(score: AuditScore) {
   const c = CHIP_STIJL[score];
   return React.createElement(View, { style: { ...s.chip, backgroundColor: c.bg, borderColor: c.border } },
-    React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.chipText, color: c.text } }, score),
+    T({ style: { ...s.chipText, color: c.text } }, score),
   );
 }
 
@@ -238,8 +243,8 @@ function impactKleur(impact: string): string {
 
 function paginaKop(titel: string, uitleg?: string) {
   return React.createElement(View, { style: s.paginaKop },
-    React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.paginaTitel }, titel),
-    uitleg ? React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.paginaUitleg }, uitleg) : null,
+    T({ style: s.paginaTitel }, titel),
+    uitleg ? T({ style: s.paginaUitleg }, uitleg) : null,
   );
 }
 
@@ -267,15 +272,15 @@ function runContextBlok(context: AuditRunContext | null | undefined) {
   if (!context) return null;
   const mislukt = context.bronnen.filter((b) => b.status === "mislukt");
   return React.createElement(View, { style: { marginBottom: 12 } },
-    React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { fontSize: 8, color: dark, lineHeight: 1.35 } }, `Venster: ${context.venster.label}.`),
-    context.kopregel ? React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { fontSize: 8, color: dark, marginTop: 2, lineHeight: 1.35 } }, context.kopregel) : null,
+    T({ style: { fontSize: 8, color: dark, lineHeight: 1.35 } }, `Venster: ${context.venster.label}.`),
+    context.kopregel ? T({ style: { fontSize: 8, color: dark, marginTop: 2, lineHeight: 1.35 } }, context.kopregel) : null,
     context.onvolledig
       ? React.createElement(View, { style: { marginTop: 6, padding: 8, borderRadius: 4, borderWidth: 1, borderColor: redBorder, backgroundColor: redLight } },
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { fontSize: 9, fontWeight: "bold", color: red } }, "Onvolledige run"),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { fontSize: 7.5, color: dark, marginTop: 2, lineHeight: 1.3 } }, context.onvolledigReden ?? "Een kernbron kon niet worden geladen."),
+          T({ style: { fontSize: 9, fontWeight: "bold", color: red } }, "Onvolledige run"),
+          T({ style: { fontSize: 7.5, color: dark, marginTop: 2, lineHeight: 1.3 } }, context.onvolledigReden ?? "Een kernbron kon niet worden geladen."),
         )
       : mislukt.length > 0
-        ? React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { fontSize: 7, color: gray, marginTop: 2 } }, `Niet geladen: ${mislukt.map((b) => b.label).join(", ")}. De punten die daarop rusten staan op Niet beoordeeld.`)
+        ? T({ style: { fontSize: 7, color: gray, marginTop: 2 } }, `Niet geladen: ${mislukt.map((b) => b.label).join(", ")}. De punten die daarop rusten staan op Niet beoordeeld.`)
         : null,
   );
 }
@@ -292,12 +297,12 @@ try {
 /** Eén voet op elke pagina (fixed): klant, soort en datum links; merk en paginanummer rechts. */
 function voet(links: string) {
   return React.createElement(View, { style: s.footer, fixed: true },
-    React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.footerText }, links),
+    T({ style: s.footerText }, links),
     React.createElement(View, { style: { flexDirection: "row", alignItems: "center", gap: 4 } },
       brandLogoDataUri
         ? React.createElement(Image, { src: brandLogoDataUri, style: { height: 12, width: 12, objectFit: "contain" as const } })
         : null,
-      React.createElement(Text, { hyphenationCallback: geenAfbreking,
+      T({
         style: s.footerText,
         render: ({ pageNumber, totalPages }: { pageNumber: number; totalPages: number }) => `${BRAND_NAME}  |  Second Opinion  |  Pagina ${pageNumber} / ${totalPages}`,
       }),
@@ -307,15 +312,15 @@ function voet(links: string) {
 
 function prioriteitKaart(titel: string, horizon: string, kleur: string, rand: string, achtergrond: string, items: PriorityItem[], sleutel: string) {
   return React.createElement(View, { key: sleutel, style: { ...s.priorityBlock, borderColor: rand, backgroundColor: achtergrond } },
-    React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.priorityTitle, color: kleur } }, titel),
-    React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.priorityHorizon, color: kleur } }, horizon),
+    T({ style: { ...s.priorityTitle, color: kleur } }, titel),
+    T({ style: { ...s.priorityHorizon, color: kleur } }, horizon),
     ...items.map((item, i) =>
       React.createElement(View, { key: `${sleutel}-${i}`, style: s.priorityItem },
         React.createElement(View, { style: { ...s.priorityBullet, backgroundColor: kleur } }),
         // De categorie rechts op zijn eigen breedte (geen vaste smalle kolom, geen geneste tekst: een vaste kolom brak
         // de tekst in lettergrepen, een geneste tekst zette bij de regelval een streepje achter het punt).
-        React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.priorityText }, item.controlPoint),
-        React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.priorityTag }, item.section),
+        T({ style: s.priorityText }, item.controlPoint),
+        T({ style: s.priorityTag }, item.section),
       )
     ),
   );
@@ -351,18 +356,18 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
     React.createElement(Page, { size: "A4", orientation: "landscape", style: s.page },
       React.createElement(View, { style: s.header },
         React.createElement(View, {},
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.title }, "Second Opinion"),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.subtitle }, `${clientName}  |  ${modeLabel}  |  ${dateStr}`),
+          T({ style: s.title }, "Second Opinion"),
+          T({ style: s.subtitle }, `${clientName}  |  ${modeLabel}  |  ${dateStr}`),
         ),
         React.createElement(View, { style: { flexDirection: "row", alignItems: "center", gap: 8 } },
           brandLogoDataUri
             ? React.createElement(Image, { src: brandLogoDataUri, style: { height: 32, width: 32, objectFit: "contain" as const } })
             : null,
           React.createElement(View, { style: { alignItems: "flex-end" as const } },
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.brand }, BRAND_NAME),
+            T({ style: s.brand }, BRAND_NAME),
             // Alleen als er een regel ís. Zie BRAND_TAGLINE: hier stond een superlatief zonder
             // onderbouwing in een document dat naar de klant gaat.
-            BRAND_TAGLINE ? React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.brandSub }, BRAND_TAGLINE) : null,
+            BRAND_TAGLINE ? T({ style: s.brandSub }, BRAND_TAGLINE) : null,
           ),
         ),
       ),
@@ -372,19 +377,19 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
       // Oordeel: kernzin, hoogstens drie punten, verwijzing naar de volledige toelichting (oordeelOpbouw)
       React.createElement(View, { style: { ...s.verdictCard, backgroundColor: vc.bg, borderColor: vc.border }, wrap: false },
         React.createElement(View, { style: s.verdictLinks },
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.verdictTitle, color: vc.text } }, `Verdict: ${exec.verdict}`),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.verdictKern }, oordeel.kern),
+          T({ style: { ...s.verdictTitle, color: vc.text } }, `Verdict: ${exec.verdict}`),
+          T({ style: s.verdictKern }, oordeel.kern),
           ...oordeel.punten.map((punt, i) =>
             React.createElement(View, { key: `op-${i}`, style: s.verdictPunt },
-              React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.verdictPuntStip, color: vc.text } }, "-"),
-              React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.verdictPuntTekst }, punt),
+              T({ style: { ...s.verdictPuntStip, color: vc.text } }, "-"),
+              T({ style: s.verdictPuntTekst }, punt),
             )
           ),
-          oordeel.verwijzing ? React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.verdictVerwijzing }, oordeel.verwijzing) : null,
+          oordeel.verwijzing ? T({ style: s.verdictVerwijzing }, oordeel.verwijzing) : null,
         ),
         React.createElement(View, { style: s.verdictRechts },
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { fontSize: 8, fontWeight: "bold", color: vertrouwenKleur } }, `Vertrouwen: ${exec.auditConfidence}`),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { fontSize: 7, color: gray, marginTop: 2, textAlign: "right", lineHeight: 1.35 } }, exec.confidenceExplanation),
+          T({ style: { fontSize: 8, fontWeight: "bold", color: vertrouwenKleur } }, `Vertrouwen: ${exec.auditConfidence}`),
+          T({ style: { fontSize: 7, color: gray, marginTop: 2, textAlign: "right", lineHeight: 1.35 } }, exec.confidenceExplanation),
         ),
       ),
 
@@ -399,8 +404,8 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
           [String(exec.handmatigeChecklist.length), "Handmatig (buiten score)", gray, grayBorder],
         ] as const).map(([getal, label, kleur, rand]) =>
           React.createElement(View, { key: label, style: { ...s.statBox, borderColor: rand } },
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.statNumber, color: kleur } }, getal),
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.statLabel }, label),
+            T({ style: { ...s.statNumber, color: kleur } }, getal),
+            T({ style: s.statLabel }, label),
           )
         ),
       ),
@@ -408,13 +413,13 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
       // Top acties met een bedrag (types.ts, topActies): uit de punten met de grootste geldwaarde.
       exec.topActies.length > 0
         ? React.createElement(View, { style: s.topBlok, wrap: false },
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.topTitel }, `Top ${exec.topActies.length} acties, op bedrag`),
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.topUitleg }, TOP_ACTIES_UITLEG),
+            T({ style: s.topTitel }, `Top ${exec.topActies.length} acties, op bedrag`),
+            T({ style: s.topUitleg }, TOP_ACTIES_UITLEG),
             ...exec.topActies.map((t, i) =>
               React.createElement(View, { key: `ta-${i}`, style: s.topRij },
-                React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.topNummer }, `${i + 1}.`),
-                React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.topTekst }, t.actie),
-                React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.topLabel }, `#${t.templateId}  ${t.section}`),
+                T({ style: s.topNummer }, `${i + 1}.`),
+                T({ style: s.topTekst }, t.actie),
+                T({ style: s.topLabel }, `#${t.templateId}  ${t.section}`),
               )
             ),
           )
@@ -444,24 +449,24 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
           ] as const).map(([kleur, tekst]) =>
             React.createElement(View, { key: tekst, style: s.legendItem },
               React.createElement(View, { style: { ...s.legendDot, backgroundColor: kleur } }),
-              React.createElement(Text, { hyphenationCallback: geenAfbreking, style: s.legendText }, tekst),
+              T({ style: s.legendText }, tekst),
             )
           ),
         ),
         React.createElement(View, { style: s.tableHeader },
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol1, ...s.tableHeaderText } }, "Categorie"),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol2, ...s.tableHeaderText } }, "Totaal"),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol3, ...s.tableHeaderText } }, "Beoordeeld"),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol4, ...s.tableHeaderText } }, "Score"),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol5, ...s.tableHeaderText } }, "Toelichting"),
+          T({ style: { ...s.sCol1, ...s.tableHeaderText } }, "Categorie"),
+          T({ style: { ...s.sCol2, ...s.tableHeaderText } }, "Totaal"),
+          T({ style: { ...s.sCol3, ...s.tableHeaderText } }, "Beoordeeld"),
+          T({ style: { ...s.sCol4, ...s.tableHeaderText } }, "Score"),
+          T({ style: { ...s.sCol5, ...s.tableHeaderText } }, "Toelichting"),
         ),
         ...exec.enhancedSummaries.map((sum, i) =>
         React.createElement(View, { key: sum.section, style: { ...s.tableRow, backgroundColor: i % 2 === 1 ? grayLight : "white" }, wrap: false },
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol1, ...s.cellText, fontWeight: "bold" } }, sum.section),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol2, ...s.cellText } }, String(sum.itemCount)),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol3, ...s.cellText } }, `${sum.scoredCount}/${sum.itemCount}`),
+          T({ style: { ...s.sCol1, ...s.cellText, fontWeight: "bold" } }, sum.section),
+          T({ style: { ...s.sCol2, ...s.cellText } }, String(sum.itemCount)),
+          T({ style: { ...s.sCol3, ...s.cellText } }, `${sum.scoredCount}/${sum.itemCount}`),
           React.createElement(View, { style: { ...s.sCol4, ...s.cel } }, scoreChip(sum.averageScore)),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.sCol5, ...s.cellText, color: textMid } },
+          T({ style: { ...s.sCol5, ...s.cellText, color: textMid } },
             sum.manualReviewCount > 0
               ? `${sum.confidenceNote}. ${sum.manualReviewCount} check(s) vereisen handmatige review.`
               : sum.confidenceNote
@@ -480,17 +485,17 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
       ? React.createElement(Page, { size: "A4", orientation: "landscape", style: s.page, wrap: true },
           paginaKop("Handmatige checklist", "Deze punten zijn niet uit de accountdata te beoordelen en tellen niet mee in de score of het vertrouwen. Loop ze na met de klant of op de website."),
           React.createElement(View, { style: s.tableHeader, fixed: true },
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.hCol1, ...s.tableHeaderText } }, ""),
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.hCol2, ...s.tableHeaderText } }, "Categorie"),
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.hCol3, ...s.tableHeaderText } }, "Controlepunt"),
-            React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.hCol4, ...s.tableHeaderText } }, "Impact"),
+            T({ style: { ...s.hCol1, ...s.tableHeaderText } }, ""),
+            T({ style: { ...s.hCol2, ...s.tableHeaderText } }, "Categorie"),
+            T({ style: { ...s.hCol3, ...s.tableHeaderText } }, "Controlepunt"),
+            T({ style: { ...s.hCol4, ...s.tableHeaderText } }, "Impact"),
           ),
           ...exec.handmatigeChecklist.map((item, i) =>
             React.createElement(View, { key: `hc-${i}`, style: { ...s.tableRow, backgroundColor: i % 2 === 1 ? grayLight : "white" }, wrap: false },
               React.createElement(View, { style: s.hCol1 }, React.createElement(View, { style: s.vinkvak })),
-              React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.hCol2, ...s.cellText, color: gray } }, item.section),
-              React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.hCol3, ...s.cellText } }, item.controlPoint),
-              React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.hCol4, ...s.cellText, color: impactKleur(item.impact) } }, item.impact),
+              T({ style: { ...s.hCol2, ...s.cellText, color: gray } }, item.section),
+              T({ style: { ...s.hCol3, ...s.cellText } }, item.controlPoint),
+              T({ style: { ...s.hCol4, ...s.cellText, color: impactKleur(item.impact) } }, item.impact),
             )
           ),
           voet(voetLinks),
@@ -504,12 +509,12 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
       paginaKop("Alle controlepunten", "Elk beoordeeld punt met zijn score en toelichting. Het nummer is het nummer van het controlepunt (zoals bij de top acties)."),
       // Kop op elke pagina van de tabel
       React.createElement(View, { style: s.tableHeader, fixed: true },
-        React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colId, ...s.tableHeaderText } }, "#"),
-        React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colType, ...s.tableHeaderText } }, "Categorie"),
-        React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colCheck, ...s.tableHeaderText } }, "Controlepunt"),
-        React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colImpact, ...s.tableHeaderText } }, "Impact"),
-        React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colScore, ...s.tableHeaderText } }, "Score"),
-        React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colComments, ...s.tableHeaderText } }, "Toelichting"),
+        T({ style: { ...s.colId, ...s.tableHeaderText } }, "#"),
+        T({ style: { ...s.colType, ...s.tableHeaderText } }, "Categorie"),
+        T({ style: { ...s.colCheck, ...s.tableHeaderText } }, "Controlepunt"),
+        T({ style: { ...s.colImpact, ...s.tableHeaderText } }, "Impact"),
+        T({ style: { ...s.colScore, ...s.tableHeaderText } }, "Score"),
+        T({ style: { ...s.colComments, ...s.tableHeaderText } }, "Toelichting"),
       ),
       // Alleen beoordeelde of handmatig ingevulde punten (filterRowsForPdf)
       ...visibleRows.map((row, i) => {
@@ -520,12 +525,12 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
         const breekt = rijMagBreken(row);
 
         return React.createElement(View, { key: row.templateId, style: { ...s.tableRow, backgroundColor: bg }, wrap: breekt, minPresenceAhead: breekt ? 40 : undefined },
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colId, ...s.cellText, color: gray } }, `#${row.templateId}`),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colType, ...s.cellText, color: gray } }, row.section),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colCheck, ...s.cellText } }, row.controlPoint),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colImpact, ...s.cellText, color: impactKleur(row.impact) } }, row.impact),
+          T({ style: { ...s.colId, ...s.cellText, color: gray } }, `#${row.templateId}`),
+          T({ style: { ...s.colType, ...s.cellText, color: gray } }, row.section),
+          T({ style: { ...s.colCheck, ...s.cellText } }, row.controlPoint),
+          T({ style: { ...s.colImpact, ...s.cellText, color: impactKleur(row.impact) } }, row.impact),
           React.createElement(View, { style: { ...s.colScore, ...s.cel } }, scoreChip(row.score)),
-          React.createElement(Text, { hyphenationCallback: geenAfbreking, style: { ...s.colComments, ...s.cellText, color: commentColor, fontStyle: isUnknown ? "italic" : "normal" } }, `${commentPrefix}${row.comments}`),
+          T({ style: { ...s.colComments, ...s.cellText, color: commentColor, fontStyle: isUnknown ? "italic" : "normal" } }, `${commentPrefix}${row.comments}`),
         );
       }),
 

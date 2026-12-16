@@ -12,12 +12,16 @@
 //   3. Het oordeel was één alinea van vijftien regels met tientallen bedragen (de hele toelichting van #50).
 //   4. De kop van de tabel stond niet boven zijn kolommen (de rij had een balk van 3% die de kop niet had).
 //   5. Pagina 1 tot en met 4 hadden geen paginanummer.
-// Elk blok hieronder faalt op de renderer van vóór deze reparatie (commit 4d4cd7d). Tekst en bedragen zijn verzonnen.
+// Blok 1 tot en met 6 falen op de renderer van vóór deze reparatie (commit 4d4cd7d; de test crasht daar al op de
+// imports, de geometrie is met de hand nagekeken). Blok 7 legt de beveiligingen tegen paginabreuk vast: zet je
+// `wrap: false` van een tabelrij, de kaartenrij of de categorietabel terug, dan faalt hij (review 12 december 2026:
+// zonder dit blok slaagde alles nog). De vorm van de toelichting volgt een echte run; namen en bedragen zijn
+// verzonnen en afgerond.
 
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { getTemplateForMode } from "./template";
 import { computeExecutiveSummary, TOP_ACTIES_UITLEG, MEETCONTROLE_ID, type AuditRowResult } from "./types";
-import { renderSecondOpinionPdf, oordeelOpbouw, zinnen, rijMagBreken, MAX_OORDEEL_PUNTEN, RIJ_BREEKT_VANAF_TEKENS } from "./pdf-renderer";
+import { renderSecondOpinionPdf, oordeelOpbouw, zinnenVan, rijMagBreken, MAX_OORDEEL_PUNTEN, RIJ_BREEKT_VANAF_TEKENS } from "./pdf-renderer";
 
 let passed = 0, failed = 0;
 const check = (name: string, cond: boolean, detail = "") => {
@@ -28,14 +32,14 @@ const check = (name: string, cond: boolean, detail = "") => {
 // ── De run: alle punten van de volledige audit, met de verdeling van de echte run ──────────────────────────────────
 
 const MEET_TOELICHTING = [
-  "Meetbreuk in de conversieacties: 'Telefonische verkoop' (offline import, aankoop) telt pas vanaf juli 2026 en is leeg in november 2026 (laatste upload: oktober 2026) (3% van de telling, 79% van de waarde over dec 2025 t/m nov 2026).",
+  "Meetbreuk in de conversieacties: 'Offline orders' (offline import, aankoop) telt pas vanaf juni 2026 en is leeg in november 2026 (laatste upload: oktober 2026) (4% van de telling, 70% van de waarde over dec 2025 t/m nov 2026).",
   "Trends en vergelijkingen over deze acties zeggen niets over de vraag.",
-  "De ROAS over dec 2025 t/m nov 2026 is 0,83×: de geregistreerde waarde (EUR 123.456) dekt de advertentiekosten (EUR 148.000) niet.",
-  "79% van de waarde komt van 'Telefonische verkoop' (aankoop, offline import, EUR 97.000, alleen in jul 2026 t/m okt 2026); de ROAS mengt dus maanden met en zonder die actie.",
-  "De waarde per conversie loopt per maand van EUR 8 tot EUR 1.256 (mediaan EUR 105); 8 van 12 maanden wijken meer dan factor 3 af.",
-  "De oorzaak staat in de acties: 79% van de waarde komt van één actie o.b.v. een offline import.",
-  "De CPA over dezelfde acties steeg van EUR 250 naar EUR 471, +89%.",
-  "De conversiekolom telt voor 96% leads/calls: een conversie is hier geen verkoop, en de CPA is een kost per lead.",
+  "De ROAS over dec 2025 t/m nov 2026 is 0,90×: de geregistreerde waarde (EUR 90.000) dekt de advertentiekosten (EUR 100.000) niet.",
+  "70% van de waarde komt van 'Offline orders' (aankoop, offline import, EUR 63.000, alleen in jun 2026 t/m okt 2026); de ROAS mengt dus maanden met en zonder die actie.",
+  "De waarde per conversie loopt per maand van EUR 10 tot EUR 1.500 (mediaan EUR 100); 7 van 12 maanden wijken meer dan factor 3 af.",
+  "De oorzaak staat in de acties: 70% van de waarde komt van één actie o.b.v. een offline import.",
+  "De CPA over dezelfde acties steeg van EUR 200 naar EUR 400, +100%.",
+  "De conversiekolom telt voor 95% leads/calls: een conversie is hier geen verkoop, en de CPA is een kost per lead.",
 ].join(" ");
 
 function maakRijen(): AuditRowResult[] {
@@ -63,11 +67,30 @@ function maakRijen(): AuditRowResult[] {
     // Drie acties met een bedrag (de top acties), net als op de echte run.
     const onv = alle.filter((x) => x.score === "Onvoldoende" && x.templateId !== MEETCONTROLE_ID);
     const plek = onv.findIndex((x) => x.templateId === r.templateId);
-    if (r.templateId === MEETCONTROLE_ID) return { ...r, geldwaarde: 54393, actie: "Meting herstellen: 'Telefonische verkoop' (offline import, aankoop) telt pas vanaf juli 2026 en is leeg in november 2026 (laatste upload: oktober 2026) (EUR 54.393 aankoopwaarde die de meting mist)" };
-    if (plek === 0) return { ...r, geldwaarde: 6037, actie: "Geen extra budget voor 2 campagne(s) met bewezen verlies; eerst rendement (EUR 6.037 kosten boven de CPA-lat in november 2026)" };
-    if (plek === 1) return { ...r, geldwaarde: 608, actie: "Remarketing zonder conversies herzien of stoppen (EUR 608 in november 2026)" };
+    if (r.templateId === MEETCONTROLE_ID) return { ...r, geldwaarde: 50000, actie: "Meting herstellen: 'Offline orders' (offline import, aankoop) telt pas vanaf juni 2026 en is leeg in november 2026 (laatste upload: oktober 2026) (EUR 50.000 aankoopwaarde die de meting mist)" };
+    if (plek === 0) return { ...r, geldwaarde: 6000, actie: "Geen extra budget voor 2 campagne(s) met bewezen verlies; eerst rendement (EUR 6.000 kosten boven de CPA-lat in november 2026)" };
+    if (plek === 1) return { ...r, geldwaarde: 600, actie: "Remarketing zonder conversies herzien of stoppen (EUR 600 in november 2026)" };
     void i;
     return r;
+  });
+}
+
+
+/**
+ * Varianten van dezelfde run waarin de rijen een andere hoogte hebben, zodat er rijen precies op een paginagrens vallen
+ * (welke, hangt van de lettermaat af; daarom meerdere varianten en niet één ingestelde). Elke toelichting eindigt op
+ * een eigen kenmerk ("Kenmerk K17"), zodat het einde van elke rij terug te vinden is. Met `kaartRegels` krijgen de
+ * onvoldoende punten met hoge impact een langer controlepunt: de kaarten worden hoger en de categorietabel eronder
+ * schuift naar de paginagrens.
+ */
+function variant(v: number, kaartRegels: number): AuditRowResult[] {
+  return maakRijen().map((r, i) => {
+    const kaart = r.score === "Onvoldoende" && r.impact === "Hoog" && r.templateId !== MEETCONTROLE_ID;
+    const controlPoint = kaart && kaartRegels > 0 ? `${r.controlPoint} ${"met een langere omschrijving van het punt op de kaart ".repeat(kaartRegels)}`.trim() : r.controlPoint;
+    if (r.templateId === MEETCONTROLE_ID) return { ...r, controlPoint, comments: `${r.comments} Kenmerk K${r.templateId}.` };
+    if (r.score === "Niet beoordeeld") return r;
+    const lang = "Campagne Voorbeeld [Exact] Regio Noord verliest 42% vertoningsaandeel door budget (CPA EUR 31). ".repeat(1 + ((i + v) % 7));
+    return { ...r, controlPoint, comments: `${lang}Kenmerk K${r.templateId}.` };
   });
 }
 
@@ -100,8 +123,12 @@ const eersteWoorden = (t: string, n = 3) => t.split(/\s+/).slice(0, n).join(" ")
 async function main() {
   // ── Zuiver: de zinnen, het oordeelblok, de rijen die mogen breken ──
   console.log("\nzinnen en oordeelOpbouw");
-  const z = zinnen(MEET_TOELICHTING);
-  check("de toelichting van #50 heeft acht zinnen (niet gesplitst op 0,83×, o.b.v. of EUR 1.256)", z.length === 8, `${z.length}: ${z.join(" | ")}`);
+  const z = zinnenVan(MEET_TOELICHTING);
+  check("de toelichting van #50 heeft acht zinnen (niet gesplitst op 0,90×, o.b.v. of EUR 1.500)", z.length === 8, `${z.length}: ${z.join(" | ")}`);
+  // Review 12 december 2026: de eigen splitser van toen brak op afkortingen voor een cijfer ("ca. 40%", "nr. 1"), zodat
+  // een punt in het oordeelblok halverwege een zin stopte. Nu de gedeelde splitsZinnen van de cijferpoort.
+  const afk = zinnenVan("De waarde komt voor ca. 40% van een actie. Het verschil is nr. 1 in de lijst. Zie bijv. 'Offline orders' hierboven.");
+  check("afkortingen voor een cijfer of aanhalingsteken splitsen niet (ca., nr., bijv.)", afk.length === 3, `${afk.length}: ${afk.join(" | ")}`);
   check("geen zin verloren of verdubbeld", norm(z.join(" ")) === norm(MEET_TOELICHTING));
 
   const rijen = maakRijen();
@@ -184,6 +211,41 @@ async function main() {
   const voetTekst = (t: string) => { const i = t.lastIndexOf("Voorbeeldklant |"); return i >= 0 ? t.slice(0, i) : t; };
   const restjes = paginas.slice(0, -1).map((p, i) => ({ i: i + 1, lengte: voetTekst(paginaTekst(p)).length })).filter((r) => r.lengte < 200);
   check("elke pagina behalve de laatste heeft meer dan een restje tekst", restjes.length === 0, JSON.stringify(restjes));
+
+
+  console.log("\n7. geen tabelrij, kaart of categorietabel breekt over de paginagrens (op varianten die op een grens vallen)");
+  let rijenGetoetst = 0, varianten = 0;
+  const gebroken: string[] = [];
+  for (const kaartRegels of [0, 3, 6]) {
+    for (let v = 0; v < 7; v++) {
+      const rij = variant(v, kaartRegels);
+      const ex = computeExecutiveSummary(rij);
+      const pags = await leesPaginas(await renderSecondOpinionPdf({ clientName: "Voorbeeldklant", mode: "full", rows: rij, summaries: [], generatedAt: "2026-12-12T08:00:00Z", context: null }));
+      varianten++;
+      const paginaVan = (pred: (s: Stuk) => boolean) => pags.map((p, i) => (p.some(pred) ? i : -1)).filter((i) => i >= 0);
+      // a. Elke rij van de tabel: het nummer en het einde van de toelichting op dezelfde pagina.
+      for (const r of rij) {
+        const kenmerk = new RegExp(`\\bK${r.templateId}\\b`);
+        const eind = paginaVan((x) => kenmerk.test(x.str));
+        if (eind.length === 0) continue;
+        const nummer = paginaVan((x) => norm(x.str) === `#${r.templateId}`).filter((i) => i <= eind[0]);
+        rijenGetoetst++;
+        if (nummer.length === 0 || nummer[nummer.length - 1] !== eind[0]) gebroken.push(`variant ${kaartRegels}/${v}: #${r.templateId} op pagina ${nummer.map((i) => i + 1).join(",") || "?"}, einde op ${eind[0] + 1}`);
+      }
+      // b. De kaarten: elk punt op de pagina van zijn kaarttitel.
+      for (const [titel, items] of [["Direct verbeteren", ex.directActions], ["Eerst onderzoeken", ex.investigateFirst], ["Handmatige review nodig", ex.manualReviewItems.slice(0, 4)]] as const) {
+        const pag = pags.findIndex((p) => p.some((x) => norm(x.str) === titel));
+        const weg = items.filter((it) => pag < 0 || !vind(pags[pag], eersteWoorden(it.controlPoint)));
+        if (weg.length > 0) gebroken.push(`variant ${kaartRegels}/${v}: kaart "${titel}" mist op zijn pagina: ${weg.map((w) => eersteWoorden(w.controlPoint)).join(" | ")}`);
+      }
+      // c. De categorietabel: titel en elke rij (de telling "n/m") op één pagina.
+      const catPag = pags.findIndex((p) => p.some((x) => norm(x.str) === "Score per categorie"));
+      const tellingen = catPag >= 0 ? pags[catPag].filter((x) => /^\d+\/\d+$/.test(norm(x.str))).length : 0;
+      if (tellingen !== ex.enhancedSummaries.length) gebroken.push(`variant ${kaartRegels}/${v}: categorietabel heeft ${tellingen} van ${ex.enhancedSummaries.length} rijen op de pagina van zijn titel`);
+    }
+  }
+  check(`alle varianten gerenderd en rijen gevonden (${varianten} varianten, ${rijenGetoetst} rijen)`, varianten === 21 && rijenGetoetst > 21 * 20, `${rijenGetoetst}`);
+  check("geen enkele rij, kaart of categorietabel over twee pagina's", gebroken.length === 0, gebroken.slice(0, 8).join("\n        "));
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);
