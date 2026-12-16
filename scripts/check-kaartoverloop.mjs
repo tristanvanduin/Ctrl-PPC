@@ -111,30 +111,48 @@ const DETECTOR = () => {
 };
 
 const KLANT_URL = `${BASIS}/client/${KLANT}?demo=1`;
+// De vaste tabbladen in BEIDE weergaven, met de weergave expliciet in de url. Sinds 16 december 2026 is
+// de nieuwe weergave de standaard (lib/weergave.ts): wie niets koos, ziet nieuw. Tot de review van die dag
+// stond deze lijst alleen op oud, en dan liep de nieuwe weergave van Overzicht, Doelen en de
+// kanaaltabbladen niet door deze controle; check-kaarthoogte en check-uitlijning meten hoogte en
+// uitlijning, niet tekst buiten de kaartrand (de bug van Doelen & voortgang waarvoor dit script er is).
+// De zelftest blijft op oud: daar staat het raster dat hij terugzet.
+const KLANT_URL_OUD = `${KLANT_URL}&weergave=oud`;
+const KLANT_URL_NIEUW = `${KLANT_URL}&weergave=nieuw`;
+const KANALEN = [["google", /^Google Ads$/], ["meta", /^Meta$/], ["linkedin", /^LinkedIn$/], ["microsoft", /^Microsoft$/]];
+/** De vaste klanttabbladen in één weergave. Oud opent een kanaal met zijn knop (zoals altijd), nieuw met
+ * &kanaal= (de kanaalrij van de nieuwe weergave heeft andere knoppen; zo opent check-kaarthoogte ze ook). */
+const vasteTabbladen = (weergave) => {
+  const basis = weergave === "oud" ? KLANT_URL_OUD : KLANT_URL_NIEUW;
+  const achter = weergave === "oud" ? "" : ` ${weergave}`;
+  return [
+    [`overzicht${achter}`, basis, []],
+    // De kanaaltabbladen op de standaard vastgezet (fase 7): ?kanaalindeling=standaard geldt voor het
+    // kanaal dat na de klik getoond wordt, ook als er op de demo een eigen kanaalindeling staat.
+    ...KANALEN.map(([kanaal, knop]) => weergave === "oud"
+      ? [kanaal, `${basis}&kanaalindeling=standaard`, [knop]]
+      : [`${kanaal}${achter}`, `${basis}&kanaal=${kanaal}&kanaalindeling=standaard`, []]),
+    [`campagnes${achter}`, basis, [/^Campagnes$/]],
+    [`prognose${achter}`, basis, [/^Prognose$/]],
+    [`analyse${achter}`, basis, [/Analyse & advies/]],
+    [`bevindingen${achter}`, basis, [/Analyse & advies/, /^Bevindingen$/]],
+    [`sprint${achter}`, basis, [/Planning & rapportage/]],
+    [`doelen${achter}`, basis, [/Planning & rapportage/, /Doelen & voortgang/]],
+    [`instellingen${achter}`, basis, [/^Instellingen$/]],
+  ];
+};
 // Het Overzicht per indeling: elk blok in een rastercel met automatische hoogte (indeling-raster.tsx),
 // en hier de proef dat er niets uit zijn kaart steekt.
 
 /** Naam, url, de knoppen die je moet indrukken om er te komen, en (optioneel) een selector die er moet staan. */
 const SCHERMEN = [
   ["klanten", `${BASIS}/clients?demo=1`, []],
-  ["overzicht", KLANT_URL, []],
-  // De kanaaltabbladen op de standaard vastgezet (fase 7): ?kanaalindeling=standaard geldt voor het
-  // kanaal dat na de klik getoond wordt, ook als er op de demo een eigen kanaalindeling staat.
-  ["google", `${KLANT_URL}&kanaalindeling=standaard`, [/^Google Ads$/]],
-  ["meta", `${KLANT_URL}&kanaalindeling=standaard`, [/^Meta$/]],
-  ["linkedin", `${KLANT_URL}&kanaalindeling=standaard`, [/^LinkedIn$/]],
-  ["microsoft", `${KLANT_URL}&kanaalindeling=standaard`, [/^Microsoft$/]],
-  ["campagnes", KLANT_URL, [/^Campagnes$/]],
-  ["prognose", KLANT_URL, [/^Prognose$/]],
-  ["analyse", KLANT_URL, [/Analyse & advies/]],
-  ["bevindingen", KLANT_URL, [/Analyse & advies/, /^Bevindingen$/]],
-  ["sprint", KLANT_URL, [/Planning & rapportage/]],
-  ["doelen", KLANT_URL, [/Planning & rapportage/, /Doelen & voortgang/]],
-  ["instellingen", KLANT_URL, [/^Instellingen$/]],
+  ...vasteTabbladen("oud"),
+  ...vasteTabbladen("nieuw"),
   ["portfolio", `${BASIS}/portfolio?demo=1`, []],
   ["app-instellingen", `${BASIS}/settings?demo=1`, []],
   ["beheer", `${BASIS}/admin?demo=1`, []],
-  // In BEIDE weergaven: zonder &weergave= opent de pagina de standaardweergave (oud), en dan liepen
+  // In BEIDE weergaven: zonder &weergave= opende de pagina tot 16 december 2026 de oude weergave, en dan liepen
   // het raster met de compacte vormen en de bovenkant zonder grafiek (de nieuwe weergave)
   // nooit door deze controle, terwijl de lijst wel "elke indeling" beloofde.
   ...["oud", "nieuw"].flatMap((weergave) => INDELING_PROEFPAGINAS.map(([naam, waarde]) =>
@@ -181,7 +199,7 @@ async function main() {
 
   // ── De zelftest ──────────────────────────────────────────────────────────
   console.log("\nZelftest: de bug terugzetten en kijken of de detector hem vindt.");
-  await ga(p, KLANT_URL, [/Planning & rapportage/, /Doelen & voortgang/]);
+  await ga(p, KLANT_URL_OUD, [/Planning & rapportage/, /Doelen & voortgang/]);
   const gewijzigd = await p.evaluate(() => {
     const kop = [...document.querySelectorAll("h2")].find((h) =>
       /Voortgang trajectdoelen/i.test(h.textContent || ""));

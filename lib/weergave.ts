@@ -1,9 +1,10 @@
 // De schakelaar "Nieuwe weergave" van het Overzicht (bouwplan fase 3 en 6): de regels.
 //
-// WAAROM EEN SCHAKELAAR. De nieuwe bovenkant (kanaalkaarten, kerncijfertegels, hoofdgrafiek) staat
-// twee weken NAAST de bestaande, per gebruiker te kiezen. Wie hem niet aanzet, ziet het Overzicht
-// precies zoals het was; zo kan de proef in fase 6 oud en nieuw op dezelfde cijfers vergelijken, en
-// is terug één klik.
+// WAAROM EEN SCHAKELAAR. De nieuwe bovenkant (kanaalkaarten, kerncijfertegels, hoofdgrafiek) stond
+// in de proef van fase 6 NAAST de bestaande, per gebruiker te kiezen. Sinds 16 december 2026
+// (besluit eigenaar, met Jesse: "de nieuwe weergave moet de standaard worden") is de nieuwe weergave
+// de standaard: wie niets koos, ziet hem. De schakelaar blijft: wie zelf "oud" koos, houdt de
+// vertrouwde weergave (de bewaarde keuze gaat voor de standaard), en terug is nog steeds één klik.
 //
 // WAAR DE KEUZE WOONT. In localStorage, per browser: het is een voorkeur van de kijker, geen
 // eigenschap van de klant en geen filter. Daarom NIET in de adresbalk zoals het kanaal en de
@@ -34,12 +35,13 @@ export const WEERGAVE_PARAM = "weergave";
 export const WEERGAVE_SLEUTEL = "overzicht-weergave";
 
 /**
- * De weergave voor wie niets koos. Standaard UIT: niemand krijgt de nieuwe weergave zonder hem zelf
- * aan te zetten. Dit is de ENE plek waar de standaard staat: kiesWeergave hieronder en het script
+ * De weergave voor wie niets koos. Sinds 16 december 2026 de NIEUWE (besluit eigenaar); daarvoor
+ * "oud", en dan kreeg niemand de nieuwe weergave zonder hem zelf aan te zetten. Een bewaarde keuze
+ * ("oud" in localStorage of de cookie) en ?weergave= gaan voor (kiesWeergave). Dit is de ENE plek waar de standaard staat: kiesWeergave hieronder en het script
  * in de <head> (lib/weergave-init.ts) lezen hem allebei. Stonden het er twee, dan gaf de bovenbalk
  * na het omzetten van de ene weer een sprong voor iedereen zonder bewaarde keuze.
  */
-export const STANDAARD_WEERGAVE: Weergave = "oud";
+export const STANDAARD_WEERGAVE: Weergave = "nieuw";
 
 /** De weergave uit ?weergave= (of uit de opslag), of null als er niets of iets onbekends staat. */
 export function weergaveUitUrl(ruw: string | null | undefined): Weergave | null {

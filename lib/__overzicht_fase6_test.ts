@@ -552,8 +552,14 @@ async function main() {
     check(`het script en de pagina zijn het eens in alle ${totaal} gevallen`, gelijk === totaal, afwijkend.slice(0, 4).join(" | "));
     check("buiten een klantpagina zet het script niets, wat de keuze ook is", !draai({ pad: "/portfolio", zoek: "?weergave=nieuw", opslag: "nieuw", cookie: `${WEERGAVE_SLEUTEL}=nieuw` }));
     check("op een klantpagina met de keuze 'nieuw' wel", draai({ pad: "/client/x", zoek: "", opslag: "nieuw", cookie: "" }));
-    check("een geblokkeerde opslag is geen fout: dan telt de cookie", draai({ pad: "/client/x", zoek: "", opslag: "gooit", cookie: `${WEERGAVE_SLEUTEL}=nieuw` }) && !draai({ pad: "/client/x", zoek: "", opslag: "gooit", cookie: "" }));
-    check("standaard uit: zonder keuze zet het script niets", STANDAARD_WEERGAVE === "oud" && !draai({ pad: "/client/x", zoek: "", opslag: null, cookie: "" }));
+    check("een geblokkeerde opslag is geen fout: dan telt de cookie", draai({ pad: "/client/x", zoek: "", opslag: "gooit", cookie: `${WEERGAVE_SLEUTEL}=nieuw` }) && !draai({ pad: "/client/x", zoek: "", opslag: "gooit", cookie: `${WEERGAVE_SLEUTEL}=oud` }));
+    // Besluit eigenaar (16 december 2026, met Jesse): de nieuwe weergave is de standaard. Zonder keuze
+    // zet het script het kenmerk dus vóór de eerste verf (geen sprong in de bovenbalk), en wie zelf
+    // "oud" koos (opslag of cookie) of ?weergave=oud vraagt, houdt de vertrouwde chrome.
+    check("standaard aan: zonder keuze zet het script het kenmerk", STANDAARD_WEERGAVE === "nieuw" && draai({ pad: "/client/x", zoek: "", opslag: null, cookie: "" })
+      && draai({ pad: "/client/x", zoek: "", opslag: "gooit", cookie: "" }));
+    check("... een bewaarde 'oud' (opslag of cookie) houdt de vertrouwde chrome", !draai({ pad: "/client/x", zoek: "", opslag: "oud", cookie: "" }) && !draai({ pad: "/client/x", zoek: "", opslag: null, cookie: `${WEERGAVE_SLEUTEL}=oud` }));
+    check("... en de adresbalk gaat voor de bewaarde keuze", !draai({ pad: "/client/x", zoek: "?weergave=oud", opslag: "nieuw", cookie: "" }) && draai({ pad: "/client/x", zoek: "?weergave=nieuw", opslag: "oud", cookie: `${WEERGAVE_SLEUTEL}=oud` }));
     // De standaard staat op één plek. Het script is tekst: hier wordt nagegaan dat het de waarde
     // van de constante DRAAGT (dezelfde uitkomst als kiesWeergave zonder keuze), en dat er geen
     // tweede, uitgeschreven terugval in staat.

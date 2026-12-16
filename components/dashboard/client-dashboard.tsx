@@ -407,8 +407,8 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
     schrijf: (k) => schrijfAdresbalk((p) => { if (k) p.set(KANAAL_PARAM, k); else p.delete(KANAAL_PARAM); }, "push"),
   });
   const setChannel = useCallback((c: Channel) => kiesKanaalInAdres(c === "blended" ? null : c), [kiesKanaalInAdres]);
-  // De schakelaar "Nieuwe weergave" (bouwplan fase 3): per gebruiker bewaard, standaard uit, en met
-  // ?weergave=nieuw voorop zodat de meting hem kan openen (lib/weergave.ts; de server geeft de
+  // De schakelaar "Nieuwe weergave" (bouwplan fase 3): per gebruiker bewaard, standaard aan (sinds 16
+  // december 2026; wie zelf "oud" koos houdt die), en met ?weergave= voorop zodat de meting hem kan openen (lib/weergave.ts; de server geeft de
   // bewaarde keuze mee uit de cookie, zodat de kop niet verspringt bij het laden). Uit: de pagina is wat
   // hij was. Aan: de merkregel, de kanaalkaarten, de tegels en de hoofdgrafiek van
   // OverzichtBovenkant, en onder de bovenkant de herschikte opbouw van fase 5 op elk tabblad (de

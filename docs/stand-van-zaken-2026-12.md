@@ -95,7 +95,7 @@ een meting op de demo.
 | **Portfolio** (jaarscorebord over klanten) | Live | |
 | **Klanten** (klantkaarten) | Live | Volgens het eigen commentaar "niet de volledige fase 4" |
 | **Klantpagina** met 11 tabbladen: Overzicht, Campagnes, Prognose, Analyseren, Bevindingen, Sprintplanning, Rapportage, Doelen & voortgang, Second Opinion, Bestanden, Instellingen | Live | Per kanaal een weergave (alleen kanalen die de klant heeft) |
-| **Nieuwe weergave** van het Overzicht | Gebouwd, uit | Keuze per gebruiker; standaard staat de vertrouwde weergave aan |
+| **Nieuwe weergave** van het Overzicht | Gebouwd, standaard aan (16 december 2026) | Keuze per gebruiker; zonder keuze de nieuwe weergave, wie zelf "oud" koos houdt die |
 | **Dashboard-indelingen** (fase 0-5) | Live | Zie 3.2 |
 | **Sparren-knop** (chat met de cijfers van de klant) | Live vanaf licentie growth | De context bevat nu alleen Google-cijfers; verbetering in de bouw (zie §11) |
 | **PDF's van de analyses** | Live | PDF-controle laatst gedraaid op 6 december: 12 combinaties (Google, Meta, LinkedIn op de demo) schoon; Microsoft en het klantrapport zitten niet in die controle |

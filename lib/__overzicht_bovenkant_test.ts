@@ -6,10 +6,10 @@
 // Fase 3 zet drie blokken onder elkaar die over dezelfde periode gaan: de kanaalkaarten, de
 // kerncijfertegels en de hoofdgrafiek. De fout die daarbij op de loer ligt is dezelfde die fase 2
 // heeft opgeruimd: drie blokken, drie optellingen, en dan staan er op één scherm totalen die een
-// paar conversies verschillen. En alles staat achter een schakelaar: wie hem niet aanzet, moet het
-// Overzicht zien zoals het was. Deze test houdt vast:
+// paar conversies verschillen. En alles staat achter een schakelaar: wie "oud" kiest, moet het
+// Overzicht zien zoals het was (sinds 16 december 2026 is nieuw de standaard). Deze test houdt vast:
 //
-// - DE SCHAKELAAR: standaard uit; de adresbalk (?weergave=) gaat voor de bewaarde keuze; uit geeft
+// - DE SCHAKELAAR: standaard aan (nieuw, sinds 16 december 2026); de adresbalk (?weergave=) gaat voor de bewaarde keuze; uit geeft
 //   de vertrouwde boom (kanaaltabs en band), aan de nieuwe (OverzichtBovenkant), en in beide staan
 //   dezelfde onderdelen van de kop. Niets verdwijnt.
 // - DE KAARTEN: de aandelen in kosten en conversies tellen op tot precies 100, een klik kiest het
@@ -97,28 +97,29 @@ const PERIODES: PeriodRange[] = [
 const bijna = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
 // ── 1. De schakelaar ───────────────────────────────────────────────────────────────────────────
-console.log("De schakelaar: standaard uit, de adresbalk gaat voor");
+console.log("De schakelaar: standaard aan (besluit eigenaar 16 december 2026), een bewaarde keuze en de adresbalk gaan voor");
 {
-  check("zonder iets: de vertrouwde weergave", kiesWeergave({ url: null, bewaard: null }) === "oud");
+  check("zonder iets: de nieuwe weergave (de standaard sinds 16 december 2026)", kiesWeergave({ url: null, bewaard: null }) === "nieuw");
   check("een bewaarde keuze 'nieuw' zet hem aan", kiesWeergave({ url: null, bewaard: "nieuw" }) === "nieuw");
   check("een bewaarde keuze 'oud' houdt hem uit", kiesWeergave({ url: null, bewaard: "oud" }) === "oud");
   check("?weergave=nieuw zet hem aan zonder bewaarde keuze (de meting)", kiesWeergave({ url: "nieuw", bewaard: null }) === "nieuw");
   check("?weergave=nieuw gaat voor een bewaarde 'oud'", kiesWeergave({ url: "nieuw", bewaard: "oud" }) === "nieuw");
   check("?weergave=oud gaat voor een bewaarde 'nieuw'", kiesWeergave({ url: "oud", bewaard: "nieuw" }) === "oud");
-  check("onzin in de adresbalk telt niet", kiesWeergave({ url: "NIEUW", bewaard: null }) === "oud" && kiesWeergave({ url: "1", bewaard: "nieuw" }) === "nieuw");
-  check("onzin in de opslag telt niet", kiesWeergave({ url: null, bewaard: "true" }) === "oud" && kiesWeergave({ url: null, bewaard: "" }) === "oud");
+  check("onzin in de adresbalk telt niet", kiesWeergave({ url: "NIEUW", bewaard: null }) === "nieuw" && kiesWeergave({ url: "OUD", bewaard: null }) === "nieuw" && kiesWeergave({ url: "1", bewaard: "oud" }) === "oud");
+  check("onzin in de opslag telt niet", kiesWeergave({ url: null, bewaard: "true" }) === "nieuw" && kiesWeergave({ url: null, bewaard: "" }) === "nieuw");
+  check("wie zelf 'oud' koos, houdt die keuze nu de standaard om is", kiesWeergave({ url: null, bewaard: "oud" }) === "oud");
   check("weergaveUitUrl kent alleen 'nieuw' en 'oud'", weergaveUitUrl("nieuw") === "nieuw" && weergaveUitUrl("oud") === "oud"
     && weergaveUitUrl(null) === null && weergaveUitUrl(undefined) === null && weergaveUitUrl("blended") === null);
   check("de parameter en de sleutel hebben een vaste naam", WEERGAVE_PARAM === "weergave" && WEERGAVE_SLEUTEL === "overzicht-weergave");
 
-  // De hook, zoals de server hem rendert (geen localStorage): de adresbalk, dan de cookie, dan "oud".
+  // De hook, zoals de server hem rendert (geen localStorage): de adresbalk, dan de cookie, dan de standaard ("nieuw").
   const Toon = ({ url, cookie = null }: { url: string | null; cookie?: string | null }) => createElement("i", null, useWeergave(url, cookie)[0]);
   const server = (url: string | null, cookie: string | null = null) => tekst(renderToStaticMarkup(createElement(Toon, { url, cookie })));
   check("de hook rendert zonder opslag de adresbalk", server("nieuw") === "nieuw");
-  check("en zonder adresbalk de vertrouwde weergave", server(null) === "oud");
+  check("en zonder adresbalk en cookie meteen de nieuwe weergave (geen sprong: de server rendert al de standaard)", server(null) === "nieuw");
   check("met de cookie rendert de server meteen de gekozen weergave (geen sprong bij het laden)", server(null, "nieuw") === "nieuw" && server(null, "oud") === "oud");
   check("de adresbalk gaat ook op de server voor de cookie", server("oud", "nieuw") === "oud" && server("nieuw", "oud") === "nieuw");
-  check("een onbekende cookie telt niet", server(null, "1") === "oud");
+  check("een onbekende cookie telt niet", server(null, "1") === "nieuw");
   check("de cookie draagt dezelfde naam als de opslag en geldt voor de hele site", weergaveCookie("nieuw") === `${WEERGAVE_SLEUTEL}=nieuw; path=/; max-age=31536000; samesite=lax`);
   const pagina = zonderCommentaar(lees("app/(app)/client/[clientId]/page.tsx"));
   check("de serverpagina leest de cookie en geeft hem door", /koekjes\.get\(WEERGAVE_SLEUTEL\)\?\.value \?\? null/.test(pagina) && /bewaardeWeergave=\{bewaardeWeergave\}/.test(pagina));

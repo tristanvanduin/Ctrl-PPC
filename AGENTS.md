@@ -743,6 +743,19 @@ Open voor de eigenaar (review 12 december 2026), bij leads met waarde:
 - Na deze reparatie de rookproef en `check-cijfers-gelijk.mjs` op de demo draaien zodra bouwen weer mag (de demo moet
   Omzet en ROAS houden).
 
+## De nieuwe weergave is de standaard
+
+Besluit eigenaar (16 december 2026, met Jesse): "de nieuwe weergave moet de standaard worden." `STANDAARD_WEERGAVE` in
+`lib/weergave.ts` staat op `"nieuw"`; de serverpagina (cookie) en het script in de `<head>` (`lib/weergave-init.ts`)
+lezen dezelfde constante, dus zonder keuze is de eerste verf meteen de nieuwe chrome. Wie zelf "oud" koos (localStorage
+of cookie) houdt die keuze, en `?weergave=` gaat voor. Een script dat een klantpagina opent, zet ALTIJD `?weergave=`
+(oud of nieuw): zonder meet een "vertrouwde" pagina stil de nieuwe. `lib/__weergave_standaard_scripts_test.ts` faalt
+op een klant-url zonder weergave in de meetscripts. De kaartoverloop meet de vaste tabbladen in BEIDE weergaven (alleen
+hij ziet tekst buiten de kaartrand). Wat van de oude uitrollijst nog open is (de meting van 12 november haalde 13 normen
+niet, de proef met twee mensen, het eerste bezoek aan een echte klant met meer kanalen): `docs/overzicht-nieuwe-weergave.md`,
+"Voor de schakelaar standaard aan kan". Terug: de constante, en de tests van de standaard mee
+(`docs/overzicht-nieuwe-weergave.md`, "Terugdraaien").
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en

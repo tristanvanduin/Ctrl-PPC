@@ -1,8 +1,10 @@
 # De nieuwe weergave van het Overzicht: uitrol
 
-Stand: 12 november 2026, op de werkbranch. Hoort bij fase 6 van het bouwplan "een Overzicht dat niet statisch overkomt". Dit document zegt wat de schakelaar doet, waar elk blok gebleven is, wat er moet gebeuren voor de schakelaar standaard aan kan, en hoe je terugdraait.
+Stand: 12 november 2026, op de werkbranch. Hoort bij fase 6 van het bouwplan "een Overzicht dat niet statisch overkomt". Dit document zegt wat de schakelaar doet, waar elk blok gebleven is, wat er vóór het omzetten van de standaard op de lijst stond en wat daarvan nog open is, en hoe je terugdraait.
 
-De schakelaar staat standaard **uit**. Dat verandert niet zonder een besluit van de eigenaar (zie "Voor de schakelaar standaard aan kan").
+De schakelaar staat sinds 16 december 2026 standaard **aan** (besluit eigenaar, met Jesse: "de nieuwe weergave moet de standaard worden"; `STANDAARD_WEERGAVE` in `lib/weergave.ts`). Wie niets koos, ziet de nieuwe weergave, ook in de eerste verf (de serverpagina en het script in de `<head>` lezen dezelfde standaard). Wie zelf "oud" koos (`localStorage` of de cookie), houdt de vertrouwde weergave; `?weergave=oud` blijft werken. Daarvoor stond hij standaard uit.
+
+De meetscripts (rookproef, cijfercontrole, kaartoverloop, kaarthoogte, uitlijning, `meet-overzicht.mjs`) openen een klantpagina sindsdien altijd met een expliciete `?weergave=`: zonder mat een "vertrouwde" pagina stil de nieuwe. `lib/__weergave_standaard_scripts_test.ts` houdt dat vast.
 
 ## Wat de schakelaar doet
 
@@ -94,9 +96,42 @@ De cookie `kanaalbalk` hoort hier **niet** bij: alleen de nieuwe weergave schrij
 
 **De kanaaltabbladen hebben een weekweergave en "Vorig jaar" in de lade** die ze eerder niet hadden. Ze openen per maand.
 
-## Voor de schakelaar standaard aan kan
+## Voor de schakelaar standaard aan kan (stand na het besluit van 16 december 2026)
 
-In deze volgorde. Niets hiervan doet de code zelf.
+De eigenaar zette de standaard op 16 december 2026 om (met Jesse), vóór deze lijst af was. Daarmee is het
+geen voorwaarde meer, maar wat open is, treft nu iedereen zonder eigen keuze in plaats van alleen wie de
+nieuwe weergave zelf aanzette. Stand per punt, nagelopen in de repo op 16 december 2026 (de database en
+Vercel zijn daarbij NIET bekeken):
+
+| Punt | Stand |
+|---|---|
+| 1. Toegangscontrole aan | **Gedaan in de code**: sinds december 2026 staat de controle altijd aan, behalve met precies `O1_AUTH_ENFORCED=false` buiten Vercel (`lib/auth/afdwingen.ts`). |
+| 2. Migraties 107 en 073 | **Nog open (niet nagekeken)**: of ze live staan, zegt de repo niet. Zonder werkt het logboek, met een melding. |
+| 3. `client_notes` tegen het schema | **Nog open (niet nagekeken)**. |
+| 4. Migratie 109 | Niet nodig; geen actie. |
+| 5. Sync en generatiejobs | Sync: de nachtsync per accounttijdzone draait (zie AGENTS.md). De geplande analyses staan bewust uit (besluit eigenaar 6 en 11 december 2026); het logboek toont dan alleen handmatige runs. |
+| 6. De demo leeft | **Nog open (niet nagekeken)**: herseed vóór een demonstratie. |
+| 7. De meting herhaald | **Vervalt als voorwaarde door het besluit van 16 december, maar is niet gedaan.** De laatste meting die in het oordeel hieronder genoemd wordt (12 november) haalde 13 normen niet; of de reparaties daarna ze halen, is niet gemeten. Open voor de eigenaar. |
+| 8. De proef met twee mensen | **Vervalt door het besluit van 16 december**; niet gedaan. |
+
+Grootste bekende risico nu de standaard om is: bij het eerste bezoek aan een echte klant met meer kanalen
+schuift de kanaalrij de pagina één keer omlaag (zie "De kanaalrij" hieronder). Dat trof eerst alleen wie de
+nieuwe weergave koos, nu iedereen. De metingen in "Wat er gemeten moet worden" hieronder zijn evenmin gedaan;
+de kaartoverloop meet sinds 16 december de vaste tabbladen in beide weergaven.
+
+Wat sinds het omzetten iedereen zonder eigen keuze op een klantpagina merkt (review 16 december 2026, geen fout,
+wel goed om te weten):
+
+- De SOP-dekkingbanner staat op de klantpagina niet meer (`components/layout/sop-dekking-banner.tsx`); op
+  Vandaag, Beheer en de andere pagina's wel.
+- De knop "Zoeken" en de datum in de bovenbalk zijn op de klantpagina weg.
+- Een meekijker ziet standaard het logboek en Wat nu, nog steeds afgeschermd door `kijkerZiet` en "Niet voor
+  klant" (`lib/indeling/kijker-toegang.ts`): geen rechtengat, wel bredere blootstelling dan toen het opt-in was.
+- Wie vóór de cookie "oud" koos, heeft die keuze alleen in `localStorage`. Bij het eerste bezoek na de deploy
+  rendert de server nieuw en zet `useWeergave` daarna oud (en schrijft de cookie bij): één keer een sprong,
+  daarna niet meer.
+
+De oorspronkelijke lijst, in deze volgorde. Niets hiervan doet de code zelf.
 
 1. **`O1_AUTH_ENFORCED=true` op elke omgeving die van buiten bereikbaar is.** De route van het logboek (`/api/overzicht/logboek`) toetst het klant-id zelf, maar alleen als deze vlag aan staat. Staat hij uit, dan leest de route met de service-rol het logboek van elke klant, zonder sessie. Dat is dezelfde stand als de andere leesroutes, maar het logboek bevat vrije tekst: notities, redenen van een Code Rood, foutmeldingen van syncs. Zet de vlag aan voordat de schakelaar breed aangaat.
 2. **Migratie 107 (`107_microsoft_sync_administratie.sql`) en 073 (`073_code_rood_meldingen.sql`) toegepast.** Zonder 107 ontbreekt `microsoft_sync_runs`; het logboek zegt dan "niet volledig te lezen: de syncs (Microsoft Ads)" in plaats van om te vallen. Zonder 073 zegt het "niet te lezen: de meldingen". Het werkt, maar het is geen stand om mee uit te rollen.
@@ -135,6 +170,9 @@ Een blok dat "volgt periode" draagt, open staat en stil blijft, telt nog precies
 
 ### Wat er gemeten moet worden voor de schakelaar breed aangaat
 
+De standaard staat sinds 16 december 2026 om (besluit eigenaar) zonder dat deze metingen gedaan zijn: ze zijn nog open, en nu de meting van wat iedereen ziet.
+
+
 1. Oud en nieuw op de demo, met de opdrachten hierboven, en het oordeel naast elkaar.
 2. De nieuwe weergave op een **echte klant met één kanaal** en op een **echte klant met meer kanalen**, bij een eerste bezoek (schone browser) en bij een tweede. Zie "De kanaalrij" hieronder.
 3. Een adres met `?kanaal=meta` in een schone browser: verspringt er iets bij het laden?
@@ -168,7 +206,7 @@ Een eerdere opzet hield de rij bij elke onbekende klant vrij. Dat haalde de spro
 Van klein naar groot.
 
 1. **Eén kijker**: de schakelaar uitzetten. Of `?weergave=oud` achter het adres.
-2. **Iedereen, zonder uitrol**: zolang de standaard "oud" is, ziet niemand de nieuwe weergave die hem niet zelf aanzette. Staat de standaard al om, zet dan in `lib/weergave.ts` de laatste terugval van `kiesWeergave` terug naar `"oud"`. Wie de schakelaar zelf aanzette, houdt de nieuwe weergave tot hij hem uitzet.
+2. **Iedereen terug naar de vertrouwde standaard**: zet `STANDAARD_WEERGAVE` in `lib/weergave.ts` terug op `"oud"` (de ene plek: `kiesWeergave` en het script in de `<head>` lezen hem allebei), en draai de tests van de standaard (`lib/__overzicht_bovenkant_test.ts`, `__overzicht_fase6_test.ts`, `__overzicht_onderin_test.ts`) mee terug. Wie de schakelaar zelf aanzette, houdt de nieuwe weergave tot hij hem uitzet.
 3. **De nieuwe weergave onbereikbaar maken**: laat `kiesWeergave` altijd `"oud"` teruggeven. De schakelaar doet dan niets meer; haal hem weg in `components/dashboard/client-dashboard.tsx` (de const `schakelaar`). De nieuwe weergave zelf staat achter `nieuweWeergave`, de prop `nieuw` en de context `SectieKopBijeen` en wordt dan niet meer gerenderd. Wat blijft draaien staat onder "Wat er ook met de schakelaar uit draait": het script in de `<head>` (zet dan nooit meer iets), de regel CSS, en de kenmerken voor de meting.
 4. **De code weg**: de commits van fase 2 tot en met 6 op deze branch terugdraaien. De nieuwe bestanden: `lib/weergave.ts`, `lib/weergave-init.ts`, `lib/use-weergave.ts`, alles onder `lib/overzicht/`, `components/dashboard/overzicht-*.tsx`, `components/dashboard/kanaalkaarten.tsx`, `components/dashboard/pacing-jaaroverzicht.tsx`, `components/dashboard/kanaal-overzicht-nieuw.tsx`, `components/dashboard/weergave-schakelaar.tsx`, `app/api/overzicht/`, de scripts `scripts/meet-overzicht.mjs`, `scripts/oordeel-overzicht.mjs` en `scripts/overzicht-normen.mjs` met de metingen in `scripts/metingen/`, en de tests `lib/__overzicht_*_test.ts`. Het script in `app/layout.tsx` en de regel in `app/globals.css` gaan mee terug.
 

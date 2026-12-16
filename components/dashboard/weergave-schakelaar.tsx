@@ -3,7 +3,7 @@
 // De schakelaar "Nieuwe weergave", rechtsboven op het Overzicht (bouwplan fase 3 en 6).
 //
 // Klein en in beide weergaven op dezelfde plek: wie hem aanzet, moet hem ook weer kunnen vinden om
-// terug te gaan. De keuze zelf (per gebruiker, standaard uit, ?weergave= als voorrang) staat in
+// terug te gaan. De keuze zelf (per gebruiker, standaard aan sinds 16 december 2026, ?weergave= als voorrang) staat in
 // lib/weergave.ts; dit is alleen de knop.
 
 import type { Weergave } from "@/lib/weergave";
