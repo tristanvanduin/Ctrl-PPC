@@ -45,6 +45,7 @@
 // En PMax starten bij een rode meting krijgt de voorwaarde "zodra de meting groen is" (C15, P-01): niet
 // weg, want de specialist ziet het als kans, maar ook niet "nu".
 
+import { tegenspraakMetWijziging, type EigenWijziging, type Tegenspraak } from "@/lib/analysis/maand-v3/recente-wijzigingen";
 import { metValutateken } from "@/lib/format/bedrag";
 import { isOntkend } from "@/lib/analysis/maandreeks";
 import type { Afspraak, AfspraakIngreep } from "@/lib/memory/klantfeiten";
@@ -304,6 +305,11 @@ export interface PoortUitkomst {
   voorwaarde?: string;
   /** Vervangt het doel (de besparingsregel). */
   doel?: string;
+  /**
+   * Een actie die een recente eigen wijziging terugdraait (regel "draait_recente_wijziging_terug"): geen actie maar een
+   * evaluatiepunt met datum (recente-wijzigingen.ts; jury maandrun 12 december, fout a).
+   */
+  evaluatie?: Tegenspraak;
 }
 
 /** Een wijziging na de analysemaand die een actie op dezelfde campagne raakt (W-feit). */
@@ -329,6 +335,11 @@ export interface ActiepoortContext {
    * adviseerde wat de klant op 1 december zelf al had gedaan.
    */
   gewijzigdNaPeriode?: ReadonlyMap<string, WijzigingNa>;
+  /**
+   * De eigen wijzigingen van na de focusmaand of van de laatste 14 dagen (recente-wijzigingen.ts), ook uitsluitingen. Een
+   * actie die er een terugdraait of tegenspreekt, gaat weg als actie en wordt een evaluatiepunt met datum.
+   */
+  eigenWijzigingen?: readonly EigenWijziging[];
 }
 
 /** De resourcetypes die een W-feit kunnen zijn; de route filtert de query hierop. */
@@ -671,6 +682,9 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
   // 0. Verboden acties (C10): weg, met de reden; het format zet ze onder "Wat we nu bewust niet doen".
   const verboden = verbodenActie(tekst, { ...ctx, object: actie.campagne, campagneNamen: ctx.campagnes.map((x) => x.naam) });
   if (verboden) return { uitkomst: "weg", regel: verboden.regel, reden: verboden.reden };
+  // 0b. Een recente eigen wijziging terugdraaien of tegenspreken: geen actie, een evaluatiepunt met datum.
+  const tegen = ctx.eigenWijzigingen ? tegenspraakMetWijziging(actie, ctx.eigenWijzigingen) : null;
+  if (tegen) return { uitkomst: "weg", regel: "draait_recente_wijziging_terug", reden: tegen.reden, evaluatie: tegen };
   const c = vindCampagne(actie.campagne, tekst, ctx.campagnes);
   const actief = ctx.campagnes.filter((x) => x.actief);
   const voorwaarden: string[] = [];

@@ -37,6 +37,7 @@ import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAli
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
+import { eigenWijzigingen, negatievenNaFocus } from "@/lib/analysis/maand-v3/recente-wijzigingen";
 import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
 import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 import { addDays } from "@/lib/reporting-date";
@@ -2170,6 +2171,25 @@ export async function POST(request: NextRequest) {
       .gte("change_datetime", `${analysisMonth}-01`)
       .lte("change_datetime", `${periodEnd}T23:59:59`);
     const changeHistoryRows = (changeHistoryRes.data ?? []) as ChangeHistoryRow[];
+    // Alle wijzigingen van NA de focusmaand (elk resource_type, ook uitsluitingen): voor de actiepoort tegen recente eigen
+    // wijzigingen, de uitsluitingen die in de focusmaand nog niet bestonden, en Auto-Apply (hieronder).
+    const naFocusRijenRes = await alleRijen<Record<string, unknown>>((van, tot) => supabase
+      .from("ads_change_history")
+      .select("*")
+      .eq("client_id", clientId)
+      .gt("change_datetime", `${periodEnd}T23:59:59`)
+      .order("change_datetime", { ascending: false })
+      .order("id")
+      .range(van, tot), "ads_change_history", { max: 10_000 })
+      .then((r) => ({ data: r.rijen, error: null as null | { message: string } }),
+        (e: unknown) => ({ data: [] as Record<string, unknown>[], error: { message: e instanceof Error ? e.message : String(e) } }));
+    // Jury maandrun 12 december 2026, fout a: de eigen wijzigingen (geen Auto-Apply) van na de focusmaand of van de laatste
+    // 14 dagen. Een actie die er een terugdraait, wordt een evaluatiepunt met datum (recente-wijzigingen.ts).
+    const eigenRecent = eigenWijzigingen(
+      [...changeHistoryRows as unknown as Record<string, unknown>[], ...naFocusRijenRes.data].filter((r) => !isAutoApply(r)),
+      { focusEind: periodEnd, vandaag: analyseNu().toISOString().slice(0, 10) },
+    );
+    const uitsluitingenNaFocus = negatievenNaFocus(eigenRecent, periodEnd);
 
     // De zoektermvolumes: de DERDE onafhankelijke bron voor de marktshift-bevestiging.
     // ads_search_terms_monthly wordt wel gesynct maar werd door deze route niet geladen
@@ -2244,7 +2264,8 @@ export async function POST(request: NextRequest) {
       // tussen de categorieën (die verdunden de tokenoverlap). Null: niet gemeten, dan de tokenoverlap op categorieën.
       pmaxKostenOverlap: pmaxKostenOverlap(syncStand.pmaxZoektermen, (termsRes.data ?? []) as Record<string, unknown>[], analysisMonth,
         (c) => (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_name?: string }).campaign_name ?? "") === c && String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase() === "SEARCH"))?.aandeel ?? null,
-      negatives: negativesRes.rijen as unknown as NegativeKeywordRow[],
+      // Een uitsluiting die pas na de focusmaand bestond, is geen oorzaak van iets in de focusmaand (jury 12 december, fout a).
+      negatives: negativesRes.rijen.filter((r) => !uitsluitingenNaFocus.has(`${String(r.campaign_name ?? "").toLowerCase()}|${String(r.keyword_text ?? "").toLowerCase()}`)) as unknown as NegativeKeywordRow[],
       changeHistory: changeHistoryRows.length > 0 ? changeHistoryRows : null,
       hasPmaxCampaign: (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX")),
     }).section;
@@ -2446,15 +2467,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     // wijzigingsdetector, niet voor "evalueer eerst" hierboven. Juist die zijn de recente (review B2).
     // Auto-Apply: op change_event.client_type (migratie 135) of, voor oudere rijen, op het e-mailadres (isAutoApply). De
     // kolom staat pas na 135 in de database: daarom alle rijen na de focusmaand (select("*")) en het filter in code.
-    const autoApplyNaRes = await alleRijen<Record<string, unknown>>((van, tot) => supabase
-      .from("ads_change_history")
-      .select("*")
-      .eq("client_id", clientId)
-      .gt("change_datetime", `${periodEnd}T23:59:59`)
-      .order("change_datetime", { ascending: false })
-      .range(van, tot), "ads_change_history", { max: 10_000 })
-      .then((r) => ({ data: r.rijen.filter(isAutoApply).slice(0, 200), error: null as null | { message: string } }),
-        (e: unknown) => ({ data: [] as Record<string, unknown>[], error: { message: e instanceof Error ? e.message : String(e) } }));
+    const autoApplyNaRes = { data: naFocusRijenRes.data.filter(isAutoApply).slice(0, 200), error: naFocusRijenRes.error };
     // R19/A-08: campagnes met kosten in de lopende maand (na de focusmaand). Een campagne die daar voor
     // het eerst kosten maakt, is nieuw; het feitenblad kent die maand niet.
     const lopendeMaandRes = await supabase
@@ -3945,7 +3958,7 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategie
     const stappenZonderDataVoorSynthese = steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber);
     const stapactieLijst = nummerStapacties(parsedSteps, stappenZonderDataVoorSynthese);
     // Met het oordeel van de actiepoort per actie: stap 13 hoeft niet zelf af te leiden wat de code weigert.
-    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort }));
+    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent }));
     const conclusion = metFeiten(await runStep({
       ...shared,
       // De synthese over alle stapconclusies: meerstaps redeneren, de acties waarop het bureau
@@ -4049,7 +4062,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
         focusMaand: analysisMonth,
         stapactieLijst,
-        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort }),
+        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent }),
       },
       // Met dagdata per campagne (weekcampagnes.ts) zijn weekclaims per campagne gedekt; anders alleen het account.
       weekdataPerEntiteit,
@@ -4099,8 +4112,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const actieKeuze = kiesActies({ aanbevelingen: structured.final_sop.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken });
     // Blok C10: de stapacties die de actiepoort als verboden actie weigerde, staan onder "Wat we nu
     // bewust niet doen" met de reden; blok C9: de vaste vragen die het blad niet beantwoordt.
+    // Jury 12 december, fout a: een stapactie die een recente eigen wijziging terugdraait, staat als evaluatiepunt met datum.
+    const evaluatiepunten = stapactieLijst.flatMap((a) => {
+      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent });
+      return p.evaluatie ? [{ ...p.evaluatie, voorgesteld: a.actie }] : [];
+    });
     const geweigerdeActies = stapactieLijst.flatMap((a) => {
-      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort });
+      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent });
       return p.uitkomst === "weg" && p.regel && VERBODEN_ACTIEREGELS.has(p.regel) ? [{ actie: a.actie, object: a.campagne, regel: p.regel, reden: p.reden ?? "" }] : [];
     });
     // Ronde 3: de kansenlaag (kansen.ts): een rangorde met een vraag, geen omzetbedragen op minder dan 30 verkopen; bij
@@ -4119,7 +4137,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       catalogus: syncStand.catalogus, campagnesMetDoelgroep: await laadCampagnesMetDoelgroep(supabase, clientId, monthsAgo(3), periodEnd),
       metingRood: metingRoodVoorPoort, wijzigingen: recenteWijzigingen, vandaag: vandaagKans,
     });
-    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen) });
+    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen), evaluatiepunten });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
     // De hele weken van het account in de focusmaand staan op het blad (ronde 3): een claim over zo'n week heeft een bron.
     // Met de weektabel per campagne ook die weken en dezelfde weken vorig jaar (weekcampagnes.ts): een claim over zo'n week

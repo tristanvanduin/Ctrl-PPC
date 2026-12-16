@@ -768,6 +768,22 @@ export interface KlantFormatInvoer {
   geweigerdeActies?: readonly GeweigerdeActie[];
   /** Ronde 3: de kansenlaag (kansen.ts, kansenSectie), al als markdown; leeg of weggelaten: geen sectie. */
   kansen?: string;
+  /**
+   * Jury maandrun 12 december 2026, fout a: acties die een recente eigen wijziging terugdraaiden. Ze staan niet in de
+   * tabel maar als evaluatiepunt met datum (recente-wijzigingen.ts). Leeg of weggelaten: geen sectie.
+   */
+  evaluatiepunten?: ReadonlyArray<{ evaluatie: string; evaluatieOp: string; voorgesteld?: string; wijziging: { routering: string | null } }>;
+}
+
+export const EVALUEREN_KOP = "## Eerst evalueren (recente eigen wijzigingen)";
+
+/** De evaluatiepunten, één per wijziging, met wat er voorgesteld was en waarom dat nu niet gebeurt. */
+export function evaluatieSectie(punten: KlantFormatInvoer["evaluatiepunten"]): string {
+  const uniek = [...new Map((punten ?? []).map((p) => [p.evaluatie, p] as const)).values()];
+  if (uniek.length === 0) return "";
+  return [EVALUEREN_KOP, "",
+    ...uniek.map((p) => `- ${p.evaluatie}.${p.wijziging.routering ? " Dat is routering naar een nieuwe campagne, geen blokkade." : ""}${p.voorgesteld ? ` Voorgesteld was: "${kort(p.voorgesteld, 120)}"; dat draait die wijziging terug, dus nu niet.` : ""}`),
+  ].join("\n");
 }
 
 /**
@@ -815,6 +831,7 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   return [
     zonderRegelcodes(samenvatting.join("\n")),
     actieTabel(invoer.acties.rijen.map((r) => ({ ...r, waarom: zonderRegelcodes(r.waarom), wanneer: zonderRegelcodes(r.wanneer), risico: zonderRegelcodes(r.risico) }))),
+    evaluatieSectie(invoer.evaluatiepunten),
     invoer.kansen ? zonderRegelcodes(invoer.kansen) : "",
     nietDoen.length > 0 ? [NIET_DOEN_KOP, "", ...nietDoen.map(zonderRegelcodes)].join("\n") : "",
     vragen.length > 0 ? [VRAGEN_KOP, "", ...vragen.map((q, i) => `${i + 1}. ${q}`)].join("\n") : "",
