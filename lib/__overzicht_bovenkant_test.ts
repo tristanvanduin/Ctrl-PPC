@@ -6,10 +6,10 @@
 // Fase 3 zet drie blokken onder elkaar die over dezelfde periode gaan: de kanaalkaarten, de
 // kerncijfertegels en de hoofdgrafiek. De fout die daarbij op de loer ligt is dezelfde die fase 2
 // heeft opgeruimd: drie blokken, drie optellingen, en dan staan er op één scherm totalen die een
-// paar conversies verschillen. En alles staat achter een schakelaar: wie hem niet aanzet, moet het
-// Overzicht zien zoals het was. Deze test houdt vast:
+// paar conversies verschillen. En alles staat achter een schakelaar: wie "oud" kiest, moet het
+// Overzicht zien zoals het was (sinds 16 december 2026 is nieuw de standaard). Deze test houdt vast:
 //
-// - DE SCHAKELAAR: standaard uit; de adresbalk (?weergave=) gaat voor de bewaarde keuze; uit geeft
+// - DE SCHAKELAAR: standaard aan (nieuw, sinds 16 december 2026); de adresbalk (?weergave=) gaat voor de bewaarde keuze; uit geeft
 //   de vertrouwde boom (kanaaltabs en band), aan de nieuwe (OverzichtBovenkant), en in beide staan
 //   dezelfde onderdelen van de kop. Niets verdwijnt.
 // - DE KAARTEN: de aandelen in kosten en conversies tellen op tot precies 100, een klik kiest het

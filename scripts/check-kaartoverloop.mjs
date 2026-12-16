@@ -111,30 +111,44 @@ const DETECTOR = () => {
 };
 
 const KLANT_URL = `${BASIS}/client/${KLANT}?demo=1`;
-// De tabbladen hieronder in de VERTROUWDE weergave, expliciet: sinds 16 december 2026 is de nieuwe
-// weergave de standaard (lib/weergave.ts), en zonder &weergave= mat deze lijst dan stil iets anders
-// dan hij altijd mat. De nieuwe weergave van deze tabbladen meten check-kaarthoogte en check-uitlijning.
+// De vaste tabbladen in BEIDE weergaven, met de weergave expliciet in de url. Sinds 16 december 2026 is
+// de nieuwe weergave de standaard (lib/weergave.ts): wie niets koos, ziet nieuw. Tot de review van die dag
+// stond deze lijst alleen op oud, en dan liep de nieuwe weergave van Overzicht, Doelen en de
+// kanaaltabbladen niet door deze controle; check-kaarthoogte en check-uitlijning meten hoogte en
+// uitlijning, niet tekst buiten de kaartrand (de bug van Doelen & voortgang waarvoor dit script er is).
+// De zelftest blijft op oud: daar staat het raster dat hij terugzet.
 const KLANT_URL_OUD = `${KLANT_URL}&weergave=oud`;
+const KLANT_URL_NIEUW = `${KLANT_URL}&weergave=nieuw`;
+const KANALEN = [["google", /^Google Ads$/], ["meta", /^Meta$/], ["linkedin", /^LinkedIn$/], ["microsoft", /^Microsoft$/]];
+/** De vaste klanttabbladen in één weergave. Oud opent een kanaal met zijn knop (zoals altijd), nieuw met
+ * &kanaal= (de kanaalrij van de nieuwe weergave heeft andere knoppen; zo opent check-kaarthoogte ze ook). */
+const vasteTabbladen = (weergave) => {
+  const basis = weergave === "oud" ? KLANT_URL_OUD : KLANT_URL_NIEUW;
+  const achter = weergave === "oud" ? "" : ` ${weergave}`;
+  return [
+    [`overzicht${achter}`, basis, []],
+    // De kanaaltabbladen op de standaard vastgezet (fase 7): ?kanaalindeling=standaard geldt voor het
+    // kanaal dat na de klik getoond wordt, ook als er op de demo een eigen kanaalindeling staat.
+    ...KANALEN.map(([kanaal, knop]) => weergave === "oud"
+      ? [kanaal, `${basis}&kanaalindeling=standaard`, [knop]]
+      : [`${kanaal}${achter}`, `${basis}&kanaal=${kanaal}&kanaalindeling=standaard`, []]),
+    [`campagnes${achter}`, basis, [/^Campagnes$/]],
+    [`prognose${achter}`, basis, [/^Prognose$/]],
+    [`analyse${achter}`, basis, [/Analyse & advies/]],
+    [`bevindingen${achter}`, basis, [/Analyse & advies/, /^Bevindingen$/]],
+    [`sprint${achter}`, basis, [/Planning & rapportage/]],
+    [`doelen${achter}`, basis, [/Planning & rapportage/, /Doelen & voortgang/]],
+    [`instellingen${achter}`, basis, [/^Instellingen$/]],
+  ];
+};
 // Het Overzicht per indeling: elk blok in een rastercel met automatische hoogte (indeling-raster.tsx),
 // en hier de proef dat er niets uit zijn kaart steekt.
 
 /** Naam, url, de knoppen die je moet indrukken om er te komen, en (optioneel) een selector die er moet staan. */
 const SCHERMEN = [
   ["klanten", `${BASIS}/clients?demo=1`, []],
-  ["overzicht", KLANT_URL_OUD, []],
-  // De kanaaltabbladen op de standaard vastgezet (fase 7): ?kanaalindeling=standaard geldt voor het
-  // kanaal dat na de klik getoond wordt, ook als er op de demo een eigen kanaalindeling staat.
-  ["google", `${KLANT_URL_OUD}&kanaalindeling=standaard`, [/^Google Ads$/]],
-  ["meta", `${KLANT_URL_OUD}&kanaalindeling=standaard`, [/^Meta$/]],
-  ["linkedin", `${KLANT_URL_OUD}&kanaalindeling=standaard`, [/^LinkedIn$/]],
-  ["microsoft", `${KLANT_URL_OUD}&kanaalindeling=standaard`, [/^Microsoft$/]],
-  ["campagnes", KLANT_URL_OUD, [/^Campagnes$/]],
-  ["prognose", KLANT_URL_OUD, [/^Prognose$/]],
-  ["analyse", KLANT_URL_OUD, [/Analyse & advies/]],
-  ["bevindingen", KLANT_URL_OUD, [/Analyse & advies/, /^Bevindingen$/]],
-  ["sprint", KLANT_URL_OUD, [/Planning & rapportage/]],
-  ["doelen", KLANT_URL_OUD, [/Planning & rapportage/, /Doelen & voortgang/]],
-  ["instellingen", KLANT_URL_OUD, [/^Instellingen$/]],
+  ...vasteTabbladen("oud"),
+  ...vasteTabbladen("nieuw"),
   ["portfolio", `${BASIS}/portfolio?demo=1`, []],
   ["app-instellingen", `${BASIS}/settings?demo=1`, []],
   ["beheer", `${BASIS}/admin?demo=1`, []],

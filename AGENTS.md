@@ -750,7 +750,10 @@ Besluit eigenaar (16 december 2026, met Jesse): "de nieuwe weergave moet de stan
 lezen dezelfde constante, dus zonder keuze is de eerste verf meteen de nieuwe chrome. Wie zelf "oud" koos (localStorage
 of cookie) houdt die keuze, en `?weergave=` gaat voor. Een script dat een klantpagina opent, zet ALTIJD `?weergave=`
 (oud of nieuw): zonder meet een "vertrouwde" pagina stil de nieuwe. `lib/__weergave_standaard_scripts_test.ts` faalt
-op een klant-url zonder weergave in de meetscripts. Terug: de constante, en de tests van de standaard mee
+op een klant-url zonder weergave in de meetscripts. De kaartoverloop meet de vaste tabbladen in BEIDE weergaven (alleen
+hij ziet tekst buiten de kaartrand). Wat van de oude uitrollijst nog open is (de meting van 12 november haalde 13 normen
+niet, de proef met twee mensen, het eerste bezoek aan een echte klant met meer kanalen): `docs/overzicht-nieuwe-weergave.md`,
+"Voor de schakelaar standaard aan kan". Terug: de constante, en de tests van de standaard mee
 (`docs/overzicht-nieuwe-weergave.md`, "Terugdraaien").
 
 ## De browser-rookproef
