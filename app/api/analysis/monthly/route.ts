@@ -36,6 +36,10 @@ import { onbesprokenVerliesposten, pasDiagnosepoortToe, type DiagnosePoortRappor
 import { kiesActies, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas } from "@/lib/analysis/maand-v3/format";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
+import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
+import { eigenWijzigingen, negatievenNaFocus } from "@/lib/analysis/maand-v3/recente-wijzigingen";
+import { productKostenUit } from "@/lib/analysis/maand-aanbevelingen";
+import { geenSchaalkansUit, margeVoorKansen } from "@/lib/analysis/maand-v3/kansen";
 import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
 import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 import { addDays } from "@/lib/reporting-date";
@@ -148,8 +152,8 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
-import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, regioSectie, productenGeaggregeerd, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN } from "@/lib/analysis/maand-segmenten";
-import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, afgekapteInvoer, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
+import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, GEEN_WEEKDATA_BEHALVE_CAMPAGNE, regioSectie, productenGeaggregeerd, productStaartRegels, advertentiesGeaggregeerd, advertentieStaartRegels, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN, MAX_PRODUCTRIJEN_ALLE } from "@/lib/analysis/maand-segmenten";
+import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
 import { poortVoorAnalyse, bewaakUitvoer, metExtraOordeel } from "@/lib/sync/volledigheid-lezen";
 import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
 import { zoektermenJaarOpJaar } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
@@ -157,7 +161,7 @@ import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
@@ -2102,7 +2106,8 @@ export async function POST(request: NextRequest) {
         : supabase.from("ads_campaign_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd).order("month"),
       supabase.from("ads_campaign_metadata").select("*").eq("client_id", clientId),
       // Dimensional data for new steps
-      supabase.from("ads_creative_performance").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("impressions", { ascending: false }).limit(100),
+      // Alle advertentierijen (gepagineerd), niet de 100 met de meeste vertoningen (besluit eigenaar 13 december 2026).
+      laadAdvertentiesMaanden(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("advertenties")),
       supabase.from("ads_audience_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
       // Alleen het account (level = 'account'): de tabel heeft per maand ook een rij per campagne en apparaat, en de tabel
       // in de prompt van stap 10 telde het account zo twee keer (oktober 2026: 5 accountrijen plus 38 campagnerijen).
@@ -2123,7 +2128,7 @@ export async function POST(request: NextRequest) {
       // Alle productrijen van de drie maanden, met alleen de kolommen die stap 6 leest; stap 6 krijgt ze per product
       // opgeteld (productenGeaggregeerd). Tot 11 december: de 300 duurste DAGrijen met select * (91k tokens, een deel van
       // de producten; jury verbeterpunt 10).
-      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select(PRODUCT_KOLOMMEN).eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).order("id").range(van, tot), "google_ads_product_performance", { max: 20_000 })
+      alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select(PRODUCT_KOLOMMEN).eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).order("id").range(van, tot), "google_ads_product_performance", { max: MAX_PRODUCTRIJEN_ALLE })
         .then((r) => ({ data: r.rijen, afgekapt: r.afgekapt }), (e: unknown) => { logger.warn("[monthly] productrijen niet geladen", e); return { data: [] as Record<string, unknown>[], afgekapt: false }; }),
       supabase.from("google_ads_checkout_funnel").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("date"),
       fetchClientContext(supabase, clientId),
@@ -2159,15 +2164,43 @@ export async function POST(request: NextRequest) {
       .catch((e: unknown) => { logger.warn("[monthly] uitsluitingen niet geladen; de conflictdetector ziet er geen", e); return { rijen: [], afgekapt: false }; });
     if (negativesRes.afgekapt) logger.warn("[monthly] uitsluitingen afgekapt op het plafond; de conflictdetector ziet niet alles", { clientId });
 
-    const changeHistoryRes = await supabase
+    // Gepagineerd met een unieke volgorde (review ronde 2 maandanalyse): ongepagineerd gaf PostgREST hoogstens 1.000 rijen in
+    // willekeurige volgorde, en vielen bijvoorbeeld de productgroepbiedingen van de Catch-detector stil weg.
+    const changeHistoryRes = await alleRijen<Record<string, unknown>>((van, tot) => supabase
       .from("ads_change_history")
       // De details ook: de wijzigingsdetector (diagnose.ts, A-08) maakt er W-feiten van. select("*"): ook client_type
       // (wie wijzigde, migratie 135; Auto-Apply gemeten in plaats van uit het e-mailadres) zonder de kolom te noemen.
       .select("*")
       .eq("client_id", clientId)
       .gte("change_datetime", `${analysisMonth}-01`)
-      .lte("change_datetime", `${periodEnd}T23:59:59`);
-    const changeHistoryRows = (changeHistoryRes.data ?? []) as ChangeHistoryRow[];
+      .lte("change_datetime", `${periodEnd}T23:59:59`)
+      .order("change_datetime", { ascending: true })
+      .order("id")
+      .range(van, tot), "ads_change_history", { max: 10_000 })
+      .then((r) => {
+        if (r.afgekapt) logger.warn("[monthly] wijzigingen van de focusmaand afgekapt op het plafond", { clientId });
+        return { data: r.rijen as Record<string, unknown>[] | null, error: null as null | { message: string } };
+      }, (e: unknown) => ({ data: null as Record<string, unknown>[] | null, error: { message: e instanceof Error ? e.message : String(e) } }));
+    const changeHistoryRows = (changeHistoryRes.data ?? []) as unknown as ChangeHistoryRow[];
+    // Alle wijzigingen van NA de focusmaand (elk resource_type, ook uitsluitingen): voor de actiepoort tegen recente eigen
+    // wijzigingen, de uitsluitingen die in de focusmaand nog niet bestonden, en Auto-Apply (hieronder).
+    const naFocusRijenRes = await alleRijen<Record<string, unknown>>((van, tot) => supabase
+      .from("ads_change_history")
+      .select("*")
+      .eq("client_id", clientId)
+      .gt("change_datetime", `${periodEnd}T23:59:59`)
+      .order("change_datetime", { ascending: false })
+      .order("id")
+      .range(van, tot), "ads_change_history", { max: 10_000 })
+      .then((r) => ({ data: r.rijen, error: null as null | { message: string } }),
+        (e: unknown) => ({ data: [] as Record<string, unknown>[], error: { message: e instanceof Error ? e.message : String(e) } }));
+    // Jury maandrun 12 december 2026, fout a: de eigen wijzigingen (geen Auto-Apply) van na de focusmaand of van de laatste
+    // 14 dagen. Een actie die er een terugdraait, wordt een evaluatiepunt met datum (recente-wijzigingen.ts).
+    const eigenRecent = eigenWijzigingen(
+      [...changeHistoryRows as unknown as Record<string, unknown>[], ...naFocusRijenRes.data].filter((r) => !isAutoApply(r)),
+      { focusEind: periodEnd, vandaag: analyseNu().toISOString().slice(0, 10) },
+    );
+    const uitsluitingenNaFocus = negatievenNaFocus(eigenRecent, periodEnd);
 
     // De zoektermvolumes: de DERDE onafhankelijke bron voor de marktshift-bevestiging.
     // ads_search_terms_monthly wordt wel gesynct maar werd door deze route niet geladen
@@ -2242,7 +2275,8 @@ export async function POST(request: NextRequest) {
       // tussen de categorieën (die verdunden de tokenoverlap). Null: niet gemeten, dan de tokenoverlap op categorieën.
       pmaxKostenOverlap: pmaxKostenOverlap(syncStand.pmaxZoektermen, (termsRes.data ?? []) as Record<string, unknown>[], analysisMonth,
         (c) => (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_name?: string }).campaign_name ?? "") === c && String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase() === "SEARCH"))?.aandeel ?? null,
-      negatives: negativesRes.rijen as unknown as NegativeKeywordRow[],
+      // Een uitsluiting die pas na de focusmaand bestond, is geen oorzaak van iets in de focusmaand (jury 12 december, fout a).
+      negatives: negativesRes.rijen.filter((r) => !uitsluitingenNaFocus.has(`${String(r.campaign_name ?? "").toLowerCase()}|${String(r.keyword_text ?? "").toLowerCase()}`)) as unknown as NegativeKeywordRow[],
       changeHistory: changeHistoryRows.length > 0 ? changeHistoryRows : null,
       hasPmaxCampaign: (campaignMetaRes.data ?? []).some((m) => String((m as { campaign_type?: string }).campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX")),
     }).section;
@@ -2359,6 +2393,7 @@ export async function POST(request: NextRequest) {
     const keywordData = keywordRes.data ?? [];
     const enrichedProductData = enrichedProductRes.data ?? [];
     const productenStap6 = productenGeaggregeerd(enrichedProductData as Record<string, unknown>[], MAX_PRODUCT_RIJEN, { focusMaand: analysisMonth });
+    const advertentiesStap8 = advertentiesGeaggregeerd(creativeData as Record<string, unknown>[], undefined, { focusMaand: analysisMonth });
     // G4: live-termenset (campagnenamen, zoektermen, productnamen) voor de wereldkennis-check.
     const liveTermSet = Array.from(new Set([
       ...campaignData.map((row: Record<string, unknown>) => String(row.campaign_name || "")),
@@ -2443,15 +2478,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     // wijzigingsdetector, niet voor "evalueer eerst" hierboven. Juist die zijn de recente (review B2).
     // Auto-Apply: op change_event.client_type (migratie 135) of, voor oudere rijen, op het e-mailadres (isAutoApply). De
     // kolom staat pas na 135 in de database: daarom alle rijen na de focusmaand (select("*")) en het filter in code.
-    const autoApplyNaRes = await alleRijen<Record<string, unknown>>((van, tot) => supabase
-      .from("ads_change_history")
-      .select("*")
-      .eq("client_id", clientId)
-      .gt("change_datetime", `${periodEnd}T23:59:59`)
-      .order("change_datetime", { ascending: false })
-      .range(van, tot), "ads_change_history", { max: 10_000 })
-      .then((r) => ({ data: r.rijen.filter(isAutoApply).slice(0, 200), error: null as null | { message: string } }),
-        (e: unknown) => ({ data: [] as Record<string, unknown>[], error: { message: e instanceof Error ? e.message : String(e) } }));
+    const autoApplyNaRes = { data: naFocusRijenRes.data.filter(isAutoApply).slice(0, 200), error: naFocusRijenRes.error };
     // R19/A-08: campagnes met kosten in de lopende maand (na de focusmaand). Een campagne die daar voor
     // het eerst kosten maakt, is nieuw; het feitenblad kent die maand niet.
     const lopendeMaandRes = await supabase
@@ -2507,7 +2534,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     // Welke bronnen op hun limiet stopten: hun feiten krijgen status "afgekapt" (feitenblad.ts).
     const afgekapt: Partial<Record<FeitNiveau, Afkapping>> = {};
     const zetAfgekapt = (niveau: FeitNiveau, a: Afkapping | null) => { if (a) afgekapt[niveau] = a; };
-    zetAfgekapt("advertentie", afkappingBijLimiet("ads_creative_performance", creativeData, 100));
+    if (creativeRes.afgekapt) zetAfgekapt("advertentie", { bron: "ads_creative_performance", geladen: creativeData.length, limiet: null });
     zetAfgekapt("doelgroep", afkappingBijLimiet("ads_audience_performance_monthly", audienceData, 100));
     zetAfgekapt("netwerk", afkappingBijLimiet("ads_network_performance_monthly", networkData, 100));
     // Uit de lezer zelf (ronde 3): een bron die op zijn plafond stopte, niet "precies de limiet van de query".
@@ -2520,6 +2547,20 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     if (deviceRes.afgekapt) zetAfgekapt("apparaat", { bron: "ads_device_performance_monthly", geladen: deviceData.length, limiet: null });
     if (adgroupRes.afgekapt) zetAfgekapt("advertentiegroep", { bron: "ads_adgroup_monthly", geladen: adgroupData.length, limiet: null });
     if (keywordRes.afgekapt) zetAfgekapt("zoekwoordtype", { bron: "ads_keyword_performance_monthly", geladen: keywordData.length, limiet: null });
+    // Besluit eigenaar (13 december 2026): weekdata per campagne uit de dagcijfers (ads_campaign_daily), de focusmaand met
+    // de week ervoor en dezelfde weken vorig jaar. Dekken de dagrijen de maand niet, dan null en blijft de instructie
+    // "geen weekdata" staan (weekcampagnes.ts).
+    const dagVan = addDays(`${analysisMonth}-01`, -7);
+    const dagRijen = await Promise.all([
+      laadCampagneDagen(supabase, clientId, dagVan, periodEnd),
+      laadCampagneDagen(supabase, clientId, addDays(dagVan, -WEEK_JAAR_DAGEN), addDays(periodEnd, -WEEK_JAAR_DAGEN)),
+    ]).then(([nu, vj]) => [...nu.data, ...vj.data], (e: unknown) => { logger.warn("[monthly] dagcijfers per campagne niet geladen; geen weektabel", e); return [] as Record<string, unknown>[]; });
+    const weekPerCampagne = weekCampagnes(dagRijen, analysisMonth);
+    // De productrijen van de lopende maand (na de focusmaand): het verwachte effect van een productactie noemt ook wat die
+    // producten sindsdien al kostten (jury 12 december, verbeterpunt 2).
+    const lopendeProductRijen = await alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select("id,date,product_item_id,product_title,campaign_name,cost").eq("client_id", clientId).gt("date", periodEnd).order("date").order("id").range(van, tot), "google_ads_product_performance", { max: MAX_PRODUCTRIJEN_ALLE })
+      .then((r) => r.rijen, (e: unknown) => { logger.warn("[monthly] productrijen van de lopende maand niet geladen", e); return [] as Record<string, unknown>[]; });
+    const weekdataPerEntiteit = weekPerCampagne !== null;
     const feitenblad = bouwFeitenblad({
       focusMaand: analysisMonth,
       valuta,
@@ -2553,6 +2594,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       conversieactieMaanden: conversieRes.maanden ?? undefined,
       // Ronde 3: de hele weken van de focusmaand als niveau "week" (weekverdeling.ts), zodat de poort weekgetallen kent.
       weken: weeklyData as Record<string, unknown>[],
+      weekCampagnes: weekPerCampagne,
       productLabels: labelRes?.data,
       productLabelsAfgekapt: labelRes?.afgekapt,
       // Klantfeiten: KF1.. op het blad; een marge gaat in de CPA-band, een doel van de klant telt als doel.
@@ -2620,6 +2662,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       doelgroeplijsten,
       // Auto-Apply (besluit eigenaar 11 december 2026): AA-01; null = niet beoordeeld.
       autoApply: syncStand.autoApply,
+      // Jury 12 december, verbeterpunt 4: de Catch-detector telt de producten met "low_manual_bids".
+      catalogus: syncStand.catalogus,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;
@@ -3593,6 +3637,8 @@ underperformer, daar valt niets over te zeggen. Baseer geen aanbeveling op een \
 
     // Ronde 3: de weken van het account binnen de focusmaand, met de piekweek en wat die waarde was (weekverdeling.ts).
     const weekverdeling = weekverdelingSectie(feitenblad, weeklyData as Record<string, unknown>[], conversieRes.maanden ?? []);
+    // Met dagdata: de weektabel per campagne en de piekparagraaf in plaats van "er is geen weekdata" (eigenaar 13 december).
+    const weekCampagneTekst = weekCampagneSectie(feitenblad, weekPerCampagne);
     await runNarrativeStep(1, "Macro & Portfolio Performance", `Analyseer de macro- en portfolio-performance (account, campagnes en ad groups) voor client "${clientId}".
 De analyse draait op de laatste volledige maand (${["Jan","Feb","Mrt","Apr","Mei","Jun","Jul","Aug","Sep","Okt","Nov","Dec"][lastCompleteMonth - 1]} ${analysisYear}).${enrichment.strategicContext}${targetText}${dimAvailText}
 
@@ -3608,7 +3654,7 @@ ${preparedContext?.kpi_chain_text || ""}
 
 Gebruik de voorberekende keten en bindende actierichtingen als basis. Reken de account-keten niet opnieuw uit.${accountYoySection}
 
-${GEEN_WEEKDATA_INSTRUCTIE}${weekverdeling ? `\n\n${weekverdeling}` : ""}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
+${weekCampagneTekst || GEEN_WEEKDATA_INSTRUCTIE}${weekverdeling ? `\n\n${weekverdeling}` : ""}${sectorTabelMetLabelverwijzing(enrichment.sectorBenchmarks, comparisonFactsText)}${enrichment.leadingIndicators}${enrichment.changeHistory}${enrichment.geoContext}
 
 ## NIVEAU 2 DATA — Campagnes
 
@@ -3670,8 +3716,9 @@ ${adgroupSection}`);
 ## Merchant snapshot status
 ${merchantSync.message}
 
-## Product Performance (verrijkt, per product en campagne; de ${productenStap6.rijen.length} duurste van ${productenStap6.totaal} in ${analysisMonth}${enrichedProductRes.afgekapt ? ", de productrijen zelf afgekapt" : ""})
+## Product Performance (verrijkt, per product en campagne; de ${productenStap6.rijen.length} duurste van ${productenStap6.totaal} in ${analysisMonth}${enrichedProductRes.afgekapt ? ", de productrijen zelf afgekapt in de database-lezer" : ""})
 De kolommen met een maand (${analysisMonth} en de maand ervoor) zijn die maand; kosten, conversies, waarde en roas ZONDER maand zijn de som over de laatste 3 maanden, geen cijfer van ${analysisMonth}.
+${productStaartRegels(productenStap6.staart)}
 \`\`\`
 ${toPromptTable(productenStap6.rijen)}
 \`\`\``
@@ -3770,7 +3817,7 @@ ${zoektermTabel(verspildeTermen)}
 
       await runSplitSearchTermStep(`Analyseer de vraag- en zoektermdiagnose (auction insights, keyword performance en search terms) voor client "${clientId}".
 
-${GEEN_WEEKDATA_INSTRUCTIE}
+${weekdataPerEntiteit ? GEEN_WEEKDATA_BEHALVE_CAMPAGNE : GEEN_WEEKDATA_INSTRUCTIE}
 
 ${auctionSection}
 
@@ -3794,9 +3841,10 @@ ${jaarOpJaar.sectie}`);
     } else {
       await runNarrativeStep(8, "Creative Performance", `Analyseer de creative performance voor client "${clientId}".
 
-## Creative Performance (laatste 3 maanden)
+## Creative Performance (per advertentie en campagne opgeteld, laatste 3 maanden; de ${advertentiesStap8.rijen.length} duurste van ${advertentiesStap8.totaal} in ${analysisMonth})
+${advertentieStaartRegels(advertentiesStap8.staart)}
 \`\`\`
-${toPromptTable(creativeData)}
+${toPromptTable(advertentiesStap8.rijen)}
 \`\`\``);
     }
 
@@ -3855,7 +3903,7 @@ ${toPromptTable(countryData)}
 
       await runNarrativeStep(9, "Doelgroep- & Geosegmenten", `Analyseer de doelgroep- en geografische segmenten (audience en land/regio) voor client "${clientId}".
 
-${GEEN_WEEKDATA_INSTRUCTIE}
+${weekdataPerEntiteit ? GEEN_WEEKDATA_BEHALVE_CAMPAGNE : GEEN_WEEKDATA_INSTRUCTIE}
 
 ${audienceSection}
 
@@ -3927,7 +3975,7 @@ ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategie
     const stappenZonderDataVoorSynthese = steps.filter((step) => step.model === "runtime-fallback").map((step) => step.stepNumber);
     const stapactieLijst = nummerStapacties(parsedSteps, stappenZonderDataVoorSynthese);
     // Met het oordeel van de actiepoort per actie: stap 13 hoeft niet zelf af te leiden wat de code weigert.
-    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort }));
+    const stapactieBlok = stapactieLijstVoorSynthese(stapactieLijst, nummerBevindingen(parsedSteps, stappenZonderDataVoorSynthese), (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent }));
     const conclusion = metFeiten(await runStep({
       ...shared,
       // De synthese over alle stapconclusies: meerstaps redeneren, de acties waarop het bureau
@@ -4029,12 +4077,14 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
           schemaBlokken: schemaBlokkenMetAdvies(schemaSamenvatting(scheduleData as Record<string, unknown>[])),
         },
         kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
+        // Jury 12 december, fout b: een actie op producten krijgt alleen de kosten van die producten (focusmaand en lopende maand).
+        productKosten: productKostenUit(enrichedProductData as Record<string, unknown>[], analysisMonth, lopendeProductRijen),
         focusMaand: analysisMonth,
         stapactieLijst,
-        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort }),
+        keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent }),
       },
-      // Er zijn geen campagnecijfers per week; alleen het account heeft weekrijen.
-      weekdataPerEntiteit: false,
+      // Met dagdata per campagne (weekcampagnes.ts) zijn weekclaims per campagne gedekt; anders alleen het account.
+      weekdataPerEntiteit,
     });
     const officialStepValidations = stepValidations.filter((validation) => validation.stepNumber >= 1 && validation.stepNumber <= 13);
     const googleNarrativeSteps = parsedSteps.map((step) => ({
@@ -4060,9 +4110,10 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       // Met de volledigheid (de tabellen zelf) de echte gaten; zonder (demo, terugtest) het oude dimensieprofiel.
       ...(enrichment.volledigheid ? ontbrekendUitVolledigheid(enrichment.volledigheid.oordelen) : ontbrekendeDimensies(enrichment.dimensionProfile?.dimensions, { heeftPmax })),
       ...dekkingUitBlad(feitenblad.afgekapt, { uurschema: scheduleRes, focusMaand: analysisMonth }),
-      ...afgekapteInvoer([
-        { naam: "productprestaties (stap 6)", geladen: productenStap6.totaal, limiet: MAX_PRODUCT_RIJEN, op: "kosten", afgekapt: productenStap6.totaal > MAX_PRODUCT_RIJEN || !!enrichedProductRes.afgekapt },
-      ]),
+      // Besluit eigenaar (13 december 2026): de prompt toont de duurste producten en daaronder de totalen en de staart van
+      // ALLE producten; "deels bekeken" alleen nog als de database-lezer zelf op zijn plafond stopte.
+      ...(enrichedProductRes.afgekapt ? [{ naam: "productprestaties (stap 6)", reden: `deels: de lezer stopte op zijn plafond van ${MAX_PRODUCTRIJEN_ALLE} rijen; de rest niet bekeken` }] : []),
+      ...(creativeRes.afgekapt ? [{ naam: "advertenties (stap 8)", reden: "deels: de lezer stopte op zijn plafond; de rest niet bekeken" }] : []),
     ]);
     // Bovenaan een samenvatting van hooguit tien regels uit berekende cijfers en de eindaanbevelingen,
     // daarna de nabewerking (geen "target" zonder ingestelde doelen, geen weekclaim zonder weekdata)
@@ -4080,8 +4131,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const actieKeuze = kiesActies({ aanbevelingen: structured.final_sop.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken });
     // Blok C10: de stapacties die de actiepoort als verboden actie weigerde, staan onder "Wat we nu
     // bewust niet doen" met de reden; blok C9: de vaste vragen die het blad niet beantwoordt.
+    // Jury 12 december, fout a: een stapactie die een recente eigen wijziging terugdraait, staat als evaluatiepunt met datum.
+    const evaluatiepunten = stapactieLijst.flatMap((a) => {
+      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent });
+      return p.evaluatie ? [{ ...p.evaluatie, voorgesteld: a.actie }] : [];
+    });
     const geweigerdeActies = stapactieLijst.flatMap((a) => {
-      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort });
+      const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent });
       return p.uitkomst === "weg" && p.regel && VERBODEN_ACTIEREGELS.has(p.regel) ? [{ actie: a.actie, object: a.campagne, regel: p.regel, reden: p.reden ?? "" }] : [];
     });
     // Ronde 3: de kansenlaag (kansen.ts): een rangorde met een vraag, geen omzetbedragen op minder dan 30 verkopen; bij
@@ -4099,11 +4155,19 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       impressieAandeel: isData as Record<string, unknown>[], campagneMeta: campaignMetaData as Record<string, unknown>[],
       catalogus: syncStand.catalogus, campagnesMetDoelgroep: await laadCampagnesMetDoelgroep(supabase, clientId, monthsAgo(3), periodEnd),
       metingRood: metingRoodVoorPoort, wijzigingen: recenteWijzigingen, vandaag: vandaagKans,
+      // Jury 12 december, verbeterpunten 5 en 6: break-even uit de marge van het blad (D19), en één oordeel per campagne.
+      marge: margeVoorKansen(feitenblad),
+      geenSchaalkans: geenSchaalkansUit(diagnoses),
     });
-    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen) });
+    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen), evaluatiepunten });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
     // De hele weken van het account in de focusmaand staan op het blad (ronde 3): een claim over zo'n week heeft een bron.
-    const accountWeken = new Set(weekenInMaand(weeklyData as Record<string, unknown>[], analysisMonth).map((w) => w.start));
+    // Met de weektabel per campagne ook die weken en dezelfde weken vorig jaar (weekcampagnes.ts): een claim over zo'n week
+    // heeft een bron; een claim over een andere week (een weeknummer, een week buiten de tabel) blijft weg.
+    const accountWeken = new Set([
+      ...weekenInMaand(weeklyData as Record<string, unknown>[], analysisMonth).map((w) => w.start),
+      ...(weekPerCampagne ? [...weekPerCampagne.weken, ...weekPerCampagne.vorigJaarGedekt] : []),
+    ]);
     const nabewerking = { targetsIngesteld, weekdataPerEntiteit: false, accountWeken, momPerCampagne: momPerCampagne(campaignData as Record<string, unknown>[], analysisMonth) };
     // Ronde 3 (presentatie): het klantdocument is het berekende deel plus per stap één Nederlandse alinea. De lange
     // stappenbijlage (Engelse koppen, "Thread", "null", dubbele taken) gaat naar het technische deel (sectie

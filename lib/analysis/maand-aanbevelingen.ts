@@ -105,8 +105,119 @@ const nl2 = (v: number): string => new Intl.NumberFormat("nl-NL", { minimumFract
  * 1.208). Bij een pauzeeractie komt de besparing uit de maandtabel (de kosten van het object in de
  * focusmaand); in alle andere gevallen gaat het bedrag eruit.
  */
-function doelVoor(handeling: string, object: string, impact: string, metriek: string, kosten: ReadonlyMap<string, number> | undefined, focusMaand: string | undefined): string {
+/**
+ * De kosten per product (google_ads_product_performance), voor het verwachte effect van een actie op producten (jury
+ * maandrun 12 december 2026, fatale fout b en verbeterpunt 2): "Pauzeer of sluit product X en Y uit in Shopping Z" kreeg
+ * "Bespaart de kosten van Shopping Z: 1.559,53", de kosten van de hele CAMPAGNE, terwijl de twee producten samen 1.001,78
+ * kostten. Sleutel: het product-id en de producttitel, klein.
+ */
+export interface ProductKosten {
+  focus: ReadonlyMap<string, number>;
+  /** De lopende maand (na de focusmaand), tot `lopendTot`; leeg of weggelaten: niet gelezen. */
+  lopend?: ReadonlyMap<string, number>;
+  lopendTot?: string;
+  /**
+   * Per campagne en product (sleutel `campagne\u0000product`, klein), review ronde 2: verbeterpunt 2 vroeg de kosten per
+   * product EN campagne; een product dat ook in de Catch-campagne loopt, kreeg anders de kosten van beide campagnes.
+   */
+  focusPerCampagne?: ReadonlyMap<string, number>;
+  lopendPerCampagne?: ReadonlyMap<string, number>;
+  /** Titel -> id (klein): een actie die id en titel van hetzelfde product noemt, telt dat product één keer. */
+  idVanTitel?: ReadonlyMap<string, string>;
+}
+
+const CAMPAGNE_SCHEIDING = "\u0000";
+const klein = (v: unknown): string => String(v ?? "").trim().toLowerCase();
+
+/** Maakt de kaarten van ProductKosten uit productrijen (per dag of per maand), focusmaand en lopende maand apart. */
+export function productKostenUit(rijen: readonly Record<string, unknown>[], focusMaand: string, lopendeRijen: readonly Record<string, unknown>[] = []): ProductKosten {
+  const tel = (lijst: readonly Record<string, unknown>[], filter: (m: string) => boolean) => {
+    const m = new Map<string, number>();
+    const pc = new Map<string, number>();
+    for (const r of lijst) {
+      const maand = String(r.date ?? r.month ?? "").slice(0, 7);
+      if (!filter(maand)) continue;
+      const k = Number(r.cost) || 0;
+      const campagne = klein(r.campaign_name);
+      const id = klein(r.product_item_id ?? r.product_id), titel = klein(r.product_title);
+      if (id && titel && id !== titel) idVanTitel.set(titel, id);
+      for (const s of new Set([klein(r.product_item_id ?? r.product_id), klein(r.product_title)])) {
+        if (!s) continue;
+        m.set(s, (m.get(s) ?? 0) + k);
+        if (campagne) pc.set(`${campagne}${CAMPAGNE_SCHEIDING}${s}`, (pc.get(`${campagne}${CAMPAGNE_SCHEIDING}${s}`) ?? 0) + k);
+      }
+    }
+    return { m, pc };
+  };
+  const idVanTitel = new Map<string, string>();
+  const datums = lopendeRijen.map((r) => String(r.date ?? r.month ?? "").slice(0, 10)).filter(Boolean).sort();
+  const f = tel(rijen, (m) => m === focusMaand), l = tel(lopendeRijen, (m) => m > focusMaand);
+  return { focus: f.m, lopend: l.m, lopendTot: datums[datums.length - 1], focusPerCampagne: f.pc, lopendPerCampagne: l.pc, idVanTitel };
+}
+
+/** Het product-id in een Shopping-actie: de vorm van de feed ("shopify_us_..."), of een sleutel uit de kaart. */
+const PRODUCT_ID = /\b(?:shopify_[a-z]{2}_\d+_\d+|[a-z]{2,}_[a-z0-9_]{6,})\b/gi;
+/** Een actie die kosten op producten wegneemt of verlaagt (pauzeren, uitsluiten, een laag bod, een eigen groep). */
+const BESPAAR_OP_PRODUCT = /\bpauzeer\w*|\buitsluit\w*|\bsluit\b[^.;]*\buit\b|\bexclu\w*|\blaag\s+bod|\bverlaag\w*\s+(?:\w+\s+){0,3}bod|\bbucket|\beigen\s+(?:product)?groep/i;
+const PRODUCTACTIE = /\bproduct(?:en|groep\w*)?\b|\bsku\b|\bitem\b/i;
+const escape = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Het instructiedeel van een actie: zonder de naam van de campagne (review ronde 2: "Pauzeer Shopping - Alle producten"
+ * telde door "producten" in de NAAM als productactie) en zonder de reden na een dubbele punt, "omdat" of "want" ("Pauzeer
+ * Shopping X: de producten converteren niet" is een campagneactie).
+ */
+function instructieDeel(handeling: string, object: string | undefined): string {
+  let t = handeling;
+  if (object && object.trim()) t = t.replace(new RegExp(escape(object.trim()), "gi"), " ");
+  return t.split(/:\s|;|\s(?:omdat|want|aangezien|doordat)\s/i)[0];
+}
+
+/** Sleutels uit de kaarten (id of titel) die letterlijk in de tekst staan: ook numerieke ids en titels, niet alleen shopify_. */
+function sleutelsInTekst(tekst: string, kosten: ProductKosten): string[] {
+  const kandidaten = new Set<string>([...kosten.focus.keys(), ...(kosten.lopend?.keys() ?? [])]);
+  const gevonden: string[] = [];
+  for (const k of kandidaten) {
+    if (k.length < 4) continue;
+    if (new RegExp(`(?<![\\p{L}\\p{N}_])${escape(k)}(?![\\p{L}\\p{N}_])`, "iu").test(tekst)) gevonden.push(k);
+  }
+  return gevonden;
+}
+
+/**
+ * Het verwachte effect van een actie op producten: alleen uit de rijen van die producten, nooit uit de campagne. Met een
+ * campagne (het object van de actie) de kosten van die producten IN die campagne. Null: geen productactie.
+ */
+export function productEffect(handeling: string, kosten: ProductKosten | undefined, focusMaand: string | undefined, campagne?: string): string | null {
+  const instructie = instructieDeel(handeling, campagne);
+  if (!PRODUCTACTIE.test(instructie) || !BESPAAR_OP_PRODUCT.test(instructie)) return null;
+  const tekst = handeling.toLowerCase();
+  if (!kosten) return "Minder kosten op deze producten; geen bedrag: de productrijen zijn voor deze actie niet gelezen.";
+  const ids = [...new Set([...tekst.matchAll(PRODUCT_ID)].map((m) => m[0].toLowerCase()))];
+  const uitKaart = sleutelsInTekst(tekst, kosten);
+  const bekend = [...new Set([...ids.filter((i) => kosten.focus.has(i) || kosten.lopend?.has(i)), ...uitKaart])];
+  // Een id en de titel van hetzelfde product: alleen het id telt (de kaarten tellen id en titel apart, anders dubbel).
+  const sleutels = bekend.filter((k) => { const id = kosten.idVanTitel?.get(k); return !(id && bekend.includes(id)); });
+  if (sleutels.length === 0) {
+    return ids.length > 0
+      ? "Minder kosten op deze producten; geen bedrag: de producten staan niet in de productrijen van de focusmaand."
+      : "Minder kosten op deze producten; geen bedrag: de actie noemt geen product dat in de productrijen te herkennen is.";
+  }
+  const c = klein(campagne);
+  const sleutelC = (k: string) => `${c}${CAMPAGNE_SCHEIDING}${k}`;
+  const perCampagne = !!c && sleutels.some((k) => kosten.focusPerCampagne?.has(sleutelC(k)) || kosten.lopendPerCampagne?.has(sleutelC(k)));
+  const focus = sleutels.reduce((x, k) => x + ((perCampagne ? kosten.focusPerCampagne?.get(sleutelC(k)) : kosten.focus.get(k)) ?? 0), 0);
+  const lopend = sleutels.reduce((x, k) => x + ((perCampagne ? kosten.lopendPerCampagne?.get(sleutelC(k)) : kosten.lopend?.get(k)) ?? 0), 0);
+  const waar = perCampagne ? ` in ${campagne}` : c ? " over alle campagnes (per campagne niet te scheiden)" : "";
+  const zacht = /\blaag\s+bod|\bbucket|\beigen\s+(?:product)?groep|\bverlaag\w*\s+(?:het\s+)?bod/i.test(handeling);
+  return `${zacht ? "Hoogstens de" : "De"} kosten van ${sleutels.length === 1 ? "dit product" : `deze ${sleutels.length} producten`}${waar}: €${nl2(focus)}${focusMaand ? ` in ${focusMaand}` : " in de focusmaand"} (berekend uit de productrijen, niet uit de campagne)${kosten.lopend && kosten.lopendTot ? `; in de lopende maand tot ${kosten.lopendTot} al €${nl2(lopend)}` : ""}${zacht ? "; met een laag bod blijft een deel van die kosten, dit is een bovengrens" : ""}, tenzij een ander product of een andere campagne dat verkeer overneemt.`;
+}
+
+function doelVoor(handeling: string, object: string, impact: string, metriek: string, kosten: ReadonlyMap<string, number> | undefined, focusMaand: string | undefined, productKosten?: ProductKosten): string {
   const generiek = `Beter resultaat op ${object}, gemeten via ${metriek}.`;
+  // Een actie op producten krijgt nooit het bedrag van de campagne (het kind draagt geen bedrag van zijn ouder).
+  const product = productEffect(handeling, productKosten, focusMaand, object);
+  if (product) return product;
   const pauze = /\bpauzeer\b/i.test(handeling);
   const k = kosten?.get(object);
   if (pauze && k != null && k > 0) {
@@ -199,6 +310,8 @@ export interface StapAanbevelingOpties {
   segmentAdvies?: SegmentAdvies;
   /** De kosten per campagne in de focusmaand (ads_campaign_monthly), voor de besparing van een pauze. */
   kostenFocusmaand?: ReadonlyMap<string, number>;
+  /** De kosten per product (productKostenUit): het verwachte effect van een productactie komt alleen hieruit. */
+  productKosten?: ProductKosten;
   focusMaand?: string;
   /**
    * De genummerde stapacties die stap 13 kreeg (lib/analysis/stapacties.ts). Met deze lijst geldt het
@@ -337,7 +450,7 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
       route,
       handeling,
       object,
-      doel: poort?.doel ?? doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand),
+      doel: poort?.doel ?? doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand, opties.productKosten),
       meet_via: metriek,
       voorwaarde: poort?.voorwaarde ? `${basisVoorwaarde} ${poort.voorwaarde}` : basisVoorwaarde,
       beslisregel: beslisregelVoor(route, object, metriek),

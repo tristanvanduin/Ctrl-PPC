@@ -275,7 +275,9 @@ check("C3: dynamisch en RLSA staan als 'niet in de data' en als vraag, niet als 
 // productprijzen (gemiddeld 5.000) wel.
 check("C3 (8b): zonder AOV geen 'dure producten'", !/dure producten/.test(rm!.toelichting) && rm!.zekerheid === "middel");
 const rmDuur = maak(lfBlokCInvoer({ productLabels: lfProductPrijzen(LF_PRIJZEN) })).D.find((d) => d.detector === "remarketing");
-check("C3: dure producten (gemiddelde productprijs boven de grens)", /Gemiddelde orderwaarde .*: dure producten koop je niet na één klik/.test(rmDuur?.toelichting ?? "") && rmDuur?.zekerheid === "hoog", rmDuur?.toelichting);
+// Jury maandrun 12 december 2026, punt 8: het is de gemiddelde PRODUCTPRIJS, geen orderwaarde (een telefoonverkoop was gemiddeld bijna twee keer zo veel).
+check("8: geen \"orderwaarde\" voor de productprijs", !/orderwaarde/i.test(rmDuur?.toelichting ?? ""));
+check("C3: dure producten (gemiddelde productprijs boven de grens)", /Gemiddelde productprijs .*: dure producten koop je niet na één klik/.test(rmDuur?.toelichting ?? "") && rmDuur?.zekerheid === "hoog", rmDuur?.toelichting);
 const rk = rm!.gevolgen.kandidaatActies[0];
 // Eigenaar, vraag 6 (10 dec 2026), keuze B: bij een rode meting de lijsten, RLSA op observatie en de feed NU (kost niets,
 // stuurt niet); de dynamische uitbreiding met budget NA de meetfix, wel voorbereid. Was: alles "zodra de meting groen is".

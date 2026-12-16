@@ -21,7 +21,7 @@ import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { opsomming } from "@/lib/util/tekst";
 import { geldigMomentOfNull } from "@/lib/sync/lege-datum";
 import {
-  BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD, BASIS_CAT_BEPERKT, BASIS_CAT_LABEL, BASIS_CAT_MET_FOUT,
+  BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD, BASIS_CAT_BEPERKT, BASIS_CAT_LABEL, BASIS_CAT_MET_FOUT, BASIS_CAT_GEEN_CAMPAGNE,
   BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_PRODUCTEN, BASIS_CAT_ZONDER_VERTONINGEN, BASIS_LIJST_TE_KLEIN, BASIS_ZW_ACTIEF, BASIS_ZW_AFGEKEURD,
   BASIS_ZW_LAGE_QS, BASIS_ZW_ZELDEN, BASIS_LIJST_TE_KLEIN_GETARGET, BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, lijstTeKlein,
   BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN, BASIS_AA_ACTIEF, BASIS_AA_ONGEWENST, BASIS_AA_WIJZIGINGEN,
@@ -347,18 +347,21 @@ export interface CatalogusDeel {
 export function catalogusDeel(blad: FeitenBlad): CatalogusDeel | null {
   const totaal = feitOp(blad, BASIS_CAT_PRODUCTEN);
   if (!totaal) return null;
-  const niet = feitOp(blad, BASIS_CAT_NIET_GESCHIKT), bep = feitOp(blad, BASIS_CAT_BEPERKT), fout = feitOp(blad, BASIS_CAT_MET_FOUT);
+  const niet = feitOp(blad, BASIS_CAT_NIET_GESCHIKT), bep = feitOp(blad, BASIS_CAT_BEPERKT), fout = feitOp(blad, BASIS_CAT_MET_FOUT), geenCampagne = feitOp(blad, BASIS_CAT_GEEN_CAMPAGNE);
   const labels = feitOp(blad, BASIS_CAT_LABEL), zonder = feitOp(blad, BASIS_CAT_ZONDER_VERTONINGEN);
   const pos = (x: BladFeit | null) => !!x && x.waarde > 0;
   const delen = [
     `De catalogus in Google Ads telt ${v(totaal)} producten (gemeten)`,
-    pos(niet) ? `${v(niet)} toont Google niet` : "",
+    pos(niet) ? `${v(niet)} toont Google niet${pos(geenCampagne) ? `, waarvan ${v(geenCampagne)} omdat ze in geen enkele campagne zitten (een keuze over assortiment of productgroepen, geen fout in de feed)` : ""}` : "",
     pos(bep) ? `${v(bep)} beperkt` : "",
-    pos(fout) ? `${v(fout)} met een fout in de feed` : "",
+    pos(fout) ? `${v(fout)} met een echte fout in de feed (geen campagne- of biedissue)` : "",
     labels ? `${v(labels)} van de producten heeft een custom label` : "",
     pos(zonder) ? `${v(zonder)} zonder vertoningen in de laatste dertig dagen` : "",
   ].filter(Boolean);
-  return { tekst: `${delen.join("; ")}.`, bewijs: ids(totaal, niet, bep, fout, labels, zonder), problemen: pos(niet) || pos(fout), labels };
+  // Een product dat alleen in geen campagne zit, is geen feedprobleem: de feedactie alleen bij een echte fout of een
+  // afkeuring met een andere reden (jury 12 december, punt 8).
+  const nietOmFeed = pos(niet) && (niet!.waarde > (geenCampagne?.waarde ?? 0));
+  return { tekst: `${delen.join("; ")}.`, bewijs: ids(totaal, niet, bep, fout, geenCampagne, labels, zonder), problemen: nietOmFeed || pos(fout), labels };
 }
 
 export const CATALOGUS_OBJECT = "Productfeed (fouten en afkeuringen)";

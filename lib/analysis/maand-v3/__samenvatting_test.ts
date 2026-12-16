@@ -8,7 +8,7 @@
 
 import { bouwFeitenblad } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
-import { kiesActies, kostenregelBijRodeTelling, renderKlantFormat, speeltRegels, zonderRegelcodes, NIET_DOEN_KOP } from "./format";
+import { kiesActies, metTelKanttekening, waardeRegelNietTeLezen, renderKlantFormat, speeltRegels, zonderRegelcodes, NIET_DOEN_KOP } from "./format";
 import { diagnoseContext, lfDiagnoseInvoer } from "./__lf_vorm";
 
 let passed = 0, failed = 0;
@@ -29,12 +29,16 @@ check("geen groene 'schommeling, geen breuk' naast een rode meting", !speelt.som
 check("verliesposten bij een rode meting: kandidaten, nog geen bewijs", speelt.some((r) => /^- Verliesposten \(kandidaten, nog geen bewijs zolang de meting rood is/.test(r)), speelt.join(" | "));
 
 const regels = ["- november 2026: kosten US$ 28.758,10, 80,6 conversies, conversiewaarde US$ 3.860,86, ROAS 0,13.", "- ROAS valt BUITEN de spreiding van de 12 maanden ervoor."];
-check("de kostenregel bij een rode telling, met de reden", kostenregelBijRodeTelling(regels, "telling onbruikbaar") === "- november 2026: kosten US$ 28.758,10. Conversies, conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (telling onbruikbaar).");
+// Besluit eigenaar (13 december 2026): het aantal conversies blijft zichtbaar; alleen conversiewaarde en ROAS gaan weg,
+// met de reden. Op de oude code stond er "Conversies, conversiewaarde en ROAS staan hier bewust niet".
+check("de waarderegel bij een rode meting, met de reden", waardeRegelNietTeLezen(regels, "telling onbruikbaar") === "- Conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (telling onbruikbaar).");
 const tekst = renderKlantFormat({ cijferregels: regels, diagnoses: D, acties: kiesActies({ aanbevelingen: [], diagnoses: D }), onbesprokenVerliesposten: [], blad });
 const samenvatting = tekst.split("## Acties")[0];
-const tellingRood = D.find((d) => d.detector === "meting")?.lichten?.telling === "rood";
-check("de samenvatting noemt de kosten van de maand", !tellingRood || /kosten US\$ 28\.758,10\. Conversies, conversiewaarde en ROAS staan hier bewust niet/.test(samenvatting), samenvatting.slice(0, 400));
-check("geen conversies of ROAS in de samenvatting bij een rode telling (eigenaar, vraag 1)", !tellingRood || !/80,6 conversies|ROAS 0,13/.test(samenvatting));
+check("de samenvatting noemt kosten EN conversies van de maand (eigenaar 13 dec)", /kosten US\$ 28\.758,10, 80,6 conversies/.test(samenvatting), samenvatting.slice(0, 400));
+check("geen conversiewaarde of ROAS in de samenvatting bij een rode meting", !/conversiewaarde US|ROAS 0,13/.test(samenvatting), samenvatting.slice(0, 400));
+check("nooit meer 'Conversies, conversiewaarde en ROAS staan hier bewust niet'", !/Conversies, conversiewaarde en ROAS staan hier bewust niet/.test(tekst));
+check("de kanttekening komt achter de eerste regel met conversies", metTelKanttekening(regels, "het aantal mist mogelijk \"X\" (normaal 9 per maand, nu 0)")[0]
+  === "- november 2026: kosten US$ 28.758,10, 80,6 conversies, conversiewaarde US$ 3.860,86, ROAS 0,13 (kanttekening: het aantal mist mogelijk \"X\" (normaal 9 per maand, nu 0)).");
 
 // Regelcodes alleen in de bijlage.
 const nietDoen = tekst.split(NIET_DOEN_KOP)[1]?.split("## ")[0] ?? "";
@@ -45,7 +49,7 @@ check("ook de bijlage van het klantdocument zonder regelcodes, wel met het diagn
 check("zonderRegelcodes: losse en samengestelde groepen", zonderRegelcodes("Niet doen (A-01, A-06). En dit (R2, B-06). En (vraag 12). Weg (A-06: geen_slim_bieden_zonder_volume). Blijft (twee weken).")
   === "Niet doen. En dit. En. Weg. Blijft (twee weken).", zonderRegelcodes("Niet doen (A-01, A-06). En dit (R2, B-06). En (vraag 12). Weg (A-06: geen_slim_bieden_zonder_volume). Blijft (twee weken)."));
 check("zonderRegelcodes: een aantal of eenheid tussen haakjes blijft (3x, 4k), een beslisboomcode (8c) niet", zonderRegelcodes("Twee keer (3x) en (4k) bereik; fragmentatie (8c).") === "Twee keer (3x) en (4k) bereik; fragmentatie.", zonderRegelcodes("Twee keer (3x) en (4k) bereik; fragmentatie (8c)."));
-check("de kostenregel: geen haakjes in haakjes als de reden zelf haakjes heeft", kostenregelBijRodeTelling(regels, "november 2026 is niet te lezen: \"Telefoonverkoop\" leverde niets (een import die nog niet binnen is?)") === "- november 2026: kosten US$ 28.758,10. Conversies, conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (november 2026 is niet te lezen: \"Telefoonverkoop\" leverde niets, een import die nog niet binnen is?).");
+check("de waarderegel: geen haakjes in haakjes als de reden zelf haakjes heeft", waardeRegelNietTeLezen(regels, "november 2026 is niet te lezen: \"Telefoonverkoop\" leverde niets (een import die nog niet binnen is?)") === "- Conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (november 2026 is niet te lezen: \"Telefoonverkoop\" leverde niets, een import die nog niet binnen is?).");
 check("zonderRegelcodes: een code vóór een uitleg laat de uitleg staan", zonderRegelcodes("overstap weg (A-06: te weinig conversies)") === "overstap weg (te weinig conversies)");
 
 console.log(`\nsamenvatting: ${passed} geslaagd, ${failed} gefaald`);

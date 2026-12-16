@@ -67,7 +67,10 @@ check("de samenvatting staat eerst", md.startsWith(SAMENVATTING_KOP));
 check(`samenvatting hooguit ${MAX_SAMENVATTING_REGELS} regels`, regels.length <= MAX_SAMENVATTING_REGELS && regels.length >= 4, String(regels.length));
 check("samenvatting: de verliesposten, en welke geen stap bespreekt", /verliesposten .*Alfa.*geen stap bespreekt .*Alfa/i.test(samenvatting), samenvatting);
 // C14: de meting is de hoofddiagnose, de verliesposten de tweede.
-check("samenvatting: de meting rood (hoofddiagnose) en de mix in Shopping, uit code", /- Hoofddiagnose: waardemeting onbruikbaar/.test(samenvatting) && /SHOPPING/.test(samenvatting), samenvatting);
+// Jury maandrun 12 december 2026, punt 10: de klantversie heeft hoogstens vijf regels; de mix staat dan in de bijlage.
+check("samenvatting: de meting rood (hoofddiagnose) bovenaan, de mix in Shopping in het document", /- Hoofddiagnose: waardemeting onbruikbaar/.test(samenvatting) && /SHOPPING/.test(md), samenvatting);
+check("10: de klantversie heeft hoogstens vijf regels samenvatting", samenvatting.split("\n").filter((x) => x.startsWith("- ")).length <= 5, samenvatting);
+check("10: de reden van de waarderegel herhaalt de hoofddiagnose niet", !/niet te vertrouwen \(waardemeting onbruikbaar/.test(samenvatting), samenvatting);
 check("samenvatting: het accounttype als aanname met vraag (GO7)", /Aanname: Het accounttype is niet ingesteld/.test(samenvatting));
 // Ronde 3: het meetvenster staat één keer in de kolomkop van Wanneer, niet in elke rij.
 check("de actietabel met de vaste kolommen, met de laag (C2)", md.includes(`| # | Laag | Campagne | Ingreep | Waarom | Verwacht effect | Risico | ${WANNEER_KOP} | Wie |`));
@@ -80,7 +83,8 @@ check("geen valutateken buiten de valuta van het account", !/€/.test(md));
 
 // Review B2: bij een rode meting opent de samenvatting niet met ROAS (A-01: "geen ROAS als nieuws bij rood").
 check("rode meting: geen ROAS-cijfer of ROAS-spreiding in de samenvatting", !/ROAS\s+[-\d]|ROAS valt/.test(samenvatting), samenvatting);
-check("rode meting: de maandcijfers blijven, zonder het ROAS-deel", /kosten 28\.758, 80,6 conversies, conversiewaarde 3\.861\./.test(samenvatting), samenvatting);
+// Besluit eigenaar (13 december 2026): bij een rode meting gaat ook de conversiewaarde eruit; het aantal blijft.
+check("rode meting: de maandcijfers blijven, zonder ROAS en zonder conversiewaarde", /kosten 28\.758, 80,6 conversies\./.test(samenvatting) && !/conversiewaarde 3\.861/.test(samenvatting), samenvatting);
 // De lichten zijn de bron (vraag 1): de groene variant zet ze ook op groen.
 const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const, lichten: { telling: "groen" as const, waarde: "groen" as const, waardeTelt: true, actiesBekend: true } } : d));
 const mdGroen = renderKlantFormat({ cijferregels, diagnoses: groen, acties: keuze, onbesprokenVerliesposten: onbesproken, blad });

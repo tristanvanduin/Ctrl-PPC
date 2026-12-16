@@ -36,6 +36,8 @@ export const BASIS_GESCHIKT_VERSCHIL = "geschikte vertoningen tegen de mediaan v
 export const BASIS_MEERKOSTEN = "meerkosten: kosten min conversies maal de account-CPA";
 // Blok C-b (detectoren-blok-c.ts):
 export const BASIS_STRUCTUUR = "conversies over het structuurvenster (de laatste vijf volle maanden)";
+/** Het kostenaandeel van de campagne in hetzelfde venster als de conversies ernaast (jury maandrun 12 december 2026, punt 8). */
+export const BASIS_STRUCTUUR_AANDEEL = "van de kosten van het account over hetzelfde venster (de laatste vijf volle maanden)";
 export const BASIS_DOELGROEP_AANDEEL = "van de doelgroepkosten van de campagne";
 export const BASIS_OVERLAP = "van de zoektermkosten in Search, op termen die in meer dan één Search-campagne staan";
 export const BASIS_OVERLAP_TERMEN = "zoektermen in meer dan één Search-campagne";
@@ -84,7 +86,15 @@ export const BASIS_LABEL_DEKKING_AFGEKAPT = "van de kosten van de geladen Shoppi
 export const BASIS_CAT_PRODUCTEN = "producten in de catalogus van Google Ads (shopping_product), stand van de laatste wekelijkse ophaal";
 export const BASIS_CAT_NIET_GESCHIKT = "producten in de catalogus die Google niet toont (status niet geschikt), stand";
 export const BASIS_CAT_BEPERKT = "producten in de catalogus die Google beperkt toont, stand";
-export const BASIS_CAT_MET_FOUT = "producten in de catalogus met een fout in de feed (issue met ernst ERROR), stand";
+export const BASIS_CAT_MET_FOUT = "producten in de catalogus met een fout in de feed (issue met ernst ERROR, geen campagne- of biedissue), stand";
+/** Producten die in geen enkele campagne zitten (issue not_eligible_in_any_campaign): een keuze over assortiment of productgroepen, geen feedfout. */
+export const BASIS_CAT_GEEN_CAMPAGNE = "producten in de catalogus die in geen enkele campagne zitten (not_eligible_in_any_campaign), stand";
+/**
+ * Issues van Google die over de campagne of het bod gaan, niet over de feed (jury maandrun 12 december 2026, punt 8: 547
+ * van de 551 "feedfouten" waren not_eligible_in_any_campaign). Een product telt alleen als feedfout met een ander ERROR-issue.
+ */
+export const CAMPAGNE_ISSUES: ReadonlySet<string> = new Set(["not_eligible_in_any_campaign", "low_manual_bids"]);
+const issueLijst = (v: unknown): string[] => String(v ?? "").toLowerCase().split(/[\s,;|]+/).map((x) => x.trim()).filter(Boolean);
 export const BASIS_CAT_LABEL = "van de producten in de catalogus, met minstens één custom label (stand)";
 export const BASIS_CAT_ZONDER_VERTONINGEN = "producten in de catalogus zonder vertoningen in de dertig dagen tot de ophaal";
 export const BASIS_ADV_AFGEKEURD = "actieve advertenties in actieve campagnes die Google afkeurde (stand)";
@@ -130,17 +140,20 @@ export const BASIS_AA_ONGEWENST = "automatisch toegepaste aanbevelingen aan die 
  */
 export const BASIS_AA_WIJZIGINGEN = "wijzigingen door Auto-Apply die niet onder de toegestane vallen (sinds het begin van de focusmaand, wijzigingsgeschiedenis)";
 
+/** Jaar op jaar op gelijke definitie: zonder de acties die sindsdien uit de kolom Conversies zijn gehaald (uitKolomGehaald). */
+export const BASIS_YOY_GELIJKE_DEFINITIE = "op gelijke definitie: zonder de conversieacties die sindsdien uit de kolom Conversies zijn gehaald";
+
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_LEADRIJEN, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, BASIS_MIX_YOY, BASIS_MIX_MOM,
   BASIS_GESCHIKT, BASIS_GESCHIKT_VERSCHIL, BASIS_MEERKOSTEN,
-  BASIS_STRUCTUUR, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN,
+  BASIS_STRUCTUUR, BASIS_STRUCTUUR_AANDEEL, BASIS_DOELGROEP_AANDEEL, BASIS_OVERLAP, BASIS_OVERLAP_TERMEN,
   BASIS_AOV_PRODUCTPRIJS, BASIS_AOV_PRODUCTEN, BASIS_AOV_OMZET, BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT, BASIS_CPA_BAND_ONDER, BASIS_CPA_BAND_BOVEN,
   BASIS_CPA_BAND_ONDER_TERUGVAL, BASIS_CPA_BAND_BOVEN_TERUGVAL,
   BASIS_UITSL_LOS, ...UITSLUITING_MATCHTYPES.map(basisUitslLosMatch), BASIS_UITSL_LOS_AANDEEL, BASIS_UITSL_KOPPELINGEN, BASIS_UITSL_UNIEK_LOS,
   BASIS_UITSL_UNIEK_LIJST, BASIS_UITSL_LIJSTEN, BASIS_UITSL_DUBBEL, BASIS_UITSL_CONFLICT,
   BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT,
-  BASIS_CAT_PRODUCTEN, BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_BEPERKT, BASIS_CAT_MET_FOUT, BASIS_CAT_LABEL, BASIS_CAT_ZONDER_VERTONINGEN,
+  BASIS_CAT_PRODUCTEN, BASIS_CAT_NIET_GESCHIKT, BASIS_CAT_BEPERKT, BASIS_CAT_MET_FOUT, BASIS_CAT_GEEN_CAMPAGNE, BASIS_CAT_LABEL, BASIS_CAT_ZONDER_VERTONINGEN,
   BASIS_ADV_AFGEKEURD, BASIS_ADV_BEPERKT, BASIS_ADV_ZWAK, BASIS_ASSET_AFGEKEURD,
   BASIS_ZW_ACTIEF, BASIS_ZW_ZELDEN, BASIS_ZW_AFGEKEURD, BASIS_ZW_LAGE_QS, BASIS_LIJST_TE_KLEIN, BASIS_LIJST_TE_KLEIN_GETARGET,
   BASIS_ZW_QS_CTR, BASIS_ZW_QS_ADV, BASIS_ZW_QS_LP, BASIS_PMAX_ZT_KOSTEN, BASIS_PMAX_ZT_OVERLAP,
@@ -148,6 +161,7 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_ZW_GROEPEN_TE_VOL, BASIS_ZW_IN_VOLLE_GROEPEN,
   // Auto-Apply: stonden er tot de review van 11 december 2026 niet in (geen label, nummering niet achteraan).
   BASIS_AA_ACTIEF, BASIS_AA_ONGEWENST, BASIS_AA_WIJZIGINGEN,
+  BASIS_YOY_GELIJKE_DEFINITIE,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -376,19 +390,22 @@ function structuurFeiten(rijen: readonly SegmentRij[], focus: string): Feit[] {
   const inVenster = (p: string) => p >= van && p <= focus;
   const accountMaanden = new Set(rijen.filter((r) => r.niveau === "account" && inVenster(r.periode) && (r.kosten > 0 || r.vertoningen > 0)).map((r) => r.periode));
   if (accountMaanden.size < DREMPELS.structuurVensterMaanden) return [];
-  const per = new Map<string, { conversies: number; maanden: Set<string>; nu: boolean }>();
+  const per = new Map<string, { conversies: number; kosten: number; maanden: Set<string>; nu: boolean }>();
+  const accountKosten = rijen.filter((r) => r.niveau === "account" && inVenster(r.periode)).reduce((x, r) => x + r.kosten, 0);
   for (const r of rijen) {
     if (r.niveau !== "campagne" || !inVenster(r.periode)) continue;
-    const t = per.get(r.naam) ?? { conversies: 0, maanden: new Set<string>(), nu: false };
+    const t = per.get(r.naam) ?? { conversies: 0, kosten: 0, maanden: new Set<string>(), nu: false };
     t.conversies += r.conversies;
+    t.kosten += r.kosten;
     if (r.kosten > 0) t.maanden.add(r.periode);
     if (r.periode === focus && r.kosten > 0) t.nu = true;
     per.set(r.naam, t);
   }
   const periode = structuurVenster(focus);
-  return [...per.entries()].filter(([, t]) => t.maanden.size >= DREMPELS.structuurMinMaandenMetKosten && t.nu).map(([naam, t]): Feit => ({
-    niveau: "campagne", naam, periode, soort: "aantal", metriek: "conversies", relatie: "waarde", waarde: t.conversies, basis: BASIS_STRUCTUUR,
-  }));
+  return [...per.entries()].filter(([, t]) => t.maanden.size >= DREMPELS.structuurMinMaandenMetKosten && t.nu).flatMap(([naam, t]): Feit[] => [
+    { niveau: "campagne", naam, periode, soort: "aantal", metriek: "conversies", relatie: "waarde", waarde: t.conversies, basis: BASIS_STRUCTUUR },
+    ...(accountKosten > 0 ? [{ niveau: "campagne" as const, naam, periode, soort: "percentage" as const, metriek: "kosten" as const, relatie: "aandeel" as const, waarde: (t.kosten / accountKosten) * 100, basis: BASIS_STRUCTUUR_AANDEEL }] : []),
+  ]);
 }
 
 // ── C3: doelgroepkosten per campagne ────────────────────────────────────────
@@ -583,6 +600,66 @@ function conversieactieAandelen(rijen: readonly Rij[], focus: string): Feit[] {
   return uit;
 }
 
+/**
+ * Een MEETBREUK van primair naar secundair (jury maandrun 12 december 2026, verbeterpunt 3): een actie die in dezelfde
+ * maand vorig jaar meetelde in de kolom Conversies, en in de focusmaand 0 conversies telt terwijl haar alle conversies
+ * (all_conversions) doorlopen. Ze is uit de kolom gehaald, niet stilgevallen; een vergelijking jaar op jaar loopt over die
+ * breuk heen. De klant van de jury: een belactie telde in november 2025 36,68 mee, sinds februari 2026 0 (en 39,10 in
+ * alle conversies): jaar op jaar -45,6%, op gelijke definitie -27,7%.
+ */
+export interface UitKolomGehaald {
+  naam: string;
+  /** De eerste maand van de aaneengesloten reeks met 0 conversies en wel alle conversies, tot en met de focusmaand. */
+  vanaf: string;
+  /** De conversies van de actie in dezelfde maand vorig jaar (in de kolom Conversies). */
+  vorigJaar: number;
+}
+
+export function uitKolomGehaald(maanden: readonly Rij[] | null | undefined, focus: string): UitKolomGehaald[] {
+  if (!maanden || maanden.length === 0 || !/^\d{4}-\d{2}$/.test(focus)) return [];
+  const vj = maandPlus(focus, -12);
+  const per = new Map<string, Map<string, { c: number; a: number }>>();
+  for (const r of maanden) {
+    const m = maandVan(r.month);
+    const naam = String(r.conversion_action_name ?? "").trim();
+    if (!naam || m < vj || m > focus) continue;
+    const reeks = per.get(naam) ?? new Map<string, { c: number; a: number }>();
+    const t = reeks.get(m) ?? { c: 0, a: 0 };
+    t.c += n(r.conversions); t.a += n(r.all_conversions);
+    reeks.set(m, t);
+    per.set(naam, reeks);
+  }
+  const uit: UitKolomGehaald[] = [];
+  for (const [naam, reeks] of per) {
+    const nu = reeks.get(focus);
+    const toen = reeks.get(vj);
+    if (!nu || nu.c > 0 || !(nu.a > 0) || !toen || !(toen.c > 0)) continue;
+    let vanaf = focus;
+    for (let m = maandPlus(focus, -1); m > vj; m = maandPlus(m, -1)) {
+      const t = reeks.get(m);
+      if (!t || t.c > 0 || !(t.a > 0)) break;
+      vanaf = m;
+    }
+    uit.push({ naam, vanaf, vorigJaar: toen.c });
+  }
+  return uit.sort((a, b) => b.vorigJaar - a.vorigJaar);
+}
+
+/**
+ * De verandering van de conversies jaar op jaar op GELIJKE DEFINITIE (jury maandrun 12 december 2026, verbeterpunt 3):
+ * de conversies van dezelfde maand vorig jaar zonder de acties die nu uit de kolom Conversies zijn gehaald. Alleen als er
+ * zo'n actie is; het accountcijfer komt uit de accountrijen, zoals het gewone jaar-op-jaarfeit.
+ */
+function gelijkeDefinitieFeiten(rijen: readonly SegmentRij[], actieMaanden: readonly Rij[], focus: string): Feit[] {
+  const breuken = uitKolomGehaald(actieMaanden, focus);
+  if (breuken.length === 0) return [];
+  const account = (m: string) => rijen.filter((r) => r.niveau === "account" && r.periode === m).reduce((x, r) => x + r.conversies, 0);
+  const nu = account(focus);
+  const vj = account(maandPlus(focus, -12)) - breuken.reduce((x, b) => x + b.vorigJaar, 0);
+  if (!(vj > 0)) return [];
+  return [{ niveau: "account", naam: "account", periode: focus, soort: "percentage", metriek: "conversies", relatie: "yoy", waarde: ((nu - vj) / vj) * 100, basis: BASIS_YOY_GELIJKE_DEFINITIE }];
+}
+
 // ── C5: de custom labels in de productdata ──────────────────────────────────
 
 /**
@@ -665,7 +742,8 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
     uit.push({ ...basis, waarde: c.length, basis: BASIS_CAT_PRODUCTEN });
     uit.push({ ...basis, waarde: tel(c, (r) => groot(r.status) === "NOT_ELIGIBLE"), basis: BASIS_CAT_NIET_GESCHIKT });
     uit.push({ ...basis, waarde: tel(c, (r) => groot(r.status) === "ELIGIBLE_LIMITED"), basis: BASIS_CAT_BEPERKT });
-    uit.push({ ...basis, waarde: tel(c, (r) => groot(r.issue_severity) === "ERROR"), basis: BASIS_CAT_MET_FOUT });
+    uit.push({ ...basis, waarde: tel(c, (r) => groot(r.issue_severity) === "ERROR" && issueLijst(r.issues).some((i) => !CAMPAGNE_ISSUES.has(i))), basis: BASIS_CAT_MET_FOUT });
+    uit.push({ ...basis, waarde: tel(c, (r) => issueLijst(r.issues).includes("not_eligible_in_any_campaign")), basis: BASIS_CAT_GEEN_CAMPAGNE });
     const metLabel = tel(c, (r) => [0, 1, 2, 3, 4].some((i) => s(r[`custom_label_${i}`]) !== ""));
     uit.push({ ...basis, soort: "percentage", relatie: "aandeel", waarde: (metLabel / c.length) * 100, basis: BASIS_CAT_LABEL });
     // Alleen als er ook producten MET vertoningen zijn: geeft shopping_product nulrijen niet terug, dan zou "zonder
@@ -816,6 +894,7 @@ export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
     ...uitsluitingFeiten(invoer.uitsluitingen, invoer.focusMaand),
     // Blok C-c.
     ...conversieactieAandelen(invoer.conversieactieMaanden ?? [], invoer.focusMaand),
+    ...gelijkeDefinitieFeiten(invoer.rijen, invoer.conversieactieMaanden ?? [], invoer.focusMaand),
     ...labelDekking(invoer.productLabels ?? [], invoer.focusMaand, campagnesVanType(/^SHOPPING$/), invoer.productLabelsAfgekapt === true),
     // Pakket 1 (migratie 135).
     ...syncStandFeiten(invoer),

@@ -34,10 +34,13 @@ import { maandPlus } from "@/lib/eval/cijfercontrole";
 import { formatBedrag } from "@/lib/format/bedrag";
 import { addDays } from "@/lib/reporting-date";
 import { DREMPELS } from "./drempels";
+import { BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT } from "./diagnose-feiten";
+import type { Diagnose } from "./diagnose-types";
+import type { FeitenBlad } from "./feitenblad";
 
 type Rij = Record<string, unknown>;
 
-export type KansSoort = "rendement_verkopen" | "budgetverlies" | "merk_zonder_campagne" | "search_zonder_doelgroep";
+export type KansSoort = "winstgevendheid" | "rendement_verkopen" | "budgetverlies" | "merk_zonder_campagne" | "search_zonder_doelgroep";
 
 export interface Kans {
   soort: KansSoort;
@@ -85,6 +88,16 @@ export interface KansenInvoer {
   wijzigingen?: ReadonlyMap<string, { datum: string; soorten: string[] }>;
   /** Vandaag ("JJJJ-MM-DD"; in een terugtest de peildatum). */
   vandaag: string;
+  /**
+   * De brutomarge (fractie, 0.3 = 30%) en of de klant hem opgaf (anders een aanname, D19): break-even op ROAS is 1 / marge
+   * (jury maandrun 12 december 2026, verbeterpunt 5). Weggelaten of null: geen oordeel over winstgevendheid.
+   */
+  marge?: { fractie: number; opgegeven: boolean } | null;
+  /**
+   * Eén oordeel per campagne (jury 12 december, verbeterpunt 6): campagnen (kleine letters) die een diagnose een
+   * verliespost noemt of "geen kans om op te schalen", met de reden. Zo'n campagne krijgt geen budgetkans.
+   */
+  geenSchaalkans?: ReadonlyMap<string, string>;
 }
 
 const n = (v: unknown): number => {
@@ -95,8 +108,8 @@ const s = (v: unknown): string => (v === null || v === undefined ? "" : String(v
 const maandVan = (v: unknown): string => s(v).slice(0, 7);
 const nl = (x: number, d = 0): string => x.toLocaleString("nl-NL", { minimumFractionDigits: d, maximumFractionDigits: d });
 
-/** Hoeveel kansen er hoogstens in het document komen. */
-export const MAX_KANSEN = 6;
+/** Hoeveel kansen er hoogstens in het document komen (de winstgevendheid van het account bovenaan telt mee: 1 + 6). */
+export const MAX_KANSEN = 7;
 /** Zoveel verkopen heeft een campagne minstens om in de rangorde te staan. */
 export const MIN_VERKOPEN_RANGORDE = 2;
 /** Zoveel maanden telt het venster van het rendement op verkopen (tot en met de laatste maand met verkopen). */
@@ -183,12 +196,30 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     ? ` (verkoopwaarde ${formatBedrag(x.waarde, invoer.valuta, { decimalen: 0 })} op ${formatBedrag(x.kosten, invoer.valuta, { decimalen: 0 })} kosten)` : "";
   const verkopenTekst = (v: number) => `${nl(v, v % 1 === 0 ? 0 : 1)} ${Math.abs(v - 1) < 1e-9 ? "verkoop" : "verkopen"}`;
 
+  // 0. Winstgevendheid op gemeten verkopen (jury 12 december, verbeterpunt 5): het hele account over het venster met
+  //    verkopen, de kosten per verkoop, en break-even op ROAS uit de marge (1 / marge). Elke kans hieronder staat ertegen.
+  const breakEven = invoer.marge && invoer.marge.fractie > 0 ? 1 / invoer.marge.fractie : null;
+  const tegenBreakEven = (roas: number | null) => (breakEven === null || roas === null ? ""
+    : roas >= breakEven ? `, boven break-even (ROAS ${nl(breakEven, 2)} bij ${nl(invoer.marge!.fractie * 100)}% marge)` : `, ONDER break-even (ROAS ${nl(breakEven, 2)} bij ${nl(invoer.marge!.fractie * 100)}% marge): op deze marge verlies`);
+  if (r.venster && r.totaalVerkopen > 0) {
+    const kosten = r.rijen.reduce((x, y) => x + y.kosten, 0);
+    const waarde = r.rijen.reduce((x, y) => x + y.waarde, 0);
+    const roas = kosten > 0 ? waarde / kosten : null;
+    const perVerkoop = r.totaalVerkopen > 0 ? kosten / r.totaalVerkopen : null;
+    uit.push({
+      soort: "winstgevendheid", object: "het account", titel: "Winstgevendheid op gemeten verkopen",
+      onderbouwing: `Over ${venster} (de maanden met gemeten verkopen): ${verkopenTekst(r.totaalVerkopen)}, verkoopwaarde ${formatBedrag(waarde, invoer.valuta, { decimalen: 0 })} op ${formatBedrag(kosten, invoer.valuta, { decimalen: 0 })} kosten: ROAS op verkopen ${roas === null ? "n.v.t." : nl(roas, 2)}${perVerkoop !== null ? `, kosten per verkoop ${formatBedrag(perVerkoop, invoer.valuta, { decimalen: 0 })}` : ""}${tegenBreakEven(roas)}.${breakEven === null ? " Zonder marge is er geen break-even: geen oordeel over winst." : invoer.marge!.opgegeven ? "" : " De marge is een aanname, geen opgave van de klant."}`,
+      vraag: "Bevat de gemeten verkoopwaarde alle verkopen die uit de advertenties komen (ook telefonisch en offline), en welke brutomarge geldt echt?",
+      zekerheid, verkopen: r.totaalVerkopen,
+    });
+  }
+
   // 1. Rendement op verkopen: de bovenste drie, met het aantal verkopen en hun plaats.
   if (metVerkopen.length >= 2) {
     for (const [i, x] of metVerkopen.slice(0, 3).entries()) {
       uit.push({
         soort: "rendement_verkopen", object: x.campagne, titel: "Rendement op verkopen",
-        onderbouwing: `Plaats ${i + 1} van ${metVerkopen.length} campagnes met minstens ${MIN_VERKOPEN_RANGORDE} verkopen op rendement (${venster}): ROAS op verkopen ${nl(x.roas ?? 0, 2)} op ${verkopenTekst(x.verkopen)}${bedrag(x)}. Een rangorde, geen omzetbelofte${x.verkopen < DREMPELS.kansMinVerkopen ? `: onder ${DREMPELS.kansMinVerkopen} verkopen kan een enkele order de volgorde omdraaien` : ""}.`,
+        onderbouwing: `Plaats ${i + 1} van ${metVerkopen.length} campagnes met minstens ${MIN_VERKOPEN_RANGORDE} verkopen op rendement (${venster}): ROAS op verkopen ${nl(x.roas ?? 0, 2)} op ${verkopenTekst(x.verkopen)}${bedrag(x)}${tegenBreakEven(x.roas)}. Een rangorde, geen omzetbelofte${x.verkopen < DREMPELS.kansMinVerkopen ? `: onder ${DREMPELS.kansMinVerkopen} verkopen kan een enkele order de volgorde omdraaien` : ""}.`,
         vraag: `Klopt het dat de verkopen van ${x.campagne} echte orders zijn (geen dubbele of geïmporteerde telling), en is daar marge op?`,
         zekerheid, verkopen: x.verkopen,
       });
@@ -196,18 +227,22 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
   }
 
   // 2. Verlies door budget bij een campagne in de bovenste helft van die rangorde.
-  const boven = new Set(metVerkopen.slice(0, Math.max(1, Math.ceil(metVerkopen.length / 2))).map((x) => x.campagne));
+  // "Bovenste helft" alleen bij een plaats tot en met floor(n/2): plaats 5 van 9 is de mediaan, niet de bovenste helft
+  // (jury 12 december, verbeterpunt 6).
+  const boven = new Set(metVerkopen.slice(0, Math.floor(metVerkopen.length / 2)).map((x) => x.campagne));
   for (const isr of invoer.impressieAandeel ?? []) {
     const c = s(isr.campaign_name);
     if (maandVan(isr.month) !== invoer.focusMaand || !boven.has(c)) continue;
     // Staat er al een budgetactie op deze campagne in de actietabel, dan niet nog eens als kans (klein 3).
     if (invoer.budgetActieCampagnes?.has(c.toLowerCase())) continue;
+    // Eén oordeel per campagne: een verliespost of een campagne zonder schaalkans krijgt geen budgetkans.
+    if (invoer.geenSchaalkans?.has(c.toLowerCase())) continue;
     const verlies = n(isr.search_budget_lost_is) * 100;
     if (verlies < DREMPELS.budgetverliesSignaal) continue;
     const x = metVerkopen.find((y) => y.campagne === c)!;
     uit.push({
       soort: "budgetverlies", object: c, titel: "Budget volgen op verkopen",
-      onderbouwing: `Verliest in ${maandTekst(invoer.focusMaand)} ${nl(verlies)}% van de vertoningen op budget, en staat in de bovenste helft op rendement op verkopen (${verkopenTekst(x.verkopen)}, ${venster}).${naMeetfix}`,
+      onderbouwing: `Verliest in ${maandTekst(invoer.focusMaand)} ${nl(verlies)}% van de vertoningen op budget, en staat in de bovenste helft op rendement op verkopen (plaats ${metVerkopen.indexOf(x) + 1} van ${metVerkopen.length}, ${verkopenTekst(x.verkopen)}, ${venster}${tegenBreakEven(x.roas)}).${naMeetfix}`,
       vraag: `Mag ${c} een stap van hooguit ${DREMPELS.budgetWijzigingMin}% meer budget krijgen, en waar mag dat geld vandaan komen?`,
       zekerheid, verkopen: x.verkopen,
     });
@@ -225,11 +260,14 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
       perMerk.set(merk, t);
     }
     const merken = [...perMerk.entries()].filter(([, t]) => t.totaal > 0 && t.zonder === t.totaal).sort((a, b) => b[1].totaal - a[1].totaal || a[0].localeCompare(b[0]));
+    // Eén getal met de catalogusdiagnose (jury 12 december, punt 8): alle producten in geen enkele campagne, en welk deel
+    // daarvan van merken zonder campagne is.
+    const inGeenCampagne = invoer.catalogus.filter((p) => /not_eligible_in_any_campaign/i.test(s(p.issues))).length;
     if (merken.length > 0) {
       const producten = merken.reduce((a, [, t]) => a + t.totaal, 0);
       uit.push({
         soort: "merk_zonder_campagne", object: merken.slice(0, 5).map(([m]) => m).join(", "), titel: "Merken zonder campagne",
-        onderbouwing: `${merken.length} ${merken.length === 1 ? "merk" : "merken"} in de catalogus (${nl(producten)} producten) ${merken.length === 1 ? "staat" : "staan"} in geen enkele campagne: ${merken.slice(0, 5).map(([m, t]) => `${m} (${nl(t.totaal)})`).join(", ")}${merken.length > 5 ? " en meer" : ""}. Dat is een keuze over het assortiment, geen fout in de feed.`,
+        onderbouwing: `${merken.length} ${merken.length === 1 ? "merk" : "merken"} in de catalogus (${nl(producten)} producten) ${merken.length === 1 ? "staat" : "staan"} in geen enkele campagne: ${merken.slice(0, 5).map(([m, t]) => `${m} (${nl(t.totaal)})`).join(", ")}${merken.length > 5 ? " en meer" : ""}. Van de ${nl(inGeenCampagne)} producten in geen enkele campagne zijn er ${nl(producten)} van deze merken. Dat is een keuze over het assortiment, geen fout in de feed.`,
         vraag: "Zijn deze merken leverbaar en mogen ze in Shopping, of zijn ze bewust weggelaten?",
         zekerheid: "middel", verkopen: null,
       });
@@ -274,6 +312,26 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     }
   }
   return uit.slice(0, MAX_KANSEN);
+}
+
+/** De marge van het blad (D19: van de klant of aangenomen), als fractie; null zonder margefeit. */
+export function margeVoorKansen(blad: FeitenBlad): KansenInvoer["marge"] {
+  const f = blad.feiten.find((x) => x.basis === BASIS_MARGE_KLANT) ?? blad.feiten.find((x) => x.basis === BASIS_MARGE_AANNAME);
+  return f && f.waarde > 0 ? { fractie: f.waarde / 100, opgegeven: f.basis === BASIS_MARGE_KLANT } : null;
+}
+
+/**
+ * De campagnes zonder schaalkans volgens de diagnoses (jury 12 december, verbeterpunt 6): de verliesposten (D11) en "budgetverlies,
+ * maar geen kans om op te schalen" (D8). Sleutel in kleine letters, met de reden.
+ */
+export function geenSchaalkansUit(diagnoses: readonly Diagnose[]): Map<string, string> {
+  const uit = new Map<string, string>();
+  for (const d of diagnoses) {
+    const reden = d.detector === "verlies" ? "een (mogelijke) verliespost" : d.detector === "budget" && /geen kans om op te schalen/.test(d.label) ? "geen kans om op te schalen" : null;
+    if (!reden) continue;
+    for (const c of d.campagnes ?? []) if (!uit.has(c.toLowerCase())) uit.set(c.toLowerCase(), reden);
+  }
+  return uit;
 }
 
 export const KANSEN_KOP = "## Kansen (rangorde met een vraag, geen omzetbelofte)";

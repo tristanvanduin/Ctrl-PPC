@@ -144,11 +144,12 @@ console.log("\n2b. Al gewijzigd na de analysemaand: evalueer eerst, alleen bij e
     { change_datetime: "2026-12-05T10:00:00Z", campaign_name: SHOP, resource_type: "CAMPAIGN_BUDGET", change_type: "UPDATE", old_value: '{"campaignBudget":{"amountMicros":"30000000"}}', new_value: '{"campaignBudget":{"amountMicros":"33000000"}}' },
   ], "2026-11-30");
   check("alleen wijzigingen na de analysemaand, laatste datum", kaart.get(ALFA.toLowerCase())?.datum === "2026-12-03" && !kaart.has(BRAVO.toLowerCase()));
-  check("de soorten in gewone taal", JSON.stringify(kaart.get(ALFA.toLowerCase())?.soorten) === JSON.stringify(["budget van 425 naar 65", "nieuwe advertentiegroep"]), JSON.stringify(kaart.get(ALFA.toLowerCase())));
+  // Jury maandrun 12 december 2026, verbeterpunt 8: een soort van een andere dag dan de laatste draagt haar eigen datum.
+  check("de soorten in gewone taal, elk met haar eigen datum", JSON.stringify(kaart.get(ALFA.toLowerCase())?.soorten) === JSON.stringify(["budget van 425 naar 65 op 2026-12-01", "nieuwe advertentiegroep"]), JSON.stringify(kaart.get(ALFA.toLowerCase())));
   check("een campagne met alleen een nieuwe uitsluiting of advertentie: geen W-feit", !kaart.has(DELTA.toLowerCase()));
   check("een budgetwijziging van 10%: geen W-feit", !kaart.has(SHOP.toLowerCase()));
   const uit = keurActie({ handeling: `Verhoog het dagbudget van ${ALFA} met 20%`, campagne: ALFA }, { ...ctx, gewijzigdNaPeriode: kaart });
-  check("een actie op een campagne met een W-feit erna: evalueer eerst, met de soort", uit.uitkomst === "voorwaarde" && uit.regel === "evalueer_niet_opnieuw_adviseren" && /al gewijzigd \(budget van 425 naar 65, nieuwe advertentiegroep; laatst op 2026-12-03\)/.test(uit.voorwaarde ?? ""), JSON.stringify(uit));
+  check("een actie op een campagne met een W-feit erna: evalueer eerst, met de soort", uit.uitkomst === "voorwaarde" && uit.regel === "evalueer_niet_opnieuw_adviseren" && /al gewijzigd \(budget van 425 naar 65 op 2026-12-01, nieuwe advertentiegroep; laatst op 2026-12-03\)/.test(uit.voorwaarde ?? ""), JSON.stringify(uit));
   check("een campagne met alleen een nieuwe uitsluiting erna: geen 'evalueer eerst'", keurActie({ handeling: `Verhoog het dagbudget van ${DELTA} met 20%`, campagne: DELTA }, { ...ctx, gewijzigdNaPeriode: kaart }).uitkomst === "door");
   check("zonder wijziging erna: door", keurActie({ handeling: `Verhoog het dagbudget van ${ALFA} met 20%`, campagne: ALFA }, ctx).uitkomst === "door");
   const route = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
@@ -178,7 +179,7 @@ console.log("\n4. Bedrading in de maandroute");
   // Stap 7 gaf in de run budget- en pacingadvies ("Evalueer ad schedule en pacing", #5, #17, #52).
   check("stap 7B (de acties van stap 7) krijgt de strategietabel", /## Search Term actie-set\n\$\{actionTermsTabel\}\$\{strategieTabel\}/.test(route));
   check("stap 13 krijgt de strategietabel", /\$\{stapactieBlok[^\n]*\$\{strategieTabel\}/.test(route));
-  check("de eindlaag krijgt de actiepoort, met de wijzigingen na de analysemaand en de afspraken met de klant", /keurActie: \(actie\) => keurActie\(actie, \{ campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort \}\)/.test(route));
+  check("de eindlaag krijgt de actiepoort, met de wijzigingen na de analysemaand en de afspraken met de klant", /keurActie: \(actie\) => keurActie\(actie, \{ campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent \}\)/.test(route));
   check("de metadata van stap 1 noemt het budget 'vandaag' en een doel van 0 'onbekend'", /stand van vandaag, niet van de analysemaand/.test(route) && /bidding_strategy_target\) > 0 \? cm\.bidding_strategy_target : [^\n]*"onbekend"/.test(route));
 }
 

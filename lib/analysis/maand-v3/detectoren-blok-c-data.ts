@@ -416,6 +416,72 @@ export function verdwenenWaardeacties(maanden: readonly Rij[] | null | undefined
 }
 
 /**
+ * Een actie die normaal meetelt in de kolom Conversies en in de focusmaand NUL is (besluit eigenaar 13 december 2026):
+ * het aantal conversies blijft in het rapport staan, met de kanttekening dat het mogelijk deze actie mist. `normaal` is
+ * de mediaan van de conversies per maand over het venster ervoor (VERDWENEN_VENSTER_MAANDEN); `secundair`: de actie
+ * telt in de focusmaand nog wel in alle conversies (all_conversions > 0), dus ze is uit de kolom gehaald, niet stil.
+ */
+export interface OntbrekendeTelactie {
+  naam: string;
+  normaal: number;
+  laatsteMaand: string;
+  secundair: boolean;
+}
+
+/**
+ * De acties die in de maand vóór de focusmaand conversies telden, in minstens VERDWENEN_MIN_MAANDEN maanden van het venster
+ * (een vaste bron, geen uitschieter), en in de focusmaand geen enkele conversie in de kolom Conversies. Alleen als het
+ * account in de focusmaand nog meet (andere acties tellen). Met de acties uit de sync: alleen wat nu actief is en in de
+ * kolom Conversies hoort; een uitgezette of verwijderde actie is een keuze, geen gat. Puur.
+ */
+export function ontbrekendeTelacties(maanden: readonly Rij[] | null | undefined, focus: string, opts: { acties?: readonly Conversieactie[] | null } = {}): OntbrekendeTelactie[] {
+  if (!maanden || maanden.length === 0 || !/^\d{4}-\d{2}$/.test(focus)) return [];
+  const van = maandPlus(focus, -VERDWENEN_VENSTER_MAANDEN);
+  const tot = maandPlus(focus, -1);
+  const per = new Map<string, { perMaand: Map<string, number>; focusC: number; focusAll: number }>();
+  let accountFocusC = 0;
+  for (const r of maanden) {
+    const m = maandVanRij(r.month);
+    const naam = String(r.conversion_action_name ?? "").trim();
+    if (!naam || !/^\d{4}-\d{2}$/.test(m)) continue;
+    const t = per.get(naam) ?? { perMaand: new Map<string, number>(), focusC: 0, focusAll: 0 };
+    const c = getal(r.conversions);
+    if (m === focus) { t.focusC += c; t.focusAll += getal(r.all_conversions); accountFocusC += c; }
+    else if (m >= van && m <= tot) t.perMaand.set(m, (t.perMaand.get(m) ?? 0) + c);
+    per.set(naam, t);
+  }
+  if (!(accountFocusC > 0)) return [];
+  const bekend = opts.acties && opts.acties.length > 0 ? new Map(opts.acties.map((a) => [a.naam.toLowerCase(), a] as const)) : null;
+  const uit: OntbrekendeTelactie[] = [];
+  for (const [naam, t] of per) {
+    if (t.focusC > 0) continue;
+    if (!((t.perMaand.get(tot) ?? 0) > 0)) continue;
+    const metConv = [...t.perMaand.values()].filter((x) => x > 0);
+    if (metConv.length < VERDWENEN_MIN_MAANDEN) continue;
+    const actie = bekend ? bekend.get(naam.toLowerCase()) ?? null : undefined;
+    if (actie === null) continue;
+    if (actie && (!actie.actief || actie.inConversies === false)) continue;
+    // De mediaan over alle maanden van het venster, nul meegeteld (een maand zonder rij is nul).
+    const reeks = Array.from({ length: VERDWENEN_VENSTER_MAANDEN }, (_, i) => t.perMaand.get(maandPlus(focus, -VERDWENEN_VENSTER_MAANDEN + i)) ?? 0).sort((a, b) => a - b);
+    const normaal = (reeks[(reeks.length - 1) >> 1] + reeks[reeks.length >> 1]) / 2;
+    uit.push({ naam, normaal, laatsteMaand: tot, secundair: t.focusAll > 0 });
+  }
+  return uit.sort((a, b) => b.normaal - a.normaal);
+}
+
+/** De kanttekening bij het aantal conversies van de focusmaand; leeg zonder ontbrekende actie. */
+export function telKanttekening(acties: readonly OntbrekendeTelactie[], focus: string): string {
+  if (acties.length === 0) return "";
+  const getalTekst = (n: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(n);
+  const stil = acties.filter((a) => !a.secundair);
+  const uitKolom = acties.filter((a) => a.secundair);
+  return [
+    stil.length > 0 ? `het aantal conversies van ${maandTekst(focus)} mist mogelijk ${opsomming(stil.map((a) => `"${a.naam}"`))} (normaal ${opsomming(stil.map((a) => `${getalTekst(a.normaal)} per maand`))}, nu 0)` : "",
+    uitKolom.length > 0 ? `${opsomming(uitKolom.map((a) => `"${a.naam}"`))} telt in ${maandTekst(focus)} niet meer mee in de kolom Conversies, wel in alle conversies (uit de kolom gehaald, geen stille meting)` : "",
+  ].filter(Boolean).join("; ");
+}
+
+/**
  * Hoeveel procent van wat de actie de maand vóór de focusmaand bracht, moet in de waarde van het account ontbreken.
  * Herkomst: eigen afleiding: minder dan de helft kwijt betekent dat een andere actie het grootste deel overnam (een
  * migratie naar een nieuwe aankoopactie), geen ontbrekende import.

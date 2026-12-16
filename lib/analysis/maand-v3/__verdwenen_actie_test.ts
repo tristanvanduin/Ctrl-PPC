@@ -62,7 +62,13 @@ check("de toelichting zegt dat de actie in november niets leverde", !!meting && 
 check("de vraag naar de upload staat vooraan bij de klantvragen",
   /voor het laatst geüpload of geïmporteerd/.test(kiesVragen(met.D, []).vragen[0] ?? ""), kiesVragen(met.D, []).vragen[0]);
 const regels = speeltRegels(met.D, [], 8);
-check("de samenvatting opent met de verdwenen actie", /^- Hoofddiagnose: november 2026 is niet te lezen/.test(regels[0] ?? ""), regels[0]);
+check("de samenvatting opent met de verdwenen actie", /^- Hoofddiagnose: de conversiewaarde van november 2026 is niet te lezen/.test(regels[0] ?? ""), regels[0]);
+// Besluit eigenaar (13 december 2026): een waardegat verbergt alleen waarde en ROAS. Het aantal conversies blijft, met de
+// kanttekening welke actie ontbreekt. Op de oude code: telling rood, geen_conversieoordeel, geen kanttekening.
+check("eigenaar 13 dec: de telling is niet rood bij een waardegat", meting?.lichten?.telling === "oranje" && meting?.lichten?.waarde === "rood", JSON.stringify(meting?.lichten));
+check("eigenaar 13 dec: geen verbod op een oordeel over conversies of CPA", !meting?.gevolgen.verboden.includes("geen_conversieoordeel"), JSON.stringify(meting?.gevolgen.verboden));
+check("eigenaar 13 dec: de kanttekening noemt de ontbrekende actie en haar normale aantal",
+  /mist mogelijk "Telefoonverkoop" \(normaal 5 per maand, nu 0\)/.test(meting?.kanttekeningTelling ?? ""), meting?.kanttekeningTelling);
 check("de meetactie haalt eerst de import binnen", !!meting?.gevolgen.kandidaatActies.some((k) => k.laag === "meting" && k.ingreep.startsWith(`Eerst de conversies van "${VERKOOP}"`)));
 
 // Tegenvoorbeeld: dezelfde acties, maar de verkopen van november zijn binnen.

@@ -154,6 +154,33 @@ export async function laadProductenMaanden(supabase: SupabaseClient, clientId: s
 }
 
 /**
+ * Alle advertentierijen (ads_creative_performance) van van t/m tot, gepagineerd op (maand, id), niet de 100 met de meeste
+ * vertoningen (besluit eigenaar 13 december 2026: bij de klant van de jury 100 van 926 rijen, "deels bekeken"). Stap 8
+ * krijgt ze per advertentie opgeteld (advertentiesGeaggregeerd); afgekapt alleen als de lezer zelf op zijn plafond stopt.
+ */
+export async function laadAdvertentiesMaanden(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_creative_performance").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    "ads_creative_performance",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
+ * De dagrijen per campagne (ads_campaign_daily) van van t/m tot, gepagineerd op (datum, campagne): de bron van de weektabel
+ * per campagne (weekcampagnes.ts; besluit eigenaar 13 december 2026). De tabel heeft geen id; (date, campaign_id) is uniek.
+ */
+export async function laadCampagneDagen(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_campaign_daily").select("date,campaign_id,campaign_name,campaign_type,cost,clicks,impressions,conversions").eq("client_id", clientId).gte("date", van).lte("date", tot).order("date").order("campaign_id").range(a, b),
+    "ads_campaign_daily",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
  * De apparaten van het ACCOUNT (level = 'account') van van t/m tot. De tabel heeft per maand ook een rij per campagne en
  * apparaat; zonder dit filter telde elke som die de niveaus niet scheidt (de prompt van stap 10, de drempelsectie) het
  * account twee keer.

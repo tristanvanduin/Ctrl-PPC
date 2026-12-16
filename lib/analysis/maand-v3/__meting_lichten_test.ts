@@ -92,9 +92,10 @@ check("- een vraag of een zin over de meting blijft bij T rood", !conversieoorde
 const weg: Array<{ regel: string; zin: string }> = [];
 check("bij T rood valt alleen het conversieoordeel weg", filterTekst("De kosten bleven gelijk. De conversies daalden fors.", rood, weg as never) === "De kosten bleven gelijk." && weg.length === 1);
 
-// ── Het format (vraag 1): bij T rood geen regel met conversies of CPA ──
-const regels = ["- November: kosten 28.758, 80,6 conversies, ROAS 0,13.", "- Kosten per conversie 357.", "- Klikken 9.915."];
-check("+ T rood: geen regel met conversies of CPA", cijferregelsVoorMeting(regels, true, tRood).join("|") === "- Klikken 9.915.", cijferregelsVoorMeting(regels, true, tRood).join("|"));
+// ── Het format: besluit eigenaar (13 december 2026): het aantal conversies en de CPA blijven ook bij T rood; alleen ROAS
+// en conversiewaarde gaan eruit. Was (vraag 1, 10 dec): bij T rood geen regel met conversies of CPA.
+const regels = ["- November: kosten 28.758, 80,6 conversies, conversiewaarde 3.860, ROAS 0,13.", "- Kosten per conversie 357.", "- Klikken 9.915."];
+check("+ T rood: conversies en CPA blijven, waarde en ROAS weg", cijferregelsVoorMeting(regels, true, tRood).join("|") === "- November: kosten 28.758, 80,6 conversies.|- Kosten per conversie 357.|- Klikken 9.915.", cijferregelsVoorMeting(regels, true, tRood).join("|"));
 check("- W rood, T groen: alleen ROAS eruit", cijferregelsVoorMeting(regels, true, wRood).length === 3 && !cijferregelsVoorMeting(regels, true, wRood).some((r) => /ROAS/.test(r)));
 
 console.log(`\nmeting-lichten: ${passed} geslaagd, ${failed} gefaald`);

@@ -420,7 +420,7 @@ check("T00", "de vorm is consistent (campagnes = account)", blad.inconsistenties
   check("T01", "telling kapot (verkeerd ingesteld): geen_conversieoordeel en geen_roas_advies", km?.lichten?.telling === "rood" && !!km?.gevolgen.verboden.includes("geen_conversieoordeel") && !!km?.gevolgen.verboden.includes("geen_roas_advies"), JSON.stringify(km?.lichten));
   check("KF", "de vraag 'staat een actie op verkeerd ingesteld' wordt niet meer gesteld, en ook niet naar GA4 of Enhanced Conversions", !kv.some((q) => /verkeerd ingesteld/.test(q) || /Enhanced Conversions/.test(q) || /GA4-import of via een Google-tag/.test(q)), JSON.stringify(kv));
   check("KF", "de meetactie herstelt de acties op 'verkeerd ingesteld'", (km?.gevolgen.kandidaatActies[0]?.ingreep ?? "").startsWith('De conversieacties op "verkeerd ingesteld" herstellen ("Telefoonverkoop" en "Website-aankoop")'), km?.gevolgen.kandidaatActies[0]?.ingreep);
-  check("KF", "elke verwijzing in het format is ingevuld, ook de klantfeiten", !/\{KF\d+\}/.test(kmd) && /klantfeit: /.test(kmd));
+  check("KF", "elke verwijzing in het format is ingevuld, ook de klantfeiten", !/\{KF\d+\}/.test(kmd) && /(?:klantfeit|opgave van de klant): /.test(kmd));
   // Review C-d, punt 10: "verkeerd ingesteld" maakt de meting alleen rood met een actie die er staat en primair meetelt.
   const extra = (actie: string, primair: boolean | null, zekerheid: Klantfeit["zekerheid"] = "hoog"): Klantfeit => ({ ...kfeit(actie, { soort: "conversieactie_status", actie, status: "verkeerd_ingesteld", primair }), zekerheid });
   const metingMet = (feiten: Klantfeit[]) => {
