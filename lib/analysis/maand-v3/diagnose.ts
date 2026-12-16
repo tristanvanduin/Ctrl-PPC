@@ -58,7 +58,7 @@ import { verhoudingBuitenToeval, type VerhoudingToets } from "@/lib/signals/toev
 import { meetaanvullingen, meetfixActies, meetfixVragen, meetgevolgen, slechtste, stelLichtenSamen, telAlarm, uitkomstUitLichten, waardeLicht } from "./meting-lichten";
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
-import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen } from "./detectoren-blok-c";
+import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen, type FeedStand } from "./detectoren-blok-c";
 import { conversieactieDeel, diagnoseProductdata, ontbrekendeTelacties, telKanttekening, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
 import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
@@ -125,6 +125,11 @@ export interface DiagnoseContext {
    */
   accountInstellingen?: Rij | null;
   doelgroeplijsten?: readonly Rij[] | null;
+  /**
+   * De feedkoppeling per campagne (laadFeedKoppeling: shopping_merchant_id in ads_campaign_metadata). De remarketingdetector
+   * zegt daarmee of een campagne dynamisch is. Weggelaten of null: niet gelezen, dan blijft het een vraag.
+   */
+  feedKoppeling?: readonly FeedStand[] | null;
   /**
    * Auto-Apply (lib/analysis/auto-apply.ts): de abonnementen (migratie 141) en de Auto-Apply-wijzigingen uit de
    * geschiedenis. Weggelaten of null: niet gemeten, en dan zegt AA-01 "niet beoordeeld", nooit "goed". Zonder tabel 141
@@ -1442,7 +1447,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // Blok C-b (detectoren-blok-c.ts): achteraan, zodat de ids van de bestaande diagnoses niet verschuiven.
   const piek = seizoen.concept.uitkomst === "oranje";
   const overlap = diagnoseOverlap(blad, { wanneer });
-  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer, lijsten: ctx.doelgroeplijsten, tellingRood: meting.lichten?.telling === "rood" });
+  const remarketing = diagnoseRemarketing(blad, { strategieen: ctx.strategieen, metingRood, metingGroen, wanneer, lijsten: ctx.doelgroeplijsten, tellingRood: meting.lichten?.telling === "rood", feed: ctx.feedKoppeling });
   const orderwaarde = diagnoseOrderwaarde(blad, { type: at.type, metingRood, metingGroen, waardeGroen: meting.lichten?.waarde === "groen" });
   const naam = diagnoseNaamTegenInhoud(blad);
   // Blok C-c (detectoren-blok-c-data.ts), ook achteraan: S-01 productdata en de feed, slim bieden.

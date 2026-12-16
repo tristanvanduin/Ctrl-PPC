@@ -161,7 +161,8 @@ import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadApparatenAccount, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { apparatenPerCampagneSectie, feedKoppelingSectie, plaatsingenSectie, rsaAssetsSectie } from "@/lib/analysis/maand-v3/bronnen-blokken";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
@@ -2080,6 +2081,7 @@ export async function POST(request: NextRequest) {
       accountYoyRes, campaignYoyRes, campaignMetaRes,
       creativeRes, audienceRes, deviceRes, countryRes, countryYoyRes, networkRes, scheduleRes, productRes,
       keywordRes, enrichedProductRes, checkoutRes,
+      plaatsingRes, rsaAssetRes, apparaatCampagneRes, feedKoppeling,
       clientCtx, targetResult,
     ] = await Promise.all([
       usePreparedSummary
@@ -2131,6 +2133,13 @@ export async function POST(request: NextRequest) {
       alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select(PRODUCT_KOLOMMEN).eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("cost", { ascending: false }).order("id").range(van, tot), "google_ads_product_performance", { max: MAX_PRODUCTRIJEN_ALLE })
         .then((r) => ({ data: r.rijen, afgekapt: r.afgekapt }), (e: unknown) => { logger.warn("[monthly] productrijen niet geladen", e); return { data: [] as Record<string, unknown>[], afgekapt: false }; }),
       supabase.from("google_ads_checkout_funnel").select("*").eq("client_id", clientId).gte("date", monthsAgo(3)).lte("date", periodEnd).order("date"),
+      // Tot 16 december 2026 klaar maar niet aangeroepen (jury 12 december: het Display-lek, de apparaten per campagne en
+      // of een campagne dynamisch is, kwamen niet in de prompt). Zelfde venster als de andere dimensies (drie maanden).
+      laadVideoPlaatsingen(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("plaatsingen")),
+      laadRsaAssets(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("RSA-assets")),
+      laadApparatenCampagne(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("apparaten per campagne")),
+      // Null bij een leesfout of zonder de kolommen (migratie 135): dan is "dynamisch" onbekend, niet "geen feed".
+      laadFeedKoppeling(supabase, clientId),
       fetchClientContext(supabase, clientId),
       computeAnalysisTargets(supabase, clientId),
     ]);
@@ -2375,6 +2384,11 @@ export async function POST(request: NextRequest) {
     // Pakket 1 (review punt 9): welke doelgroeplijsten verkeer hadden in een campagne (user_list_id, migratie 135).
     const doelgroeplijsten = markeerGetargeteLijsten(syncStand.doelgroeplijsten, audienceData as Record<string, unknown>[]);
     const deviceData = deviceRes.data ?? [];
+    // De apparaten PER CAMPAGNE (level = 'campaign'): alleen het blad (met de campagne erbij) en het blok van stap 10; nooit
+    // bij deviceData optellen (dan telt het account dubbel).
+    const apparaatCampagneData = apparaatCampagneRes.data ?? [];
+    const plaatsingData = plaatsingRes.data ?? [];
+    const rsaAssetData = rsaAssetRes.data ?? [];
     const countryData = countryRes.data ?? [];
     // De regio's binnen het land (jury maandrun 11 december 2026, fout h): stap 9 en het feitenblad. Een ontbrekende tabel
     // of een fout is "geen regio's", geen afgebroken run.
@@ -2545,6 +2559,9 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     else if (searchRes.afgekapt) zetAfgekapt("zoekterm", { bron: "ads_search_terms_wasteful", geladen: (searchRes.data ?? []).length, limiet: null });
     if (scheduleRes.afgekapt) zetAfgekapt("dag", { bron: "ads_ad_schedule_performance", geladen: scheduleData.length, limiet: null });
     if (deviceRes.afgekapt) zetAfgekapt("apparaat", { bron: "ads_device_performance_monthly", geladen: deviceData.length, limiet: null });
+    else if (apparaatCampagneRes.afgekapt) zetAfgekapt("apparaat", { bron: "ads_device_performance_monthly (per campagne)", geladen: apparaatCampagneData.length, limiet: null });
+    if (plaatsingRes.afgekapt) zetAfgekapt("plaatsing", { bron: "ads_video_placements", geladen: plaatsingData.length, limiet: null });
+    if (rsaAssetRes.afgekapt) zetAfgekapt("asset", { bron: "google_ads_rsa_assets", geladen: rsaAssetData.length, limiet: null });
     if (adgroupRes.afgekapt) zetAfgekapt("advertentiegroep", { bron: "ads_adgroup_monthly", geladen: adgroupData.length, limiet: null });
     if (keywordRes.afgekapt) zetAfgekapt("zoekwoordtype", { bron: "ads_keyword_performance_monthly", geladen: keywordData.length, limiet: null });
     // Besluit eigenaar (13 december 2026): weekdata per campagne uit de dagcijfers (ads_campaign_daily), de focusmaand met
@@ -2573,8 +2590,12 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       verspildeTermen: searchData,
       zoekwoorden: keywordData as Record<string, unknown>[],
       advertenties: creativeData as Record<string, unknown>[],
-      apparaten: deviceData as Record<string, unknown>[],
+      // Het account en per campagne: het blad houdt ze uit elkaar (een campagnerij krijgt de campagne erbij).
+      apparaten: [...deviceData, ...apparaatCampagneData] as Record<string, unknown>[],
       netwerken: networkData as Record<string, unknown>[],
+      // De plaatsingen (stap 12) en de RSA-assets (stap 8): de getallen in hun blokken staan zo ook op het blad.
+      plaatsingen: plaatsingData,
+      rsaAssets: rsaAssetData,
       doelgroepen: audienceData as Record<string, unknown>[],
       landen: countryData as Record<string, unknown>[],
       regios: regioData,
@@ -2664,6 +2685,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       autoApply: syncStand.autoApply,
       // Jury 12 december, verbeterpunt 4: de Catch-detector telt de producten met "low_manual_bids".
       catalogus: syncStand.catalogus,
+      // Jury 12 december: of een remarketingcampagne dynamisch is, staat in de campagnestand (shopping_merchant_id).
+      feedKoppeling,
     });
     koppelDiagnoses(feitenblad, diagnoseUitslag);
     const diagnoses = diagnoseUitslag.diagnoses;
@@ -3840,6 +3863,7 @@ ${jaarOpJaar.sectie}`);
       }));
     } else {
       await runNarrativeStep(8, "Creative Performance", `Analyseer de creative performance voor client "${clientId}".
+${rsaAssetsSectie(rsaAssetData as Record<string, unknown>[], analysisMonth, { afgekapt: rsaAssetRes.afgekapt })}
 
 ## Creative Performance (per advertentie en campagne opgeteld, laatste 3 maanden; de ${advertentiesStap8.rijen.length} duurste van ${advertentiesStap8.totaal} in ${analysisMonth})
 ${advertentieStaartRegels(advertentiesStap8.staart)}
@@ -3905,7 +3929,7 @@ ${toPromptTable(countryData)}
 
 ${weekdataPerEntiteit ? GEEN_WEEKDATA_BEHALVE_CAMPAGNE : GEEN_WEEKDATA_INSTRUCTIE}
 
-${audienceSection}
+${audienceSection}${feedKoppelingSectie(feedKoppeling)}
 
 ${geoSection}${accountYoySection}${strategieTabel}`);
     }
@@ -3927,7 +3951,7 @@ ${geoSection}${accountYoySection}${strategieTabel}`);
 \`\`\`
 ${toPromptTable(deviceData, { compact: true })}
 \`\`\`
-${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}${strategieTabel}`);
+${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}${apparatenPerCampagneSectie(apparaatCampagneData as Record<string, unknown>[], analysisMonth, { afgekapt: apparaatCampagneRes.afgekapt })}${strategieTabel}`);
     }
 
     // Live gevonden (19 aug 2026): checkout/schedule/network data ontbrak voor alle geteste demo-
@@ -3936,7 +3960,7 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
     // reparatie, want reconcileStep12Output filtert findings over onbeschikbare scopes er sowieso
     // uit). Zelfde harde-skip-patroon als stappen 6/8/9/10 hierboven: bij ALLE drie leeg, geen
     // LLM-call, meteen de bewijsvrije fallback.
-    if (checkoutData.length === 0 && scheduleData.length === 0 && networkData.length === 0) {
+    if (checkoutData.length === 0 && scheduleData.length === 0 && networkData.length === 0 && plaatsingData.length === 0) {
       await pushNoDataFallbackStep(buildStepNoDataFallback({
         stepNumber: 12,
         stepName: "Checkout, Schedule & Network Performance",
@@ -3959,7 +3983,9 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
     const checkoutSection = checkoutData.length > 0
       ? `\n\n## Checkout Funnel (laatste 3 maanden)\n\`\`\`\n${toPromptTable(checkoutData)}\n\`\`\``
       : "\n\nGeen checkout funnel data beschikbaar.";
-    await runNarrativeStep(12, "Checkout, Schedule & Network Performance", `Analyseer checkout funnel, schedule en network performance voor client "${clientId}".${checkoutSection}${scheduleSection}${networkSection}
+    // Het Display- en videolek: de plaatsingen van de focusmaand, de duurste bij naam en de staart als totaal.
+    const plaatsingSection = `\n${plaatsingenSectie(plaatsingData as Record<string, unknown>[], analysisMonth, { afgekapt: plaatsingRes.afgekapt })}`;
+    await runNarrativeStep(12, "Checkout, Schedule & Network Performance", `Analyseer checkout funnel, schedule en network performance (met de plaatsingen) voor client "${clientId}".${checkoutSection}${scheduleSection}${networkSection}${plaatsingSection}
 
 ${buildStep12AvailabilityInstruction(stepAvailabilityByStep.get(12))}${strategieTabel}`);
     }

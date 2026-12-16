@@ -236,6 +236,14 @@ export interface FeitenInvoer {
   /** ads_product_performance_monthly. */
   producten?: readonly Rij[];
   /**
+   * ads_video_placements (laadVideoPlaatsingen): de plaatsingen van video, Display, Demand Gen en PMax per maand, als
+   * niveau plaatsing opgeteld over de campagnes. Een plaatsing met alleen rijen zonder kosten van Google
+   * (`metrics_complete` false, de PMax-plaatsingen) geeft alleen vertoningen: geen "kosten 0" als feit. Weggelaten: niet geladen.
+   */
+  plaatsingen?: readonly Rij[];
+  /** google_ads_rsa_assets (laadRsaAssets): de koppen en beschrijvingen per campagne, als niveau asset. Geen conversiewaarde. */
+  rsaAssets?: readonly Rij[];
+  /**
    * De verspillende zoektermen van de focusmaand zoals stap 7 ze krijgt (ads_search_terms_wasteful, per
    * term, campagne en advertentiegroep opgeteld): een andere tabel dan de maandtabel, met eigen sommen.
    * Wat het model daaruit letterlijk overneemt, staat zo ook op het blad.
@@ -335,7 +343,29 @@ function telRijenOp(
 }
 
 /** Niveaus waarvan de bron geen conversiewaarde heeft: waarde, ROAS en waarde per conversie zijn daar geen feit. */
-const ZONDER_WAARDE: ReadonlySet<Niveau> = new Set<Niveau>(["zoekterm"]);
+const ZONDER_WAARDE: ReadonlySet<Niveau> = new Set<Niveau>(["zoekterm", "asset"]);
+
+/** De naam van een plaatsing op het blad en in de prompt van stap 12 (plaatsingenSectie): de leesbare naam, anders de id. */
+export function plaatsingNaam(r: Rij): string {
+  return s(r.display_name) || s(r.placement);
+}
+
+/** Een plaatsingrij zoals het blad hem telt: zonder kosten van Google (`metrics_complete` false) alleen de vertoningen. */
+export function plaatsingRijGemeten(r: Rij): Rij {
+  return r.metrics_complete === false ? { ...r, cost: 0, clicks: 0, conversions: 0, conversions_value: 0 } : r;
+}
+
+/** De plaatsingen waarvan ELKE rij geen kosten van Google heeft (PMax): daar is alleen het aantal vertoningen een feit. */
+function plaatsingenAlleenVertoningen(rijen: readonly Rij[]): Set<string> {
+  const compleet = new Set<string>(), alle = new Set<string>();
+  for (const r of rijen) {
+    const naam = plaatsingNaam(r);
+    if (!naam) continue;
+    alle.add(naam);
+    if (r.metrics_complete !== false) compleet.add(naam);
+  }
+  return new Set([...alle].filter((x) => !compleet.has(x)));
+}
 
 export function segmentRijenUit(invoer: FeitenInvoer): SegmentRij[] {
   const typeVan = new Map<string, string>();
@@ -365,6 +395,12 @@ export function segmentRijenUit(invoer: FeitenInvoer): SegmentRij[] {
     ...telRijenOp(invoer.landen ?? [], (r) => ({ niveau: "land", naam: s(r.country_code).toUpperCase(), periode: maand(r) })),
     ...telRijenOp(invoer.regios ?? [], (r) => ({ niveau: "regio", naam: s(r.region_name) || s(r.region_code), periode: maand(r) })),
     ...telRijenOp(invoer.producten ?? [], (r) => ({ niveau: "product", naam: s(r.product_title) || s(r.product_id), campagne: s(r.campaign_name) || null, periode: maand(r) })),
+    // De plaatsingen over de campagnes heen (een plaatsing in drie campagnes is één plaatsing), zoals plaatsingenTotaal.
+    // Van een rij zonder kosten van Google (PMax) telt alleen het aantal vertoningen mee.
+    ...telRijenOp((invoer.plaatsingen ?? []).map(plaatsingRijGemeten),
+      (r) => ({ niveau: "plaatsing", naam: plaatsingNaam(r), periode: maand(r) })),
+    // De RSA-assets per tekst en campagne (dezelfde kop in twee advertenties van één campagne is één asset).
+    ...telRijenOp(invoer.rsaAssets ?? [], (r) => ({ niveau: "asset", naam: s(r.asset_text), campagne: s(r.campaign_name) || null, periode: maand(r) })),
     // Het uurschema heeft één periode (geen maanden): per dag, over het account.
     ...telRijenOp(invoer.schema ?? [], (r) => ({
       niveau: "dag", naam: s(r.day_of_week).toUpperCase(),
@@ -613,9 +649,9 @@ const rond = (w: number) => (Math.round(w * 100) / 100).toLocaleString("nl-NL");
 const VOORVOEGSEL: Record<Niveau, string> = {
   account: "A", campagnetype: "T", campagne: "C", advertentiegroep: "AG", zoekterm: "Z", zoekwoordtype: "K",
   advertentie: "AD", apparaat: "S", netwerk: "N", doelgroep: "DG", land: "LD", regio: "RG", dag: "DAG", product: "PR",
-  conversieactie: "CA", week: "WK",
+  conversieactie: "CA", week: "WK", plaatsing: "PL", asset: "RA",
 };
-const NIVEAU_VOLGORDE: Niveau[] = ["account", "campagnetype", "campagne", "advertentiegroep", "zoekwoordtype", "zoekterm", "advertentie", "product", "apparaat", "netwerk", "doelgroep", "land", "regio", "dag", "conversieactie", "week"];
+const NIVEAU_VOLGORDE: Niveau[] = ["account", "campagnetype", "campagne", "advertentiegroep", "zoekwoordtype", "zoekterm", "advertentie", "product", "apparaat", "netwerk", "doelgroep", "land", "regio", "dag", "conversieactie", "week", "plaatsing", "asset"];
 const METRIEK_VOLGORDE: Metriek[] = ["kosten", "conversies", "waarde", "klikken", "vertoningen", "cpa", "roas", "aov", "cvr", "ctr", "cpc", "cpm", "is", "is_budget", "is_rang", "benutting", "budget", "telling"];
 const RELATIE_VOLGORDE: Relatie[] = ["waarde", "mom", "yoy", "vs_gemiddelde", "aandeel", "verschil", "doel"];
 
@@ -738,8 +774,11 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
   // Een venster dat alleen in een opgeslagen feit voorkomt (de 3 maanden vóór de laatste 3, de 12
   // maanden vóór de focusmaand), is ook een periode waarover een getal mag gaan.
   for (const f of opgeslagen) if (!isMaand(f.periode)) register.vrijePeriodes.add(f.periode);
-  // Een bron zonder conversiewaarde geeft geen waardefeiten (anders was "ROAS 0" per zoekterm een feit).
-  const zonderWaarde = (f: Feit) => ZONDER_WAARDE.has(f.niveau) && (f.metriek === "waarde" || f.metriek === "roas" || f.metriek === "aov");
+  // Een bron zonder conversiewaarde geeft geen waardefeiten (anders was "ROAS 0" per zoekterm een feit). Een plaatsing
+  // zonder kosten van Google (PMax) geeft alleen vertoningen (anders was "kosten 0" een feit).
+  const alleenVertoningen = plaatsingenAlleenVertoningen(invoer.plaatsingen ?? []);
+  const zonderWaarde = (f: Feit) => (ZONDER_WAARDE.has(f.niveau) && (f.metriek === "waarde" || f.metriek === "roas" || f.metriek === "aov"))
+    || (f.niveau === "plaatsing" && alleenVertoningen.has(f.naam) && f.metriek !== "vertoningen");
   if (register.feiten.some(zonderWaarde)) {
     register.feiten = register.feiten.filter((f) => !zonderWaarde(f));
     for (const soort of Object.keys(register.index) as Array<keyof Feitenregister["index"]>) {

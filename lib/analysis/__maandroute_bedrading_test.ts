@@ -45,6 +45,28 @@ check("stap 7 en 9: met dagdata de instructie 'alleen per campagne', anders de o
 check("de dagrijen per campagne komen uit ads_campaign_daily, dit jaar en vorig jaar, naar het blad", /laadCampagneDagen\(supabase, clientId, dagVan, periodEnd\)/.test(src) && /laadCampagneDagen\(supabase, clientId, addDays\(dagVan, -WEEK_JAAR_DAGEN\)/.test(src) && /weekCampagnes: weekPerCampagne,/.test(src));
 check("de nabewerking kent de weken van de weektabel (claims over andere weken blijven weg)", /weekdataPerEntiteit: false, accountWeken/.test(src) && /\.\.\.weekPerCampagne\.weken, \.\.\.weekPerCampagne\.vorigJaarGedekt/.test(src));
 
+// Review 16 december 2026 (jury 12 december): de lezers stonden klaar in bronnen-laden.ts, maar de route riep ze niet aan.
+console.log("\nLezers aangesloten (plaatsingen, RSA-assets, apparaten per campagne, feedkoppeling)");
+check("de plaatsingen gelezen over het venster van de dimensies, naar het blad en naar stap 12",
+  /laadVideoPlaatsingen\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && /plaatsingen: plaatsingData,/.test(src)
+  && /plaatsingenSectie\(plaatsingData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: plaatsingRes\.afgekapt \}\)/.test(src)
+  && /\$\{networkSection\}\$\{plaatsingSection\}/.test(src));
+check("stap 12 valt niet terug op 'geen data' zolang er plaatsingen zijn", /checkoutData\.length === 0 && scheduleData\.length === 0 && networkData\.length === 0 && plaatsingData\.length === 0\)/.test(src));
+check("de RSA-assets gelezen, naar het blad en naar stap 8",
+  /laadRsaAssets\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && /rsaAssets: rsaAssetData,/.test(src)
+  && /runNarrativeStep\(8, "Creative Performance", `[^`]*\n\$\{rsaAssetsSectie\(rsaAssetData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: rsaAssetRes\.afgekapt \}\)\}/.test(src));
+check("de apparaten per campagne gelezen, op het blad NAAST het account (niet in deviceData) en in stap 10",
+  /laadApparatenCampagne\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && /apparaten: \[\.\.\.deviceData, \.\.\.apparaatCampagneData\]/.test(src)
+  && /apparatenPerCampagneSectie\(apparaatCampagneData as Record<string, unknown>\[\], analysisMonth/.test(src)
+  && /apparaatDrempelSectie\(deviceData as Record<string, unknown>\[\], analysisMonth\)/.test(src) && !/apparaatDrempelSectie\([^)]*apparaatCampagneData/.test(src));
+check("de feedkoppeling gelezen, naar de diagnoses (remarketing) en naar stap 9",
+  /laadFeedKoppeling\(supabase, clientId\)/.test(src) && /catalogus: syncStand\.catalogus,[\s\S]{0,200}?feedKoppeling,\n\s*\}\);\n\s*koppelDiagnoses/.test(src)
+  && /\$\{audienceSection\}\$\{feedKoppelingSectie\(feedKoppeling\)\}/.test(src));
+check("een afgekapte lezer gaat als afgekapt naar het blad",
+  /if \(plaatsingRes\.afgekapt\) zetAfgekapt\("plaatsing"/.test(src) && /if \(rsaAssetRes\.afgekapt\) zetAfgekapt\("asset"/.test(src) && /else if \(apparaatCampagneRes\.afgekapt\) zetAfgekapt\("apparaat"/.test(src));
+check("een leesfout is 'geen rijen' met een logregel, geen afgebroken run",
+  ["laadVideoPlaatsingen", "laadRsaAssets", "laadApparatenCampagne"].every((f) => new RegExp(`${f}\\(supabase, clientId, monthsAgo\\(3\\), periodEnd\\)\\.catch\\(leesFout\\(`).test(src)));
+
 console.log("\nDatagaten");
 check("stap 6 krijgt de Shopping-spend", /buildStep6NoDataFallback\(\{\s*shoppingKosten: shopping\.shopping/.test(src));
 // Sinds 11 december 2026 eerst de volledigheidscontrole (de tabellen zelf); zonder (demo, terugtest) het dimensieprofiel.

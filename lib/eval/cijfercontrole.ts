@@ -95,7 +95,11 @@ export type Niveau =
   // Conversieacties uit ads_conversion_action_monthly (blok C6 van de maandanalyse, migratie 127).
   | "conversieactie"
   // Hele weken van het account binnen de focusmaand (ads_account_weekly; lib/analysis/maand-v3/weekverdeling.ts).
-  | "week";
+  | "week"
+  // Plaatsingen (video, Display, Demand Gen en PMax) uit ads_video_placements, opgeteld over de campagnes (maandanalyse stap 12).
+  | "plaatsing"
+  // RSA-koppen en -beschrijvingen uit google_ads_rsa_assets, per campagne (maandanalyse stap 8). Zonder conversiewaarde.
+  | "asset";
 
 export interface Feit {
   soort: GetalSoort;
@@ -247,7 +251,7 @@ function telOp(rijen: Totalen[]): Totalen {
 // percentage wel ergens een verschil.
 const PAARSGEWIJS = new Set<Niveau>(["apparaat", "zoekwoordtype", "netwerk", "campagnetype", "dag"]);
 // Zware niveaus: alleen de waarde, de maandverandering en de afstand tot campagne en account.
-const ZWAAR = new Set<Niveau>(["advertentiegroep", "advertentie", "zoekterm", "product"]);
+const ZWAAR = new Set<Niveau>(["advertentiegroep", "advertentie", "zoekterm", "product", "plaatsing", "asset"]);
 
 /**
  * Metrieken per zoekterm die NIET in het register komen, omdat de bron kapot is: in

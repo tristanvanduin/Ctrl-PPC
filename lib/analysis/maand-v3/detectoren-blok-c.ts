@@ -20,7 +20,8 @@
 //                                pas boven vijftien procent van de zoektermkosten; nooit een bedrag aan
 //                                "kannibalisatie".
 //   remarketing    C3, R13, L-07 vrijwel alles op één brede lijst, lijsten met productkijkers zonder
-//                                bereik; dynamisch en RLSA zijn niet te zien (een vraag, geen "er is geen").
+//                                bereik; dynamisch staat in de data (de feedkoppeling uit ads_campaign_metadata),
+//                                de match rate en RLSA niet (een vraag, geen "er is geen").
 //                                Opbouwen staat naast afbouwen; pauzeren is nooit de enige remarketingactie.
 //   uitsluitingen  C4, R15, B-05 de inventaris: los tegenover lijsten, per matchtype, dubbel met een lijst
 //                                en conflicten met eigen zoekwoorden als "na te kijken". Ordenen in lijsten
@@ -494,6 +495,34 @@ const isProductlijst = (naam: string) => PRODUCTLIJST.test(naam) && !VIDEOLIJST.
 // Eigenaar, vraag 22 (10 dec 2026): een match rate van minimaal 60% voor goede dynamische remarketing. De match rate wordt
 // niet gesynct: daarom een vraag met de lat erin, geen oordeel.
 export const REMARKETING_VRAAG_FEED = `Is de productfeed gekoppeld aan de remarketingcampagne (dynamische remarketing), en hoe hoog is de match rate van de product-id's? Voor goede dynamische remarketing is minimaal ${DREMPELS.matchRateMin}% nodig.`;
+/** De feedvraag als de campagnestand zegt dat de productfeed gekoppeld is: alleen de match rate staat niet in de data. */
+export const REMARKETING_VRAAG_MATCHRATE = `Hoe hoog is de match rate van de product-id's van de gekoppelde productfeed? Voor goede dynamische remarketing is minimaal ${DREMPELS.matchRateMin}% nodig.`;
+/** De feedvraag als de campagnestand zegt dat er GEEN productfeed gekoppeld is (niet dynamisch). */
+export const REMARKETING_VRAAG_GEEN_FEED = `Aan de remarketingcampagne is geen productfeed gekoppeld (niet dynamisch): is dat een bewuste keuze? Voor goede dynamische remarketing is daarna een match rate van minimaal ${DREMPELS.matchRateMin}% nodig.`;
+
+/** De feedkoppeling van een campagne zoals de detector hem leest (FeedKoppeling uit bronnen-laden.ts). */
+export interface FeedStand { campagne: string; merchantId: string | null }
+
+/**
+ * Wat de campagnestand (ads_campaign_metadata, shopping_merchant_id) zegt over de remarketingcampagnes: welke dynamisch zijn
+ * (productfeed gekoppeld), welke niet, en welke de stand niet kent. Null zonder stand (niet gelezen, of migratie 135 niet
+ * gedraaid): dan is het onbekend. Jury 12 december 2026: "of de campagne dynamisch is ... staat niet in de data" terwijl
+ * het er stond.
+ */
+export function feedStandVoor(campagnes: readonly string[], feed: readonly FeedStand[] | null | undefined): { gekoppeld: string[]; zonder: string[]; onbekend: string[] } | null {
+  if (!feed) return null;
+  const per = new Map<string, FeedStand>();
+  for (const f of feed) if (f.campagne && !per.has(f.campagne)) per.set(f.campagne, f);
+  const gekoppeld: string[] = [], zonder: string[] = [], onbekend: string[] = [];
+  for (const c of campagnes) {
+    const f = per.get(c);
+    if (!f) onbekend.push(c);
+    else if (f.merchantId) gekoppeld.push(c);
+    else zonder.push(c);
+  }
+  return { gekoppeld, zonder, onbekend };
+}
+
 /** Eigenaar, vraag 22: kopers uitsluiten. Uitsluitingen van doelgroepen worden niet gesynct, dus altijd ook de vraag. */
 export const REMARKETING_VRAAG_KOPERS = "Zijn kopers (de lijst met conversies of klanten) uitgesloten in de remarketingcampagnes?";
 /** Eigenaar, vraag 22: de langste lijst hoort op de aankoopcyclus; die is niet bekend. */
@@ -600,7 +629,7 @@ export const REMARKETING_VRAAG_RLSA = "Staan er remarketinglijsten op de Search-
  * pauzeren is nooit de enige remarketingactie (het format voegt de opbouw dan toe). Null zonder
  * remarketingcampagne met doelgroepcijfers.
  */
-export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; metingGroen: boolean; wanneer: string; lijsten?: readonly Record<string, unknown>[] | null; tellingRood?: boolean }): Concept | null {
+export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: readonly CampagneStrategie[] | null | undefined; metingRood: boolean; metingGroen: boolean; wanneer: string; lijsten?: readonly Record<string, unknown>[] | null; tellingRood?: boolean; feed?: readonly FeedStand[] | null }): Concept | null {
   // Pakket 1 (migratie 135, detectoren-sync-stand.ts): de doelgroeplijsten onder de minimale grootte van Google Ads,
   // GEMETEN (ads_user_lists), naast "zonder bereik" uit het kostenaandeel. Null: niet gemeten, de tekst zoals voorheen.
   const klein = kleineLijsten(blad, opts.lijsten);
@@ -629,13 +658,27 @@ export function diagnoseRemarketing(blad: FeitenBlad, opts: { strategieen: reado
   const duur = !!orderwaarde && orderwaarde.waarde >= DREMPELS.remarketingDureOrderwaarde;
   const searchZonderDoelgroep = [...(blad.campagneTypes ?? new Map<string, string>()).entries()].some(([naam, type]) => type.toUpperCase() === "SEARCH"
     && !blad.feiten.some((f) => f.niveau === "doelgroep" && f.campagne === naam));
-  const nietTeZien = `Of de campagne dynamisch is (de productfeed gekoppeld) en de match rate van de product-id's staan niet in de data${searchZonderDoelgroep ? "; of er RLSA op de Search-campagnes draait, is niet te zien (geen doelgroepcijfers daar)" : ""}.${klein ? ` ${klein.tekst}` : ""}`;
+  const rlsa = searchZonderDoelgroep ? "; of er RLSA op de Search-campagnes draait, is niet te zien (geen doelgroepcijfers daar)" : "";
+  // De feedkoppeling staat in de campagnestand (ads_campaign_metadata): dynamisch of niet is gemeten, de match rate niet.
+  const feedStand = feedStandVoor(campagnes, opts.feed);
+  const feedZin = feedStand
+    ? [
+      feedStand.gekoppeld.length > 0 ? `Dynamisch (productfeed gekoppeld, uit de campagnestand): ${feedStand.gekoppeld.map(q).join(", ")}.` : "",
+      feedStand.zonder.length > 0 ? `Zonder productfeed (niet dynamisch, uit de campagnestand): ${feedStand.zonder.map(q).join(", ")}.` : "",
+      feedStand.onbekend.length > 0 ? `Niet in de campagnestand, dus of die dynamisch is onbekend: ${feedStand.onbekend.map(q).join(", ")}.` : "",
+      `De match rate van de product-id's staat niet in de data${rlsa}.`,
+    ].filter(Boolean).join(" ")
+    : `Of de campagne dynamisch is (de productfeed gekoppeld) en de match rate van de product-id's staan niet in de data${rlsa}.`;
+  const nietTeZien = `${feedZin}${klein ? ` ${klein.tekst}` : ""}`;
+  // Alleen de vraag die de data niet beantwoordt: met een bekende stand niet meer "is de feed gekoppeld?".
+  const feedVragen = !feedStand || feedStand.onbekend.length > 0 ? [REMARKETING_VRAAG_FEED]
+    : [...(feedStand.gekoppeld.length > 0 ? [REMARKETING_VRAAG_MATCHRATE] : []), ...(feedStand.zonder.length > 0 ? [REMARKETING_VRAAG_GEEN_FEED] : [])];
   // Eigenaar, vraag 22 (10 dec 2026): lijsten langer dan 30 dagen (gemeten looptijd), kopers uitsluiten (vraag, niet
   // gesynct), match rate >= 60% (in de feedvraag). En L-07 alleen met bewijs over twee maanden (vraag 5).
   const kort = korteLijsten(opts.lijsten);
   const langer = kort && kort.length > 0 ? langereLijstenActie(kort) : null;
   const afschalen = campagnes.map((c) => remarketingAfschalen(blad, c, { tellingRood: !!opts.tellingRood })).filter((k): k is KandidaatActie => !!k);
-  const vragen = [REMARKETING_VRAAG_FEED, ...(searchZonderDoelgroep ? [REMARKETING_VRAAG_RLSA] : []), REMARKETING_VRAAG_KOPERS, ...(langer ? [REMARKETING_VRAAG_CYCLUS] : [])];
+  const vragen = [...feedVragen, ...(searchZonderDoelgroep ? [REMARKETING_VRAAG_RLSA] : []), REMARKETING_VRAAG_KOPERS, ...(langer ? [REMARKETING_VRAAG_CYCLUS] : [])];
   const extra = (bewijs: string[]): KandidaatActie[] => [
     ...(langer ? [langer, kopersUitsluitenActie(campagnes[0], bewijs)] : []),
     ...afschalen,

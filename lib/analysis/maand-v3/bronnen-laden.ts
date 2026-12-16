@@ -291,6 +291,8 @@ const DEKKING_NAAM: Partial<Record<Niveau, string>> = {
   apparaat: "apparaten (stap 10)",
   netwerk: "netwerken (stap 12)",
   dag: "uurschema (stap 12)",
+  plaatsing: "plaatsingen (stap 12)",
+  asset: "RSA-assets (stap 8)",
 };
 
 /**
