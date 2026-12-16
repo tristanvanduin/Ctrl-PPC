@@ -92,6 +92,10 @@ check("6: een verliespost en 'geen kans om op te schalen' geven geen schaalkans"
 
 // Jury maandrun 12 december 2026, punt 10: een werkwijze is geen "wanneer", en geen interne codes of woorden in de klanttekst.
 check("10: 'Vergelijk de conversieacties ...' als wanneer wordt 'nu'", alsMoment("Vergelijk de conversieacties in Google Ads met de orders en leads van de klant over dezelfde maand.") === "nu");
+// Review ronde 2: een toekomstig moment of een deadline is geen werkwijze; die werden "nu".
+check("10: een later moment of een deadline blijft staan, ook niet vooraan in de zin", ["Over twee weken, na de evaluatie", "Uiterlijk 17 januari 2027", "Volgende maand", "Medio januari", "Begin januari", "Eind van de maand", "Na evaluatie van de budgetwijziging van 1 december"].every((t) => alsMoment(t) === t),
+  ["Over twee weken, na de evaluatie", "Uiterlijk 17 januari 2027", "Volgende maand", "Medio januari", "Begin januari"].map(alsMoment).join(" | "));
+check("10: tegenvoorbeeld: een werkwijze met 'begin' of 'volgende' blijft 'nu'", alsMoment("Begin met de feed na te lopen") === "nu" && alsMoment("Controleer de volgende conversieacties") === "nu");
 check("10: een moment of voorwaarde blijft staan", ["na de piek, vanaf 2026-12-30", "Pas na de controle van de conversiemeting", "zodra de meetfix klaar is", "2026-12-15"].every((t) => alsMoment(t) === t));
 check("10: een diagnosenummer tussen haakjes gaat uit de klanttekst", zonderRegelcodes("recent zelf gewijzigd (D10): eerst die wijziging evalueren") === "recent zelf gewijzigd: eerst die wijziging evalueren", zonderRegelcodes("recent zelf gewijzigd (D10): eerst die wijziging evalueren"));
 check("10: 'structuurvenster' en 'klantfeit' in gewone taal", klantTekst("conversies over het structuurvenster (klantfeit: marge 30%)") === "conversies over het venster (opgave van de klant: marge 30%)", klantTekst("conversies over het structuurvenster (klantfeit: marge 30%)"));

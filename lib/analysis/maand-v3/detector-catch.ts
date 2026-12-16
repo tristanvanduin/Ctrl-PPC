@@ -65,7 +65,7 @@ export const CATCH_VRAAG = (p: readonly CatchPaar[]): string =>
 // De vraag "wordt het verkeer weggeleid?" stond er, terwijl de data het antwoord had: de drie Catch-campagnes op
 // shopping_priority 2 tegen 0 voor de hoofdcampagnes (Google kiest bij overlap de hoogste prioriteit, wat het bod ook is),
 // 243 productgroepen met een bod van 0,05 in de wijzigingsgeschiedenis, en 209 geschikte producten met de Google-issue
-// "low_manual_bids". Met de prioriteit en een laag bod (uit de geschiedenis of als Google-issue) is het een vastgesteld
+// "low_manual_bids". Met de prioriteit en een laag bod van die campagne uit de geschiedenis is het een vastgesteld
 // mechanisme, met een actie en een harde vraag.
 
 type Rij = Record<string, unknown>;
@@ -89,7 +89,8 @@ const num = (v: unknown): number | null => (v === null || v === undefined || v =
 
 /**
  * Het mechanisme van een catch-paar: de nieuwe campagne staat op een HOGERE Shopping-prioriteit dan de hoofdcampagne, en
- * biedt laag (productgroepen op hoogstens CATCH_BOD_LAAG_MAX in de geschiedenis, of producten met "low_manual_bids").
+ * biedt laag: productgroepen van DIE campagne op hoogstens CATCH_BOD_LAAG_MAX in de wijzigingsgeschiedenis. Producten met
+ * "low_manual_bids" in de catalogus (accountbreed, zonder campagne) staan er alleen als context bij.
  * Null als een van beide niet vast te stellen is: dan blijft het een vraag.
  */
 export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly CampagneStrategie[] | null; wijzigingen?: readonly Rij[] | null; catalogus?: readonly Rij[] | null }): CatchMechanisme | null {
@@ -109,7 +110,10 @@ export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly 
   const laag = biedingen.filter((b) => b.bod <= CATCH_BOD_LAAG_MAX);
   const bod = laag.length > 0 ? { bedrag: Math.min(...laag.map((b) => b.bod)), groepen: laag.length, datum: laag.map((b) => b.datum).sort()[0] } : null;
   const lageBiedingen = opts.catalogus ? opts.catalogus.filter((p) => /low_manual_bids/i.test(String(p.issues ?? "")) && String(p.status ?? "").toUpperCase() !== "NOT_ELIGIBLE").length : null;
-  if (!bod && !(lageBiedingen && lageBiedingen > 0)) return null;
+  // Alleen een laag bod VAN DEZE CAMPAGNE maakt het stellig (review ronde 2): de catalogus heeft geen campagne, dus een
+  // telling van "low_manual_bids" over het hele account zegt niets over de Catch-campagne. Die telling staat er alleen
+  // als context bij een bod uit de geschiedenis; zonder zo'n bod blijft het een vraag.
+  if (!bod) return null;
   return { paar, prioriteitNieuw: pn, prioriteitHoofd: ph, bod, lageBiedingen };
 }
 
@@ -120,7 +124,7 @@ export function catchVaststelling(m: CatchMechanisme, valuta: string | null): st
   return [
     `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}" (${m.prioriteitNieuw} tegen ${m.prioriteitHoofd}): bij overlap wint de campagne met de hoogste prioriteit, wat het bod ook is`,
     m.bod ? `en haar productgroepen bieden ${metValutateken(nl(m.bod.bedrag), valuta)} (${m.bod.groepen} groepen, aangemaakt op ${m.bod.datum})` : "",
-    m.lageBiedingen && m.lageBiedingen > 0 ? `Google meldt bij ${m.lageBiedingen} geschikte producten "low_manual_bids" (bod te laag om te vertonen)` : "",
+    m.lageBiedingen && m.lageBiedingen > 0 ? `daarnaast meldt Google in het hele account bij ${m.lageBiedingen} geschikte producten "low_manual_bids" (bod te laag om te vertonen)` : "",
   ].filter(Boolean).join("; ");
 }
 

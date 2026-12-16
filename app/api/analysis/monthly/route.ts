@@ -2164,15 +2164,24 @@ export async function POST(request: NextRequest) {
       .catch((e: unknown) => { logger.warn("[monthly] uitsluitingen niet geladen; de conflictdetector ziet er geen", e); return { rijen: [], afgekapt: false }; });
     if (negativesRes.afgekapt) logger.warn("[monthly] uitsluitingen afgekapt op het plafond; de conflictdetector ziet niet alles", { clientId });
 
-    const changeHistoryRes = await supabase
+    // Gepagineerd met een unieke volgorde (review ronde 2 maandanalyse): ongepagineerd gaf PostgREST hoogstens 1.000 rijen in
+    // willekeurige volgorde, en vielen bijvoorbeeld de productgroepbiedingen van de Catch-detector stil weg.
+    const changeHistoryRes = await alleRijen<Record<string, unknown>>((van, tot) => supabase
       .from("ads_change_history")
       // De details ook: de wijzigingsdetector (diagnose.ts, A-08) maakt er W-feiten van. select("*"): ook client_type
       // (wie wijzigde, migratie 135; Auto-Apply gemeten in plaats van uit het e-mailadres) zonder de kolom te noemen.
       .select("*")
       .eq("client_id", clientId)
       .gte("change_datetime", `${analysisMonth}-01`)
-      .lte("change_datetime", `${periodEnd}T23:59:59`);
-    const changeHistoryRows = (changeHistoryRes.data ?? []) as ChangeHistoryRow[];
+      .lte("change_datetime", `${periodEnd}T23:59:59`)
+      .order("change_datetime", { ascending: true })
+      .order("id")
+      .range(van, tot), "ads_change_history", { max: 10_000 })
+      .then((r) => {
+        if (r.afgekapt) logger.warn("[monthly] wijzigingen van de focusmaand afgekapt op het plafond", { clientId });
+        return { data: r.rijen as Record<string, unknown>[] | null, error: null as null | { message: string } };
+      }, (e: unknown) => ({ data: null as Record<string, unknown>[] | null, error: { message: e instanceof Error ? e.message : String(e) } }));
+    const changeHistoryRows = (changeHistoryRes.data ?? []) as unknown as ChangeHistoryRow[];
     // Alle wijzigingen van NA de focusmaand (elk resource_type, ook uitsluitingen): voor de actiepoort tegen recente eigen
     // wijzigingen, de uitsluitingen die in de focusmaand nog niet bestonden, en Auto-Apply (hieronder).
     const naFocusRijenRes = await alleRijen<Record<string, unknown>>((van, tot) => supabase
@@ -2549,7 +2558,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     const weekPerCampagne = weekCampagnes(dagRijen, analysisMonth);
     // De productrijen van de lopende maand (na de focusmaand): het verwachte effect van een productactie noemt ook wat die
     // producten sindsdien al kostten (jury 12 december, verbeterpunt 2).
-    const lopendeProductRijen = await alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select("id,date,product_item_id,product_title,cost").eq("client_id", clientId).gt("date", periodEnd).order("date").order("id").range(van, tot), "google_ads_product_performance", { max: MAX_PRODUCTRIJEN_ALLE })
+    const lopendeProductRijen = await alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select("id,date,product_item_id,product_title,campaign_name,cost").eq("client_id", clientId).gt("date", periodEnd).order("date").order("id").range(van, tot), "google_ads_product_performance", { max: MAX_PRODUCTRIJEN_ALLE })
       .then((r) => r.rijen, (e: unknown) => { logger.warn("[monthly] productrijen van de lopende maand niet geladen", e); return [] as Record<string, unknown>[]; });
     const weekdataPerEntiteit = weekPerCampagne !== null;
     const feitenblad = bouwFeitenblad({

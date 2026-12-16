@@ -414,10 +414,17 @@ export const MEETVENSTER_VOETNOOT = `${MEETVENSTER_MERK} Daarna twee weken niets
  * voorwaarde begint, wordt "nu"; de werkwijze staat in de bijlage (de beslisregel en de voorwaarde van de stap).
  */
 const MOMENT = /^\s*(?:nu\b|na\b|vanaf\b|zodra\b|pas\b|deze\s+(?:maand|week)\b|binnen\b|over\s+\d|op\s+\d|in\s+(?:de\s+)?(?:week|maand|januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december)\b|direct\b|meteen\b|eerst\b|als\b|wanneer\b|nadat\b|niet\s+gepland\b|\d{4}-\d{2}-\d{2})/i;
+/**
+ * Een toekomstig moment of een deadline ERGENS in de zin (review ronde 2: "Over twee weken, na de evaluatie", "Uiterlijk 17
+ * januari 2027", "Volgende maand", "Medio januari" werden "nu", het tegendeel van een actie die bewust later moet). Zo'n
+ * zin blijft staan zoals hij is; alleen een zin zonder enig moment is een werkwijze en wordt "nu".
+ */
+const MAANDNAAM = "(?:januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december)";
+const MOMENT_ERGENS = new RegExp(String.raw`\b(?:over\s+(?:een|één|twee|drie|vier|vijf|zes|\d+|enkele|een\s+paar)\s+(?:dag|dagen|week|weken|maand|maanden)|uiterlijk|(?:volgende|komende)\s+(?:dag|week|weken|maand|maanden|kwartaal|jaar|ronde|run|analyse|maandanalyse|maandag|dinsdag|woensdag|donderdag|vrijdag)|(?:medio|begin|eind|einde)\s+(?:${MAANDNAAM}|\d|van\s+de|de\s+(?:week|maand)|volgende|komende|het\s+kwartaal)|vóór|voor\s+(?:\d|${MAANDNAAM}|de\s+(?:volgende|komende))|tot\s+(?:en\s+met\s+)?\d|na\s+(?:afloop|de\s+evaluatie|evaluatie)|morgen|later|kwartaal|maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|week\s+\d|\d{1,2}\s+${MAANDNAAM}|${MAANDNAAM}\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}(?:-\d{2,4})?)`, "i");
 export function alsMoment(t: string): string {
   const z = (t ?? "").trim();
   if (!z) return z;
-  return MOMENT.test(z) || new RegExp(MEETVENSTER_ZIN.source).test(z) ? z : "nu";
+  return MOMENT.test(z) || MOMENT_ERGENS.test(z) || new RegExp(MEETVENSTER_ZIN.source).test(z) ? z : "nu";
 }
 
 /**
@@ -832,6 +839,17 @@ export function zonderRegelcodes(t: string): string {
   return t.replace(CODEGROEP, "").replace(CODE_ACHTER, " (");
 }
 
+/**
+ * De cijferregels in de klantsamenvatting: de maandregel, dan de regel tegen vorig jaar, dan de rest (de ROAS-spreiding).
+ * Review ronde 2: bouwSamenvatting levert maandregel, ROAS-regel, jaarregel; met een plek voor twee viel de jaarregel, en
+ * daarmee de kanttekening "op gelijke definitie" bij een meetbreuk, altijd weg zolang de ROAS zichtbaar was.
+ */
+export function kiesCijferregels(regels: readonly string[], n: number): string[] {
+  const jaar = regels.filter((r) => /^-\s*Tegen\b/.test(r));
+  const rest = regels.filter((r) => !/^-\s*Tegen\b/.test(r));
+  return [...rest.slice(0, 1), ...jaar, ...rest.slice(1)].slice(0, n);
+}
+
 /** Samenvatting (hooguit vijf regels), acties, vragen, wat we niet zagen, en de diagnoses als bijlage. */
 export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const aannames = invoer.diagnoses.filter((d) => d.aanname).map((d) => `- Aanname: ${d.aanname}`);
@@ -847,7 +865,7 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const hoofd = hoofddiagnoses(invoer.diagnoses);
   // Jury 12 december, punt 10: de reden staat al in de hoofddiagnose; niet twee keer achter elkaar dezelfde zin.
   const waardeKort = waardeRegel && hoofd[0] === "meting" ? "- Conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (zie de hoofddiagnose)." : waardeRegel;
-  const cijfers = [...metJaar(metTelKanttekening(cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu), kanttekening)).slice(0, 2), ...(waardeKort ? [waardeKort] : [])];
+  const cijfers = [...kiesCijferregels(metJaar(metTelKanttekening(cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu), kanttekening)), 2), ...(waardeKort ? [waardeKort] : [])];
   // De klantversie (jury 12 december, punt 10): hoogstens MAX_KLANT_SAMENVATTING regels, met hoogstens één aanname; de
   // rest van de aannames staat onder "Wat we niet konden zien", de rest van wat speelt in de bijlage (de diagnoses).
   const aanname = aannames.slice(0, 1);

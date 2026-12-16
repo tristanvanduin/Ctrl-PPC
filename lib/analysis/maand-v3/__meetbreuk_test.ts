@@ -49,6 +49,16 @@ const mix = D.find((d) => d.detector === "mix");
 check("de mixdiagnose noemt jaar op jaar op gelijke definitie", !!mix && /op gelijke definitie \{A\d+\}/.test(mix.toelichting) && !!gelijk && mix.bewijs.includes(gelijk.id), mix?.toelichting);
 const md = renderKlantFormat({ cijferregels: ["- 2026-11: kosten 28.758, 80,6 conversies.", "- Tegen 2025-11: conversies -45,6%, kosten +5,0%, impressies +1,0%."], diagnoses: D, acties: kiesActies({ aanbevelingen: [], diagnoses: D }), onbesprokenVerliesposten: [], blad });
 check("de samenvatting: jaar op jaar met de kanttekening en het getal op gelijke definitie", /- Tegen 2025-11: conversies -45,6%[^\n]*\(kanttekening: de vergelijking loopt over een meetbreuk[^\n]*op gelijke definitie conversies [-+]?\d/.test(md), md.split("\n").find((r) => r.startsWith("- Tegen")));
+// Review ronde 2: bouwSamenvatting levert maandregel, ROAS-spreiding, jaarregel. Met een gezonde meting (ROAS zichtbaar)
+// viel de jaarregel, en daarmee de kanttekening, weg na slice(0, 2).
+{
+  const volgorde = ["- 2026-11: kosten 28.758, 80,6 conversies, conversiewaarde 3.861, ROAS 0,13.", "- ROAS valt binnen de spreiding van de 12 maanden ervoor (0,10 tot 0,20, mediaan 0,15).", "- Tegen 2025-11: conversies -45,6%, kosten +5,0%, impressies +1,0%."];
+  const groen = D.map((d) => (d.detector === "meting" ? { ...d, uitkomst: "groen" as const, lichten: { telling: "groen" as const, waarde: "groen" as const, waardeTelt: true, actiesBekend: true } } : d));
+  const md2 = renderKlantFormat({ cijferregels: volgorde, diagnoses: groen, acties: kiesActies({ aanbevelingen: [], diagnoses: groen }), onbesprokenVerliesposten: [], blad });
+  const sam = md2.slice(0, md2.indexOf("## ", 5));
+  check("met zichtbare ROAS (bouwSamenvatting-volgorde) staat de jaarregel met de kanttekening in de samenvatting",
+    /- Tegen 2025-11: conversies -45,6%[^\n]*op gelijke definitie conversies [-+]?\d/.test(sam) && /- 2026-11: kosten/.test(sam), sam);
+}
 check("geen open verwijzing", !/\{A\d+\}/.test(vulVerwijzingenIn(mix?.toelichting ?? "", blad).tekst));
 
 console.log(`\nmeetbreuk: ${passed} geslaagd, ${failed} gefaald`);

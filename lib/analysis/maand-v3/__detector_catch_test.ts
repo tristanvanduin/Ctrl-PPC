@@ -66,6 +66,22 @@ check("tegenvoorbeeld: een campagne die al lang bestaat, is geen nieuwe opzet", 
     m?.prioriteitNieuw === 2 && m.prioriteitHoofd === 0 && m.bod?.bedrag === 0.05 && m.bod.groepen === 243 && m.bod.datum === "2026-11-15" && m.lageBiedingen === 209, JSON.stringify(m));
   check("tegenvoorbeeld: dezelfde prioriteit is geen mechanisme", catchMechanisme(paar, { strategieen: [strat(NIEUW, 0), strat(GAMMA, 0)], wijzigingen, catalogus }) === null);
   check("tegenvoorbeeld: een hogere prioriteit met een gewoon bod en zonder issue is geen mechanisme", catchMechanisme(paar, { strategieen, wijzigingen: wijzigingen.map((r) => ({ ...r, new_value: r.new_value.replace("50000", "1500000") })), catalogus: [] }) === null);
+  // Review ronde 2: de catalogus heeft geen campagne. Een hogere prioriteit met een gewoon bod (of zonder bod in de
+  // geschiedenis) en ergens in het account producten met "low_manual_bids" is GEEN vastgesteld mechanisme van deze campagne.
+  check("tegenvoorbeeld: alleen accountbrede low_manual_bids, geen bod van deze campagne in de geschiedenis, is geen mechanisme",
+    catchMechanisme(paar, { strategieen, wijzigingen: [], catalogus }) === null);
+  check("tegenvoorbeeld: een gewoon bod van deze campagne plus accountbrede low_manual_bids is geen mechanisme",
+    catchMechanisme(paar, { strategieen, wijzigingen: wijzigingen.map((r) => ({ ...r, new_value: r.new_value.replace("50000", "1500000") })), catalogus }) === null);
+  check("tegenvoorbeeld: een laag bod van een ANDERE campagne telt niet voor dit paar",
+    catchMechanisme(paar, { strategieen, wijzigingen: wijzigingen.map((r) => ({ ...r, campaign_name: "Shopping Ander" })), catalogus }) === null);
+  {
+    const bladZonder = bouwFeitenblad(hernoem(lfDiagnoseInvoer()));
+    const uZonder = stelDiagnoses(bladZonder, diagnoseContext({ strategieen, wijzigingen: [], catalogus }));
+    koppelDiagnoses(bladZonder, uZonder);
+    const az = uZonder.diagnoses.find((d) => d.regel === "S-02");
+    check("zonder bod van de campagne blijft het een vraag, ook met low_manual_bids in de catalogus",
+      !!az && !/afgeknepen door de Catch-opzet/.test(az.label) && !/Vastgesteld:/.test(az.toelichting) && /Een vraag, geen oorzaak/.test(az.toelichting), `${az?.label} | ${az?.zekerheid}`);
+  }
   const blad = bouwFeitenblad(hernoem(lfDiagnoseInvoer()));
   const u = stelDiagnoses(blad, diagnoseContext({ strategieen, wijzigingen, catalogus }));
   koppelDiagnoses(blad, u);
