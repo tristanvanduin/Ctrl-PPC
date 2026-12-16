@@ -22,6 +22,19 @@
 // - Demo-klanten: zoals voorheen. De knop schreef ook voor een demo-klant (met sessie) een bestand,
 //   dus de route doet dat ook; wie op de demo zonder sessie mag starten, regelt de route al vóór de
 //   run (weigerDemoAnalyseZonderSessie).
+// - Een eigen deadline (SOP_BESTAND_DEADLINE_MS, 15 s): de opslag draait sinds deze bouw BINNEN de
+//   maxDuration (600 s) van de analyse-route, en geen van de storage- en databaseaanroepen heeft een
+//   eigen time-out. Een hangende Storage mag het antwoord niet meenemen (review 16 december 2026): de
+//   analyse staat dan al in de database, maar een afgebroken route geeft de knop een fout en laat de
+//   cron het item als mislukt boeken en opnieuw (betaald) starten. Na de deadline is de uitkomst
+//   `bestandOpgeslagen: false`; wat nog onderweg was, kan daarna alsnog landen (dan staat het bestand
+//   er toch, en de dedup ruimt het bij de volgende run van die dag op).
+// - Toetsset-accounts (toets-NN) krijgen GEEN bestand: hun weekly-runs komen uit score-toetsset, niet
+//   van een knop, en `seed-toetsset.ts --wis-analyses` ruimt Bestanden niet op. Het antwoord blijft daar
+//   ongewijzigd (geen `bestandOpgeslagen`), zoals vóór deze bouw.
+// - Een 200 zonder tekst schrijft niets. De knop en de cron schreven dan een bestand met "Geen
+//   output"; een leeg bestand in Bestanden zegt niets en de geslaagde paden van de routes hebben altijd
+//   tekst (bewuste wijziging, 16 december 2026).
 // - Een terugtest (peildatum) gaat niet langs deze functie: die schrijft zijn uitvoer naar een eigen
 //   bestand en niet in de database (lib/terugtest/).
 
@@ -29,9 +42,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { CHANNEL_CONFIG, type SopChannel, type SopType } from "@/lib/analysis/sop-channel-config";
 import { today } from "@/lib/reporting-date";
 import { logger } from "@/lib/logger";
+import { isToetsKlantId } from "@/lib/demo/projectie-opruimen";
 
 export const SOP_MAP = "SOP's";
 const BUCKET = "client-files";
+/** Hoe lang de opslag (upload, dedup, rij) binnen de analyse-route mag duren. */
+export const SOP_BESTAND_DEADLINE_MS = 15_000;
 
 export interface SopBestandInvoer {
   clientId: string;
@@ -76,8 +92,26 @@ export async function bewaarSopBestand(
   supabase: SupabaseClient,
   inp: SopBestandInvoer,
   nu: () => number = Date.now,
+  deadlineMs: number = SOP_BESTAND_DEADLINE_MS,
 ): Promise<SopBestandUitkomst> {
   const fileName = sopBestandsnaam(inp.channel, inp.cadans, inp.analysisDate);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<SopBestandUitkomst>((klaar) => {
+    timer = setTimeout(() => klaar({ ok: false, fileName, fout: `opslag duurde langer dan ${deadlineMs} ms` }), deadlineMs);
+  });
+  try {
+    return await Promise.race([schrijf(supabase, inp, fileName, nu), deadline]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function schrijf(
+  supabase: SupabaseClient,
+  inp: SopBestandInvoer,
+  fileName: string,
+  nu: () => number,
+): Promise<SopBestandUitkomst> {
   const storagePath = `${inp.clientId}/${SOP_MAP}/${nu()}-${fileName}`;
   try {
     const markdown = sopMarkdown(inp);
@@ -133,8 +167,10 @@ export async function metSopBestand(
   antwoord: Response,
   ctx: { supabase: SupabaseClient; clientId: string; channel: SopChannel; cadans: SopType },
   nu: () => number = Date.now,
+  deadlineMs: number = SOP_BESTAND_DEADLINE_MS,
 ): Promise<Response> {
   if (antwoord.status !== 200) return antwoord;
+  if (isToetsKlantId(ctx.clientId)) return antwoord;
   let data: Record<string, unknown>;
   try {
     data = (await antwoord.clone().json()) as Record<string, unknown>;
@@ -153,7 +189,7 @@ export async function metSopBestand(
     : { start: data.periodStart as string | undefined, end: data.periodEnd as string | undefined };
   const uitkomst = await bewaarSopBestand(ctx.supabase, {
     clientId: ctx.clientId, channel: ctx.channel, cadans: ctx.cadans, analysisDate, periode, inhoud,
-  }, nu);
+  }, nu, deadlineMs);
   if (!uitkomst.ok) {
     logger.error("[sop-bestand] analyse niet in Bestanden opgeslagen", {
       clientId: ctx.clientId, channel: ctx.channel, cadans: ctx.cadans, fileName: uitkomst.fileName, fout: uitkomst.fout,

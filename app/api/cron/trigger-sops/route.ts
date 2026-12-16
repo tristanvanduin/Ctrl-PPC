@@ -16,11 +16,11 @@
 // door dit bestand). Geen nieuwe "auto-trigger aan/uit"-vlag per klant: sops_enabled is al precies
 // dat, en een tweede schakelaar ernaast zou verwarrend zijn over welke van de twee leidend is.
 //
-// De HANDMATIGE KNOPPEN (components/insights/sop-trigger-buttons.tsx) blijven onaangeroerd en
-// blijven werken zoals ze werkten -- expliciet gevraagd, voor de testfase. Dit bestand roept
-// dezelfde /api/analysis/{weekly,biweekly,monthly}-routes aan op dezelfde manier (POST met
-// client_id/job_id/channel). Het bestand in Bestanden > SOP's schrijft de analyse-route zelf
-// (lib/analysis/sop-bestand.ts, sinds 16 december 2026), voor de knop en de cron gelijk.
+// De HANDMATIGE KNOPPEN (components/insights/sop-trigger-buttons.tsx) blijven werken -- expliciet
+// gevraagd, voor de testfase. Dit bestand roept dezelfde /api/analysis/{weekly,biweekly,monthly}-routes
+// aan op dezelfde manier (POST met client_id/job_id/channel). Het bestand in Bestanden > SOP's schrijft
+// sinds 16 december 2026 de analyse-route zelf (lib/analysis/sop-bestand.ts), voor de knop en de cron
+// gelijk; de knop en deze cron uploaden het niet meer zelf.
 //
 // ── WAAROM GEEN GEBRUIK VAN lib/scheduler/core.ts + pump-plan.ts, EN NIET VAN generation_jobs ──
 //
@@ -38,7 +38,7 @@
 //
 // ── TIJD ────────────────────────────────────────────────────────────────────
 //
-// Deze route WACHT op /api/analysis/{weekly,biweekly,monthly} (de uitvoer is nodig voor de upload),
+// Deze route WACHT op /api/analysis/{weekly,biweekly,monthly} (de uitvoer is nodig voor de vervolgstappen),
 // en die routes hebben maxDuration 600. Gemeten in generation_jobs, afgeronde runs vanaf 1 augustus
 // 2026 (completed_at - started_at):
 //
@@ -52,11 +52,11 @@
 // Er waren twee grenzen die hem zouden laten afbreken, niet een:
 //
 //   1. De maxDuration van deze route (300). Een wachtende aanroeper moet minstens zo lang mogen
-//      leven als wat hij aanroept (600 + upload).
+//      leven als wat hij aanroept (600 + marge).
 //   2. De headers-timeout van fetch. De globale fetch van Node (undici) geeft het na 300 s zonder
 //      headers op, en de analyse-routes sturen pas aan het eind headers. Daar helpt geen maxDuration
 //      en geen AbortSignal.timeout tegen: met alleen een hogere maxDuration faalde de aanroep nog
-//      steeds na 300 s, als "failed", zonder upload, cross-channel of PDF-check.
+//      steeds na 300 s, als "failed", zonder cross-channel of PDF-check.
 //
 // Gekozen, als het eenvoudigste dat werkt:
 //
@@ -70,7 +70,7 @@
 //       harde deadline). Waarom niet undici als dependency, streamende analyse-routes of een cron
 //       die niet wacht: zie de kop van dat bestand.
 //   (c) een tijdbudget (lib/scheduler/sop-tijdbudget.ts): een analyse start alleen als zijn volle
-//       maxDuration plus de upload in het restant van deze invocatie past; een vervolgstap krijgt
+//       maxDuration plus de marge erna in het restant van deze invocatie past; een vervolgstap krijgt
 //       het restant als timeout en wordt anders uitgesteld. Zo komt er altijd een JSON-overzicht.
 //   (d) meer tijdstippen in plaats van meer per invocatie: elk uur een invocatie met `limit` 1,
 //       ongeacht de cadans, en per kanaal van een klant alleen in zijn eigen analysevenster (zie
@@ -88,7 +88,7 @@
 // ("limiet" of "tijd") -- niet stilzwijgend overgeslagen -- en de volgende invocatie pakt ze op.
 // Een cross-channel die door tijdgebrek niet startte (`vervolg_uitgesteld`) wordt NIET vanzelf
 // ingehaald: hij hangt aan de maandrun van deze invocatie. Met 800 s blijft er na de traagste
-// analyse (600 + upload) ruim 150 s over voor een deterministische stap, dus dat is theorie. De
+// analyse (600 + marge) ruim 150 s over voor een deterministische stap, dus dat is theorie. De
 // beslissing per item staat in verwerkDueItem (lib/scheduler/sop-cron-stappen.ts), getoetst met
 // een nepklok in lib/scheduler/__sop_cron_stappen_test.ts.
 //
