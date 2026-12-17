@@ -219,6 +219,8 @@ export interface KlantKenmerken {
   conversie: "transactie" | "lead" | "onbekend";
   /** De prijs uit de feed van het product met de meeste advertentiekosten, voor de prijscontrole in #5. */
   feedPrijs?: number | null;
+  /** De valuta van die feedprijs (currency_code): een prijs in een andere valuta wordt niet vergeleken. */
+  feedValuta?: string | null;
   /** De titel van dat product in de feed: de prijs wordt alleen vergeleken op een PDP van DIT product (review 17 december 2026). */
   feedTitel?: string | null;
   /** Het item-id van dat product in de feed (vaak de SKU of het variant-id): om de juiste offer op de pagina te kiezen. */

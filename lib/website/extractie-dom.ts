@@ -11,7 +11,7 @@
 // Gedrag getoetst in een echte browser door scripts/check-website-extractie.ts (niet in de poorten).
 
 import {
-  BREADCRUMB_BRON, CHAT_BRON, CMP_PATRONEN, FILTER_BRON, KEURMERK_BRON, MENU_BRON, PRIJS_BRON, REVIEW_HOSTS,
+  BREADCRUMB_BRON, CHAT_BRON, CMP_PATRONEN, FILTER_BRON, KEURMERK_BRON, MENU_BRON, MENUKNOP_BOVEN_FRACTIE, MENUKNOP_BOVEN_PX, PRIJS_BRON, REVIEW_HOSTS,
   REVIEW_KLASSE_BRON, SORTEER_BRON, ZOEK_BRON,
 } from "./signalen";
 import type { PaginaFeiten, Viewport } from "./types";
@@ -30,6 +30,9 @@ export interface ExtractieConfig {
   chat: string;
   prijs: string;
   reviewHosts: string[];
+  /** De grens "bovenaan" voor de menuknop (signalen.ts, menuknopBovenaan): dezelfde als in de controle. */
+  menuknopPx: number;
+  menuknopFractie: number;
 }
 
 export function extractieConfig(viewport: Viewport, url: string): ExtractieConfig {
@@ -37,7 +40,7 @@ export function extractieConfig(viewport: Viewport, url: string): ExtractieConfi
     viewport, url,
     review: REVIEW_KLASSE_BRON, keurmerk: KEURMERK_BRON, cmp: [...CMP_PATRONEN], breadcrumb: BREADCRUMB_BRON,
     filter: FILTER_BRON, sorteer: SORTEER_BRON, zoek: ZOEK_BRON, menu: MENU_BRON, chat: CHAT_BRON, prijs: PRIJS_BRON,
-    reviewHosts: [...REVIEW_HOSTS],
+    reviewHosts: [...REVIEW_HOSTS], menuknopPx: MENUKNOP_BOVEN_PX, menuknopFractie: MENUKNOP_BOVEN_FRACTIE,
   };
 }
 
@@ -141,7 +144,7 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
 
   // JSON-LD
   var ld = { typen: [], productPrijs: null, productValuta: null, beschikbaarheid: null, aggregateRating: null, productOffers: [], productSku: null, productAfbeeldingen: 0, productBeschrijving: 0, breadcrumb: false, itemList: false, organisatie: false };
-  // Een bedrag uit "5474.00", "$2,150.00", "€ 1.234,56" of "49,-" (de laatste punt of komma met 1-2 cijfers is de decimaal).
+  // Een bedrag uit "4899.00", "$1,299.00", "€ 1.234,56" of "49,-" (de laatste punt of komma met 1-2 cijfers is de decimaal).
   function getal(p) {
     if (p == null) return null;
     if (typeof p === "number") return isNaN(p) ? null : p;
@@ -229,7 +232,7 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   document.querySelectorAll('button, a, summary, [role="button"], [aria-controls], [aria-expanded], [class*="hamburger" i], [class*="icon--menu" i]').forEach(function (b) {
     if (menuknop) return;
     var sig = klassen(b) + " " + (b.getAttribute("aria-label") || "") + " " + (b.innerText || "");
-    if (RE.menu.test(sig) && zichtbaar(b) && b.getBoundingClientRect().top < Math.max(160, 0.35 * H)) {
+    if (RE.menu.test(sig) && zichtbaar(b) && b.getBoundingClientRect().top < Math.max(cfg.menuknopPx, cfg.menuknopFractie * H)) {
       menuknop = { zichtbaar: true, y: Math.round(b.getBoundingClientRect().top), elementId: registreer(b, "menuknop") };
     }
   });
@@ -321,7 +324,7 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   });
 
   // Reviewwidgets op klasse of id. Geregistreerd wordt alleen het DIEPSTE zichtbare element met een beoordeling in de
-  // tekst ("4,6 uit 5", "536 reviews"), van hoogstens 200 tekens en 40% van de schermhoogte, nooit body, header, nav of
+  // tekst ("4,6 uit 5", "120 reviews"), van hoogstens 200 tekens en 40% van de schermhoogte, nooit body, header, nav of
   // een style of svg (jury 17 december 2026, derde ronde: de sitebrede wrapper van een widget, met de hele saleregel als
   // tekst, gold als review boven de vouw). Zonder zo'n element staat de widget alleen in reviewMarkup.
   var reviewMarkup = [];
@@ -416,7 +419,7 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     kids.forEach(function (k) { registreer(k, "usp"); });
   });
   // Aankondigingsbalken (announcement bar, sale-banner, promo-bar), ongeacht de positie: het diepste element met de
-  // tekst van één belofte (jury 17 december 2026, derde ronde: "Free Shipping On Orders Over $99" stond in zo'n balk en
+  // tekst van één belofte (jury 17 december 2026, derde ronde: een belofte over gratis verzending boven een bedrag stond in zo'n balk en
   // werd gemist).
   var balkTeksten = [];
   var balkElementen = [];

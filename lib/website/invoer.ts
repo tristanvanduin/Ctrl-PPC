@@ -60,7 +60,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
     alleRijen<CreatieKostenRij & { month: string }>((a, b) => supabase.from("ads_creative_performance").select("final_urls, cost, month, campaign_name").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_creative_performance", { max: 50_000 }),
     alleRijen<CampagneKostenRij>((a, b) => supabase.from("ads_campaign_monthly").select("campaign_name, cost").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_campaign_monthly", { max: 20_000 }),
     alleRijen<{ product_id: string | null; product_title: string | null; cost: number | null }>((a, b) => supabase.from("ads_product_performance_monthly").select("product_id, product_title, cost").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b), "ads_product_performance_monthly", { max: 50_000 }),
-    supabase.from("ads_shopping_products").select("item_id, title, price, issues").eq("client_id", clientId).limit(50_000),
+    supabase.from("ads_shopping_products").select("item_id, title, price, currency_code, issues").eq("client_id", clientId).limit(50_000),
     supabase.from("ads_conversion_actions").select("category, status").eq("client_id", clientId).limit(1000),
     supabase.from("ads_campaign_metadata").select("campaign_name, serving_status, primary_status").eq("client_id", clientId).limit(5000),
   ]);
@@ -81,7 +81,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
     kostenPerProduct.set(k, { titel: oud.titel ?? p.product_title, kosten: oud.kosten + (Number(p.cost) || 0) });
   }
   const duurste = [...kostenPerProduct.entries()].sort((a, b) => b[1].kosten - a[1].kosten)[0];
-  const feedRijen = (feed.error ? [] : (feed.data ?? [])) as Array<{ item_id: string; title: string | null; price: number | null; issues?: string | null }>;
+  const feedRijen = (feed.error ? [] : (feed.data ?? [])) as Array<{ item_id: string; title: string | null; price: number | null; currency_code?: string | null; issues?: string | null }>;
   const feedItem = duurste ? feedRijen.find((r) => r.item_id === duurste[0] || r.item_id?.toLowerCase() === duurste[0].toLowerCase()) : undefined;
 
   const categorieen = ((acties.error ? [] : acties.data ?? []) as Array<{ category: string | null; status: string | null }>)
@@ -97,6 +97,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
       webshop,
       conversie: aankoop ? "transactie" : lead ? "lead" : webshop ? "transactie" : "onbekend",
       feedPrijs: feedItem?.price != null ? Number(feedItem.price) : null,
+      feedValuta: feedItem?.currency_code ? String(feedItem.currency_code).toUpperCase() : null,
       feedTitel: feedItem?.title ?? null,
       feedId: feedItem?.item_id ?? null,
       feedPrijsProbleem: /price/i.test(String(feedItem?.issues ?? "")),

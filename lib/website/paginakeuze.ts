@@ -93,11 +93,17 @@ export interface CreatieKostenRij {
 
 /**
  * Een test- of kladpagina (een collectie "test-all", "copy-of-...", "draft"): geen pagina om een klant op te beoordelen
- * (jury 17 december 2026, derde ronde: #6 mat een testcollectie).
+ * (jury 17 december 2026, derde ronde: #6 mat een testcollectie). Alleen een deel van het pad dat HELEMAAL zo heet
+ * ("test", "draft-2"), dat met een testwoord BEGINT ("test-all", "copy-of-bank", "kopie-van-...") of op een kopie EINDIGT
+ * ("bank-copy"). Een testwoord midden in een productnaam is een product (review 17 december 2026: "ph-test-strips",
+ * "draft-beer-tap", "crash-test-dummy" en "temp-control" golden als testadres).
  */
 export function isTestAdres(url: string): boolean {
   try {
-    return new URL(url).pathname.toLowerCase().split("/").some((deel) => /(^|[-_])(test|testing|tmp|temp|draft|copy-of|kopie|staging|dummy)([-_]|$)/.test(deel));
+    return new URL(url).pathname.toLowerCase().split("/").some((deel) =>
+      /^(test|tests|testing|tmp|temp|draft|staging|dummy|kopie|copy)([-_]?\d+)?$/.test(deel)
+      || /^(test|tests|testing|copy-of|kopie-van|staging)[-_]/.test(deel)
+      || /[-_](copy|kopie)([-_]?\d+)?$/.test(deel));
   } catch {
     return false;
   }
