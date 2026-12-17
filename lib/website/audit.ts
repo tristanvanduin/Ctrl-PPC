@@ -42,6 +42,8 @@ export interface AuditAfhankelijkheden {
   wacht?: (ms: number) => Promise<void>;
   nu?: () => number;
   budgetMs?: number;
+  /** Wanneer het budget begon (de route: vóór het starten van de browser); standaard nu. */
+  startMs?: number;
   beeld?: BeeldStap | null;
 }
 
@@ -61,7 +63,7 @@ export function allesNietBeoordeeld(reden: string): Record<WebsitePunt, WebsiteO
 export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhankelijkheden): Promise<AuditUitkomst> {
   const nu = dep.nu ?? Date.now;
   const wacht = dep.wacht ?? standaardWacht;
-  const begin = nu();
+  const begin = dep.startMs ?? nu();
   const budget = dep.budgetMs ?? AUDIT_BUDGET_MS;
   const resterend = () => budget - (nu() - begin);
   const leeg: WebsiteMeting = { paginas: [] };
@@ -90,7 +92,8 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
 
   const homeRobots = await robotsVoor(start.homepage);
   const crawl = homeRobots.crawlDelayS ?? 1;
-  const tussen = Math.max(1, Math.min(MAX_CRAWL_DELAY_S, crawl)) * 1000;
+  // De pauze vóór een pagina volgt de Crawl-delay van DIE site (een concurrent heeft zijn eigen robots.txt).
+  const tussenVoor = (r: RobotsRegels) => Math.max(1, Math.min(MAX_CRAWL_DELAY_S, r.crawlDelayS ?? 1)) * 1000;
   const alleenHome = crawl > MAX_CRAWL_DELAY_S;
   if (alleenHome) beperkingen.push(`robots.txt vraagt ${crawl} s tussen verzoeken: alleen de homepage gemeten`);
 
@@ -103,12 +106,13 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
         meting.redenen[vp] = "time_out";
         continue;
       }
-      if (!eerste) await wacht(tussen);
+      if (!eerste) await wacht(tussenVoor(robots));
       eerste = false;
+      // Een renderer die gooit (een gecrashte browser) is voor deze pagina "renderer_onbeschikbaar", geen 500 voor de run.
       const u: RenderUitkomst = await dep.renderer.render({
-        url, viewport: vp, toegestaanDomein: domein, robots, schermafbeelding: beeldAan && type !== "concurrent",
+        url, viewport: vp, toegestaanDomein: domein, robots, robotsVoor: (origin) => robotsVoor(origin), schermafbeelding: beeldAan && type !== "concurrent",
         deadlineMs: Math.min(30_000, resterend() - 5_000),
-      });
+      }).catch((e: unknown): RenderUitkomst => ({ status: "niet_leesbaar", url, viewport: vp, reden: "renderer_onbeschikbaar", detail: e instanceof Error ? e.message.slice(0, 160) : String(e).slice(0, 160) }));
       if (u.status === "gerenderd") {
         meting.feiten[vp] = u.feiten;
         if (u.schermafbeelding) schermen.set(`${url}|${vp}`, u.schermafbeelding);
@@ -153,8 +157,12 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
   for (const ruw of invoer.concurrentUrls.slice(0, MAX_CONCURRENTEN)) {
     const url = normaliseerUrl(/^https?:\/\//i.test(ruw) ? ruw : `https://${ruw}`);
     const domein = url ? geregistreerdDomein(url) : null;
-    if (!url || !domein || domein === start.hoofddomein) {
+    if (!url || !domein) {
       concurrenten.push({ url: ruw, feiten: null, reden: "onveilig_adres" });
+      continue;
+    }
+    if (domein === start.hoofddomein) {
+      concurrenten.push({ url: ruw, feiten: null, reden: "eigen_domein" });
       continue;
     }
     const m = await renderPagina(url, "concurrent", domein, ["desktop"]);

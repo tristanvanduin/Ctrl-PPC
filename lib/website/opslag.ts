@@ -69,13 +69,40 @@ export function leesResultaat(output: unknown): WebsiteAuditResultaat | null {
   }
 }
 
+/** Hoeveel pagina's van de klant (niet de concurrenten) in minstens één viewport gerenderd zijn. */
+export function gerenderdeKlantpaginas(r: WebsiteAuditResultaat): number {
+  return new Set(r.paginas.filter((p) => p.status === "gerenderd").map((p) => p.url)).size;
+}
+
+/**
+ * Een meting waarin geen enkele pagina van de klant laadde (de browser startte niet, de site hield de meting tegen,
+ * alles liep in een time-out, of er was geen website). Zo'n run wordt WEL opgeslagen (de reden is informatie, en de
+ * Second Opinion wacht dan niet de hele dag opnieuw), maar telt nooit als verse meting en kost geen credit.
+ */
+export function isMislukteMeting(r: WebsiteAuditResultaat): boolean {
+  return gerenderdeKlantpaginas(r) === 0;
+}
+
+/** Na een mislukte poging probeert de Second Opinion het pas de volgende dag opnieuw (niet bij elke run 255 s wachten). */
+export const POGING_PAUZE_DAGEN = 1;
+
 export type WebsiteStand =
   | { soort: "vers"; resultaat: WebsiteAuditResultaat; leeftijd: number }
   | { soort: "verouderd"; resultaat: WebsiteAuditResultaat; leeftijd: number }
+  /** De laatste poging laadde geen enkele pagina, en er is geen verse geslaagde meting. */
+  | { soort: "poging_mislukt"; resultaat: WebsiteAuditResultaat; leeftijd: number }
   | { soort: "geen" }
   | { soort: "mislukt"; detail: string };
 
-/** De laatste meting van een klant, met of hij vers genoeg is (hoogstens MAX_LEEFTIJD_DAGEN oud). Alleen lezen. */
+/** Hoeveel rijen de lezer bekijkt om voorbij mislukte pogingen een geslaagde meting te vinden. */
+const LEES_RIJEN = 10;
+
+/**
+ * De laatste meting van een klant, met of hij vers genoeg is (hoogstens MAX_LEEFTIJD_DAGEN oud). Alleen lezen.
+ * Alleen een GESLAAGDE meting (minstens één pagina van de klant gerenderd) kan vers zijn; een mislukte poging daarna
+ * verdringt een verse geslaagde niet. Zonder verse geslaagde meting: de laatste mislukte poging (met zijn reden), anders
+ * de verouderde geslaagde, anders geen.
+ */
 export async function leesLaatsteWebsiteAudit(supabase: SupabaseClient, clientId: string, vandaag: string, maxDagen = MAX_LEEFTIJD_DAGEN): Promise<WebsiteStand> {
   const { data, error } = await supabase
     .from("sop_analysis_output")
@@ -84,12 +111,22 @@ export async function leesLaatsteWebsiteAudit(supabase: SupabaseClient, clientId
     .eq("sop_type", WEBSITE_SOP_TYPE)
     .eq("section", SECTIE_FEITEN)
     .order("analysis_date", { ascending: false })
-    .limit(1);
+    .limit(LEES_RIJEN);
   if (error) return { soort: "mislukt", detail: String((error as { message?: string }).message ?? error).slice(0, 160) };
-  const rij = (data as Array<{ analysis_date: string; output: unknown }> | null)?.[0];
-  if (!rij) return { soort: "geen" };
-  const r = leesResultaat(rij.output);
-  if (!r) return { soort: "geen" };
-  const leeftijd = leeftijdDagen(r.datum, vandaag);
-  return leeftijd <= maxDagen ? { soort: "vers", resultaat: r, leeftijd } : { soort: "verouderd", resultaat: r, leeftijd };
+  const metingen = ((data as Array<{ analysis_date: string; output: unknown }> | null) ?? [])
+    .map((rij) => leesResultaat(rij.output))
+    .filter((r): r is WebsiteAuditResultaat => !!r)
+    .sort((a, b) => b.datum.localeCompare(a.datum));
+  const geslaagd = metingen.find((r) => !isMislukteMeting(r));
+  const poging = metingen.find((r) => isMislukteMeting(r));
+  if (geslaagd) {
+    const leeftijd = leeftijdDagen(geslaagd.datum, vandaag);
+    if (leeftijd <= maxDagen) return { soort: "vers", resultaat: geslaagd, leeftijd };
+  }
+  if (poging) {
+    const leeftijd = leeftijdDagen(poging.datum, vandaag);
+    if (leeftijd <= maxDagen) return { soort: "poging_mislukt", resultaat: poging, leeftijd };
+  }
+  if (geslaagd) return { soort: "verouderd", resultaat: geslaagd, leeftijd: leeftijdDagen(geslaagd.datum, vandaag) };
+  return { soort: "geen" };
 }

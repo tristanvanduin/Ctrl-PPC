@@ -3,6 +3,7 @@
 
 import { haalRobots, magOphalen, parseRobots, robotsUitAntwoord, SITE_AUDIT_TOKEN, SITE_AUDIT_UA } from "./robots";
 import type { Lookup } from "./veilig-adres";
+import { haalPaginaHtml } from "./pagina-ophalen";
 
 let failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -68,6 +69,33 @@ async function main() {
   assert((await haalRobots("https://omleiding.example", nepFetch, lookup)).soort === "niets", "doorverwijzing naar een intern adres: alles verboden");
   assert((await haalRobots("https://kapot.example", nepFetch, lookup)).soort === "niets", "netwerkfout: alles verboden");
   assert((await haalRobots("https://geen.example", nepFetch, lookup)).soort === "alles", "404: alles toegestaan");
+
+  console.log("de landingsaudit (haalPaginaHtml): doorverwijzingen binnen het domein, robots.txt per origin:");
+  {
+    const site: Record<string, { status: number; location?: string; body?: string }> = {
+      "http://shop.example/actie": { status: 301, location: "https://shop.example/actie" },
+      "https://shop.example/actie": { status: 301, location: "https://www.shop.example/actie" },
+      "https://www.shop.example/actie": { status: 200, body: "<h1>Actie</h1>" },
+      "https://www.shop.example/weg": { status: 302, location: "https://ander-domein.example/weg" },
+      "https://www.shop.example/geheim": { status: 302, location: "https://intern.shop.example/geheim" },
+      "https://www.shop.example/blok": { status: 302, location: "https://m.shop.example/blok" },
+    };
+    const opgehaald: string[] = [];
+    const fetchFn = async (url: string, init: RequestInit) => {
+      opgehaald.push(url);
+      assert((init.headers as Record<string, string>)["User-Agent"] === SITE_AUDIT_UA && init.redirect === "manual", `${url}: eigen User-Agent, doorverwijzing handmatig`);
+      const r = site[url];
+      if (!r) return new Response("", { status: 404 });
+      return new Response(r.body ?? "", { status: r.status, headers: r.location ? { location: r.location } : {} });
+    };
+    const robotsPerOrigin = async (origin: string) => origin === "https://m.shop.example" ? parseRobots("User-agent: *\nDisallow: /") : parseRobots("");
+    const adres = async (url: string) => (new URL(url).hostname.startsWith("intern.") ? { ok: false as const, reden: "intern" } : { ok: true as const });
+    const afh = { fetchFn, robots: robotsPerOrigin, adres };
+    assert((await haalPaginaHtml("http://shop.example/actie", afh)) === "<h1>Actie</h1>", "http naar https en kaal domein naar www: de pagina komt door (was null)");
+    assert((await haalPaginaHtml("https://www.shop.example/weg", afh)) === null && !opgehaald.some((u) => u.includes("ander-domein")), "doorverwijzing naar een ander domein: null, niet opgehaald");
+    assert((await haalPaginaHtml("https://www.shop.example/geheim", afh)) === null && !opgehaald.some((u) => u.includes("intern.")), "doorverwijzing naar een intern adres: null, niet opgehaald");
+    assert((await haalPaginaHtml("https://www.shop.example/blok", afh)) === null && !opgehaald.some((u) => u.includes("m.shop.example")), "robots.txt van de origin NA de doorverwijzing weigert: null");
+  }
 
   if (failed > 0) { console.error(`\n${failed} gefaald`); process.exit(1); }
   console.log("\nAlle robots-tests groen.");

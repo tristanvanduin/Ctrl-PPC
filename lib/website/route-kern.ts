@@ -3,17 +3,19 @@
 //
 // Volgorde: toegang (analysis:run), demo zonder sessie geweigerd, creditcontrole (label website_audit; CREDIT_COSTS is
 // nog leeg, dus vandaag een no-op), invoer uit de synctabellen (0 Google-operaties), de meting, opslaan in
-// sop_analysis_output, credit afschrijven. De demo-klant krijgt verzonnen pagina's (nepRenderer) en wordt niet
+// sop_analysis_output, credit afschrijven. Een meting waarin geen enkele pagina van de klant laadde, wordt opgeslagen
+// als poging (502, geen credit); hij telt nooit als verse meting. De demo-klant krijgt verzonnen pagina's (nepRenderer) en wordt niet
 // opgeslagen.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { controleerSaldo, verbruikCredit } from "@/lib/analysis/credit-costs";
-import { voerWebsiteAuditUit, type BeeldStap } from "./audit";
+import { allesNietBeoordeeld, voerWebsiteAuditUit, type BeeldStap } from "./audit";
 import { laadWebsiteInvoer, type WebsiteInvoer } from "./invoer";
 import { demoPaginas } from "./nep-feiten";
-import { slaWebsiteAuditOp, WEBSITE_SOP_TYPE } from "./opslag";
+import { isMislukteMeting, slaWebsiteAuditOp, WEBSITE_SOP_TYPE } from "./opslag";
 import { ALLES_TOEGESTAAN, haalRobots, type RobotsRegels } from "./robots";
 import { maakRenderer, nepRenderer, type Renderer } from "./renderer";
+import { WEBSITE_AUDIT_VERSIE, type WebsiteAuditResultaat } from "./types";
 
 export interface WebsiteRouteAfhankelijkheden {
   supabase: SupabaseClient;
@@ -41,7 +43,7 @@ export async function behandelWebsiteAudit(body: unknown, dep: WebsiteRouteAfhan
     const { resultaat } = await voerWebsiteAuditUit({
       datum: dep.vandaag,
       start: { hoofddomein: "demo-winkel.example", homepage: "https://www.demo-winkel.example/", landingspaginas: ["https://www.demo-winkel.example/planten"], reden: null },
-      concurrentUrls: [], kenmerken: { webshop: true, conversie: "transactie", feedPrijs: 49.95 }, duursteProduct: "Vijgenboom 120 cm",
+      concurrentUrls: [], kenmerken: { webshop: true, conversie: "transactie", feedPrijs: 49.95, feedTitel: "Vijgenboom 120 cm" }, duursteProduct: "Vijgenboom 120 cm",
     }, { renderer, haalRobots: async () => ALLES_TOEGESTAAN, wacht: async () => {} });
     return Response.json({ resultaat, opgeslagen: false, demo: true });
   }
@@ -51,13 +53,30 @@ export async function behandelWebsiteAudit(body: unknown, dep: WebsiteRouteAfhan
 
   const invoer = await (dep.invoer ?? laadWebsiteInvoer)(dep.supabase, clientId);
   const runKey = `website-audit-${clientId}-${dep.vandaag}`;
+  // Het tijdbudget van de meting begint hier, vóór het starten van de browser (op Vercel het uitpakken van Chromium).
+  const startMs = Date.now();
   const renderer = await (dep.renderer ?? maakRenderer)();
   try {
-    const { resultaat } = await voerWebsiteAuditUit({ datum: dep.vandaag, ...invoer }, {
-      renderer, haalRobots: dep.robots ?? ((o) => haalRobots(o)), beeld: dep.beeld?.(clientId, runKey) ?? null,
-    });
+    let resultaat: WebsiteAuditResultaat;
+    try {
+      ({ resultaat } = await voerWebsiteAuditUit({ datum: dep.vandaag, ...invoer }, {
+        renderer, haalRobots: dep.robots ?? ((o) => haalRobots(o)), beeld: dep.beeld?.(clientId, runKey) ?? null, startMs,
+      }));
+    } catch (e) {
+      // Een onverwachte fout (de browser crashte buiten een pagina om): ook dat is een mislukte poging, met de reden.
+      const detail = e instanceof Error ? e.message.slice(0, 160) : String(e).slice(0, 160);
+      resultaat = {
+        versie: WEBSITE_AUDIT_VERSIE, datum: dep.vandaag, hoofddomein: invoer.start.hoofddomein, paginas: [], concurrenten: [],
+        oordelen: allesNietBeoordeeld(`Niet beoordeeld: de meting van de website brak af (${detail}).`), beeldoordeel: "uit", beperking: null,
+      };
+    }
     const { error } = await slaWebsiteAuditOp(dep.supabase, clientId, resultaat);
     if (error) return Response.json({ error: "Opslaan mislukt", resultaat }, { status: 500 });
+    // Geen enkele pagina van de klant geladen: opgeslagen als poging (met de reden), geen credit, en geen 200: de
+    // Second Opinion ziet dan "mislukt" en de lezer telt dit nooit als verse meting (opslag.ts, isMislukteMeting).
+    if (isMislukteMeting(resultaat)) {
+      return Response.json({ error: "Geen enkele pagina van de website kon worden geladen", resultaat, opgeslagen: true, mislukt: true }, { status: 502 });
+    }
     await verbruikCredit(dep.supabase, { clientId, label: WEBSITE_SOP_TYPE, runKey });
     return Response.json({ resultaat, opgeslagen: true });
   } finally {

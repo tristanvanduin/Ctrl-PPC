@@ -37,7 +37,7 @@ const beter = vergelijkUsps({ klant: [klant], concurrenten: [conc(a), conc(b), c
 assert(beter.score === "goed" && /retour/.test(beter.toelichting), `betere retourtermijn (60 tegen 30 en 14): Goed (${beter.toelichting})`);
 assert(beter.bewijs.length > 0 && beter.bewijs.every((x) => x.signaal === "onderscheidende_usp"), "Goed met bewijs");
 const uniek = vergelijkUsps({ klant: [site("klant.example", ["Gratis verzending", "10 jaar garantie"])], concurrenten: [conc(a), conc(b), conc(c)], usps: usps8 });
-assert(uniek.score === "goed" && /garantie/.test(uniek.toelichting), "concrete categorie die geen concurrent heeft: Goed");
+assert(uniek.score === "voldoende" && /garantie/.test(uniek.toelichting) && /bewijst niet/.test(uniek.toelichting), `concrete categorie die op geen concurrent-homepage staat: Voldoende, niet Goed (afwezigheid is geen bewijs) (${uniek.score})`);
 const gelijk = vergelijkUsps({ klant: [site("klant.example", ["Gratis verzending", "14 dagen retour"])], concurrenten: [conc(a), conc(b), conc(c)], usps: usps8 });
 assert(gelijk.score === "onvoldoende", `alle USP's ook bij minstens twee concurrenten, met gelijke of betere waarde: Onvoldoende (${gelijk.score})`);
 const halfGedeeld = vergelijkUsps({ klant: [site("klant.example", ["Gratis verzending", "Voor 21:00 besteld, morgen in huis"])], concurrenten: [conc(a), conc(b), conc(c)], usps: usps8 });

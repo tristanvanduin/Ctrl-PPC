@@ -97,9 +97,19 @@ export function vergelijkUsps(invoer: {
     if (bij.length >= 2 && !beterDan.includes(s) && !uniek.includes(s)) gedeeldDoorTwee.push(s);
   }
   const namen = (xs: CategorieStand[]) => xs.map((x) => `${x.label} ("${x.citaat}")`).join(", ");
-  if (uniek.length > 0 || beterDan.length > 0) {
-    const delen = [uniek.length ? `alleen de klant noemt ${namen(uniek)}` : null, beterDan.length ? `de klant biedt meer dan elke concurrent bij ${namen(beterDan)}` : null].filter(Boolean);
-    return { punt: 7, score: "goed", toelichting: `Onderscheidend tegenover ${anderen.length} concurrenten: ${delen.join("; ")}.`, bewijs: [...uniek, ...beterDan].map((s) => bewijsVan(s, "onderscheidende_usp")), vereist: ["onderscheidende_usp"] };
+  // "Goed" alleen op POSITIEF bewijs: de concurrent noemt dezelfde categorie met een waarde en de klant biedt meer. Een
+  // categorie die op de concurrent-homepage ontbreekt, bewijst niet dat de concurrent hem niet biedt (van de klant
+  // tellen homepage, LP en PDP, van de concurrent alleen de homepage): dat is hoogstens Voldoende (review 17 december 2026).
+  if (beterDan.length > 0) {
+    const delen = [`de klant biedt meer dan elke concurrent bij ${namen(beterDan)}`, uniek.length ? `en noemt als enige ${namen(uniek)} (niet gevonden op de homepages van de concurrenten)` : null].filter(Boolean);
+    return { punt: 7, score: "goed", toelichting: `Onderscheidend tegenover ${anderen.length} concurrenten: ${delen.join(" ")}.`, bewijs: beterDan.map((s) => bewijsVan(s, "onderscheidende_usp")), vereist: ["onderscheidende_usp"] };
+  }
+  if (uniek.length > 0) {
+    return {
+      punt: 7, score: "voldoende",
+      toelichting: `Mogelijk onderscheidend: alleen de klant noemt ${namen(uniek)}. Op de homepages van de ${anderen.length} concurrenten staat dat niet, maar dat bewijst niet dat zij het niet bieden; daarom niet Goed.`,
+      bewijs: uniek.slice(0, 3).map((s) => bewijsVan(s, "mogelijk_onderscheidende_usp")),
+    };
   }
   if (gedeeldDoorTwee.length === klant.size) {
     return { punt: 7, score: "onvoldoende", toelichting: `Elke USP van de klant noemen ook minstens twee concurrenten, met een gelijke of betere waarde: ${namen(gedeeldDoorTwee)}.`, bewijs: gedeeldDoorTwee.slice(0, 3).map((s) => bewijsVan(s, "gedeelde_usp")) };

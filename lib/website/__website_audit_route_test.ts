@@ -4,9 +4,12 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { demoPaginas, leegFeiten } from "./nep-feiten";
-import { leesLaatsteWebsiteAudit, leesResultaat, SECTIE_FEITEN, SECTIE_MARKDOWN, WEBSITE_SOP_TYPE } from "./opslag";
-import { nepRenderer } from "./renderer";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isMislukteMeting, leesLaatsteWebsiteAudit, leesResultaat, SECTIE_FEITEN, SECTIE_MARKDOWN, WEBSITE_SOP_TYPE } from "./opslag";
+import { nepRenderer, onbeschikbareRenderer, type Renderer } from "./renderer";
 import { ALLES_TOEGESTAAN } from "./robots";
+import { binnenTijd } from "./renderer-playwright";
 import { behandelWebsiteAudit, type WebsiteRouteAfhankelijkheden } from "./route-kern";
 import { zorgVoorVerseWebsiteMeting } from "./so-start";
 import type { WebsiteAuditResultaat } from "./types";
@@ -103,6 +106,67 @@ async function main() {
   assert(nieuw.uitkomst === "gemeten" && aangeroepen === "https://app.example/api/analysis/website-audit", "geen meting: de route wordt intern aangeroepen");
   const mis = await zorgVoorVerseWebsiteMeting(sb, "k9", "2026-12-20", "https://app.example", async () => { throw new Error("deadline"); });
   assert(mis.uitkomst === "mislukt" && /deadline/.test(mis.detail ?? ""), "een mislukte meting houdt de audit niet tegen");
+
+  console.log("review 17 december 2026: een mislukte meting is geen verse meting:");
+  {
+    const { sb: sb2, geschreven: g2 } = nepSupabase();
+    const kapot = await behandelWebsiteAudit({ client_id: "k3" }, dep({ supabase: sb2, renderer: async () => onbeschikbareRenderer("chromium start niet") }));
+    const kj = await kapot.json() as { resultaat: WebsiteAuditResultaat; opgeslagen: boolean; mislukt?: boolean };
+    assert(kapot.status === 502 && kj.opgeslagen && kj.mislukt === true, `geen enkele pagina geladen: 502, opgeslagen als poging (${kapot.status})`);
+    assert(isMislukteMeting(kj.resultaat) && g2.length === 2, "de poging staat erin (twee secties), met de reden per pagina");
+    const vandaag = await leesLaatsteWebsiteAudit(sb2, "k3", "2026-12-17");
+    assert(vandaag.soort === "poging_mislukt", `de lezer noemt hem poging_mislukt, niet vers (${vandaag.soort})`);
+    let geroepen = 0;
+    const zelfdeDag = await zorgVoorVerseWebsiteMeting(sb2, "k3", "2026-12-17", "https://app.example", async () => { geroepen += 1; return { status: 200, ok: true, data: {} }; });
+    assert(zelfdeDag.uitkomst === "al_geprobeerd" && geroepen === 0, "dezelfde dag: niet opnieuw 255 s wachten");
+    const volgendeDag = await zorgVoorVerseWebsiteMeting(sb2, "k3", "2026-12-18", "https://app.example", async () => { geroepen += 1; return { status: 200, ok: true, data: {} }; });
+    assert(volgendeDag.uitkomst === "gemeten" && geroepen === 1, "de volgende dag: opnieuw meten");
+    // Een geslaagde meting van eerder blijft vers, ook als er daarna een mislukte poging staat.
+    const { sb: sb3 } = nepSupabase();
+    await behandelWebsiteAudit({ client_id: "k4" }, dep({ supabase: sb3, vandaag: "2026-12-10" }));
+    await behandelWebsiteAudit({ client_id: "k4" }, dep({ supabase: sb3, vandaag: "2026-12-17", renderer: async () => onbeschikbareRenderer("weg") }));
+    const stand = await leesLaatsteWebsiteAudit(sb3, "k4", "2026-12-17");
+    assert(stand.soort === "vers" && stand.resultaat.datum === "2026-12-10", `een verse geslaagde meting gaat voor een latere mislukte poging (${stand.soort})`);
+    // Een renderer die gooit (gecrashte browser): geen 500 zonder opslag, maar per pagina renderer_onbeschikbaar.
+    const { sb: sb4 } = nepSupabase();
+    const gooit: Renderer = { async render() { throw new Error("Target page, context or browser has been closed"); }, async sluit() {} };
+    const crash = await behandelWebsiteAudit({ client_id: "k5" }, dep({ supabase: sb4, renderer: async () => gooit }));
+    const cj = await crash.json() as { resultaat: WebsiteAuditResultaat };
+    assert(crash.status === 502 && cj.resultaat.paginas.length > 0 && cj.resultaat.paginas.every((p) => p.reden === "renderer_onbeschikbaar"), `gecrashte browser: per pagina renderer_onbeschikbaar, opgeslagen (${crash.status})`);
+    // Een renderer die SYNCHROON gooit (buiten de .catch per pagina om): de route vangt het, slaat een poging op met de
+    // reden, en geeft geen ongevangen 500.
+    const { sb: sb5, geschreven: g5 } = nepSupabase();
+    const syncGooit = { render: () => { throw new Error("browser weg"); }, sluit: async () => {} } as unknown as Renderer;
+    const syncRes = await behandelWebsiteAudit({ client_id: "k6" }, dep({ supabase: sb5, renderer: async () => syncGooit }));
+    const sj = await syncRes.json() as { resultaat: WebsiteAuditResultaat };
+    assert(syncRes.status === 502 && g5.length === 2 && /brak af \(browser weg\)/.test(sj.resultaat.oordelen[1].toelichting), `synchroon gooiende renderer: opgeslagen poging met de reden (${syncRes.status})`);
+  }
+
+  console.log("de renderer: elke stap in de pagina met een grens, een gecrashte browser geen ongevangen fout:");
+  {
+    const nooit = new Promise<string>(() => {});
+    const begin = Date.now();
+    const uit = await binnenTijd(nooit, 600, "extractie").then(() => "klaar", (e: Error) => e.message);
+    assert(/timeout: extractie/.test(uit) && Date.now() - begin < 3000, `een pagina die nooit antwoordt, stopt op de grens (${uit})`);
+    assert(await binnenTijd(Promise.resolve("ok"), 600, "x") === "ok", "een snelle stap komt gewoon door");
+    const bron = readFileSync(join(process.cwd(), "lib/website/renderer-playwright.ts"), "utf8");
+    const render = bron.slice(bron.indexOf("async function render("));
+    assert(/try \{\s*context = await binnenTijd\(browser\.newContext\(/.test(render), "newContext staat binnen een try (renderer_onbeschikbaar in plaats van een 500)");
+    for (const stap of ["page.title()", "page.content()", "page.evaluate(extractieExpressie", "page.screenshot(", "context.close()"]) {
+      const i = render.indexOf(stap);
+      assert(i > 0 && render.slice(Math.max(0, i - 40), i).includes("binnenTijd("), `${stap} heeft een eigen grens`);
+    }
+  }
+
+  console.log("de website-JSON hoort niet als 'laatste SOP' in een prompt of in de publieke teller:");
+  {
+    const lees = (f: string) => readFileSync(join(process.cwd(), f), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    const rapport = lees("app/api/client-reports/route.ts");
+    const laatsteSop = rapport.match(/from\("sop_analysis_output"\)[^\n]*maybeSingle\(\)/g) ?? [];
+    assert(laatsteSop.length === 1 && laatsteSop.every((q) => /\.neq\("sop_type", WEBSITE_SOP_TYPE\)/.test(q)), "client-reports: de laatste SOP sluit website_audit uit");
+    const pulse = lees("app/api/public/platform-pulse/route.ts");
+    assert(/from\("sop_analysis_output"\)[^\n]*\.neq\("sop_type", WEBSITE_SOP_TYPE\)/.test(pulse), "platform-pulse: website-audits tellen niet als analyse");
+  }
 
   if (failed > 0) { console.error(`\n${failed} gefaald`); process.exit(1); }
   console.log("\nAlle website-audit-route-tests groen.");

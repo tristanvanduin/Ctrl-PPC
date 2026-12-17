@@ -21,8 +21,7 @@ import { callNiveau } from "@/lib/analysis/llm-router";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { buildMessageMatchFacts, buildMessageMatchPrompt, MessageMatchSchema, type MessageMatchFacts, type MessageMatchJudgement } from "@/lib/analysis/landing-message-match";
 import { extractPageText } from "@/lib/analysis/page-extract";
-import { haalRobots, magOphalen, SITE_AUDIT_UA } from "@/lib/website/robots";
-import { veiligAdres } from "@/lib/website/veilig-adres";
+import { haalPaginaHtml } from "@/lib/website/pagina-ophalen";
 import { saveLandingAuditHypotheses, type LandingAuditItem } from "@/lib/analysis/standalone-to-hypotheses";
 import { today } from "@/lib/reporting-date";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
@@ -57,36 +56,11 @@ function stripFences(text: string): string {
   return text.replace(/```json/gi, "").replace(/```/g, "").trim();
 }
 
-// Dezelfde regels als de website-analyse (lib/website/): eerst veiligAdres (geen intern adres; de eindadressen zet het
-// bureau zelf), dan robots.txt, met de herkenbare User-Agent van het platform (privacybeleid 2.2). Doorverwijzingen
-// volgen we zelf, elk weer langs veiligAdres. Hier stond tot 17 december 2026 een fetch zonder die drie, met de
-// oude bureaunaam als User-Agent.
-async function fetchPageHtml(url: string): Promise<string | null> {
-  try {
-    let adres = url;
-    const robots = await haalRobots(new URL(url).origin);
-    for (let stap = 0; stap < 4; stap += 1) {
-      if (!(await veiligAdres(adres)).ok || !magOphalen(robots, adres)) return null;
-      const response = await fetch(adres, {
-        headers: { "User-Agent": SITE_AUDIT_UA },
-        redirect: "manual",
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      });
-      if (response.status >= 300 && response.status < 400) {
-        const naar = response.headers.get("location");
-        if (!naar) return null;
-        const volgende = new URL(naar, adres);
-        if (volgende.origin !== new URL(url).origin) return null;
-        adres = volgende.toString();
-        continue;
-      }
-      if (!response.ok) return null;
-      return await response.text();
-    }
-    return null;
-  } catch {
-    return null;
-  }
+// Dezelfde regels als de website-analyse (lib/website/pagina-ophalen.ts): veiligAdres vóór elk verzoek, robots.txt van de
+// origin van elk adres, de herkenbare User-Agent (privacybeleid 2.2), doorverwijzingen zelf gevolgd binnen hetzelfde
+// registreerbare domein. Hier stond tot 17 december 2026 een fetch zonder die regels, met de oude bureaunaam als User-Agent.
+function fetchPageHtml(url: string): Promise<string | null> {
+  return haalPaginaHtml(url, { timeoutMs: FETCH_TIMEOUT_MS });
 }
 
 function renderAuditMarkdown(results: UrlAuditResult[], analysisMonth: string, assetsMonth: string | null, eindadresStand: string | null): string {

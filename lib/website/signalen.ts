@@ -26,12 +26,55 @@ export const CMP_PATRONEN: ReadonlyArray<{ naam: string; bron: string }> = [
   { naam: "Usercentrics", bron: "usercentrics|uc-banner" },
 ];
 
-/** Trackers die de renderer tegenhoudt: de meting mag geen bezoek of event in de analytics van de klant zetten. */
+/**
+ * Bekende analytische en advertentie-eindpunten die de renderer tegenhoudt: de meting zet zo bij de bekende diensten
+ * geen bezoek of event in de statistieken van de klant. Dit is een lijst, geen garantie: analytics op het eigen domein
+ * die niet aan een bekend pad te herkennen is, server-side tagging op een eigen subdomein en de serverlogs van de site
+ * zelf houdt hij niet tegen (privacybeleid 2.2 zegt daarom "bekende").
+ *
+ * De LADER van Google Tag Manager (googletagmanager.com: gtm.js en gtag/js) staat er bewust NIET in (review 17 december
+ * 2026): via GTM komen ook reviewwidgets, de cookiebanner, chat en USP-balken binnen, en zonder GTM zag de meting die
+ * niet en gaf hij bij #2 "geen reviewsignaal: Onvoldoende" door zijn eigen blokkade. Wat GTM daarna afvuurt naar Google
+ * Analytics, Google Ads, Meta, LinkedIn en de rest gaat naar de eindpunten hieronder en wordt daar tegengehouden.
+ */
 export const GEBLOKKEERDE_TRACKERS = [
-  "googletagmanager.com", "google-analytics.com", "analytics.google.com", "doubleclick.net", "googleadservices.com",
+  "google-analytics.com", "analytics.google.com", "doubleclick.net", "googleadservices.com", "googlesyndication.com",
+  "google.com/ccm", "google.com/pagead", "google.com/g/collect", "google.nl/pagead",
   "connect.facebook.net", "facebook.com/tr", "bat.bing.com", "snap.licdn.com", "px.ads.linkedin.com", "analytics.tiktok.com",
-  "hotjar.com", "clarity.ms", "static.ads-twitter.com", "ct.pinterest.com",
+  "hotjar.com", "clarity.ms", "static.ads-twitter.com", "ct.pinterest.com", "plausible.io", "matomo.cloud",
+  "a.klaviyo.com", "hs-analytics.net", "omtrdc.net", "demdex.net", "segment.io", "segment.com", "mixpanel.com",
+  "heap.io", "heapanalytics.com", "fullstory.com", "mouseflow.com", "luckyorange.com", "criteo.com", "criteo.net", "adnxs.com",
 ] as const;
+
+/**
+ * Paden die op elk domein (ook het eigen domein van de klant) een bekend meetprotocol zijn: GA4 en server-side GTM
+ * (`/g/collect`, `/collect` met een meet-id), Matomo of Piwik (`matomo.php`, `piwik.php`, `matomo.js`), Plausible en
+ * Umami (`/api/event`, `/api/send`), Shopify-analytics (`/api/collect`, `/.well-known/shopify/monorail`).
+ */
+export const GEBLOKKEERDE_PADEN: readonly RegExp[] = [
+  /\/g\/collect$/i, /\/(?:matomo|piwik)\.(?:php|js)$/i, /\/api\/(?:event|send)$/i, /\/api\/collect$/i, /\/\.well-known\/shopify\/monorail/i,
+];
+
+/** Houdt de renderer dit verzoek tegen? (GEBLOKKEERDE_TRACKERS op host of host+pad, GEBLOKKEERDE_PADEN op elk domein.) */
+export function isTracker(url: string): boolean {
+  let host = "";
+  let pad = "";
+  let pathname = "";
+  let zoek = "";
+  try {
+    const u = new URL(url);
+    host = u.hostname.toLowerCase();
+    pathname = u.pathname;
+    zoek = u.search;
+    pad = `${host}${u.pathname}`;
+  } catch {
+    return false;
+  }
+  if (GEBLOKKEERDE_PADEN.some((re) => re.test(pathname))) return true;
+  // Het oude GA-protocol (`/collect?tid=UA-...` of `?tid=G-...`), ook via een eigen subdomein.
+  if (/\/collect$/i.test(pathname) && /[?&]tid=/i.test(zoek)) return true;
+  return GEBLOKKEERDE_TRACKERS.some((t) => (t.includes("/") ? pad.startsWith(t) || pad.includes(`.${t}`) : host === t || host.endsWith(`.${t}`)));
+}
 
 export const BREADCRUMB_BRON = "breadcrumb|kruimel|crumbs";
 export const FILTER_BRON = "filter|facet|refine|verfijn";

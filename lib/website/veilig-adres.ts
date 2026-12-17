@@ -66,27 +66,53 @@ function ipv4Prive(ip: string): boolean {
   );
 }
 
+/** Een IPv6-adres als acht getallen van 16 bits (ook met `::` en een IPv4-staart); null als het niet te lezen is. */
+export function ipv6Groepen(ip: string): number[] | null {
+  let s = ip.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  const v4 = s.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4) {
+    const n = ipv4Getallen(v4[2]);
+    if (!n) return null;
+    s = `${v4[1]}${((n[0] << 8) | n[1]).toString(16)}:${((n[2] << 8) | n[3]).toString(16)}`;
+  }
+  const delen = s.split("::");
+  if (delen.length > 2) return null;
+  const links = delen[0] ? delen[0].split(":") : [];
+  const rechts = delen.length === 2 && delen[1] ? delen[1].split(":") : [];
+  const ontbreekt = 8 - links.length - rechts.length;
+  if (delen.length === 1 ? ontbreekt !== 0 : ontbreekt < 1) return null;
+  const groepen = [...links, ...Array(delen.length === 2 ? ontbreekt : 0).fill("0"), ...rechts];
+  if (groepen.length !== 8 || !groepen.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groepen.map((g) => parseInt(g, 16));
+}
+
+const v4Uit = (hoog: number, laag: number) => `${hoog >> 8}.${hoog & 255}.${laag >> 8}.${laag & 255}`;
+
 /** Een IP-adres dat niet op het openbare internet hoort (IPv4 of IPv6). */
 export function isPriveIp(ip: string): boolean {
   const s = ip.toLowerCase().replace(/^\[|\]$/g, "");
   const soort = isIP(s);
   if (soort === 4) return ipv4Prive(s);
   if (soort !== 6) return true;
-  if (s === "::" || s === "::1") return true;
-  // IPv4 verpakt in IPv6 (::ffff:10.0.0.1, ::ffff:a00:1, 64:ff9b::/96).
-  const verpakt = s.match(/^(?:::ffff:|::ffff:0:|64:ff9b::)(\d+\.\d+\.\d+\.\d+)$/);
-  if (verpakt) return ipv4Prive(verpakt[1]);
-  const hex = s.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (hex) {
-    const a = parseInt(hex[1], 16);
-    const b = parseInt(hex[2], 16);
-    return ipv4Prive(`${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
-  }
-  const eerste = parseInt(s.split(":")[0] || "0", 16);
-  if ((eerste & 0xfe00) === 0xfc00) return true; // fc00::/7, unique local
-  if ((eerste & 0xffc0) === 0xfe80) return true; // fe80::/10, link-local
-  if ((eerste & 0xff00) === 0xff00) return true; // multicast
-  if (eerste === 0x2001 && parseInt(s.split(":")[1] || "0", 16) === 0xdb8) return true; // documentatie
+  const g = ipv6Groepen(s);
+  if (!g) return true; // onleesbaar: niet openen
+  const nul = (van: number, tot: number) => g.slice(van, tot).every((x) => x === 0);
+  if (nul(0, 8)) return true; // ::
+  if (nul(0, 7) && g[7] === 1) return true; // ::1
+  // IPv4 verpakt in IPv6, in elke schrijfwijze (met punten of hexadecimaal; review 17 december 2026):
+  if (nul(0, 5) && g[5] === 0xffff) return ipv4Prive(v4Uit(g[6], g[7])); // ::ffff:a.b.c.d (mapped)
+  if (nul(0, 4) && g[4] === 0xffff && g[5] === 0) return ipv4Prive(v4Uit(g[6], g[7])); // ::ffff:0:a.b.c.d (translated)
+  if (nul(0, 6)) return ipv4Prive(v4Uit(g[6], g[7])); // ::a.b.c.d (IPv4-compatible, verouderd)
+  if (g[0] === 0x64 && g[1] === 0xff9b && nul(2, 6)) return ipv4Prive(v4Uit(g[6], g[7])); // 64:ff9b::/96 (NAT64)
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true; // 64:ff9b:1::/48, lokale NAT64
+  if (g[0] === 0x2002) return ipv4Prive(v4Uit(g[1], g[2])); // 2002::/16 (6to4)
+  if (g[0] === 0x2001 && g[1] === 0) return true; // 2001::/32 (Teredo): het IPv4-adres erachter is niet te toetsen
+  if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7, unique local
+  if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10, link-local
+  if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10, site-local (verouderd)
+  if ((g[0] & 0xff00) === 0xff00) return true; // multicast
+  if (g[0] === 0x2001 && g[1] === 0xdb8) return true; // documentatie
+  if (g[0] === 0x100 && nul(1, 4)) return true; // 100::/64, discard
   return false;
 }
 

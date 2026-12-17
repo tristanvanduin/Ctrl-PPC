@@ -4,8 +4,9 @@
 // oordeel op alleen de tekst.
 //
 // De echte renderer staat in renderer-playwright.ts en wordt alleen met `await import(...)` geladen, zodat geen
-// andere route Chromium in zijn bundel krijgt. Besluit eigenaar (17 december 2026): de browser draait in Vercel
-// zelf, geen externe renderdienst.
+// andere route Chromium in zijn bundel krijgt. De browser draait in Vercel zelf, geen externe renderdienst: zo voorgelegd
+// op 17 december 2026 en beantwoord met "Akkoord op de rest denk ik"; nog ter uitdrukkelijke bevestiging door de eigenaar
+// (zie docs/website-analyse.md, open punten).
 
 import type { RobotsRegels } from "./robots";
 import type { NietLeesbaarReden, PaginaFeiten, Viewport } from "./types";
@@ -15,8 +16,10 @@ export interface RenderVerzoek {
   viewport: Viewport;
   /** Het registreerbare domein waarop de pagina moet blijven (redirects erbuiten: buiten_domein). */
   toegestaanDomein: string;
-  /** De regels uit robots.txt van die site; de renderer toetst ze vóór de navigatie en op het eindadres. */
+  /** De regels uit robots.txt van de origin van `url`; de renderer toetst ze vóór de navigatie en op het eindadres. */
   robots: RobotsRegels;
+  /** robots.txt van een andere origin (na een doorverwijzing naar www of een subdomein). Zonder: die origin is dicht. */
+  robotsVoor?: (origin: string) => Promise<RobotsRegels>;
   /** Alleen voor het beeldoordeel; de afbeelding blijft in het geheugen en wordt nooit opgeslagen. */
   schermafbeelding: boolean;
   deadlineMs: number;

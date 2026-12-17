@@ -21,6 +21,13 @@ async function main() {
   for (const ip of ["8.8.8.8", "172.32.0.1", "192.169.0.1", "2a00:1450:4001:80e::200e", "100.128.0.1"]) {
     assert(!isPriveIp(ip), `${ip} is openbaar`);
   }
+  // Review 17 december 2026: IPv4 in IPv6 in de hexadecimale vorm, IPv4-compatible, 6to4 en Teredo.
+  for (const ip of ["64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b::10.0.0.1", "::7f00:1", "::127.0.0.1", "2002:7f00:1::", "2002:a9fe:a9fe::1", "2001:0:4136:e378::1", "::ffff:0:a00:1", "0:0:0:0:0:ffff:7f00:1", "fec0::1"]) {
+    assert(isPriveIp(ip), `${ip} is intern (verpakt of tunnel)`);
+  }
+  for (const ip of ["64:ff9b::808:808", "2002:808:808::1", "::ffff:8.8.8.8"]) {
+    assert(!isPriveIp(ip), `${ip} is openbaar (verpakt openbaar adres)`);
+  }
 
   console.log("vorm:");
   assert(!adresVorm("http://localhost/").ok, "localhost geweigerd");

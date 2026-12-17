@@ -7,8 +7,8 @@
 //
 // Wat de browser doet en laat (privacybeleid 2.2):
 //   - eigen herkenbare User-Agent (SITE_AUDIT_UA), geen downloads, geen service workers;
-//   - elk verzoek eerst langs veiligAdres (geen intern adres), trackers tegengehouden (GEBLOKKEERDE_TRACKERS), zodat
-//     de meting geen bezoek of event in de analytics van de klant zet;
+//   - elk verzoek eerst langs veiligAdres (geen intern adres), bekende trackers tegengehouden (isTracker in signalen.ts),
+//     zodat de meting bij die diensten geen bezoek of event in de analytics van de klant zet;
 //   - een documentnavigatie alleen binnen het toegestane domein en alleen als robots.txt het toestaat; een verzoek
 //     anders dan GET of HEAD alleen naar dat domein en nooit als navigatie (geen formulier verstuurd);
 //   - niet klikken, ook de cookiebanner niet, niets invullen, niet inloggen, niets in een winkelwagen;
@@ -16,13 +16,25 @@
 
 import { geregistreerdDomein } from "@/lib/kanaal-koppelen/domein";
 import { extractieConfig, extractieExpressie, alsPaginaFeiten, type ExtractieConfig } from "./extractie-dom";
-import { magOphalen, SITE_AUDIT_UA } from "./robots";
-import { GEBLOKKEERDE_TRACKERS } from "./signalen";
+import { magOphalen, NIETS_TOEGESTAAN, SITE_AUDIT_UA } from "./robots";
+import { isTracker } from "./signalen";
 import { VIEWPORTS } from "./types";
 import { veiligAdres, type AdresOordeel } from "./veilig-adres";
 import type { Renderer, RenderUitkomst, RenderVerzoek } from "./renderer";
 
 const NAVIGATIE_MAX_MS = 20_000;
+/** Hoogstens zo lang voor het sluiten van een context: een vastgelopen pagina mag de run niet ophouden. */
+const SLUITEN_MAX_MS = 3_000;
+
+/**
+ * Een stap in de pagina (evaluate, content, title, screenshot) met een eigen grens: Playwright heeft daar geen time-out,
+ * en een pagina met een eindeloze JS-lus hield anders de hele run (en de maxDuration van de functie) vast.
+ */
+export function binnenTijd<T>(p: Promise<T>, ms: number, wat: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const grens = new Promise<never>((_, weiger) => { timer = setTimeout(() => weiger(new Error(`timeout: ${wat} duurde langer dan ${Math.round(ms)} ms`)), Math.max(500, ms)); });
+  return Promise.race([p, grens]).finally(() => clearTimeout(timer));
+}
 const NETWERKRUST_MAX_MS = 3_000;
 const MIN_TEKST = 200;
 
@@ -34,19 +46,6 @@ export interface PlaywrightOpties {
   onderschep?: (url: string) => { status: number; contentType?: string; body: string; headers?: Record<string, string> } | null;
   /** Alleen voor de zelftest van de browsercontrole: een detector bewust kapot maken. */
   configAanpassen?: (cfg: ExtractieConfig) => ExtractieConfig;
-}
-
-export function isTracker(url: string): boolean {
-  let host = "";
-  let pad = "";
-  try {
-    const u = new URL(url);
-    host = u.hostname.toLowerCase();
-    pad = `${host}${u.pathname}`;
-  } catch {
-    return false;
-  }
-  return GEBLOKKEERDE_TRACKERS.some((t) => (t.includes("/") ? pad.startsWith(t) || pad.includes(`.${t}`) : host === t || host.endsWith(`.${t}`)));
 }
 
 function zelfdeDomein(url: string, domein: string): boolean {
@@ -96,10 +95,27 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
     if (!zelfdeDomein(v.url, v.toegestaanDomein)) return niet("buiten_domein", `niet op ${v.toegestaanDomein}`);
 
     const vp = VIEWPORTS[v.viewport];
-    const context = await browser.newContext({
-      viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch, deviceScaleFactor: 1,
-      userAgent: SITE_AUDIT_UA, acceptDownloads: false, serviceWorkers: "block", locale: "nl-NL", javaScriptEnabled: true,
-    });
+    // newContext kan gooien als de browser gecrasht is (Chromium draait op Vercel met --single-process, en na het sluiten
+    // van een context gaat dat soms mis): dan is deze pagina "renderer_onbeschikbaar", geen ongevangen fout en geen 500.
+    let context: Awaited<ReturnType<typeof browser.newContext>>;
+    try {
+      context = await binnenTijd(browser.newContext({
+        viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch, deviceScaleFactor: 1,
+        userAgent: SITE_AUDIT_UA, acceptDownloads: false, serviceWorkers: "block", locale: "nl-NL", javaScriptEnabled: true,
+      }), 10_000, "context openen");
+    } catch (e) {
+      return niet("renderer_onbeschikbaar", (e instanceof Error ? e.message : String(e)).slice(0, 160));
+    }
+    // robots.txt hoort bij de ORIGIN: na een doorverwijzing naar www of een subdomein gelden de regels van die origin
+    // (review 17 december 2026), niet die van het oorspronkelijke adres.
+    const beginOrigin = new URL(v.url).origin;
+    const robotsVan = async (u: string) => {
+      const origin = new URL(u).origin;
+      if (origin === beginOrigin) return v.robots;
+      return v.robotsVoor ? v.robotsVoor(origin).catch(() => NIETS_TOEGESTAAN) : NIETS_TOEGESTAAN;
+    };
+    let huidigeRobots = v.robots;
+    const stapTijd = () => Math.max(1000, v.deadlineMs - (Date.now() - begin) - 500);
     let buitenDomein: string | null = null;
     let robotsGeweigerd: string | null = null;
     let onveilig: string | null = null;
@@ -130,7 +146,7 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
         }
         if (hoofdNavigatie) {
           if (!zelfdeDomein(url, v.toegestaanDomein)) { buitenDomein = url; return route.abort("blockedbyclient"); }
-          if (!magOphalen(v.robots, url)) { robotsGeweigerd = url; return route.abort("blockedbyclient"); }
+          if (!magOphalen(huidigeRobots, url)) { robotsGeweigerd = url; return route.abort("blockedbyclient"); }
         }
         try {
           let huidig = url;
@@ -165,8 +181,9 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
         const toets = await adresToets(doel);
         if (!toets.ok) return niet("onveilig_adres", toets.reden);
         if (!zelfdeDomein(doel, v.toegestaanDomein)) return niet("buiten_domein", doel);
-        // robots.txt vóór elke navigatie (ook in de route hierboven).
-        if (!magOphalen(v.robots, doel)) return niet("robots", doel);
+        // robots.txt vóór elke navigatie (ook in de route hierboven), van de origin van dit adres.
+        huidigeRobots = await robotsVan(doel);
+        if (!magOphalen(huidigeRobots, doel)) return niet("robots", doel);
         doorverwijzing = null;
         try {
           const antwoord = await page.goto(doel, { waitUntil: "load", timeout: Math.min(NAVIGATIE_MAX_MS, resterend()) });
@@ -186,27 +203,27 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
       if (robotsGeweigerd) return niet("robots", robotsGeweigerd);
       const eind = page.url();
       if (!zelfdeDomein(eind, v.toegestaanDomein)) return niet("buiten_domein", eind);
-      if (!magOphalen(v.robots, eind)) return niet("robots", eind);
+      if (!magOphalen(await robotsVan(eind), eind)) return niet("robots", eind);
       await page.waitForLoadState("networkidle", { timeout: Math.max(0, Math.min(NETWERKRUST_MAX_MS, resterend() - 1000)) }).catch(() => undefined);
 
-      const titel = await page.title().catch(() => "");
-      const html = await page.content().catch(() => "");
-      const zichtbareTekst = await page.evaluate("document.body ? document.body.innerText : ''").catch(() => "") as string;
+      const titel = await binnenTijd(page.title(), stapTijd(), "titel").catch(() => "");
+      const html = await binnenTijd(page.content(), stapTijd(), "html").catch(() => "");
+      const zichtbareTekst = await binnenTijd(page.evaluate("document.body ? document.body.innerText : ''"), stapTijd(), "tekst").catch(() => "") as string;
       if (status === 403 || status === 429 || lijktBotBlokkade(titel, zichtbareTekst, html)) return niet("bot_blokkade", `status ${status ?? "?"}, titel "${titel.slice(0, 60)}"`);
       if (status !== null && status >= 400) return niet("http_fout", `status ${status}`);
       if (zichtbareTekst.replace(/\s+/g, " ").trim().length < MIN_TEKST) return niet("geen_inhoud", `${zichtbareTekst.trim().length} tekens zichtbare tekst`);
 
       const cfg = extractieConfig(v.viewport, v.url);
-      const ruw = await page.evaluate(extractieExpressie(opties.configAanpassen ? opties.configAanpassen(cfg) : cfg));
+      const ruw = await binnenTijd(page.evaluate(extractieExpressie(opties.configAanpassen ? opties.configAanpassen(cfg) : cfg)), stapTijd(), "extractie");
       const feiten = alsPaginaFeiten(ruw);
       if (!feiten) return niet("geen_inhoud", "extractie gaf geen bruikbaar resultaat");
-      const schermafbeelding = v.schermafbeelding ? await page.screenshot({ type: "jpeg", quality: 70 }).catch(() => undefined) : undefined;
+      const schermafbeelding = v.schermafbeelding ? await binnenTijd(page.screenshot({ type: "jpeg", quality: 70, timeout: stapTijd() }), stapTijd(), "schermafbeelding").catch(() => undefined) : undefined;
       return { status: "gerenderd", url: v.url, eindUrl: eind, viewport: v.viewport, feiten, ...(schermafbeelding ? { schermafbeelding } : {}), duurMs: Date.now() - begin };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       return niet(/timeout/i.test(msg) ? "time_out" : "http_fout", msg.slice(0, 160));
     } finally {
-      await context.close().catch(() => undefined);
+      await binnenTijd(context.close(), SLUITEN_MAX_MS, "context sluiten").catch(() => undefined);
     }
   }
 

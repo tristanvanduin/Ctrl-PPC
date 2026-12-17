@@ -20,6 +20,7 @@
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { ACTIEF_DAGEN, LEGE_PULSE, berekenPulse, type PulseInvoer } from "@/lib/marketing/platform-pulse";
+import { WEBSITE_SOP_TYPE } from "@/lib/website/opslag";
 
 export async function GET() {
   const admin = getSupabaseAdmin();
@@ -52,7 +53,8 @@ export async function GET() {
     admin.from("blended_account_monthly").select("client_id, spend").in("client_id", actief).limit(100000),
     admin.from("sprint_hypotheses").select("client_id, outcome, result_met, evaluated_at")
       .not("evaluated_at", "is", null).not("client_id", "ilike", "demo-%").limit(100000),
-    admin.from("sop_analysis_output").select("client_id").in("client_id", actief).limit(100000),
+    // De website-analyse (sop_type website_audit) is een meting, geen analyse: hij telt hier niet mee.
+    admin.from("sop_analysis_output").select("client_id").in("client_id", actief).neq("sop_type", WEBSITE_SOP_TYPE).limit(100000),
   ]);
   if (spendRes.error || hypRes.error || analysesRes.error) return Response.json(LEGE_PULSE);
 

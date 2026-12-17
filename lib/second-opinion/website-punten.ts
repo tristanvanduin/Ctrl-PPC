@@ -30,6 +30,11 @@ export function websitePuntOordeel(stand: WebsiteStand | null | undefined, punt:
   if (stand.soort === "verouderd") {
     return { score: "Niet beoordeeld", comments: `Niet beoordeeld: de laatste meting van de website is van ${stand.resultaat.datum}, ouder dan ${MAX_LEEFTIJD_DAGEN} dagen.`, confidence: "low", handmatig: true };
   }
+  if (stand.soort === "poging_mislukt") {
+    // De laatste poging laadde geen enkele pagina; het oordeel van die poging is per punt al "Niet beoordeeld" met de reden.
+    const o = stand.resultaat.oordelen[punt];
+    return { score: "Niet beoordeeld", comments: `${o.toelichting} (Poging van ${stand.resultaat.datum}; de volgende Second Opinion probeert het opnieuw.)`, confidence: "low", handmatig: true };
+  }
   const o = stand.resultaat.oordelen[punt];
   const score = SCORE[o.score];
   const bewijs = o.bewijs.slice(0, 2).map((b) => `"${b.citaat.slice(0, 60)}" (${b.viewport}, ${b.url})`);
@@ -50,7 +55,7 @@ export function websitePuntOordeel(stand: WebsiteStand | null | undefined, punt:
 
 /** Voor second_opinion_runs.context en de PDF: welke pagina's, wanneer, en waarom iets niet leesbaar was. */
 export function websiteRunContext(stand: WebsiteStand | null | undefined): AuditRunContext["website"] | undefined {
-  if (!stand || (stand.soort !== "vers" && stand.soort !== "verouderd")) return undefined;
+  if (!stand || (stand.soort !== "vers" && stand.soort !== "verouderd" && stand.soort !== "poging_mislukt")) return undefined;
   const r: WebsiteAuditResultaat = stand.resultaat;
   return {
     datum: r.datum,

@@ -76,6 +76,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
       webshop,
       conversie: aankoop ? "transactie" : lead ? "lead" : webshop ? "transactie" : "onbekend",
       feedPrijs: feedItem?.price != null ? Number(feedItem.price) : null,
+      feedTitel: feedItem?.title ?? null,
     },
     duursteProduct: feedItem?.title ?? duurste?.[1].titel ?? null,
   };

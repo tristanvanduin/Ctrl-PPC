@@ -1,6 +1,8 @@
 # Website- en aanbodanalyse (Second Opinion #1-8)
 
-Besluit eigenaar (17 december 2026), op het advies:
+Voorlopig, ter bevestiging door de eigenaar (17 december 2026): het advies hieronder is voorgelegd met beide renderopties,
+en het antwoord was "Akkoord op de rest denk ik". Dat is geen uitdrukkelijke keuze tussen de browser in Vercel en een
+externe renderdienst; daarom staat het als open punt 12.
 
 - De headless browser draait in Vercel zelf (`@sparticuz/chromium` 152.0.0 met `playwright-core` 1.62.1), geen externe
   renderdienst en dus geen nieuwe subverwerker. Werkt dat te slecht, dan later een renderdienst (dan eerst privacy en
@@ -33,8 +35,10 @@ Besluit eigenaar (17 december 2026), op het advies:
 | Lat | `lib/website/lat.ts`, `scripts/score-website-lat.ts` |
 | Browsercontrole (niet in de poorten) | `scripts/check-website-extractie.ts`, nep-pagina's in `scripts/website-nep/` |
 
-De landingsaudit (`app/api/analysis/landing-audit/route.ts`) gebruikt nu dezelfde `veiligAdres`, `haalRobots`/`magOphalen`
-en User-Agent (`CtrlPPC-SiteAudit/1.0 (+https://www.ctrlppc.com/privacy)`); de oude bureaunaam in de User-Agent is weg.
+De landingsaudit (`app/api/analysis/landing-audit/route.ts`) haalt zijn pagina's met `haalPaginaHtml`
+(`lib/website/pagina-ophalen.ts`): dezelfde `veiligAdres`, robots.txt van de origin van elk adres en User-Agent
+(`CtrlPPC-SiteAudit/1.0 (+https://www.ctrlppc.com/privacy)`), doorverwijzingen zelf gevolgd binnen hetzelfde registreerbare
+domein (http naar https en het kale domein naar www gaan door, een ander domein niet); de oude bureaunaam is weg.
 
 ## Hoe het loopt
 
@@ -49,7 +53,14 @@ en User-Agent (`CtrlPPC-SiteAudit/1.0 (+https://www.ctrlppc.com/privacy)`); de o
    (url, viewport, element-id, citaat). "Goed" alleen met een bewijs voor elk vereist signaal (`vereist`); een pagina die
    niet gerenderd is, geeft "Niet beoordeeld: de website kon niet worden geladen (reden)". Nooit een oordeel op alleen tekst.
 4. Opslag in `sop_analysis_output` (sop_type `website_audit`): `website_feiten_v1` (JSON) en `website_audit_v1`
-   (markdown). Geen schermafbeelding, geen volledige paginatekst.
+   (markdown). Geen schermafbeelding, geen volledige paginatekst. Laadde geen enkele pagina van de klant (browser start
+   niet, botblokkade, alles time-out, geen website), dan is het een POGING (`isMislukteMeting`): opgeslagen met de reden,
+   antwoord 502, geen credit, en de lezer telt hem nooit als verse meting. Een verse geslaagde meting gaat voor een latere
+   mislukte poging. De Second Opinion probeert het na een mislukte poging pas de volgende dag opnieuw
+   (`POGING_PAUZE_DAGEN`), zodat niet elke run 255 s wacht. Een renderer die gooit (gecrashte browser) is per pagina
+   `renderer_onbeschikbaar`; een fout buiten de pagina's om wordt ook een opgeslagen poging met de reden.
+   De rapportroute (`client-reports`, "Context laatste SOP") en de publieke teller (`platform-pulse`) slaan sop_type
+   `website_audit` over: dat is de JSON van een meting met paginacitaten, geen analyse.
 5. De Second Opinion leest de laatste meting (`leesLaatsteWebsiteAudit`) en zet hem per punt om. Zonder meting, of ouder
    dan 30 dagen: "Niet beoordeeld" als handmatig punt (checklist van de PDF). #6 is NvT als het account geen webshop is.
    De run-context (`second_opinion_runs.context.website`) en de PDF noemen de gemeten pagina's, de datum en de redenen.
@@ -62,8 +73,20 @@ en User-Agent (`CtrlPPC-SiteAudit/1.0 (+https://www.ctrlppc.com/privacy)`); de o
   alleen mee in de functie van `/api/analysis/website-audit` (`outputFileTracingIncludes`); het pakket staat in Next's
   lijst van automatisch externe pakketten. Lokaal: `CHROMIUM` of `/opt/pw-browsers/chromium`.
 - Per pagina een eigen context: eigen User-Agent, geen downloads, geen service workers.
-- Elk verzoek: trackers (`GEBLOKKEERDE_TRACKERS`) tegengehouden, media en fonts tegengehouden, `veiligAdres` (per origin
-  gecachet), niet-GET alleen naar het eigen domein en nooit als navigatie.
+- Elk verzoek: bekende trackers tegengehouden (`isTracker` in `signalen.ts`: `GEBLOKKEERDE_TRACKERS` op host of host+pad,
+  plus meetpaden op elk domein zoals `/g/collect` en `matomo.php`), media en fonts tegengehouden, `veiligAdres` (per origin
+  gecachet), niet-GET alleen naar het eigen domein en nooit als navigatie. De LADER van Google Tag Manager wordt bewust NIET
+  tegengehouden (review 17 december 2026): via GTM komen ook reviewwidgets, de cookiebanner, chat en USP-balken, en zonder
+  GTM gaf #2 "geen reviewsignaal: Onvoldoende" door de eigen blokkade. Wat GTM afvuurt naar GA, Ads, Meta en de rest wordt
+  op de eindpunten tegengehouden. Niet tegen te houden: meetsoftware die niet als zodanig te herkennen is en de serverlogs
+  van de site; privacy 2.2 zegt daarom "bekende".
+- robots.txt geldt per origin: na een doorverwijzing naar www of een subdomein leest de renderer de robots.txt van die
+  origin (`robotsVoor`), en de pauze vóór een pagina volgt de Crawl-delay van die site (een concurrent heeft zijn eigen).
+- Elke stap in de pagina (title, content, evaluate, screenshot, context sluiten) heeft een eigen grens (`binnenTijd`), en
+  `newContext` staat binnen een try: een pagina met een eindeloze JS-lus of een gecrashte browser (`--single-process`)
+  houdt de run niet meer vast. Het budget van 240 s begint vóór het starten van Chromium.
+- Elk subverzoek gaat via `route.fetch` in Node (anders liep een doorverwijzing van een onderdeel niet langs
+  `veiligAdres`). Dat maakt zware pagina's trager; niet gemeten, hoort bij de preview-controle.
 - **Doorverwijzingen volgt de browser niet zelf.** Playwright stuurt een doorverwijzing niet opnieuw langs de route, dus
   ook niet langs `veiligAdres`: de browsercontrole liet dat zien (een 302 naar een ander domein ging langs de route heen het
   netwerk op). Daarom haalt de route elke stap zelf op (`route.fetch`, `maxRedirects: 0`) en toetst hij het volgende
@@ -75,15 +98,23 @@ en User-Agent (`CtrlPPC-SiteAudit/1.0 (+https://www.ctrlppc.com/privacy)`); de o
 ## Wat de controles eisen
 
 De drempels per punt staan bovenaan elke functie in `lib/website/controles.ts` en volgen het ontwerp van 17 december:
-#1 navigatie (3-12 items, mobiele menuknop bovenaan, zoekveld bij een webshop, broodkruimels, PLP in de navigatie), #2
+#1 navigatie (3-12 items, mobiele menuknop bovenaan, zoekveld bij een webshop, broodkruimels; 1-2 afwijkingen Voldoende,
+3 of meer Onvoldoende; een gemeten PLP die niet in het menu staat is alleen een kanttekening, want de klikdiepte meten we
+niet), #2
 vertrouwen (review- of keurmerksignaal boven de vouw plus contact en https; een cookiebanner zonder reviewsignaal is
 "Niet beoordeeld"), #3 frictie (CTA boven de vouw op beide, lagen hoogstens 30% (de cookiebanner telt niet mee maar staat
 als opmerking), geen zijwaartse scroll, formulier hoogstens 5 velden), #4 primaire CTA (dominant met verhouding 1,5,
-werkwoord past bij het conversietype), #5 PDP (8 signalen, prijs, 3 afbeeldingen, winkelwagenknop; prijs tegen de feed)
-of LP (kop tegen de advertenties, CTA, voordelen, social proof, contact, kort formulier), #6 PLP (tegels met prijs en
-afbeelding, filters, sorteren, eerste product boven de vouw op mobiel; NvT zonder webshop), #8 USP's (3 boven de vouw op
-home en PDP/LP, één concreet), #7 (alleen met 2-3 concurrenten: een concrete categorie die niemand heeft of een betere
-waarde). Een drempel wijzigen: eerst hier, dan in de code, en meten tegen de lat.
+werkwoord past bij het conversietype), #5 PDP (8 signalen, prijs, 3 afbeeldingen, winkelwagenknop; prijs tegen de feed
+alleen op de PDP van het feedproduct zelf, `isFeedProduct`; tekstsignalen die ook op de homepage staan, zoals een USP-balk
+of een reviewscore in de header, tellen niet) of LP (kop tegen de advertenties, CTA, voordelen, social proof, contact, kort
+formulier; "Goed" eist vast CTA, voordelen, social proof en, als die te meten is, de kop), #6 PLP (tegels met prijs en
+afbeelding, filters, sorteren, eerste product boven de vouw op mobiel; NvT zonder webshop; zonder herkende tegels Niet
+beoordeeld; de telling is het grootste getal uit "1 - 12 van 14"), #8 USP's (3 boven de vouw op home en PDP/LP, één
+concreet), #7 (alleen met 2-3 concurrenten: Goed alleen bij een betere waarde in een categorie die de concurrent ook noemt;
+een categorie die op de concurrent-homepages ontbreekt is hoogstens Voldoende, want afwezigheid op één homepage bewijst niet
+dat de concurrent het niet biedt). Een viewport die niet laadde, is nooit een gebrek van de site: hij staat als opmerking
+("Mobiel niet gemeten (reden)") en houdt alleen "Goed" tegen. Een drempel wijzigen: eerst hier, dan in de code, en meten
+tegen de lat.
 
 ## Concurrenten en website-adres (migratie 144, KLAARGEZET, niet gedraaid)
 
@@ -97,9 +128,13 @@ eindadressen en #7 is "Niet beoordeeld: geen concurrenten opgegeven". Schrijven 
 
 `WEBSITE_BEELDOORDEEL=aan` en een regel in `BEELD_REGISTRATIE` zijn allebei nodig. Dan: één aanroep per pagina met de
 desktop- en mobiele schermafbeelding (JPEG, hoogstens 1024 px breed, kwaliteit 70, alleen in het geheugen), de
-elementinventaris en het vaste oordeel, voor #1, #3, #4 en #6, met een strikt JSON-schema. Citeerplicht
-(`valideerBeeldOordeel`): elk element-id moet in de inventaris van die viewport staan en elk citaat in de tekst; anders
-vervalt de claim. Het model kan alleen bevestigen of verlagen. Elke aanroep in `llm_usage` (sop_type `website_audit`,
+elementinventaris en het vaste oordeel, met een strikt JSON-schema, en alleen voor de punten die op DIE pagina rusten
+(`beeldPuntenVoor`: #1 op de homepage, #3 en #4 op de conversiepagina, #6 op de gemeten PLP). Citeerplicht
+(`valideerBeeldOordeel`): elk element-id moet in de inventaris van die viewport staan en het citaat uit de tekst van DAT
+element komen, minstens 4 tekens (of het hele element); alleen een element zonder eigen tekst mag naar de paginatekst
+wijzen, met minstens 12 tekens; anders vervalt de claim. Vóór de eerste aanroep `magBeeldDraaien`: de AI-vrijgave van het
+bureau van de klant en het maandplafond (`controleerPlafond`), want de Second Opinion start de meting met het CRON_SECRET,
+buiten `requireCapability` om. Het model kan alleen bevestigen of verlagen. Elke aanroep in `llm_usage` (sop_type `website_audit`,
 call_label `website-beeld`, niveau leeg). `callBeeld` weigert een keten met een model zonder `beeldinvoer`.
 
 Wat er nog nodig is om hem aan te zetten:
@@ -147,6 +182,14 @@ Bestaand risico, niet in deze bouw opgelost: `app/api/analysis/meta-creatives/ro
 8. `landing_page_view` / `expanded_landing_page_view` als betere bron voor de LP's (nieuwe GAQL-resource: eerst privacy 4
    en de G-lijst).
 9. De maandanalyse leest de meting nog niet (fase 2: feiten W1.. op het feitenblad en een berekende sectie).
-10. DNS-rebinding: `veiligAdres` toetst de naam bij de lookup; Chromium lost hem daarna zelf op. Volledig dicht kan alleen
-    met een vaste resolver (`--host-resolver-rules`) of een netwerkgrens rond de functie.
+10. DNS-rebinding: `veiligAdres` toetst de naam bij de lookup (en het oordeel wordt per origin bewaard); Chromium,
+    `route.fetch` en de `fetch` van Node lossen hem daarna zelf op. Volledig dicht kan alleen met een vaste resolver
+    (`--host-resolver-rules`) of een netwerkgrens rond de functie. De poortgrens (80/443) beperkt de impact. IPv4 in IPv6
+    (ook hexadecimaal), IPv4-compatible, NAT64, 6to4 en Teredo worden sinds 17 december 2026 herkend.
 11. De Vercel-regio en botbescherming of geoblokkering bij klantsites: vooraf niet te meten, wel eerlijk "bot_blokkade".
+12. De keuze waar de browser draait (Vercel zelf of een externe renderdienst) is voorgelegd en beantwoord met "Akkoord op
+    de rest denk ik": ter uitdrukkelijke bevestiging door de eigenaar.
+13. Op de preview meten: `--single-process` met een context per pagina (13-15 per run), de vertraging door `route.fetch`
+    op zware pagina's, en of de grenzen per stap (`binnenTijd`) een vastgelopen pagina echt binnen het budget stoppen.
+14. Een SO in de modus quick start ook de meting (eens per dag bij een mislukte poging). Moet quick nooit meten? Besluit
+    eigenaar.

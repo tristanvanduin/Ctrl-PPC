@@ -8,12 +8,12 @@
 import { allesNietBeoordeeld, voerWebsiteAuditUit } from "./audit";
 import {
   controleerCta, controleerFrictie, controleerInformatie, controleerNavigatie, controleerPlp, controleerUsps,
-  controleerVertrouwen, vasteControles, type PaginaMeting, type WebsiteMeting,
+  controleerVertrouwen, productAantal, vasteControles, type PaginaMeting, type WebsiteMeting,
 } from "./controles";
 import { demoPaginas, el, leegFeiten } from "./nep-feiten";
 import { onbeschikbareRenderer, nepRenderer } from "./renderer";
 import { ALLES_TOEGESTAAN } from "./robots";
-import type { KlantKenmerken, PaginaFeiten, PaginaType, WebsiteOordeel } from "./types";
+import { NIET_LEESBAAR_TEKST, type KlantKenmerken, type PaginaFeiten, type PaginaType, type WebsiteOordeel } from "./types";
 
 let failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -116,9 +116,9 @@ async function main() {
   assert(iVold.score === "onvoldoende" || iVold.score === "voldoende", `PDP met weinig informatie zakt (${iVold.score})`);
   const middel = pdp({ afbeeldingen: { groot: 1, altSrc: [] }, jsonLd: { ...pdpD.jsonLd, aggregateRating: null }, tekst: "Vijgenboom € 49,95. Op voorraad. Gratis verzending. 30 dagen retour." , tekstLengte: 200 });
   assert(zie(controleerInformatie(m(middel), shop)).score === "voldoende", "4-5 signalen: Voldoende");
-  const prijsAnders = zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95 }));
+  const prijsAnders = zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95, feedTitel: "Vijgenboom 120 cm" }));
   assert((prijsAnders.opmerkingen ?? []).some((o) => /afkeuring in Merchant Center/.test(o)), "prijs wijkt >1% af van de feed: opmerking");
-  assert(!(zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 49.95 })).opmerkingen ?? []).length, "gelijke prijs: geen opmerking");
+  assert(!(zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 49.95, feedTitel: "Vijgenboom 120 cm" })).opmerkingen ?? []).length, "gelijke prijs: geen opmerking");
   const lpLead = zie(controleerInformatie(m(pagina(`${D}/offerte`, "lp", lpF("desktop", {
     elementen: [el("E1", ["cta"], "Vraag een offerte aan", { breedte: 300, hoogte: 52, contrast: 6 }), el("E3", ["vinklijst"], "Gratis advies"), el("E4", ["vinklijst"], "Binnen 2 werkdagen reactie"), el("E5", ["vinklijst"], "15 jaar ervaring"), el("E6", ["review"], "9,2 uit 300 reviews")],
     telLink: "tel:0200000000", h1: "Zonnepanelen offerte", tekst: "Zonnepanelen offerte",
@@ -154,6 +154,42 @@ async function main() {
   assert((mobielWeg.opmerkingen ?? []).some((o) => /mobiel/.test(o)), "USP-balk verborgen op mobiel: opmerking");
   assert(zie(controleerUsps(m())).score === "niet_beoordeeld", "niets gemeten: Niet beoordeeld");
 
+  console.log("review 17 december 2026:");
+  // (7) De feedprijs hoort bij het product met de meeste kosten; een andere gemeten PDP krijgt geen prijswaarschuwing.
+  const anderProduct = zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95, feedTitel: "Olijfboom in pot 80 cm" }));
+  assert(!(anderProduct.opmerkingen ?? []).some((o) => /Merchant Center/.test(o)), "PDP van een ander product dan het feedproduct: geen prijsopmerking");
+  assert(!(zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95 })).opmerkingen ?? []).length, "zonder feedtitel: geen vergelijking");
+  // (9) Een sitebrede belofte (ook op de homepage) is geen productsignaal.
+  const bar = "Gratis verzending vanaf 50 euro. 30 dagen retour.";
+  const pdpBar = pdp({ tekst: `Vijgenboom 120 cm. ${bar}`, tekstLengte: 2000, jsonLd: { ...pdpD.jsonLd, aggregateRating: null } });
+  const zonderHome = zie(controleerInformatie(m(pdpBar), shop));
+  const metHome = zie(controleerInformatie(m(pagina(`${D}/`, "home", leegFeiten(`${D}/`, "desktop", { tekst: `Welkom. ${bar}` }), null), pdpBar), shop));
+  assert(zonderHome.bewijs.some((b) => b.signaal === "retour") && !metHome.bewijs.some((b) => b.signaal === "retour" || b.signaal === "verzending"), "retour en verzending uit de sitebrede balk tellen niet als productsignaal");
+  const lpZonderSocial = zie(controleerInformatie(m(pagina(`${D}/offerte`, "lp", lpF("desktop", {
+    elementen: [el("E1", ["cta"], "Vraag een offerte aan", { breedte: 300, hoogte: 52, contrast: 6 }), el("E3", ["vinklijst"], "Gratis advies"), el("E4", ["vinklijst"], "Binnen 2 werkdagen reactie"), el("E5", ["vinklijst"], "15 jaar ervaring")],
+    telLink: "tel:0200000000", h1: "Zonnepanelen offerte", tekst: "Zonnepanelen offerte", formulieren: [],
+  }), null)), { ...lead, advertentieKoppen: ["Zonnepanelen offerte aanvragen"] }));
+  assert(lpZonderSocial.score === "voldoende" && (lpZonderSocial.vereist ?? []).includes("social_proof"), `LP zonder social proof: niet Goed, social proof is een vaste eis (${lpZonderSocial.score})`);
+  // (3) Een viewport die niet laadde is geen gebrek van de site.
+  const alleenDesktopForm = zie(controleerFrictie(m(pagina(`${D}/offerte`, "lp", lpF("desktop", { formulieren: [{ velden: 7, verplicht: 7, y: 400, elementId: "E9" }] }), null)), lead));
+  assert(alleenDesktopForm.score === "voldoende" && (alleenDesktopForm.opmerkingen ?? []).some((o) => /Mobiel niet gemeten/.test(o)), `#3 één echte afwijking en mobiel niet geladen: Voldoende, niet Onvoldoende (${alleenDesktopForm.score})`);
+  const alleenDesktopGoed = zie(controleerFrictie(m(pagina(`${D}/offerte`, "lp", lpF("desktop"), null)), lead));
+  assert(alleenDesktopGoed.score === "voldoende", `#3 desktop in orde, mobiel niet geladen: Voldoende (kan niet Goed) (${alleenDesktopGoed.score})`);
+  const veelItems = { ...homeD, zoekveld: null, nav: { ...homeD.nav, topItems: 15 } };
+  const navZonderMobiel = zie(controleerNavigatie(m(pagina("https://www.demo-winkel.example/", "home", veelItems, null)), shop));
+  assert(navZonderMobiel.score === "voldoende" && (navZonderMobiel.opmerkingen ?? []).some((o) => /Mobiel niet gemeten/.test(o)), `#1 twee echte afwijkingen en mobiel niet geladen: Voldoende (${navZonderMobiel.score})`);
+  const plpElders = pagina("https://www.demo-winkel.example/verborgen-categorie", "plp", plpD, null);
+  const navPlpElders = zie(controleerNavigatie(m(pagina("https://www.demo-winkel.example/", "home", homeD, homeM), plpElders, pagina("https://www.demo-winkel.example/vijgenboom-120", "pdp", pdpD, null)), shop));
+  assert(navPlpElders.score === "goed" && (navPlpElders.opmerkingen ?? []).some((o) => /klikdiepte/.test(o)), `#1 categoriepagina niet in het menu: kanttekening, geen afwijking (${navPlpElders.score})`);
+  const plpZonderMobiel = zie(controleerPlp(m(pagina(`${D}/planten`, "plp", plpD, null)), shop));
+  assert(plpZonderMobiel.score === "voldoende" && !/maar: .*mobiel niet gemeten/.test(plpZonderMobiel.toelichting) && (plpZonderMobiel.opmerkingen ?? []).some((o) => /Mobiel niet gemeten/.test(o)), "#6 mobiel niet geladen: opmerking, geen gebrek");
+  // (15) De telling en een PLP zonder herkende tegels.
+  assert(productAantal("Resultaten 1 - 12 van 14") === 14 && productAantal("1.234 producten") === 1234 && productAantal("Showing 1–24 of 310 results") === 310 && productAantal(null) === 0, "productAantal: het grootste getal, niet alle cijfers aan elkaar");
+  const kleinePlp = zie(controleerPlp(m(pagina(`${D}/planten`, "plp", { ...plpD, filters: null, sorteren: null, productTelling: "Resultaten 1 - 12 van 14", tegels: { ...plpD.tegels!, aantal: 12, metPrijs: 12 } }, null)), shop));
+  assert(kleinePlp.score === "voldoende", `14 producten zonder filters en sorteren: Voldoende, geen 11214 (${kleinePlp.score})`);
+  const itemList = zie(controleerPlp(m(pagina(`${D}/planten`, "plp", { ...plpD, tegels: null }, null)), shop));
+  assert(itemList.score === "niet_beoordeeld", `PLP zonder herkende tegels: Niet beoordeeld, niet "geen prijzen" (${itemList.score})`);
+
   console.log("invariant: Goed alleen met bewijs voor elk vereist signaal:");
   const goede = alle.filter((o) => o.score === "goed");
   assert(goede.length >= 8, `er zijn Goed-oordelen om te toetsen (${goede.length})`);
@@ -177,6 +213,25 @@ async function main() {
   const v = vasteControles({ paginas: [] }, shop);
   assert(Object.values(v).every((o) => o.score === "niet_beoordeeld" || o.score === "niet_van_toepassing"), "lege meting: geen enkel oordeel");
   assert(Object.values(allesNietBeoordeeld("x")).length === 8, "allesNietBeoordeeld dekt de acht punten");
+
+  console.log("audit: concurrent op het eigen domein, Crawl-delay per site, robots.txt per origin naar de renderer:");
+  {
+    const wachttijden: number[] = [];
+    const robotsGevraagd: string[] = [];
+    const nep = nepRenderer({ [`${D}/`]: leegFeiten(`${D}/`, "desktop", { tekst: "Welkom" }), "https://www.concurrent-a.example/": leegFeiten("https://www.concurrent-a.example/", "desktop", { tekst: "Welkom" }) });
+    const run = await voerWebsiteAuditUit({
+      datum: "2026-12-17", start: { hoofddomein: "winkel.example", homepage: `${D}/`, landingspaginas: [], reden: null },
+      concurrentUrls: ["https://www.concurrent-a.example/", "https://shop.winkel.example/"], kenmerken: lead, duursteProduct: null,
+    }, {
+      renderer: nep, wacht: async (ms) => { wachttijden.push(ms); },
+      haalRobots: async (origin) => { robotsGevraagd.push(origin); return origin.includes("concurrent-a") ? { ...ALLES_TOEGESTAAN, crawlDelayS: 3 } : ALLES_TOEGESTAAN; },
+    });
+    assert(wachttijden.at(-1) === 3000 && wachttijden[0] === 1000, `de pauze vóór de concurrent volgt zijn eigen Crawl-delay (${JSON.stringify(wachttijden)})`);
+    assert(nep.verzoeken.every((v) => typeof v.robotsVoor === "function"), "de renderer krijgt robots.txt per origin mee (voor een doorverwijzing naar www of een subdomein)");
+    assert(!nep.verzoeken.some((v) => v.url.includes("shop.winkel.example")), "een concurrent op het domein van de klant wordt niet geopend");
+    const t7 = run.resultaat.oordelen[7].toelichting;
+    assert(t7.includes(NIET_LEESBAAR_TEKST.eigen_domein) && !t7.includes(NIET_LEESBAAR_TEKST.onveilig_adres), `en #7 noemt de eigen reden, niet 'onveilig adres' (${t7})`);
+  }
 
   console.log("de demo-meting:");
   const demoRun = await voerWebsiteAuditUit({

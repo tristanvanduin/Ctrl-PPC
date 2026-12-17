@@ -357,8 +357,9 @@ export function beslisInstelling(beleid: Databeleid): BeslisInstelling {
 
 // ── Het beeldmodel (website-analyse, beeldoordeel) ─────────────────────────
 //
-// Besluit eigenaar (17 december 2026): het beeldoordeel van de website-analyse (lib/website/beeldoordeel.ts) staat
-// achter de vlag WEBSITE_BEELDOORDEEL en gaat pas aan na de proefbank, met apart akkoord (kost geld). Bewust GEEN
+// Voorlopig (17 december 2026; voorgelegd en beantwoord met "Akkoord op de rest denk ik", nog ter uitdrukkelijke
+// bevestiging): het beeldoordeel van de website-analyse (lib/website/beeldoordeel.ts) staat achter de vlag
+// WEBSITE_BEELDOORDEEL en gaat pas aan na de proefbank, met apart akkoord (kost geld). Bewust GEEN
 // nieuw Niveau: dat type en de check llm_usage_niveau_check (migratie 113) kennen alleen licht, midden en zwaar.
 // De niveauketens hierboven mengen modellen, en van de terugvallen is niet nagekeken of ze afbeeldingen accepteren;
 // daarom een eigen keten waarin ELK model `beeldinvoer: true` draagt (de router weigert anders).

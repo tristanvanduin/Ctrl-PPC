@@ -47,6 +47,13 @@ async function main() {
   check("opmerking komt in de toelichting", /verborgen op mobiel/.test(websitePuntOordeel(vers, 8, { webshop: true }).comments));
   check("#6 zonder webshop: NvT, ook zonder meting", websitePuntOordeel({ soort: "geen" }, 6, { webshop: false }).score === "Niet van toepassing");
   check("leesfout: Niet beoordeeld met de reden", /kon niet worden gelezen/.test(websitePuntOordeel({ soort: "mislukt", detail: "x" }, 3, { webshop: true }).comments));
+  // Review 17 december 2026: een poging waarin geen pagina laadde, is geen meting.
+  const poging = resultaat("2026-12-17");
+  poging.paginas = poging.paginas.map((p) => ({ url: p.url, type: p.type, viewport: p.viewport, status: "niet_leesbaar" as const, reden: "renderer_onbeschikbaar" as const }));
+  poging.oordelen = allesNietBeoordeeld("Niet beoordeeld: de website kon niet worden geladen (de browser van het platform kon niet starten).");
+  const pm = websitePuntOordeel({ soort: "poging_mislukt", resultaat: poging, leeftijd: 0 }, 1, { webshop: true });
+  check("poging zonder geladen pagina: Niet beoordeeld met de reden, handmatig", pm.score === "Niet beoordeeld" && pm.handmatig === true && /browser van het platform/.test(pm.comments) && /opnieuw/.test(pm.comments));
+  check("de PDF-regel noemt de mislukte poging", /Niet leesbaar: 3/.test(websitePdfRegel(websiteRunContext({ soort: "poging_mislukt", resultaat: poging, leeftijd: 0 })) ?? ""));
 
   console.log("\n2. Template");
   const rijen = AUDIT_TEMPLATE.filter((r) => r.id >= 1 && r.id <= 8);

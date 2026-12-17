@@ -10,7 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { callBeeld } from "@/lib/analysis/llm-router";
 import { BEELD_REGISTRATIE, type BeeldInstelling, type ModelKeuze } from "@/lib/analysis/model-registratie";
 import type { OpenRouterRequest, OpenRouterResponse } from "@/lib/analysis/openrouter-client";
-import { beeldoordeelAan, maakBeeldStap, valideerBeeldOordeel, voegBeeldSamen, type BeeldClaim } from "./beeldoordeel";
+import { beeldPuntenVoor, beeldoordeelAan, maakBeeldStap, valideerBeeldOordeel, voegBeeldSamen, type BeeldClaim } from "./beeldoordeel";
 import type { PaginaMeting } from "./controles";
 import { el, leegFeiten } from "./nep-feiten";
 import type { WebsiteOordeel, WebsitePunt } from "./types";
@@ -96,7 +96,7 @@ async function main() {
   const schermen = new Map([[`${U}|desktop`, Buffer.from("jpeg")], [`${U}|mobiel`, Buffer.from("jpeg")]]);
   let gezienBeelden = 0;
   const stap = maakBeeldStap({
-    supabase: sb, clientId: "klant-1", runKey: "run-1", apiKey: "x", verklein: async (b) => b,
+    supabase: sb, clientId: "klant-1", runKey: "run-1", apiKey: "x", verklein: async (b) => b, magDraaien: async () => ({ ok: true }),
     roep: async (o) => { gezienBeelden = o.afbeeldingen.length; return { ok: true, response: antwoord(JSON.stringify(claims)) }; },
   });
   const uit = await stap({ paginas: [pagina] }, schermen, oordelen);
@@ -105,13 +105,37 @@ async function main() {
   const usage = inserts.filter((i) => i.tabel === "llm_usage");
   assert(usage.length === 1, "één llm_usage-rij per aanroep");
   assert(usage[0]?.rij.sop_type === "website_audit" && usage[0]?.rij.call_label === "website-beeld" && usage[0]?.rij.niveau == null, "sop_type website_audit, call_label website-beeld, niveau leeg");
-  const geenModel = maakBeeldStap({ supabase: sb, clientId: "klant-1", runKey: "run-2", apiKey: "x", verklein: async (b) => b, roep: async () => ({ ok: false, reden: "geen beeldmodel geregistreerd", aangeroepen: false }) });
+  const geenModel = maakBeeldStap({ supabase: sb, clientId: "klant-1", runKey: "run-2", apiKey: "x", verklein: async (b) => b, magDraaien: async () => ({ ok: true }), roep: async () => ({ ok: false, reden: "geen beeldmodel geregistreerd", aangeroepen: false }) });
   const g = await geenModel({ paginas: [pagina] }, schermen, oordelen);
   assert(g.status === "geen_model" && g.oordelen === oordelen && usage.length === inserts.filter((i) => i.tabel === "llm_usage").length, "geen model: niets veranderd en geen llm_usage-rij");
-  const mislukt = maakBeeldStap({ supabase: sb, clientId: "klant-1", runKey: "run-3", apiKey: "x", verklein: async (b) => b, roep: async () => ({ ok: false, reden: "time-out", aangeroepen: true, fout: new Error("time-out") }) });
+  const mislukt = maakBeeldStap({ supabase: sb, clientId: "klant-1", runKey: "run-3", apiKey: "x", verklein: async (b) => b, magDraaien: async () => ({ ok: true }), roep: async () => ({ ok: false, reden: "time-out", aangeroepen: true, fout: new Error("time-out") }) });
   const mu = await mislukt({ paginas: [pagina] }, schermen, oordelen);
   assert(mu.status === "mislukt" && mu.oordelen[4].score === "goed", "mislukte aanroep: het vaste oordeel blijft");
   assert(inserts.filter((i) => i.tabel === "llm_usage").length === 2, "ook een mislukte aanroep komt in llm_usage");
+
+  console.log("review 17 december 2026: citaatlengte, punten per paginatype, plafond:");
+  const kort = valideerBeeldOordeel({ punten: [{ punt: 4, oordeel: "onvoldoende", toelichting: "kort", bewijs: [{ elementId: "E1", viewport: "desktop", citaat: "of" }] }] }, pagina);
+  assert(kort.geldig.length === 0 && kort.vervallen === 1, "een citaat van twee tekens uit het element vervalt");
+  const elders = valideerBeeldOordeel({ punten: [{ punt: 4, oordeel: "onvoldoende", toelichting: "elders", bewijs: [{ elementId: "E2", viewport: "desktop", citaat: "Gratis advies" }] }] }, pagina);
+  assert(elders.geldig.length === 0, "een citaat dat wel in de pagina maar niet in DAT element staat, vervalt");
+  const H = "https://www.winkel.example/";
+  const home: PaginaMeting = { url: H, type: "home", redenen: {}, feiten: { desktop: leegFeiten(H, "desktop", { tekst: "Koop nu onze planten", elementen: [el("E1", ["cta"], "Koop nu onze planten"), el("E2", ["nav"], "Planten")] }) } };
+  assert(JSON.stringify(beeldPuntenVoor(home, { paginas: [home, pagina] })) === "[1]" && JSON.stringify(beeldPuntenVoor(pagina, { paginas: [home, pagina] })) === "[3,4]", "homepage alleen #1, de conversiepagina #3 en #4");
+  let gevraagd = "";
+  const viaHome = maakBeeldStap({
+    supabase: sb, clientId: "klant-1", runKey: "run-4", apiKey: "x", verklein: async (b) => b, magDraaien: async () => ({ ok: true }),
+    roep: async (o) => { gevraagd = o.userMessage; return { ok: true, response: antwoord(JSON.stringify({ punten: [{ punt: 4, oordeel: "onvoldoende", toelichting: "homeknop", bewijs: [{ elementId: "E1", viewport: "desktop", citaat: "Koop nu" }] }] })) }; },
+  });
+  const vh = await viaHome({ paginas: [home, pagina] }, new Map([[`${H}|desktop`, Buffer.from("jpeg")]]), oordelen);
+  assert(vh.oordelen[4].score === "goed", `een schermafbeelding van de homepage verlaagt #4 niet (${vh.oordelen[4].score})`);
+  assert(/#1:/.test(gevraagd) && !/#4:/.test(gevraagd) && !/#6:/.test(gevraagd), "de prompt voor de homepage vraagt alleen #1");
+  let aanroepenPlafond = 0;
+  const dicht = maakBeeldStap({
+    supabase: sb, clientId: "klant-1", runKey: "run-5", apiKey: "x", verklein: async (b) => b, magDraaien: async () => ({ ok: false, reden: "uitgavenplafond bereikt" }),
+    roep: async () => { aanroepenPlafond += 1; return { ok: true, response: antwoord("{}") }; },
+  });
+  const dd = await dicht({ paginas: [pagina] }, schermen, oordelen);
+  assert(aanroepenPlafond === 0 && dd.status === "uit" && dd.oordelen === oordelen, "plafond of AI-vrijgave dicht: 0 aanroepen, niets veranderd");
 
   if (failed > 0) { console.error(`\n${failed} gefaald`); process.exit(1); }
   console.log("\nAlle beeldoordeel-tests groen.");

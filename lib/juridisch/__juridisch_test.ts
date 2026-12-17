@@ -60,7 +60,7 @@ import { MERCHANT_GEEN_SCOPE_MELDING, MERCHANT_SCOPE, merchantScopeOntbreekt, sy
 import { googleToegangVoorBureau } from "../tenancy/credentials";
 import { REVOKE_URL } from "../api/google-oauth";
 import { MIN_ACCOUNTS, MIN_BUREAUS } from "../benchmark/cel";
-import { GEBLOKKEERDE_TRACKERS } from "../website/signalen";
+import { GEBLOKKEERDE_TRACKERS, isTracker } from "../website/signalen";
 import { SITE_AUDIT_UA } from "../website/robots";
 import { BEELD_REGISTRATIE } from "../analysis/model-registratie";
 
@@ -1715,8 +1715,8 @@ async function main(): Promise<void> {
   });
 
   await deel("G17: website-analyse (openbare pagina's van de klant en opgegeven concurrenten)", () => {
-    // Privacy 2.2: het platform opent openbare pagina's zoals een bezoeker, met een eigen naam, volgt robots.txt, laadt
-    // geen analytische of advertentiescripts en bewaart geen schermafbeeldingen of volledige paginatekst.
+    // Privacy 2.2: het platform opent openbare pagina's zoals een bezoeker, met een eigen naam, volgt robots.txt, houdt
+    // bekende analytische en advertentiediensten tegen en bewaart geen schermafbeeldingen of volledige paginatekst.
     const browserImport = /from\s+["']playwright-core["']|import\(\s*["']playwright-core["']\s*\)|["']@sparticuz\/chromium["']|\bchromium\.launch\(/;
     const metBrowser = bronbestanden(CODE_MAPPEN).filter((f) => browserImport.test(code(f)));
     check("G17: Chromium alleen in lib/website/renderer-playwright.ts", JSON.stringify(metBrowser) === JSON.stringify(["lib/website/renderer-playwright.ts"]), JSON.stringify(metBrowser));
@@ -1730,15 +1730,28 @@ async function main(): Promise<void> {
     const renderer = code("lib/website/renderer-playwright.ts");
     const gotos = [...renderer.matchAll(/\.goto\(/g)].map((m) => m.index ?? 0);
     check("G17: robots.txt (magOphalen) vóór elke navigatie in de renderer", gotos.length > 0 && gotos.every((i) => renderer.lastIndexOf("magOphalen(", i) >= 0 && renderer.lastIndexOf("magOphalen(", i) > renderer.lastIndexOf("async function render(", i)));
-    check("G17: ook een doorverwijzing en het eindadres gaan langs robots.txt en het domein", /hoofdNavigatie[\s\S]{0,400}magOphalen\(v\.robots, url\)/.test(renderer) && /magOphalen\(v\.robots, eind\)/.test(renderer));
-    check("G17: trackers worden tegengehouden (de lijst bestaat en de renderer gebruikt hem)", GEBLOKKEERDE_TRACKERS.length >= 8 && GEBLOKKEERDE_TRACKERS.includes("googletagmanager.com") && /isTracker\(url\)\) return route\.abort/.test(renderer));
-    check("G17: elk verzoek eerst langs veiligAdres (geen intern adres)", /adresToets\(url\)/.test(renderer) && /veiligAdres/.test(code("app/api/analysis/landing-audit/route.ts")));
-    check("G17: de User-Agent is die uit robots.ts, ook in de landingsaudit", /userAgent: SITE_AUDIT_UA/.test(renderer) && /"User-Agent": SITE_AUDIT_UA/.test(code("app/api/analysis/landing-audit/route.ts")));
+    // Sinds de review van 17 december 2026 met de robots.txt van de origin van dat adres (huidigeRobots, robotsVan).
+    check("G17: ook een doorverwijzing en het eindadres gaan langs robots.txt en het domein", /hoofdNavigatie[\s\S]{0,400}magOphalen\(huidigeRobots, url\)/.test(renderer) && /magOphalen\(await robotsVan\(eind\), eind\)/.test(renderer) && /huidigeRobots = await robotsVan\(doel\)/.test(renderer));
+    check("G17: bekende trackers worden tegengehouden (de lijst bestaat en de renderer gebruikt hem)", GEBLOKKEERDE_TRACKERS.length >= 8 && /isTracker\(url\)\) return route\.abort/.test(renderer));
+    // Wat 2.2 belooft ("bekende analytische en advertentiediensten"), op gedrag: de eindpunten van Google Analytics, Google
+    // Ads en Meta, en GA4 via een eigen subdomein, worden tegengehouden; de lader van GTM niet (anders verdwijnen de
+    // reviewwidget en de cookiebanner die via GTM komen, review 17 december 2026).
+    const tegen = ["https://region1.google-analytics.com/g/collect?v=2", "https://www.googleadservices.com/pagead/conversion/1/", "https://connect.facebook.net/en_US/fbevents.js", "https://meten.voorbeeld.example/g/collect?v=2", "https://www.google.com/ccm/collect?x=1"];
+    const door = ["https://www.googletagmanager.com/gtm.js?id=GTM-XXXX", "https://widget.trustpilot.com/bootstrap/v5/tp.widget.bootstrap.min.js", "https://consent.cookiebot.com/uc.js"];
+    check("G17: isTracker houdt de bekende meeteindpunten tegen en laat GTM, reviewwidget en cookiebanner door", tegen.every(isTracker) && !door.some(isTracker), JSON.stringify({ tegen: tegen.filter((u) => !isTracker(u)), door: door.filter(isTracker) }));
+    const ophalen = code("lib/website/pagina-ophalen.ts");
+    const landing = code("app/api/analysis/landing-audit/route.ts");
+    check("G17: elk verzoek eerst langs veiligAdres (geen intern adres), ook in de landingsaudit", /adresToets\(url\)/.test(renderer) && /veiligAdres/.test(ophalen) && /haalPaginaHtml\(/.test(landing) && !/\bfetch\(/.test(landing));
+    check("G17: de User-Agent is die uit robots.ts, ook in de landingsaudit", /userAgent: SITE_AUDIT_UA/.test(renderer) && /"User-Agent": SITE_AUDIT_UA/.test(ophalen) && /magOphalen\(/.test(ophalen));
     check("G17: het beeldoordeel staat achter de vlag en zonder geregistreerd beeldmodel", /=== "aan"/.test(code("lib/website/beeldoordeel.ts")) && BEELD_REGISTRATIE.strikt === null && BEELD_REGISTRATIE.safety_retention === null);
     for (const [taal, md] of NL_EN) {
       const p22 = md.slice(md.indexOf("### 2.2"), md.indexOf("### 2.3"));
       const p23 = md.slice(md.indexOf("### 2.3"), md.indexOf("### 2.4"));
       check(`G17 ${taal}: 2.2 noemt de User-Agent letterlijk`, p22.includes(SITE_AUDIT_UA));
+      check(`G17 ${taal}: 2.2 belooft alleen bekende diensten tegen te houden, niet dat er geen enkel script laadt`,
+        p22.includes(taal === "nl" ? "houdt bekende analytische en advertentiediensten tegen" : "blocks known analytics and advertising services")
+        && !p22.includes(taal === "nl" ? "laadt geen analytische of advertentiescripts" : "does not load analytics or advertising scripts")
+        && p22.includes(taal === "nl" ? "serverlogs" : "server logs"));
       check(`G17 ${taal}: 2.2 noemt robots.txt en dat er geen schermafbeeldingen bewaard worden`, p22.includes("robots.txt") && p22.includes(taal === "nl" ? "geen schermafbeeldingen" : "no screenshots"));
       check(`G17 ${taal}: 2.2 noemt de concurrenten en het maximum van zes pagina's`, p22.includes(taal === "nl" ? "hoogstens drie concurrenten" : "at most three competitors") && p22.includes(taal === "nl" ? "hoogstens zes" : "at most six"));
       const zinnen = p23.split(/(?<=[.;])\s/).filter((z) => /schermafbeelding|screenshot/i.test(z));

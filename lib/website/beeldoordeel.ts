@@ -2,7 +2,7 @@
 // van een pagina, naast de elementinventaris en de uitkomst van de vaste controles, voor de visuele punten #1, #3, #4
 // en #6.
 //
-// STAAT UIT (besluit eigenaar 17 december 2026): alleen met WEBSITE_BEELDOORDEEL=aan (exact), en ook dan alleen als er
+// STAAT UIT (voorlopig, 17 december 2026, ter bevestiging door de eigenaar): alleen met WEBSITE_BEELDOORDEEL=aan (exact), en ook dan alleen als er
 // in model-registratie.ts een beeldmodel staat (BEELD_REGISTRATIE, nu voor beide beleiden null: dan 0 aanroepen). Het
 // model gaat pas aan na de proefbank, met apart akkoord (kost geld).
 //
@@ -17,10 +17,13 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { callBeeld, type BeeldUitkomst } from "@/lib/analysis/llm-router";
+import { controleerPlafond } from "@/lib/analysis/uitgavenplafond";
+import { klantVanId } from "@/lib/tenancy/klanten";
+import { aiDichtVoorBureaus } from "@/lib/tenancy/ai-vrijgave";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { verbruikVanFout } from "@/lib/analysis/openrouter-client";
 import type { BeeldStap } from "./audit";
-import type { PaginaMeting, WebsiteMeting } from "./controles";
+import { conversiePagina, type PaginaMeting, type WebsiteMeting } from "./controles";
 import type { Bewijs, PaginaFeiten, Viewport, WebsiteOordeel, WebsitePunt, WebsiteScore } from "./types";
 
 export const BEELD_VLAG = "WEBSITE_BEELDOORDEEL";
@@ -73,7 +76,21 @@ const CRITERIA: Record<BeeldPunt, string> = {
 };
 
 /** De prompt voor één pagina: criteria, inventaris (E-id's met tekst en positie) en het vaste oordeel. */
-export function bouwBeeldPrompt(p: PaginaMeting, vast: Record<WebsitePunt, WebsiteOordeel>): { system: string; user: string } {
+/**
+ * Welke punten het model op DEZE pagina mag beoordelen: alleen de punten waarvan het vaste oordeel op deze pagina rust.
+ * #1 op de homepage, #6 op de gemeten categoriepagina, #3 en #4 op de conversiepagina (de eerste LP, anders de eerste
+ * PDP). Een schermafbeelding van de homepage kon anders #6 of #4 verlagen (review 17 december 2026).
+ */
+export function beeldPuntenVoor(p: PaginaMeting, meting: WebsiteMeting): BeeldPunt[] {
+  const gerenderd = (x: PaginaMeting) => !!(x.feiten.desktop || x.feiten.mobiel);
+  const punten: BeeldPunt[] = [];
+  if (p.type === "home" && meting.paginas.find((x) => x.type === "home") === p) punten.push(1);
+  if (conversiePagina(meting) === p) punten.push(3, 4);
+  if (p.type === "plp" && meting.paginas.find((x) => x.type === "plp" && gerenderd(x)) === p) punten.push(6);
+  return punten;
+}
+
+export function bouwBeeldPrompt(p: PaginaMeting, vast: Record<WebsitePunt, WebsiteOordeel>, punten: readonly BeeldPunt[] = BEELD_PUNTEN): { system: string; user: string } {
   const system = [
     "Je beoordeelt de visuele kant van een webpagina aan de hand van twee schermafbeeldingen (desktop en mobiel) en een inventaris van elementen.",
     "Regels: noem bij elk oordeel minstens één bewijs met een elementId uit de inventaris van DIE viewport en een letterlijk citaat uit de tekst van dat element.",
@@ -88,13 +105,17 @@ export function bouwBeeldPrompt(p: PaginaMeting, vast: Record<WebsitePunt, Websi
     `Pagina: ${p.url} (${p.type}).`,
     "",
     "Criteria:",
-    ...BEELD_PUNTEN.map((n) => `- #${n}: ${CRITERIA[n]} Vast oordeel: ${vast[n].score} (${vast[n].toelichting.slice(0, 160)}).`),
+    ...punten.map((n) => `- #${n}: ${CRITERIA[n]} Vast oordeel: ${vast[n].score} (${vast[n].toelichting.slice(0, 160)}).`),
+    `Beoordeel alleen deze punten (${punten.map((n) => `#${n}`).join(", ")}).`,
     "",
     "Inventaris:",
     ...inventaris,
   ].join("\n");
   return { system, user };
 }
+
+export const MIN_CITAAT = 4;
+export const MIN_CITAAT_PAGINA = 12;
 
 function normaliseer(s: string): string {
   return s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ").trim();
@@ -121,8 +142,13 @@ export function valideerBeeldOordeel(ruw: unknown, p: PaginaMeting): { geldig: B
       if (!f || typeof b.elementId !== "string" || typeof b.citaat !== "string" || !b.citaat.trim()) return false;
       const e = f.elementen.find((x) => x.id === b.elementId);
       if (!e) return false;
+      // Een citaat van een of twee tekens staat altijd wel ergens: het citaat moet uit de tekst van DAT element komen en
+      // minstens MIN_CITAAT tekens lang zijn (of het hele element zijn). Alleen een element zonder eigen tekst (een
+      // afbeelding, een icoon) mag naar de paginatekst wijzen, en dan met een citaat van minstens MIN_CITAAT_PAGINA.
       const cit = normaliseer(b.citaat);
-      return normaliseer(e.tekst).includes(cit) || normaliseer(f.tekst).includes(cit);
+      const eigen = normaliseer(e.tekst);
+      if (eigen) return eigen.includes(cit) && (cit.length >= MIN_CITAAT || cit === eigen);
+      return cit.length >= MIN_CITAAT_PAGINA && normaliseer(f.tekst).includes(cit);
     });
     if (!bewijsOk) { vervallen += 1; continue; }
     geldig.push(claim as BeeldClaim);
@@ -166,24 +192,59 @@ export interface BeeldStapOpties {
   apiKey: string;
   roep?: typeof callBeeld;
   verklein?: Verklein;
+  /** Mag er nu een beeldaanroep (uitgavenplafond, AI-vrijgave van het bureau)? Standaard: magBeeldDraaien. */
+  magDraaien?: (aantalPaginas: number) => Promise<{ ok: true } | { ok: false; reden: string }>;
+}
+
+/** Geschatte kosten per pagina (twee schermafbeeldingen en een inventaris), in euro; alleen voor de plafondcontrole vooraf. */
+export const BEELD_SCHATTING_EUR_PER_PAGINA = 0.05;
+
+/**
+ * Dezelfde remmen als de andere AI-aanroepen: het maandplafond (controleerPlafond, per bureau) en de AI-vrijgave van het
+ * bureau van de klant. De Second Opinion start de meting met het CRON_SECRET, dus requireCapability (waar de vrijgave
+ * normaal zit) staat er niet tussen; daarom hier op het bureau van de KLANT. Een leesfout: niet draaien (fail closed).
+ */
+export async function magBeeldDraaien(supabase: SupabaseClient, clientId: string, aantalPaginas: number): Promise<{ ok: true } | { ok: false; reden: string }> {
+  try {
+    const klant = await klantVanId(supabase, clientId);
+    if (!klant?.agencyId) return { ok: false, reden: "bureau van de klant onbekend" };
+    const { data, error } = await supabase.from("agencies").select("slug, licentie").eq("id", klant.agencyId).maybeSingle();
+    if (error || !data) return { ok: false, reden: "bureau niet te lezen" };
+    const rij = data as { slug: unknown; licentie: unknown };
+    if (aiDichtVoorBureaus([{ slug: typeof rij.slug === "string" ? rij.slug : null, licentie: typeof rij.licentie === "string" ? rij.licentie : null }])) {
+      return { ok: false, reden: "AI-analyses staan voor dit bureau nog uit" };
+    }
+    const plafond = await controleerPlafond(supabase, aantalPaginas * BEELD_SCHATTING_EUR_PER_PAGINA, new Date(), klant.agencyId);
+    if (plafond.blokkeert) return { ok: false, reden: "uitgavenplafond bereikt" };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reden: (e instanceof Error ? e.message : String(e)).slice(0, 120) };
+  }
 }
 
 /** De stap voor voerWebsiteAuditUit: één aanroep per gemeten pagina van de klant met minstens één schermafbeelding. */
 export function maakBeeldStap(o: BeeldStapOpties): BeeldStap {
   const roep = o.roep ?? callBeeld;
   const verklein = o.verklein ?? standaardVerklein;
+  const magDraaien = o.magDraaien ?? ((n: number) => magBeeldDraaien(o.supabase, o.clientId, n));
   return async (meting: WebsiteMeting, schermen, oordelen) => {
     let toegepast = false;
     let mislukt = false;
     let nu = { ...oordelen };
-    for (const p of meting.paginas) {
+    const teDoen = meting.paginas.filter((p) => beeldPuntenVoor(p, meting).length > 0
+      && (["desktop", "mobiel"] as Viewport[]).some((vp) => schermen.has(`${p.url}|${vp}`)));
+    if (teDoen.length === 0) return { oordelen, status: "uit" };
+    const mag = await magDraaien(teDoen.length);
+    if (!mag.ok) return { oordelen, status: "uit" };
+    for (const p of teDoen) {
+      const punten = beeldPuntenVoor(p, meting);
       const beelden: Array<{ base64: string; mediaType: string }> = [];
       for (const vp of ["desktop", "mobiel"] as Viewport[]) {
         const b = schermen.get(`${p.url}|${vp}`);
         if (b) beelden.push({ base64: (await verklein(b)).toString("base64"), mediaType: "image/jpeg" });
       }
       if (beelden.length === 0) continue;
-      const prompt = bouwBeeldPrompt(p, nu);
+      const prompt = bouwBeeldPrompt(p, nu, punten);
       const begin = Date.now();
       const u: BeeldUitkomst = await roep({
         apiKey: o.apiKey, systemPrompt: prompt.system, userMessage: prompt.user, maxTokens: 2048, jsonMode: true,
@@ -204,7 +265,7 @@ export function maakBeeldStap(o: BeeldStapOpties): BeeldStap {
       try { ruw = JSON.parse(u.response.output.replace(/```json|```/g, "").trim()); } catch { ruw = null; }
       const v = valideerBeeldOordeel(ruw, p);
       if (v.ongeldig) { mislukt = true; continue; }
-      for (const punt of BEELD_PUNTEN) nu = { ...nu, [punt]: voegBeeldSamen(nu[punt], v.geldig, p.url) };
+      for (const punt of punten) nu = { ...nu, [punt]: voegBeeldSamen(nu[punt], v.geldig, p.url) };
       toegepast = true;
     }
     return { oordelen: nu, status: toegepast ? "toegepast" : mislukt ? "mislukt" : "uit" };

@@ -15,6 +15,7 @@ export type NietLeesbaarReden =
   | "robots"
   | "onveilig_adres"
   | "buiten_domein"
+  | "eigen_domein"
   | "http_fout"
   | "bot_blokkade"
   | "time_out"
@@ -25,6 +26,7 @@ export const NIET_LEESBAAR_TEKST: Readonly<Record<NietLeesbaarReden, string>> = 
   robots: "robots.txt van de site staat het ophalen niet toe",
   onveilig_adres: "het adres is geen openbaar webadres",
   buiten_domein: "de pagina stuurde door naar een ander domein",
+  eigen_domein: "de opgegeven concurrent staat op het domein van de klant zelf",
   http_fout: "de server gaf een foutcode",
   bot_blokkade: "de site hield de meting tegen (botbescherming of captcha)",
   time_out: "de pagina laadde niet op tijd",
@@ -145,8 +147,10 @@ export interface KlantKenmerken {
   webshop: boolean;
   /** Het conversietype van de klant, voor het werkwoord van de primaire CTA. */
   conversie: "transactie" | "lead" | "onbekend";
-  /** De prijs uit de feed van het product waarvan de PDP gemeten wordt, voor de prijscontrole in #5. */
+  /** De prijs uit de feed van het product met de meeste advertentiekosten, voor de prijscontrole in #5. */
   feedPrijs?: number | null;
+  /** De titel van dat product in de feed: de prijs wordt alleen vergeleken op een PDP van DIT product (review 17 december 2026). */
+  feedTitel?: string | null;
   /** De koppen van de advertenties voor de LP (message match in #5), als bekend. */
   advertentieKoppen?: string[];
 }
