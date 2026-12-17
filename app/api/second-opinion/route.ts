@@ -13,13 +13,14 @@ import {
 } from "@/lib/progress/server";
 import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
-import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 import { RUN_NIET_GEVONDEN, RUN_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import { today } from "@/lib/reporting-date";
 import { isDemoRequest, supabaseForClient } from "@/lib/demo/server-supabase";
 import { bureauVanKlant } from "@/lib/analysis/o2-targets-cost";
-import { SECOND_OPINION_DEMO, controleerSecondOpinionTrial, verbruikSecondOpinionTrial } from "@/lib/analysis/second-opinion-trial";
+import { SECOND_OPINION_DEMO, SECOND_OPINION_VRIJGESTELD, controleerSecondOpinionTrial, trialVrijgesteld, verbruikSecondOpinionTrial } from "@/lib/analysis/second-opinion-trial";
+import { draagtCronGeheim } from "@/lib/sync/sync-recht";
 import { zorgVoorVerseWebsiteMeting } from "@/lib/website/so-start";
 
 // De audit zelf, plus (zonder verse meting) de website-analyse via een interne aanroep van hoogstens 255 s
@@ -65,7 +66,12 @@ export async function POST(request: NextRequest) {
   // (licentie 'basis') worden hier voor het eerst geweerd, betaalde bureaus krijgen hun 5 gratis
   // trialruns (migratie 074) en daarna een duidelijke blokkade.
   const agencyId = await bureauVanKlant(supabase, clientId);
-  const trialOordeel = await controleerSecondOpinionTrial(supabase, agencyId);
+  // Platformbeheerder en interne aanroep (CRON_SECRET): vrijgesteld, niets gecontroleerd of afgeschreven.
+  const vrijgesteld = trialVrijgesteld({
+    cronGeheim: draagtCronGeheim(request.headers),
+    isPlatform: (await getAuthUser())?.isPlatform === true,
+  });
+  const trialOordeel = vrijgesteld ? SECOND_OPINION_VRIJGESTELD : await controleerSecondOpinionTrial(supabase, agencyId);
   if (!trialOordeel.toegestaan) {
     return Response.json({ error: trialOordeel.tekst }, { status: 403 });
   }
@@ -220,7 +226,7 @@ export async function POST(request: NextRequest) {
 
     // Afschrijven na een geslaagde run, zelfde volgorde als verbruikCredit in credit-costs.ts:
     // achteraf, nooit een breekpunt voor de audit zelf (agencyId staat al vast uit de poort hierboven).
-    if (agencyId) await verbruikSecondOpinionTrial(supabase, { agencyId, runKey: runId });
+    if (agencyId && !vrijgesteld) await verbruikSecondOpinionTrial(supabase, { agencyId, runKey: runId });
 
     return Response.json({
       jobId,
@@ -289,7 +295,9 @@ export async function GET(request: NextRequest) {
   // De demo heeft geen bureau: een rustige demo-toestand, geen "Geen bureau gevonden".
   const secondOpinionAccess = isDemoRequest(clientId)
     ? SECOND_OPINION_DEMO
-    : await controleerSecondOpinionTrial(supabase, await bureauVanKlant(supabase, clientId));
+    : trialVrijgesteld({ cronGeheim: draagtCronGeheim(request.headers), isPlatform: (await getAuthUser())?.isPlatform === true })
+      ? SECOND_OPINION_VRIJGESTELD
+      : await controleerSecondOpinionTrial(supabase, await bureauVanKlant(supabase, clientId));
 
   return Response.json({ runs: data ?? [], secondOpinionAccess });
 }

@@ -2,7 +2,8 @@
 // verbruikSecondOpinionTrial/controleerSecondOpinionTrial zijn IO-wrappers en worden hier niet
 // aangeroepen -- alleen beoordeelSecondOpinionTrial, dezelfde vorm als __credit_costs_test.ts.
 
-import { beoordeelSecondOpinionTrial, SECOND_OPINION_TRIAL_REDEN } from "./second-opinion-trial";
+import { readFileSync } from "node:fs";
+import { beoordeelSecondOpinionTrial, SECOND_OPINION_TRIAL_REDEN, SECOND_OPINION_VRIJGESTELD, trialVrijgesteld } from "./second-opinion-trial";
 
 let passed = 0;
 let failed = 0;
@@ -56,6 +57,17 @@ check(
   "onbekend saldo blokkeert niet voor een betaalde tier",
   onbekendSaldo.toestand === "onbekend_saldo" && onbekendSaldo.toegestaan
 );
+
+// Besluit eigenaar 17 december 2026: "Platform vrijstellen".
+console.log("vrijstelling platform");
+check("platformbeheerder vrijgesteld", trialVrijgesteld({ cronGeheim: false, isPlatform: true }));
+check("interne aanroep met CRON_SECRET vrijgesteld", trialVrijgesteld({ cronGeheim: true, isPlatform: false }));
+check("gewone gebruiker (ook bureau-admin) niet vrijgesteld", !trialVrijgesteld({ cronGeheim: false, isPlatform: false }));
+check("vrijgesteld oordeel laat toe zonder teller", SECOND_OPINION_VRIJGESTELD.toegestaan && SECOND_OPINION_VRIJGESTELD.resterend === null);
+const route = readFileSync("app/api/second-opinion/route.ts", "utf8");
+check("route controleert niet bij vrijstelling", /vrijgesteld \? SECOND_OPINION_VRIJGESTELD : await controleerSecondOpinionTrial/.test(route));
+check("route schrijft niets af bij vrijstelling", /if \(agencyId && !vrijgesteld\) await verbruikSecondOpinionTrial/.test(route));
+check("vrijstelling leest platform en CRON_SECRET", /draagtCronGeheim\(request\.headers\)/.test(route) && /isPlatform === true/.test(route));
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

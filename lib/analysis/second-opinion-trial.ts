@@ -28,7 +28,24 @@ export type SecondOpinionOordeel =
   | { toestand: "foundation"; toegestaan: false; tekst: string }
   | { toestand: "uitgeput"; toegestaan: false; resterend: 0; tekst: string }
   | { toestand: "onbekend_saldo"; toegestaan: true; resterend: null }
+  | { toestand: "vrijgesteld"; toegestaan: true; resterend: null }
   | { toestand: "beschikbaar"; toegestaan: true; resterend: number };
+
+/**
+ * Vrijstelling (besluit eigenaar 17 december 2026: "Platform vrijstellen"): een platformbeheerder, en een
+ * interne server-naar-server-aanroep met het CRON_SECRET (de hertests en metingen van het platform zelf),
+ * vallen niet onder de proefruns van het bureau van de klant. Er wordt dan niets gecontroleerd en niets
+ * afgeschreven; het bureau houdt zijn eigen 5 runs. Een gewone gebruiker, ook een admin van een bureau, niet.
+ */
+export const SECOND_OPINION_VRIJGESTELD: Extract<SecondOpinionOordeel, { toestand: "vrijgesteld" }> = {
+  toestand: "vrijgesteld",
+  toegestaan: true,
+  resterend: null,
+};
+
+export function trialVrijgesteld(opts: { cronGeheim: boolean; isPlatform: boolean }): boolean {
+  return opts.cronGeheim || opts.isPlatform;
+}
 
 /**
  * Het oordeel. Puur: geen tijd, geen database -- zelfde vorm als beoordeelSaldo in
