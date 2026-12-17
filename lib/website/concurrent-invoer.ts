@@ -7,9 +7,12 @@
 //     zetten we er https:// voor.
 //   - Geen intern adres (adresVorm uit veilig-adres.ts: localhost, .local, .internal, een privé-IP, een andere poort,
 //     inloggegevens in het adres); de route toetst daarna de DNS met veiligAdres.
-//   - Opgeslagen wordt de HOMEPAGE van het geregistreerde domein: "https://www.shop.acme.co.uk/nl/p?x=1" wordt
-//     "https://acme.co.uk/". De website-analyse opent van een concurrent alleen de homepage, en volgt zelf de
-//     doorverwijzing naar www binnen hetzelfde domein (pagina-ophalen.ts).
+//   - Opgeslagen wordt het adres ZOALS INGEVULD, zonder query en fragment: host (met www of een subdomein) en pad
+//     blijven staan. "https://www.shop.acme.co.uk/nl/p?x=1#a" wordt "https://www.shop.acme.co.uk/nl/p". Review 17
+//     december 2026: eerder werd alles "https://<geregistreerd domein>/", en dan was een site die alleen op www
+//     antwoordt (geen A-record op het hoofddomein) niet op te slaan, en verdween het pad van een meertalige site ("/nl/")
+//     of van een site op een gedeeld platform. De vergelijkingen (dubbel, eigen domein) gaan wel op het geregistreerde
+//     domein. Zonder protocol zetten we er https:// voor; http blijft http.
 //   - Een platformdomein (facebook.com, bol.com, een verkorter: NEGEER_DOMEINEN in lib/kanaal-koppelen/domein.ts) is
 //     geen website van een klant of een concurrent.
 //   - Geen concurrent op het eigen domein van de klant, geen dubbelen, hoogstens drie (MAX_CONCURRENTEN).
@@ -55,7 +58,18 @@ export function normaliseerAdres(ruw: unknown): AdresUitkomst {
   if (!/[a-z]/i.test(vorm.host) || !vorm.host.includes(".")) return { ok: false, reden: "geen domeinnaam" };
   const domein = geregistreerdDomein(vorm.host);
   if (!domein) return { ok: false, reden: "geen bruikbaar domein (een platform, marktplaats of verkorter telt niet)" };
-  return { ok: true, leeg: false, url: `https://${domein}/`, domein };
+  const u = new URL(metProtocol);
+  const url = `${u.protocol}//${vorm.host}${u.pathname || "/"}`;
+  if (url.length > MAX_URL_LENGTE) return { ok: false, reden: `langer dan ${MAX_URL_LENGTE} tekens` };
+  return { ok: true, leeg: false, url, domein };
+}
+
+/** Het adres met "www." voor de host, als de host het geregistreerde domein zelf is; anders null. */
+export function metWww(url: string, domein: string): string | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  if (u.hostname.toLowerCase() !== domein) return null;
+  return `${u.protocol}//www.${domein}${u.pathname || "/"}`;
 }
 
 export interface Invoer {
@@ -82,7 +96,8 @@ export function controleerInvoer(body: unknown, eigenDomein: string | null): Con
   const w = normaliseerAdres(b.website);
   if (!w.ok) fouten.push({ veld: "website", reden: w.reden });
   const website = w.ok && !w.leeg ? { url: w.url, domein: w.domein } : null;
-  const eigen = website?.domein ?? eigenDomein;
+  // Het eigen domein: het opgegeven adres EN het hoofddomein van de advertenties (een klant kan er twee hebben).
+  const eigen = new Set([website?.domein, eigenDomein].filter((d): d is string => !!d));
 
   const concurrenten: Array<{ url: string; domein: string } | null> = [];
   const gezien = new Map<string, number>();
@@ -90,7 +105,7 @@ export function controleerInvoer(body: unknown, eigenDomein: string | null): Con
     const c = normaliseerAdres(lijst[i]);
     if (!c.ok) { fouten.push({ veld: "concurrent", vak: i + 1, reden: c.reden }); concurrenten.push(null); continue; }
     if (c.leeg) { concurrenten.push(null); continue; }
-    if (eigen && c.domein === eigen) { fouten.push({ veld: "concurrent", vak: i + 1, reden: `${c.domein} is het domein van de klant zelf` }); concurrenten.push(null); continue; }
+    if (eigen.has(c.domein)) { fouten.push({ veld: "concurrent", vak: i + 1, reden: `${c.domein} is het domein van de klant zelf` }); concurrenten.push(null); continue; }
     const eerder = gezien.get(c.domein);
     if (eerder) { fouten.push({ veld: "concurrent", vak: i + 1, reden: `${c.domein} staat al bij concurrent ${eerder}` }); concurrenten.push(null); continue; }
     gezien.set(c.domein, i + 1);
@@ -105,7 +120,14 @@ export interface OpenWebsiteFeit {
   sleutel: string;
   url: string;
   geldigVanaf: string;
+  /** Van wie het feit komt en wie het invoerde: een afsluiting houdt die (anders verdween het uit de historie). */
+  bron?: FeitBron;
+  zekerheid?: FeitZekerheid;
+  ingevoerdDoor?: string | null;
 }
+
+export type FeitBron = "specialist" | "klant" | "intake";
+export type FeitZekerheid = "hoog" | "middel" | "laag";
 
 /** Een rij voor klantfeiten_zet (migratie 129). */
 export interface ZetRij {
@@ -113,8 +135,8 @@ export interface ZetRij {
   soort: "website" | "concurrent";
   sleutel: string;
   waarde: { url: string };
-  bron: "specialist";
-  zekerheid: "hoog";
+  bron: FeitBron;
+  zekerheid: FeitZekerheid;
   geldig_vanaf: string;
   geldig_tot: string | null;
   ingevoerd_door: string | null;
@@ -152,14 +174,21 @@ export function planWebsiteFeiten(opts: {
   ];
   for (const v of vakken) {
     const oud = opts.open.find((f) => f.soort === v.soort && f.sleutel === v.sleutel);
-    const basis = { client_id: opts.clientId, soort: v.soort, sleutel: v.sleutel, bron: "specialist" as const, zekerheid: "hoog" as const, ingevoerd_door: door };
+    const basis = { client_id: opts.clientId, soort: v.soort, sleutel: v.sleutel, bron: "specialist" as FeitBron, zekerheid: "hoog" as FeitZekerheid, ingevoerd_door: door };
     if (v.url) {
       if (oud && oud.url === v.url) continue;
       rijen.push({ ...basis, waarde: { url: v.url }, geldig_vanaf: opts.vandaag, geldig_tot: null });
     } else if (oud) {
-      // Afsluiten via de correctietak van klantfeiten_zet: dezelfde geldig_vanaf, alleen geldig_tot erbij.
+      // Afsluiten via de correctietak van klantfeiten_zet: dezelfde geldig_vanaf, alleen geldig_tot erbij. Die tak
+      // overschrijft ook bron, zekerheid en ingevoerd_door (migratie 129); daarom gaan die van het OUDE feit mee, anders
+      // stond wie het afsloot als invoerder en verdween een bron "klant" of "intake" uit de historie (review 17 december
+      // 2026). Wie afsloot, heeft geen kolom: dat staat niet in de tabel.
       const tot = oud.geldigVanaf < opts.vandaag ? opts.vandaag : dagErna(oud.geldigVanaf);
-      rijen.push({ ...basis, waarde: { url: oud.url }, geldig_vanaf: oud.geldigVanaf, geldig_tot: tot });
+      rijen.push({
+        ...basis, bron: oud.bron ?? basis.bron, zekerheid: oud.zekerheid ?? basis.zekerheid,
+        ingevoerd_door: oud.ingevoerdDoor !== undefined ? invoerderZonderAdres(oud.ingevoerdDoor) : basis.ingevoerd_door,
+        waarde: { url: oud.url }, geldig_vanaf: oud.geldigVanaf, geldig_tot: tot,
+      });
     }
   }
   return rijen;

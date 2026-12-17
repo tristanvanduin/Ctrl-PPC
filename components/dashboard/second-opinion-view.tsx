@@ -112,6 +112,8 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [editBuffer, setEditBuffer] = useState<Map<number, { score: AuditScore; comments: string }>>(new Map());
   const [saving, setSaving] = useState(false);
+  // Alleen wie het invoerveld kan opslaan, krijgt bij #7 de verwijzing "Concurrenten opgeven".
+  const [concurrentInvoerSchrijfbaar, setConcurrentInvoerSchrijfbaar] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activePdfJobId, setActivePdfJobId] = useState<string | null>(null);
   const progress = useGenerationProgress(activeJobId);
@@ -226,7 +228,7 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
       )}
 
       {/* Website en concurrenten (punt 7): hier, naast de auditknoppen, omdat de audit ze gebruikt. */}
-      <WebsiteConcurrentenInvoer clientId={clientId} />
+      <WebsiteConcurrentenInvoer clientId={clientId} onSchrijfrecht={setConcurrentInvoerSchrijfbaar} />
 
       {/* ── Audit trigger cards ──
           De aantallen komen uit het template zelf en staan niet in de tekst. Er stond "10 Low
@@ -484,7 +486,7 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
                               comments && <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{comments}</p>
                             )}
                             {/* #7 zonder concurrenten: naar het invoerveld (alleen in de app, niet in de PDF). */}
-                            {!isRowEditing && vraagtOmConcurrenten({ templateId: row.templateId, score, comments }) && (
+                            {!isRowEditing && concurrentInvoerSchrijfbaar && vraagtOmConcurrenten({ templateId: row.templateId, score, comments }) && (
                               <a href={`#${CONCURRENT_INVOER_ANKER}`} className="mt-1 inline-block text-xs font-semibold text-brand-blue-ink underline" data-concurrent-verwijzing>
                                 Concurrenten opgeven
                               </a>

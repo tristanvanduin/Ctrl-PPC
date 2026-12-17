@@ -12,7 +12,11 @@
 //   2. Uitsluitingszoekwoorden in een lijst, campagne of groep met zo'n naam (ads_negative_keywords).
 //   3. Een webadres in een uitsluitingszoekwoord, een zoekwoord of een zoekterm ("acme.nl"): dat is het enige bewijs
 //      voor een DOMEIN. Een naam zonder zo'n adres krijgt een leeg domein, dat het bureau invult; we raden nooit
-//      "naam.nl".
+//      "naam.nl". Een naam neemt een domein alleen over als het domeinlabel DEZELFDE naam is (compact gelijk: "tuin xl"
+//      en tuin-xl.nl), nooit omdat de naam als woord in het label staat ("tuin" en tuin-xl.nl; review 17 december 2026).
+//      Een adres ZONDER concurrentensignaal (bron 1 of 2) is zelf geen bewijs dat het een concurrent is (een zoekterm
+//      "trustpilot.com" of "gmail.com"): zo'n voorstel staat ALTIJD onder elk voorstel met een signaal, met dat in de
+//      reden, en een mailaanbieder (isGratisDomein) komt er niet in.
 //   4. Hoe vaak de naam in de zoektermen staat (ads_search_terms_monthly, het hele woord) en met hoeveel klikken: dat
 //      komt bij de reden, en bepaalt de volgorde.
 //   NIET beschikbaar: veilinginzichten (geen tabel), prijsconcurrentie uit Shopping (geen tabel), en het label
@@ -27,6 +31,7 @@
 // naam) is geen concurrent.
 
 import { domeinLabel, domeinProfiel, geregistreerdDomein } from "@/lib/kanaal-koppelen/domein";
+import { isGratisDomein } from "@/lib/tenancy/maildomein";
 import { urlsUit } from "./paginakeuze";
 
 /** Een campagne-, groeps- of lijstnaam die op concurrenten wijst. */
@@ -93,7 +98,8 @@ export function domeinenInTekst(tekst: string): string[] {
 
 const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const heelWoord = (naam: string) => new RegExp(`(^|[^a-z0-9])${escape(naam)}($|[^a-z0-9])`, "i");
+// Een koppelteken hoort bij het woord: "tuin" staat niet als heel woord in "tuin-xl" (een andere naam).
+const heelWoord = (naam: string) => new RegExp(`(^|[^a-z0-9-])${escape(naam)}($|[^a-z0-9-])`, "i");
 
 interface Groep {
   naam: string;
@@ -124,8 +130,16 @@ export function websiteVoorstel(eindadressen: readonly EindadresBron[], opgegeve
   const { hoofddomein } = domeinProfiel(urls);
   if (!hoofddomein) return null;
   if (opgegeven && geregistreerdDomein(opgegeven) === hoofddomein) return null;
-  const n = bruikbaar.filter((u) => geregistreerdDomein(u) === hoofddomein).length;
-  return { url: `https://${hoofddomein}/`, domein: hoofddomein, reden: `${getal(n)} van de ${getal(bruikbaar.length)} eindadressen in de advertenties gaan naar dit domein` };
+  const opDomein = bruikbaar.filter((u) => geregistreerdDomein(u) === hoofddomein);
+  const n = opDomein.length;
+  // De host die de advertenties het vaakst gebruiken ("www.acme.nl"), niet het kale hoofddomein: een site die alleen op
+  // www antwoordt, moet het voorstel ook kunnen opslaan (review 17 december 2026).
+  const hosts = new Map<string, number>();
+  for (const u of opDomein) {
+    try { const h = new URL(/^https?:\/\//i.test(u) ? u : `https://${u}`).hostname.toLowerCase(); hosts.set(h, (hosts.get(h) ?? 0) + 1); } catch { /* niet te lezen */ }
+  }
+  const host = [...hosts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? hoofddomein;
+  return { url: `https://${host}/`, domein: hoofddomein, reden: `${getal(n)} van de ${getal(bruikbaar.length)} eindadressen in de advertenties gaan naar dit domein` };
 }
 
 export function maakVoorstellen(invoer: VoorstelInvoer): Voorstellen {
@@ -140,6 +154,7 @@ export function maakVoorstellen(invoer: VoorstelInvoer): Voorstellen {
     const naam = kaleTerm(naamRuw);
     if (naam.length < MIN_NAAM_LENGTE || !/[a-z]/.test(naam)) return;
     if (isEigen(naam, eigenLabel) || (domein && eigenDomein && domein === eigenDomein)) return;
+    if (soort === "adres" && domein && isGratisDomein(domein)) return;
     const sleutel = domein ?? naam;
     const g = groepen.get(sleutel) ?? { naam, domein, zoekwoorden: 0, uitsluitingen: 0, adresBron: null, termen: 0, klikken: 0 };
     if (soort === "zoekwoord") g.zoekwoorden += 1;
@@ -175,8 +190,17 @@ export function maakVoorstellen(invoer: VoorstelInvoer): Voorstellen {
   // domein bij de groep met dat domeinlabel.
   const lijst = [...groepen.values()].sort((a, b) => a.naam.length - b.naam.length || a.naam.localeCompare(b.naam));
   const samen: Groep[] = [];
+  //   - twee domeinen: alleen hetzelfde domein;
+  //   - een groep MET domein in een groep ZONDER: alleen bij dezelfde naam (compact gelijk), want dan krijgt de naam dat
+  //     domein; een woordovereenkomst is geen bewijs;
+  //   - anders (geen domein erbij te winnen): een variant met het hele woord.
+  const hoortBij = (s: Groep, g: Groep): boolean => {
+    if (s.domein && g.domein) return s.domein === g.domein;
+    if (g.domein && !s.domein) return compact(s.naam) === compact(g.naam);
+    return heelWoord(s.naam).test(g.naam) || compact(s.naam) === compact(g.naam);
+  };
   for (const g of lijst) {
-    const doel = samen.find((s) => (s.domein && g.domein ? s.domein === g.domein : heelWoord(s.naam).test(g.naam)) || (!g.domein && s.domein && compact(s.naam) === compact(g.naam)));
+    const doel = samen.find((s) => hoortBij(s, g));
     if (doel) {
       doel.zoekwoorden += g.zoekwoorden; doel.uitsluitingen += g.uitsluitingen;
       if (!doel.domein && g.domein) { doel.domein = g.domein; doel.adresBron = g.adresBron; }
@@ -197,7 +221,8 @@ export function maakVoorstellen(invoer: VoorstelInvoer): Voorstellen {
   const kandidaten = samen
     .filter((g) => g.zoekwoorden + g.uitsluitingen > 0 || g.domein)
     .filter((g) => !(g.domein && alOpgegeven.has(g.domein)));
-  kandidaten.sort((a, b) => b.klikken - a.klikken || b.termen - a.termen || (b.zoekwoorden + b.uitsluitingen) - (a.zoekwoorden + a.uitsluitingen) || a.naam.localeCompare(b.naam));
+  const signaal = (g: Groep) => (g.zoekwoorden + g.uitsluitingen > 0 ? 1 : 0);
+  kandidaten.sort((a, b) => signaal(b) - signaal(a) || b.klikken - a.klikken || b.termen - a.termen || (b.zoekwoorden + b.uitsluitingen) - (a.zoekwoorden + a.uitsluitingen) || a.naam.localeCompare(b.naam));
 
   const concurrenten = kandidaten.slice(0, MAX_VOORSTELLEN).map((g): ConcurrentVoorstel => {
     const delen: string[] = [];
@@ -205,6 +230,7 @@ export function maakVoorstellen(invoer: VoorstelInvoer): Voorstellen {
     if (g.uitsluitingen > 0) delen.push(`staat als uitsluiting in een concurrentenlijst (${keer(g.uitsluitingen)})`);
     if (g.domein && g.adresBron) delen.push(`het adres ${g.domein} staat letterlijk in ${g.adresBron === "uitsluiting" ? "een uitsluitingszoekwoord" : g.adresBron === "zoekwoord" ? "een zoekwoord" : "een zoekterm"}`);
     if (g.termen > 0) delen.push(`komt ${keer(g.termen)} voor in de zoektermen, ${getal(g.klikken)} ${g.klikken === 1 ? "klik" : "klikken"}`);
+    if (!signaal(g)) delen.push("niet in een concurrentencampagne of -lijst: ga na of dit een concurrent is");
     return { naam: g.naam, domein: g.domein, reden: delen.join("; ") };
   });
 

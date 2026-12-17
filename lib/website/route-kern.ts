@@ -70,6 +70,8 @@ export async function behandelWebsiteAudit(body: unknown, dep: WebsiteRouteAfhan
         oordelen: allesNietBeoordeeld(`Niet beoordeeld: de meting van de website brak af (${detail}).`), beeldoordeel: "uit", beperking: null,
       };
     }
+    // Wat het bureau opgaf toen deze meting liep: de Second Opinion meet opnieuw als dat daarna verandert (so-start.ts).
+    resultaat = { ...resultaat, opgegeven: invoer.opgegeven ?? { website: null, concurrenten: invoer.concurrentUrls } };
     const { error } = await slaWebsiteAuditOp(dep.supabase, clientId, resultaat);
     if (error) return Response.json({ error: "Opslaan mislukt", resultaat }, { status: 500 });
     // Geen enkele pagina van de klant geladen: opgeslagen als poging (met de reden), geen credit, en geen 200: de

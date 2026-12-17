@@ -27,7 +27,8 @@ assert(domeinenInTekst("bol.com planten").length === 0, "een marktplaats is geen
 console.log("website-adres:");
 {
   const w = websiteVoorstel(eigenAds, null);
-  assert(w?.url === "https://tuinwinkel.example/" && /3 van de 3 eindadressen/.test(w?.reden ?? ""), "hoofddomein uit de eindadressen, ook final_urls als JSON-string", JSON.stringify(w));
+  assert(w?.domein === "tuinwinkel.example" && /3 van de 3 eindadressen/.test(w?.reden ?? ""), "hoofddomein uit de eindadressen, ook final_urls als JSON-string", JSON.stringify(w));
+  assert(w?.url === "https://www.tuinwinkel.example/", "het adres op de host die de advertenties gebruiken (www), niet het kale hoofddomein (review 17 december)", JSON.stringify(w));
   assert(websiteVoorstel(eigenAds, "https://tuinwinkel.example/") === null, "geen voorstel als het al zo is opgegeven");
   assert(websiteVoorstel([{ final_url: "https://www.tuinwinkel.example/", status: "REMOVED" }], null) === null, "verwijderde advertenties tellen niet");
   assert(websiteVoorstel([], null) === null, "zonder eindadressen geen voorstel");
@@ -93,6 +94,51 @@ console.log("bron 3: een adres in een zoekterm, en een naam die zo zijn domein k
   const g = v.concurrenten.find((c) => c.naam === "groeihuis");
   assert(!!g && g.domein === "groeihuis.be" && /letterlijk in een zoekterm/.test(g.reden), "domein alleen met bewijs uit de data", JSON.stringify(v.concurrenten));
   assert(v.concurrenten.length === 1, "naam en adres zijn één voorstel");
+}
+
+console.log("review 17 december 2026: een los adres is geen concurrentensignaal:");
+{
+  const v = maakVoorstellen({
+    ...leeg, eindadressen: eigenAds,
+    zoekwoorden: [{ campaign_name: "Concurrenten", ad_group_name: "Merken", keyword_text: "[groenrijk]", status: "ENABLED" }],
+    zoektermen: [
+      { search_term: "beoordeelsite.example klant", clicks: 80 },
+      { search_term: "gmail.com", clicks: 60 },
+      { search_term: "groenrijk", clicks: 2 },
+    ],
+  });
+  const namen = v.concurrenten.map((c) => c.naam);
+  assert(namen[0] === "groenrijk", "een naam uit een concurrentencampagne staat boven een adres met meer klikken", JSON.stringify(namen));
+  assert(!v.concurrenten.some((c) => c.domein === "gmail.com"), "een mailaanbieder is nooit een voorstel", JSON.stringify(namen));
+  const los = v.concurrenten.find((c) => c.domein === "beoordeelsite.example");
+  assert(!!los && /ga na of dit een concurrent is/.test(los.reden), "een los adres staat er hoogstens onderaan, met de waarschuwing in de reden", JSON.stringify(los));
+  // Zes namen met een signaal: een los adres verdringt er geen een.
+  const vol = maakVoorstellen({
+    ...leeg,
+    zoekwoorden: Array.from({ length: 6 }, (_, i) => ({ campaign_name: "Conquest", ad_group_name: null, keyword_text: `merk${String.fromCharCode(97 + i)}x`, status: "ENABLED" })),
+    zoektermen: [{ search_term: "beoordeelsite.example", clicks: 500 }],
+  });
+  assert(vol.concurrenten.length === MAX_VOORSTELLEN && !vol.concurrenten.some((c) => c.domein === "beoordeelsite.example"), "met zes echte voorstellen valt het losse adres weg");
+}
+
+console.log("review 17 december 2026: geen domein via een woordovereenkomst:");
+{
+  const v = maakVoorstellen({
+    ...leeg,
+    zoekwoorden: [{ campaign_name: "Concurrenten", ad_group_name: "Merken", keyword_text: "[kas]", status: "ENABLED" }],
+    uitsluitingen: [{ level: "campaign", list_name: "algemeen", campaign_name: null, ad_group_name: null, keyword_text: "kas-xl.example" }],
+  });
+  const kas = v.concurrenten.find((c) => c.naam === "kas");
+  assert(!!kas && kas.domein === null, "\"kas\" krijgt het domein kas-xl.example NIET (niets koppelt die twee)", JSON.stringify(v.concurrenten));
+  const xl = v.concurrenten.find((c) => c.domein === "kas-xl.example");
+  assert(!!xl && xl.naam === "kas-xl" && !/staat als zoekwoord in een concurrentencampagne/.test(xl.reden), "het adres staat apart, zonder de telling van de concurrentencampagne", JSON.stringify(xl));
+  // Dezelfde naam (compact gelijk) koppelt wel: "kas xl" in de campagne en kas-xl.example in een zoekterm.
+  const zelfde = maakVoorstellen({
+    ...leeg,
+    zoekwoorden: [{ campaign_name: "Concurrenten", ad_group_name: "Merken", keyword_text: "kas xl", status: "ENABLED" }],
+    zoektermen: [{ search_term: "kas-xl.example", clicks: 1 }],
+  });
+  assert(zelfde.concurrenten.length === 1 && zelfde.concurrenten[0].domein === "kas-xl.example", "dezelfde naam: wel één voorstel met het domein", JSON.stringify(zelfde.concurrenten));
 }
 
 console.log("al opgegeven, maximum, lege data:");

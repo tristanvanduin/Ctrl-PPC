@@ -27,7 +27,11 @@ interface Fout { veld: "website" | "concurrent"; vak?: number; reden: string }
 
 const VAKKEN = [0, 1, 2] as const;
 
-export function WebsiteConcurrentenInvoer({ clientId }: { clientId: string }) {
+/**
+ * `onSchrijfrecht` meldt of deze gebruiker hier kan opslaan: de verwijzing "Concurrenten opgeven" bij #7 staat er alleen
+ * dan (review 17 december 2026: wie niet mag opslaan, kon daar niets invullen).
+ */
+export function WebsiteConcurrentenInvoer({ clientId, onSchrijfrecht }: { clientId: string; onSchrijfrecht?: (mag: boolean) => void }) {
   const [stand, setStand] = useState<Stand | null>(null);
   const [verborgen, setVerborgen] = useState(false);
   const [website, setWebsite] = useState("");
@@ -40,14 +44,15 @@ export function WebsiteConcurrentenInvoer({ clientId }: { clientId: string }) {
   const laad = useCallback(async () => {
     const res = await fetch(`/api/klant/website-concurrenten?client_id=${encodeURIComponent(clientId)}`).catch(() => null);
     if (!res) { setMelding("De website en concurrenten zijn nu niet te laden."); return; }
-    if (res.status === 401 || res.status === 403) { setVerborgen(true); return; }
+    if (res.status === 401 || res.status === 403) { setVerborgen(true); onSchrijfrecht?.(false); return; }
     if (!res.ok) { setMelding("De website en concurrenten zijn nu niet te laden."); return; }
     const data = (await res.json()) as Stand;
     setStand(data);
+    onSchrijfrecht?.(!!data.magSchrijven);
     setWebsite(data.website ?? "");
     setConcurrenten(VAKKEN.map((i) => data.concurrenten[i] ?? ""));
     setHints(["", "", ""]);
-  }, [clientId]);
+  }, [clientId, onSchrijfrecht]);
 
   useEffect(() => { void laad(); }, [laad]);
 
@@ -76,7 +81,9 @@ export function WebsiteConcurrentenInvoer({ clientId }: { clientId: string }) {
       const data = (await res.json().catch(() => ({}))) as { error?: string; fouten?: Fout[]; ongewijzigd?: boolean };
       if (!res.ok) { setFouten(data.fouten ?? []); setMelding(data.error ?? "Opslaan mislukt."); return; }
       await laad();
-      setMelding(data.ongewijzigd ? "Er was niets veranderd." : "Opgeslagen. De volgende Second Opinion vergelijkt met deze concurrenten.");
+      // Waar: een Second Opinion meet de website opnieuw zodra de opgegeven website of concurrenten afwijken van wat de
+      // laatste meting gebruikte (invoerGewijzigd in lib/website/opslag.ts), ook binnen de 30 dagen.
+      setMelding(data.ongewijzigd ? "Er was niets veranderd." : "Opgeslagen. De volgende Second Opinion meet de website opnieuw en vergelijkt met deze concurrenten.");
     } catch {
       setMelding("Opslaan mislukt (geen verbinding).");
     } finally {
@@ -86,7 +93,7 @@ export function WebsiteConcurrentenInvoer({ clientId }: { clientId: string }) {
 
   const foutBij = (veld: Fout["veld"], vak?: number) => fouten.filter((f) => f.veld === veld && (veld === "website" || f.vak === vak || f.vak === undefined)).map((f) => f.reden).join("; ");
   const voorstellen = (stand?.voorstellen.concurrenten ?? []).filter((v) => !(v.domein && ingevuld.has(v.domein)));
-  const websiteVoorstel = stand?.voorstellen.website && website.trim().toLowerCase() !== stand.voorstellen.website.domein ? stand.voorstellen.website : null;
+  const websiteVoorstel = stand?.voorstellen.website && ![stand.voorstellen.website.domein, stand.voorstellen.website.url].includes(website.trim().toLowerCase()) ? stand.voorstellen.website : null;
 
   return (
     <div id={CONCURRENT_INVOER_ANKER} className="bg-card rounded-lg border border-border px-4 py-4 sm:px-5 space-y-4 mb-4 scroll-mt-20" data-website-concurrenten>

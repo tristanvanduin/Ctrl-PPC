@@ -169,6 +169,12 @@ export interface WebsiteAuditResultaat {
   beeldoordeel: "uit" | "geen_model" | "toegepast" | "mislukt";
   /** Waarom er minder gemeten is dan bedoeld (tijdbudget, crawl-delay), of null. */
   beperking: string | null;
+  /**
+   * De website en concurrenten zoals ze bij deze meting opgegeven waren (klantfeiten). Zo ziet de Second Opinion dat het
+   * bureau ze daarna wijzigde, en meet hij opnieuw (invoerGewijzigd in opslag.ts). Ontbreekt bij metingen van vóór 17
+   * december 2026.
+   */
+  opgegeven?: { website: string | null; concurrenten: string[] };
 }
 
 /** De redenen van #7 zonder (genoeg) concurrenten; de app verwijst dan naar het invoerveld (vraagtOmConcurrenten). */

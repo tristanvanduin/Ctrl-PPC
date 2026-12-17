@@ -8,7 +8,7 @@
 import { NextRequest } from "next/server";
 import { getSupabase } from "@/lib/analysis/helpers";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
-import { can } from "@/lib/auth/roles";
+import { can, zietHeleBureau } from "@/lib/auth/roles";
 import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { isDemoRequest } from "@/lib/demo/server-supabase";
 import { today } from "@/lib/reporting-date";
@@ -21,6 +21,13 @@ function afhankelijkheden(request: NextRequest): ConcurrentRouteAfhankelijkheden
     supabase,
     vandaag: today(),
     toegang: (clientId, recht) => vereisKlantToegangUitBody(request, recht, clientId),
+    // De grens van de policy klantfeiten_zichtbaar (migratie 129): het hele bureau zien of het platform. Lokaal zonder
+    // login (O1_AUTH_ENFORCED=false) geldt geen rol.
+    zietKlantfeiten: async () => {
+      if (!authAfgedwongen()) return true;
+      const user = await getAuthUser();
+      return !!user && (user.isPlatform || zietHeleBureau(user.role));
+    },
     magSchrijven: async () => {
       if (!authAfgedwongen()) return true;
       const user = await getAuthUser();
