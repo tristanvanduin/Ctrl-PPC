@@ -59,9 +59,9 @@ import { meetaanvullingen, meetfixActies, meetfixVragen, meetgevolgen, slechtste
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen, type FeedStand } from "./detectoren-blok-c";
-import { conversieactieDeel, diagnoseProductdata, ontbrekendeTelacties, telKanttekening, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
+import { conversieactieDeel, diagnoseProductdata, leadsPerVerkoop, leadVerkoopVraag, ontbrekendeTelacties, telKanttekening, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
-import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, type MeetSignalen } from "./detectoren-sync-stand";
+import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, telKlantenlijsten, type MeetSignalen } from "./detectoren-sync-stand";
 import type { AutoApplyBewijs } from "@/lib/analysis/auto-apply";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
 import { pauzeTegenAfspraak, wijzigingWaarde, type PauzeTegenAfspraak } from "./wijziging-waarden";
@@ -215,7 +215,7 @@ function typeAandelen(blad: FeitenBlad): BladFeit[] {
   return blad.feiten.filter((f) => f.niveau === "campagnetype" && f.metriek === "kosten" && f.relatie === "aandeel" && f.basis === "account" && f.periode === blad.focusMaand);
 }
 
-export function diagnoseAccounttype(blad: FeitenBlad, ctx: Pick<DiagnoseContext, "accounttypeIngesteld" | "bedrijf">): { concept: Concept; type: AccounttypeUitslag | null } {
+export function diagnoseAccounttype(blad: FeitenBlad, ctx: Pick<DiagnoseContext, "accounttypeIngesteld" | "bedrijf"> & Partial<Pick<DiagnoseContext, "conversieactieMaanden">>): { concept: Concept; type: AccounttypeUitslag | null } {
   const aandelen = typeAandelen(blad);
   if (aandelen.length === 0) {
     return { concept: nietBeoordeeld("accounttype", "A-03", "accounttype niet te bepalen", "Geen kosten per campagnetype in de focusmaand."), type: null };
@@ -253,7 +253,8 @@ export function diagnoseAccounttype(blad: FeitenBlad, ctx: Pick<DiagnoseContext,
   if (gemengd) gevolgen.verboden.push("geen_account_cpa_als_kostprijs");
   // L-01 en ontwerp 3.2: bij leads geen ROAS als rendement zolang de verkopen niet terugkomen.
   if (leads) { gevolgen.verplicht.push("zeg_kosten_per_lead"); gevolgen.verboden.push("geen_opschalen_op_leadkolom", "geen_roas_als_rendement"); }
-  if (leads) gevolgen.vragen.push("Welke conversieacties tellen als lead en welke als verkoop, en welke waarde geeft u een lead?");
+  // Jury maandrun 17 december 2026, verbeterpunt 9: de leads per verkoop berekenen en ter bevestiging voorleggen.
+  if (leads) gevolgen.vragen.push(leadVerkoopVraag(leadsPerVerkoop(ctx.conversieactieMaanden ?? null, blad.focusMaand)));
   if (!lead && !order) gevolgen.vragen.push("Wat telt er in de kolom Conversies: leads, orders of allebei? (de waarde per zoekwoordrij is niet geladen)");
   // C12 (F1): een showroom of winkel alleen als de klant hem bevestigde. De expertregel L-06 nam er een
   // aan; de specialist zag er geen ("verkoopt volgens mij alleen online").
@@ -1555,7 +1556,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   }
   // Beslisbomen pakket 3 (vraag 25), helemaal achteraan (geen ids die verschuiven): Video en nieuwe klanten, alleen met
   // een signaal; null zonder.
-  const grenzen = diagnoseGrenzen(blad, { wanneer, metingRood, orders: !!at.type?.orders, heeftRemarketing: campagnesInFocus(blad).some((n) => /remarketing|retargeting/i.test(n)) });
+  const grenzen = diagnoseGrenzen(blad, { wanneer, metingRood, orders: !!at.type?.orders, heeftRemarketing: campagnesInFocus(blad).some((n) => /remarketing|retargeting/i.test(n)), klantenlijsten: telKlantenlijsten(ctx.doelgroeplijsten) });
   if (grenzen) concepten.push(grenzen);
   // Jury maandrun 17 december 2026, fout h en verbeterpunt 6: een pauze (of verwijdering) van een campagne met een
   // vastgelegde afspraak "niet pauzeren" wordt altijd gemeld, rood, met de vraag aan de klant. Helemaal achteraan (geen

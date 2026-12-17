@@ -503,6 +503,59 @@ export const vraagVerdwenen = (a: VerdwenenActie, focus: string): string => {
   return `${kop} Hoe komen die conversies binnen (een upload, een import of een tag), en wanneer kwam er voor het laatst iets binnen?`;
 };
 
+// ── Leads per verkoop (jury maandrun 17 december 2026, verbeterpunt 9) ─────────
+
+/** Een verkoopactie aan haar naam (aankoop, verkoop, order); de rest met conversies in de kolom telt als lead. */
+const VERKOOPACTIE = /(?:purchase\w*|\bsales?\b|aankoop|aankopen|verkoop|verkopen|\borders?\b|bestelling\w*|transacti\w*)/i;
+
+export interface LeadsPerVerkoop {
+  leads: number;
+  verkopen: number;
+  /** Leads per verkoop, op één decimaal. */
+  perVerkoop: number;
+  /** De eerste en de laatste maand met gemeten verkopen (YYYY-MM). */
+  van: string;
+  tot: string;
+  verkoopacties: string[];
+}
+
+/**
+ * Hoeveel leads er in de kolom Conversies op één verkoop komen, over de maanden (t/m de focusmaand, hoogstens twaalf)
+ * waarin een verkoopactie conversies telde. Een verkoopactie herkent de code aan haar naam (VERKOOPACTIE) en aan een
+ * waarde; de rest met conversies is een lead. De jury vond "Welke conversieacties tellen als lead en welke als verkoop?"
+ * terwijl de data het antwoord bij benadering gaf: rekenen en ter bevestiging voorleggen. Null zonder verkoopactie, met
+ * minder dan twee maanden met verkopen of minder dan drie verkopen. Zuiver.
+ */
+export function leadsPerVerkoop(maanden: readonly Rij[] | null | undefined, focus: string): LeadsPerVerkoop | null {
+  if (!maanden || maanden.length === 0 || !/^\d{4}-\d{2}$/.test(focus)) return null;
+  const van = maandPlus(focus, -11);
+  const per = new Map<string, { leads: number; verkopen: number }>();
+  const acties = new Set<string>();
+  for (const r of maanden) {
+    const m = String(r.month ?? "").slice(0, 7);
+    const naam = String(r.conversion_action_name ?? "").trim();
+    const c = Number(r.conversions) || 0;
+    if (!naam || m < van || m > focus || c <= 0) continue;
+    const t = per.get(m) ?? { leads: 0, verkopen: 0 };
+    const verkoop = VERKOOPACTIE.test(naam) && (Number(r.conversions_value) || 0) > 0;
+    if (verkoop) { t.verkopen += c; acties.add(naam); } else t.leads += c;
+    per.set(m, t);
+  }
+  const met = [...per.entries()].filter(([, t]) => t.verkopen > 0).sort((a, b) => a[0].localeCompare(b[0]));
+  const leads = met.reduce((s, [, t]) => s + t.leads, 0), verkopen = met.reduce((s, [, t]) => s + t.verkopen, 0);
+  if (met.length < 2 || verkopen < 3 || leads <= 0) return null;
+  return { leads, verkopen, perVerkoop: Math.round((leads / verkopen) * 10) / 10, van: met[0][0], tot: met.at(-1)![0], verkoopacties: [...acties].sort() };
+}
+
+const nl1 = (x: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(x);
+
+/** De vraag ter bevestiging, met de berekende verhouding; zonder berekening de open vraag zoals voorheen. */
+export function leadVerkoopVraag(lpv: LeadsPerVerkoop | null): string {
+  if (!lpv) return "Welke conversieacties tellen als lead en welke als verkoop, en welke waarde geeft u een lead?";
+  const periode = lpv.van === lpv.tot ? maandTekst(lpv.van) : `${maandTekst(lpv.van)} t/m ${maandTekst(lpv.tot)}`;
+  return `Over ${periode} (de maanden met gemeten verkopen) telde de kolom Conversies ${nl1(lpv.leads)} leads op ${nl1(lpv.verkopen)} verkopen (${lpv.verkoopacties.map((a) => `"${a}"`).join(", ")}): ongeveer ${nl1(lpv.perVerkoop)} leads per verkoop. Klopt dat ongeveer met wat u ziet, en welke waarde geeft u dan een lead?`;
+}
+
 // ── C5: productdata (S-01) en de feed ───────────────────────────────────────
 
 /** Wat de route weet van de productdata: de Shopping-productrijen van de geladen maanden, en of de sync ze niet kon ophalen. */
@@ -538,15 +591,18 @@ export function diagnoseProductdata(blad: FeitenBlad, type: { shopping: boolean 
   const catActie = cat?.problemen ? [catalogusActie(cat, opts.wanneer)] : [];
   // De vraag naar de custom labels vervalt als de catalogus ze gemeten heeft (GTIN en MPN blijven een vraag).
   const attribuutVraag = cat?.labels ? FEEDVRAAG_ATTRIBUTEN.replace(" en custom labels (bijvoorbeeld marge, prijsklasse of bestseller)", "") : FEEDVRAAG_ATTRIBUTEN;
+  // Jury maandrun 17 december 2026, verbeterpunt 9: "vallen er producten buiten een campagne? Dat is in onze data niet te
+  // zien" terwijl de catalogus het juist meet (557 producten in geen campagne): dan geen vraag, het staat in de tekst.
+  const buitenVraag = cat?.geenCampagneGemeten ? [] : [FEEDVRAAG_BUITEN];
   if (stand.shoppingRijen === 0) {
     const reden = `Shopping draaide${shoppingAandeel ? ` (${v(shoppingAandeel)} van de kosten)` : ""}, maar ${stand.mislukt ? "het ophalen van de productdata mislukte in onze sync" : "onze sync leverde geen productrijen"}. Dit is een datagat aan onze kant, geen fout in het account of de feed: ${cat ? "de productprestaties zijn niet bekeken." : "custom labels, producttypes en productprestaties zijn niet bekeken."}${cat ? ` ${cat.tekst}` : ""}`;
     return {
       regel: "S-01", detector: "productdata", uitkomst: "niet_beoordeeld", label: "productniveau niet opgehaald",
       toelichting: reden, bewijs: [...ids(shoppingAandeel), ...(cat?.bewijs ?? [])], zekerheid: "hoog", redenNietBeoordeeld: reden,
-      gevolgen: { ...geenGevolgen(), verboden: ["geen_feedconclusie_zonder_productdata"], vragen: [attribuutVraag, FEEDVRAAG_BUITEN], kandidaatActies: catActie },
+      gevolgen: { ...geenGevolgen(), verboden: ["geen_feedconclusie_zonder_productdata"], vragen: [attribuutVraag, ...buitenVraag], kandidaatActies: catActie },
     };
   }
-  const vragen = [labels || cat?.labels ? FEEDVRAAG_ATTRIBUTEN.replace(" en custom labels (bijvoorbeeld marge, prijsklasse of bestseller)", "") : FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN];
+  const vragen = [labels || cat?.labels ? FEEDVRAAG_ATTRIBUTEN.replace(" en custom labels (bijvoorbeeld marge, prijsklasse of bestseller)", "") : FEEDVRAAG_ATTRIBUTEN, ...buitenVraag];
   const catZin = cat ? ` ${cat.tekst}` : "";
   const catBewijs = cat?.bewijs ?? [];
   // Niet alle productrijen geladen: het aandeel gaat over de duurste rijen en beslist niet over bucketing.
@@ -555,7 +611,7 @@ export function diagnoseProductdata(blad: FeitenBlad, type: { shopping: boolean 
     return {
       regel: "S-01", detector: "productdata", uitkomst: "groen", label: "productniveau opgehaald; custom labels alleen in de geladen productrijen geteld",
       toelichting: `${v(deel)} van de kosten van de geladen Shopping-productrijen zit op producten met een custom label. Niet alle productrijen kwamen binnen: of de feed op prestatie is ingedeeld, is hiermee niet te zeggen.${catZin}`,
-      bewijs: [...ids(deel, shoppingAandeel), ...catBewijs], zekerheid: "laag", gevolgen: { ...geenGevolgen(), vragen: [attribuutVraag, FEEDVRAAG_BUITEN], kandidaatActies: catActie },
+      bewijs: [...ids(deel, shoppingAandeel), ...catBewijs], zekerheid: "laag", gevolgen: { ...geenGevolgen(), vragen: [attribuutVraag, ...buitenVraag], kandidaatActies: catActie },
     };
   }
   if (!labels || labels.waarde >= DREMPELS.customLabelsMinDekking) {

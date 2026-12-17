@@ -341,6 +341,8 @@ export interface CatalogusDeel {
   problemen: boolean;
   /** De custom labels over de hele catalogus (gemeten), voor de feedvraag. */
   labels: BladFeit | null;
+  /** Is gemeten hoeveel producten in geen enkele campagne zitten? Dan is "vallen er producten buiten?" geen vraag meer. */
+  geenCampagneGemeten?: boolean;
 }
 
 /** Wat de catalogus (ads_shopping_products) zegt; null als hij niet gemeten is. */
@@ -361,7 +363,7 @@ export function catalogusDeel(blad: FeitenBlad): CatalogusDeel | null {
   // Een product dat alleen in geen campagne zit, is geen feedprobleem: de feedactie alleen bij een echte fout of een
   // afkeuring met een andere reden (jury 12 december, punt 8).
   const nietOmFeed = pos(niet) && (niet!.waarde > (geenCampagne?.waarde ?? 0));
-  return { tekst: `${delen.join("; ")}.`, bewijs: ids(totaal, niet, bep, fout, geenCampagne, labels, zonder), problemen: nietOmFeed || pos(fout), labels };
+  return { tekst: `${delen.join("; ")}.`, bewijs: ids(totaal, niet, bep, fout, geenCampagne, labels, zonder), problemen: nietOmFeed || pos(fout), labels, geenCampagneGemeten: !!geenCampagne };
 }
 
 export const CATALOGUS_OBJECT = "Productfeed (fouten en afkeuringen)";
@@ -457,6 +459,11 @@ function videoKandidaat(v: { ingreep: string; waarom: string; waaromNuZo: string
 export function grensAdvies(v: {
   videoSignaal: boolean; bekendheidsdoel: boolean | null; nieuweKlanten: "alleen_nieuw" | "ook_nieuw" | null; wanneer: string;
   searchVerzadigd?: { bewijs: string[] } | null; ordersMetRemarketing?: boolean; wanneerNieuwType?: string;
+  /**
+   * Jury maandrun 17 december 2026, verbeterpunt 9: het aantal klantenlijsten (ads_user_lists, type CRM_BASED). Meer dan
+   * nul: geen vraag of er een klantenlijst is (de data zegt het al). Null of weggelaten: niet gemeten.
+   */
+  klantenlijsten?: number | null;
 }): { vragen: string[]; kandidaten: KandidaatActie[] } {
   const vragen: string[] = [];
   const kandidaten: KandidaatActie[] = [];
@@ -481,19 +488,31 @@ export function grensAdvies(v: {
         : `${opVerzoek ? "Het doel voor klantwerving instellen" : "Te overwegen: het doel voor klantwerving instellen"} (nieuwe klanten hogere waarde geven), met de lat op alle aankopen`,
       waarom: opVerzoek ? "De klant wil nadrukkelijk nieuwe klanten (klantfeit)" : "Een orders-account met remarketing: een deel van het budget gaat al naar bekende bezoekers; een doel voor nieuwe klanten houdt de werving apart in het oog (vraag 25, B)",
       verwachtEffect: "Meer nieuwe klanten; geen bedrag te noemen",
-      risico: "Middel: het bieden verandert, en zonder een klantenlijst herkent Google bestaande klanten slecht",
+      risico: (v.klantenlijsten ?? 0) > 0 ? "Middel: het bieden verandert; de klantenlijsten in het account helpen Google bestaande klanten te herkennen" : "Middel: het bieden verandert, en zonder een klantenlijst herkent Google bestaande klanten slecht",
       wanneer: v.wanneer,
       laag: "bijsturing",
-      waaromNuZo: opVerzoek ? "Uit de klantfeiten; of er een klantenlijst is, staat niet in de data" : "Uit de data (orders en een remarketingcampagne); of de klant nieuwe klanten zoekt en of er een klantenlijst is, staat er niet in: zie de vraag",
+      waaromNuZo: (v.klantenlijsten ?? 0) > 0
+        ? (opVerzoek ? `Uit de klantfeiten; er staan ${v.klantenlijsten} klantenlijsten in het account (gemeten)` : `Uit de data (orders en een remarketingcampagne, en ${v.klantenlijsten} klantenlijsten in het account); of de klant nieuwe klanten zoekt, staat er niet in: zie de vraag`)
+        : opVerzoek ? "Uit de klantfeiten; of er een klantenlijst is, staat niet in de data" : "Uit de data (orders en een remarketingcampagne); of de klant nieuwe klanten zoekt en of er een klantenlijst is, staat er niet in: zie de vraag",
       conflicten: [],
       bijSucces: "Een hoger aandeel nieuwe klanten tegen een lat die past",
       bijMislukking: "Het doel voor klantwerving weer uitzetten",
       bewijs: [],
       wie: "Bureau, met de klant",
     });
-    if (!opVerzoek) vragen.push("Zoekt de klant vooral nieuwe klanten, en is er een klantenlijst (Customer Match) om bestaande klanten te herkennen?");
+    // Verbeterpunt 9: geen vraag naar een klantenlijst als de data er al een laat zien.
+    if (!opVerzoek) vragen.push((v.klantenlijsten ?? 0) > 0 ? NIEUWE_KLANTEN_VRAAG : NIEUWE_KLANTEN_VRAAG_MET_LIJST);
   }
   return { vragen, kandidaten };
+}
+
+export const NIEUWE_KLANTEN_VRAAG = "Zoekt de klant vooral nieuwe klanten?";
+export const NIEUWE_KLANTEN_VRAAG_MET_LIJST = "Zoekt de klant vooral nieuwe klanten, en is er een klantenlijst (Customer Match) om bestaande klanten te herkennen?";
+
+/** Het aantal klantenlijsten (type CRM_BASED) in ads_user_lists; null: niet gemeten. Zuiver. */
+export function telKlantenlijsten(lijsten: readonly Rij[] | null | undefined): number | null {
+  if (!lijsten) return null;
+  return lijsten.filter((l) => String(l.type ?? "").toUpperCase() === "CRM_BASED").length;
 }
 
 const VIDEO_NAAM = /\bvideo\w*|\byoutube\b/i;
@@ -506,7 +525,7 @@ const NIEUW = /\bnieuwe\s+klanten\b|\bklantwerving\b|\bnew\s+customers?\b/i;
  * naam, een Video-campagne) en de opmerkingen in de klantfeiten (bekendheid, nieuwe klanten). Null zonder signaal: dan zegt Ctrl PPC
  * er niets over. Puur.
  */
-export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string; metingRood?: boolean; orders?: boolean; heeftRemarketing?: boolean }): Concept | null {
+export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string; metingRood?: boolean; orders?: boolean; heeftRemarketing?: boolean; klantenlijsten?: number | null }): Concept | null {
   const typen = [...(blad.campagneTypes ?? new Map<string, string>()).values()].map((t) => t.toUpperCase());
   const videoSignaal = typen.some((t) => t === "VIDEO") || blad.feiten.some((f) => f.niveau === "doelgroep" && VIDEO_NAAM.test(f.naam));
   const opmerkingen = (blad.klantfeiten ?? []).flatMap((k) => (k.waarde.soort === "opmerking" ? [{ tekst: k.waarde.tekst, id: k.bladId }] : []));
@@ -523,6 +542,7 @@ export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string; metin
     searchVerzadigd: verzadigd ? { bewijs: metIs.flatMap((x) => [x.b.id, x.r.id]).slice(0, 8) } : null,
     ordersMetRemarketing: !!opts.orders && !!opts.heeftRemarketing,
     wanneerNieuwType: opts.metingRood ? "na de meetfix; nu voorbereiden" : opts.wanneer,
+    klantenlijsten: opts.klantenlijsten ?? null,
   });
   if (advies.vragen.length === 0 && advies.kandidaten.length === 0) return null;
   const bewijs = [...bekend, ...nieuw].map((o) => o.id);
