@@ -295,8 +295,9 @@ async function main() {
   // Review punt 6: geen implementatiedetail in de klanttekst.
   check("#40 noemt geen synchronisatiedetail", !rij(40).comments.includes("gesynchroniseerd"), rij(40).comments);
   // Jury: "#35 trekt een conclusie op 38% dekking ... Een lege lijstnaam verschijnt als 'REMARKETING'."
-  // Sinds de derde ronde (17 december 2026): een oordeel op de lijstnamen, maar met lage zekerheid en het voorbehoud erbij.
-  check("#35 trekt onder 80% dekking geen harde conclusie", rij(35).score !== "Goed" && rij(35).confidence === "low" && rij(35).comments.includes("De lijsten dekken 40%") && rij(35).comments.includes("het oordeel gaat over het deel op lijsten"), `${rij(35).score}: ${rij(35).comments}`);
+  // De derde ronde (17 december 2026) zwakte dit af tot "geen Goed"; de review van die ronde (punt 2) zette het terug: de
+  // namen staan in de tekst, maar onder 80% dekking is er geen oordeel.
+  check("#35 trekt geen conclusie onder 80% dekking", rij(35).score === "Niet beoordeeld" && rij(35).comments.includes("De lijsten dekken 40%"), `${rij(35).score}: ${rij(35).comments}`);
   check("#35 noemt een lijst zonder naam niet naar zijn type", rij(35).comments.includes("lijst zonder naam (type remarketing)") && !rij(35).comments.includes("REMARKETING ("), rij(35).comments);
   // Jury: "Device, uurschema, regio ... De tabellen zijn gevuld, maar [nergens gelezen]."
   check("#43 noemt de regio zonder conversie", rij(43).comments.includes("Noordstaat (US)") && rij(43).score === "Voldoende", `${rij(43).score}: ${rij(43).comments}`);

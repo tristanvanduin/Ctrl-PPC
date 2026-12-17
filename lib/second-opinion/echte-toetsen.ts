@@ -46,6 +46,27 @@ export function dubbeleMatchParen(inventaris: ReadonlyArray<{ ad_group_id: strin
   return { paren, groepen: groepen.size, zoekwoorden };
 }
 
+/**
+ * Of een zoekwoord in een exact/phrase-paar van dubbeleMatchParen staat: #14 telt die niet nog eens als "zelden vertoond"
+ * (review 17 december 2026, punt 9: dezelfde dubbele zoekwoorden telden in #13 en in #14). Puur.
+ */
+export function inDubbelPaar(inventaris: ReadonlyArray<{ ad_group_id: string; match_type: string; keyword_text?: string | null }>): (k: { ad_group_id: string; match_type: string; keyword_text?: string | null }) => boolean {
+  const per = new Map<string, Set<string>>();
+  for (const k of inventaris) {
+    const tekst = String(k.keyword_text ?? "").trim();
+    const mt = String(k.match_type ?? "").toUpperCase();
+    if (!tekst || (mt !== "EXACT" && mt !== "PHRASE")) continue;
+    const sleutel = `${k.ad_group_id}|${zoekwoordSleutel(tekst)}`;
+    per.set(sleutel, (per.get(sleutel) ?? new Set<string>()).add(mt));
+  }
+  return (k) => {
+    const tekst = String(k.keyword_text ?? "").trim();
+    const mt = String(k.match_type ?? "").toUpperCase();
+    if (!tekst || (mt !== "EXACT" && mt !== "PHRASE")) return false;
+    return (per.get(`${k.ad_group_id}|${zoekwoordSleutel(tekst)}`)?.size ?? 0) === 2;
+  };
+}
+
 /** Zoekwoorden met de status "zelden vertoond" (AD_GROUP_CRITERION_RARELY_SERVED in primary_status_reasons). Puur. */
 export function zeldenVertoond(inventaris: ReadonlyArray<{ primary_status_reasons?: string | null }>): number {
   return inventaris.filter((k) => /RARELY_SERVED/i.test(String(k.primary_status_reasons ?? ""))).length;
@@ -149,11 +170,19 @@ function maandAfstand(van: string, tot: string): number {
   return (jt - jv) * 12 + (mt - mv);
 }
 
+/**
+ * Een maandnaam als los woord (Nederlands of Engels, voluit of afgekort). Alleen hele woorden: "Decor", "Market", "Marine"
+ * en "Novelty" beginnen met een maandafkorting maar zijn geen maand (review 17 december 2026, punt 4: "PMax - Decor" en
+ * "PMax - Market" werden allebei "pmax" en zo een herstart).
+ */
+const MAANDWOORD = /\b(jan|januari|january|feb|februari|february|mar|mrt|maart|march|apr|april|may|mei|jun|juni|june|jul|juli|july|aug|augustus|august|sep|sept|september|oct|okt|oktober|october|nov|november|dec|december)\b/g;
+
 /** Een campagnenaam zonder hoofdletters, leestekens, volgnummers en datums: "Remarketing #2" en "Remarketing" zijn één naam. */
 function kaleNaam(naam: string): string {
-  return naam.toLowerCase()
+  // Een liggend streepje als spatie: in "banken_mei" is "mei" anders geen los woord.
+  return naam.toLowerCase().replace(/_/g, " ")
     .replace(/\b(19|20)\d{2}\b/g, " ")
-    .replace(/\b(jan|feb|mar|mrt|apr|may|mei|jun|jul|aug|sep|oct|okt|nov|dec)[a-z]*\b/g, " ")
+    .replace(MAANDWOORD, " ")
     .replace(/#\s*\d+|\bv\d+\b|\(\d+\)|\b\d+\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 }
@@ -205,9 +234,23 @@ export function herstarts(lopen: readonly CampagneLoop[], begin: string, eind: s
 /** Hoogstens zoveel maanden met kosten, gestart en weer gestopt binnen de historie: een losse proef. */
 export const PROEF_MAX_MAANDEN = 2;
 
-/** Campagnes die binnen de historie begonnen en weer stopten, met hoogstens PROEF_MAX_MAANDEN maanden kosten. Puur. */
+/**
+ * Een seizoens- of actiecampagne naar haar naam: die loopt kort omdat de actie kort loopt, niet omdat er iets geprobeerd
+ * werd (review 17 december 2026, punt 5: "Search | Spring Sale" telde als losse proef).
+ */
+const SEIZOEN = /\b(sale|sales|uitverkoop|black ?friday|cyber ?monday|bfcm|kerst|christmas|xmas|holiday|holidays|feestdagen|spring|lente|voorjaar|summer|zomer|autumn|herfst|najaar|winter|valentijn|valentine|valentines|moederdag|vaderdag|mothers ?day|fathers ?day|pasen|easter|sinterklaas|halloween|back ?to ?school|prime ?day|seizoen|seasonal|actie|promo|promotie)\b/;
+
+/** Of een campagnenaam een seizoen of actie noemt (SEIZOEN). Puur. */
+export function isSeizoensCampagne(naam: string): boolean {
+  return SEIZOEN.test(naam.toLowerCase().replace(/['’]/g, ""));
+}
+
+/**
+ * Campagnes die binnen de historie begonnen en weer stopten, met hoogstens PROEF_MAX_MAANDEN maanden kosten. Seizoens- en
+ * actiecampagnes tellen niet (isSeizoensCampagne). Puur.
+ */
 export function korteProeven(lopen: readonly CampagneLoop[], begin: string, eind: string, uitgezonderd: ReadonlySet<string> = new Set()): CampagneLoop[] {
-  return lopen.filter((l) => l.eerste > begin && l.laatste < eind && l.maanden <= PROEF_MAX_MAANDEN && !uitgezonderd.has(l.naam));
+  return lopen.filter((l) => l.eerste > begin && l.laatste < eind && l.maanden <= PROEF_MAX_MAANDEN && !uitgezonderd.has(l.naam) && !isSeizoensCampagne(l.naam));
 }
 
 // ── #31: Catch-campagnes ──
@@ -256,23 +299,28 @@ export function zonderMerk(producten: ReadonlyArray<{ brand?: string | null }>):
 const APP_ID = /^shopify_[a-z]{2}_\d+_\d+$/i;
 
 /**
- * Dezelfde producten twee keer in de feed: dezelfde titel en prijs, één keer met een id uit de Shopify-app en één keer
- * met een eigen id (een oude feed die naast de app is blijven staan). Varianten met dezelfde titel en een id van
- * dezelfde soort tellen NIET: dat is één product in meerdere uitvoeringen. Puur.
+ * Dezelfde producten twee keer in de feed: dezelfde titel, één keer met een id uit de Shopify-app en één keer met een
+ * eigen id (een oude feed die naast de app is blijven staan). De prijs hoort NIET in de sleutel (review 17 december 2026,
+ * punt 10: een afwijkende prijs in de oude feed is juist een reden om hem op te ruimen, en viel zo buiten de telling).
+ * Varianten met dezelfde titel en een id van dezelfde soort tellen NIET: dat is één product in meerdere uitvoeringen.
+ * `andereprijs`: groepen waarin de twee bronnen een andere prijs hebben. Puur.
  */
-export function feedDuplicaten(producten: ReadonlyArray<{ item_id?: string | null; title?: string | null; price?: number | string | null }>): { groepen: number; voorbeelden: string[] } {
-  const per = new Map<string, { titel: string; app: Set<string>; eigen: Set<string> }>();
+export function feedDuplicaten(producten: ReadonlyArray<{ item_id?: string | null; title?: string | null; price?: number | string | null }>): { groepen: number; voorbeelden: string[]; andereprijs: number } {
+  const per = new Map<string, { titel: string; app: Set<string>; eigen: Set<string>; appPrijs: Set<number>; eigenPrijs: Set<number> }>();
   for (const p of producten) {
     const id = String(p.item_id ?? "").trim();
     const titel = String(p.title ?? "").trim();
     if (!id || !titel) continue;
-    const sleutel = `${titel.toLowerCase().replace(/\s+/g, " ")}|${Number(p.price) || 0}`;
-    const t = per.get(sleutel) ?? { titel, app: new Set<string>(), eigen: new Set<string>() };
-    (APP_ID.test(id) ? t.app : t.eigen).add(id);
+    const sleutel = titel.toLowerCase().replace(/\s+/g, " ");
+    const t = per.get(sleutel) ?? { titel, app: new Set<string>(), eigen: new Set<string>(), appPrijs: new Set<number>(), eigenPrijs: new Set<number>() };
+    const app = APP_ID.test(id);
+    (app ? t.app : t.eigen).add(id);
+    (app ? t.appPrijs : t.eigenPrijs).add(Number(p.price) || 0);
     per.set(sleutel, t);
   }
   const dubbel = [...per.values()].filter((t) => t.app.size > 0 && t.eigen.size > 0);
-  return { groepen: dubbel.length, voorbeelden: dubbel.slice(0, 3).map((t) => t.titel) };
+  const andereprijs = dubbel.filter((t) => ![...t.eigenPrijs].some((x) => t.appPrijs.has(x))).length;
+  return { groepen: dubbel.length, voorbeelden: dubbel.slice(0, 3).map((t) => t.titel), andereprijs };
 }
 
 // ── #44: een aankoopactie die geen aankoop meet ──

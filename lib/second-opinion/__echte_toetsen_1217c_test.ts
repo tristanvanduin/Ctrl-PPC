@@ -256,12 +256,20 @@ async function main() {
   const r13 = z.rij(13), r14 = z.rij(14), r18 = z.rij(18), r20 = z.rij(20), r31 = z.rij(31), r34 = z.rij(34), r35 = z.rij(35), r40 = z.rij(40), r29 = z.rij(29), r44 = z.rij(44), r10 = z.rij(10);
   check("Z1 #13 noemt exact+phrase dubbel en is Onvoldoende boven 30%", r13.score === "Onvoldoende" && /exact én als phrase/.test(r13.comments), `${r13.score}: ${r13.comments}`);
   check("Z2 #14 noemt 'zelden vertoond'", /zelden vertoond/.test(r14.comments), r14.comments);
+  // Review 17 december 2026, punt 9: "zelden vertoond" is weinig zoekvolume, en de dubbele zoekwoorden van #13 tellen hier
+  // niet nog eens (hier staan alle zelden vertoonde in een exact/phrase-paar).
+  check("Z2b #14 legt 'zelden vertoond' niet uit als 'gaat naar een ander zoekwoord' en verwijst de paren naar #13", !/naar een ander zoekwoord/.test(r14.comments) && /vallen onder #13/.test(r14.comments) && !/staan bij Google op "zelden vertoond"/.test(r14.comments), r14.comments);
   check("Z3 #20 is nooit Goed op een telling; slechte sterkte is Onvoldoende; extensies niet gemeten", r20.score === "Onvoldoende" && /sterkte/.test(r20.comments) && /extensies/.test(r20.comments) && /vastgepind/.test(r20.comments), `${r20.score}: ${r20.comments}`);
   check("Z4 #31 Catch op de hoogste prioriteit is geen Goed, met de vraag erbij", r31.score === "Voldoende" && /Vraag na/.test(r31.comments) && /CPC/.test(r31.comments), `${r31.score}: ${r31.comments}`);
+  // Review 17 december 2026, punt 7: catchCampagnes toetst per campagne, dus "elk", niet "samen".
+  check("Z4b #31 zegt 'elk minder dan 2%', niet 'samen'", /elk minder dan 2% van de Shopping-kosten/.test(r31.comments) && !/samen minder dan/.test(r31.comments), r31.comments);
   check("Z5 #34 over drie maanden: Onvoldoende, met het bedrag over drie maanden", r34.score === "Onvoldoende" && /sep 2026 t\/m nov 2026/.test(r34.comments), `${r34.score}: ${r34.comments}`);
-  check("Z6 #35 oordeelt op de lijstnamen in plaats van 'lees de lijstnamen'", r35.score !== "Niet beoordeeld" && /algemene lijst/.test(r35.comments) && !/lees de lijstnamen/.test(r35.comments), `${r35.score}: ${r35.comments}`);
+  // Onder 80% dekking (hier 36%) geen oordeel (review 17 december 2026, punt 2), maar de namen staan wel in de tekst.
+  check("Z6 #35 leest de lijstnamen in plaats van 'lees de lijstnamen', zonder oordeel onder 80% dekking", r35.score === "Niet beoordeeld" && /algemene lijst/.test(r35.comments) && !/lees de lijstnamen/.test(r35.comments), `${r35.score}: ${r35.comments}`);
   check("Z7 #40 ziet de herstart en is niet Goed", r40.score !== "Goed" && /Opnieuw opgezet/.test(r40.comments) && r40.comments.includes(BANK1), `${r40.score}: ${r40.comments}`);
   check("Z8 nergens nog 'controleer of structuur logisch is'", !z.alle.some((r) => /controleer of structuur logisch/i.test(r.comments)));
+  // Review 17 december 2026, punt 10: "delen vertoningen en historie" was niet getoetst.
+  check("Z9b #29 beweert niet dat de dubbele producten vertoningen en historie delen", !/delen vertoningen/.test(r29.comments) && /twee producten/.test(r29.comments), r29.comments);
   check("Z9 #29 noemt het merk over de hele feed en de dubbele producten", /geen merk \(brand\)/.test(r29.comments) && /twee keer in de feed/.test(r29.comments) && r29.score !== "Goed", `${r29.score}: ${r29.comments}`);
   check("Z10 #44 meldt de 'aankoop' op de winkelwagenpagina en duidt het GA4-gat", /Verkeerd ingedeeld als aankoop/.test(r44.comments) && /winkelwagen/.test(r44.comments) && /GA4 ziet maar 40%/.test(r44.comments) && r44.score !== "Goed", `${r44.score}: ${r44.comments}`);
   check("Z11 #18 noemt dezelfde zoektermen in twee zoekcampagnes", /Dezelfde zoektermen in meer dan één/.test(r18.comments) && r18.comments.includes(STOEL), r18.comments);
