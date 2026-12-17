@@ -207,6 +207,25 @@ function opElkeTekst<T>(waarde: T, f: (s: string) => string): T {
   return waarde;
 }
 
+/**
+ * De tekstpoort op een opgeslagen stapuitvoer (JSON als tekst) of op het technische deel: elke tekst erin langs
+ * poortOntbreekt, zonder regel bovenaan. JSON blijft geldige JSON (eerst lezen, dan elke tekst, dan weer schrijven); geen
+ * JSON: de tekst zelf. Zonder volledigheid (demo, terugtest) ongewijzigd. Jury maandrun 17 december 2026, verbeterpunt 8:
+ * bewaakUitvoer liep alleen over het klantdocument, niet over structured, technisch en de stappen. Zuiver.
+ */
+export function bewaakOpgeslagen(tekst: string, v: VolledigheidVoorAnalyse | undefined, cadans: Cadans): string {
+  if (!v) return tekst;
+  const poort = (s: string) => poortOntbreekt(s, v.oordelen, cadans).tekst;
+  const t = tekst.trim();
+  if (t.startsWith("{") || t.startsWith("[")) {
+    try {
+      const ruimte = /^\s*[[{]\s*\n/.test(tekst) ? 2 : undefined;
+      return JSON.stringify(opElkeTekst(JSON.parse(t), poort), null, ruimte);
+    } catch { /* geen JSON: als tekst */ }
+  }
+  return poort(tekst);
+}
+
 /** De tekstpoort zonder te lezen (voor de toets en voor googleTekstPoort). Zuiver. */
 export function maakGoogleTekstPoort(v: VolledigheidVoorAnalyse | undefined, cadans: Cadans): GoogleTekstPoort {
   return {

@@ -52,6 +52,9 @@ function renderPromptNote(step: number, dimensions: StepDataAvailability["dimens
   return `Let op: ${missing.map((item) => `${item.name} niet beschikbaar`).join(", ")}. Sla ontbrekende werkwijzen compact over zonder te hallucineren.`;
 }
 
+/** De kolommen van engagementdata in apparaatrijen (GA4-achtige bronnen; de Google Ads-sync levert ze niet). */
+const ENGAGEMENT_KOLOMMEN = ["bounce_rate", "engagement_rate", "avg_session_duration"] as const;
+
 export function checkStepDataAvailability(opts: AvailabilityInput): StepDataAvailability[] {
   const byStep: Array<{ step: number; dimensions: StepDataAvailability["dimensions"] }> = [
     { step: 1, dimensions: [] },
@@ -75,17 +78,24 @@ export function checkStepDataAvailability(opts: AvailabilityInput): StepDataAvai
       step: 10,
       dimensions: [
         dimension("Device data", opts.deviceData),
-        dimension("Engagement KPI data", opts.deviceData.filter((row) => {
-          const record = row as Record<string, unknown>;
-          return record.bounce_rate != null || record.engagement_rate != null || record.avg_session_duration != null;
-        })),
+        // Jury maandrun 17 december 2026, verbeterpunt 8: engagement (bounce rate, sessieduur) hoort niet bij elke bron.
+        // Alleen als de apparaatrijen die kolommen KENNEN is het een dimensie; anders zou de prompt "Engagement KPI data
+        // niet beschikbaar" melden over iets wat de Google Ads-data nooit levert.
+        ...(opts.deviceData.some((row) => ENGAGEMENT_KOLOMMEN.some((k) => k in (row as Record<string, unknown>)))
+          ? [dimension("Engagement KPI data", opts.deviceData.filter((row) => {
+            const record = row as Record<string, unknown>;
+            return record.bounce_rate != null || record.engagement_rate != null || record.avg_session_duration != null;
+          }))]
+          : []),
       ],
     },
     { step: 11, dimensions: [dimension("Geo data", opts.countryData)] },
     {
       step: 12,
       dimensions: [
-        dimension("Checkout data", opts.checkoutData),
+        // Idem voor checkout: alleen een dimensie als er checkout-data is; een account zonder afrekenstappen in de data
+        // krijgt geen "Checkout data niet beschikbaar" in de prompt (verbeterpunt 8).
+        ...(opts.checkoutData.length > 0 ? [dimension("Checkout data", opts.checkoutData)] : []),
         dimension("Schedule data", opts.scheduleData),
         dimension("Network data", opts.networkData),
         ...(opts.placementData ? [dimension("Placement data", opts.placementData)] : []),

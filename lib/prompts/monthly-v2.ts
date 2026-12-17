@@ -126,7 +126,7 @@ FORMAT Device:
 FORMAT Engagement (alleen met engagementdata):
 "De [bounce rate / engagement rate] was in [maand] [waarde], tegen [waarde] in [vorige maand]"
 
-Als engagement KPI's ontbreken: schrijf EXACT "Engagement KPI data niet beschikbaar." en ga door.`,
+Staan er geen engagementkolommen (bounce_rate, engagement_rate, avg_session_duration) in de invoer, dan is dit format niet van toepassing: de Google Ads-data van deze analyse levert ze niet. Schrijf er dan NIETS over, ook geen zin dat ze ontbreken.`,
   11: `${LOGFORMAT_KADER}
 
 FORMAT:
@@ -135,7 +135,7 @@ FORMAT:
 
 FORMAT Checkout:
 "De drop-off van [checkout fase X] naar [checkout fase Y] is [werkelijk %] in [maand] {- tegen [werkelijk %] in [vorige maand]}"
-Als checkout data ontbreekt: schrijf EXACT "Checkout funnel data niet beschikbaar." en ga door.
+Staat er geen checkout-data in de invoer, dan is dit format niet van toepassing (niet elk account heeft een webshop met afrekenstappen in de data): schrijf er NIETS over, ook geen zin dat ze ontbreekt.
 
 FORMAT Schedule:
 "[Weekdag of dagdeel X] presteert [bovengemiddeld/ondergemiddeld] over de periode van de schematabel ([begindatum] t/m [einddatum]) op [KPI A] ([werkelijk %] [hoger/lager] dan gemiddeld) en [KPI B] ([werkelijk %] [hoger/lager] dan gemiddeld), op [aantal] conversies"
@@ -529,15 +529,11 @@ niveau apart.`),
   10: withStepPurityContract(10, `## Stap 10: Device & Engagement Performance
 
 ### Kritieke instructie
-Vergelijk devices op KPI's en op engagementsignalen. Als engagementdata ontbreekt, noem dat expliciet.
+Vergelijk devices op KPI's, en op engagementsignalen ALLEEN als die in de invoer staan.
 
-## VERPLICHT: Engagement KPI's
-Analyseer naast KPI 1-10 ook:
-- Bounce Rate per device
-- Engagement Rate per device
-- Average Session Duration per device
-
-Als deze data ontbreekt: schrijf EXACT "Engagement KPI data niet beschikbaar." en ga door.
+## Engagement KPI's (alleen als de invoer ze heeft)
+Staan bounce_rate, engagement_rate of avg_session_duration per device in de invoer, analyseer ze dan naast KPI 1-10.
+Staan ze er niet in (de Google Ads-data levert ze niet): schrijf er NIETS over, ook geen zin dat ze ontbreken.
 
 ### Werkwijze
 1. Vergelijk MOBILE, DESKTOP en TABLET op impressies, CTR, clicks, CPC, cost, CVR, conversies, CPA en ROAS.

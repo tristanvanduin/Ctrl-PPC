@@ -61,7 +61,8 @@ console.log("stap 12: oud gedrag blijft waar het hoort");
   const netwerk = reconcileStep12Output(stap([bevinding({ metric: "cost", cause: null, entity_name: "Search partners" })]), alleenCheckout);
   check("zonder plaatsingen valt een netwerkbevinding bij een lege netwerktabel nog weg", netwerk.findings.length === 0);
   const zonderVeld = checkStepDataAvailability(LEEG).find((s) => s.step === 12)!;
-  check("zonder placementData (andere aanroepers) blijven het drie dimensies", zonderVeld.dimensions.length === 3);
+  // Jury maandrun 17 december 2026, verbeterpunt 8: zonder checkout-data is checkout geen dimensie (geen "niet beschikbaar").
+  check("zonder placementData (andere aanroepers) en zonder checkout: schedule en network", zonderVeld.dimensions.length === 2 && !zonderVeld.dimensions.some((d) => /checkout/i.test(d.name)));
 }
 
 console.log("stap 8 met alleen RSA-assets");

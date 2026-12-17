@@ -198,7 +198,7 @@ async function rondeDrie(): Promise<void> {
   check("r3 route: apparaten, uurschema, producten en weken via de lezers", /laadApparatenAccount\(/.test(route) && /laadUurschema\(/.test(route) && /laadProductenMaanden\(/.test(route) && /laadAccountWeken\(/.test(route)
     && !/from\("ads_device_performance_monthly"\)/.test(route) && !/from\("ads_ad_schedule_performance"\)/.test(route) && !/from\("ads_product_performance_monthly"\)/.test(route));
   check("r3 route: de dekking volgt uit het blad (dekkingUitBlad) en het uurschema", /dekkingUitBlad\(feitenblad\.afgekapt, \{ uurschema: scheduleRes/.test(route));
-  check("r3 route: stap 12 zegt 'niet in deze periode' als het uurschema niet past", /scheduleRes\.past\s*\?\s*formatSchemaSectie/.test(route) && /uurschemaNietInPeriode\(analysisMonth/.test(route));
+  check("r3 route: stap 12 zegt 'niet in deze periode' als het uurschema niet past", /scheduleRes\.past\s*\?\s*\(formatSchemaSectieJaar\([^]*?\?\?\s*formatSchemaSectie\(/.test(route) && /uurschemaNietInPeriode\(analysisMonth/.test(route));
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

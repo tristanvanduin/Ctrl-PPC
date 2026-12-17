@@ -9,7 +9,7 @@ import {
   databasisRedenVoorBronnen, maandTerugVan, profielUitTypen, afsluitOordeel, laatsteNodigeDag, isGat, noemtWoord,
   type VolledigheidInvoer, type DatasetOordeel, type Bereik,
 } from "./volledigheid";
-import { poortVoorAnalyse, bewaakUitvoer, leesVolledigheidInvoer } from "./volledigheid-lezen";
+import { poortVoorAnalyse, bewaakUitvoer, bewaakOpgeslagen, leesVolledigheidInvoer } from "./volledigheid-lezen";
 import { NACHT_VAN_UUR, NACHT_TOT_UUR } from "./nacht-tijdzone";
 import { analyseVensterBesluit } from "../scheduler/sop-venster";
 
@@ -155,6 +155,14 @@ console.log("De tekstpoort");
   const bew = bewaakUitvoer("Tekst.", metGat, "monthly");
   check("bewaakUitvoer: bij een gat de vaste regel bovenaan", bew.tekst.startsWith("> Nog niet compleet:"), bew.tekst);
   check("bewaakUitvoer zonder volledigheid (demo, terugtest): ongewijzigd", bewaakUitvoer("Data ontbreekt.", undefined, "monthly").tekst === "Data ontbreekt.");
+  // Jury maandrun 17 december 2026, verbeterpunt 8: de poort ook over de opgeslagen stappen, technisch en structured.
+  const vol = { oordelen: o, besluit: analyseStartbesluit(o, "monthly"), blok: "" };
+  const stapJson = JSON.stringify({ narrative: "Inleiding. De regio-data ontbreekt. Slot.", log_entries: ["De regio-data ontbreekt."], top_3_findings: [{ cause: "x \"y\"" }] }, null, 2);
+  const bewaakt = bewaakOpgeslagen(stapJson, vol, "monthly");
+  let geldig = true; try { JSON.parse(bewaakt); } catch { geldig = false; }
+  check("bewaakOpgeslagen: een stap als JSON blijft geldige JSON, de onterechte zin is vervangen (ook in log_entries)", geldig && !/De regio-data ontbreekt/.test(bewaakt) && /\[Databasis:/.test(bewaakt), bewaakt);
+  check("bewaakOpgeslagen: technisch als markdown", !/regio-data ontbreekt/.test(bewaakOpgeslagen("## Technisch\nDe regio-data ontbreekt.", vol, "monthly")));
+  check("bewaakOpgeslagen zonder volledigheid: ongewijzigd", bewaakOpgeslagen(stapJson, undefined, "monthly") === stapJson);
   check("Second Opinion: de reden bij 'Niet beoordeeld' uit de bronnen die niet volledig zijn",
     /Google geeft de wijzigingsgeschiedenis/.test(databasisRedenVoorBronnen(["ads_change_history"], beoordeelVolledigheid({ ...compleet(), aanwezig: { ...compleet().aanwezig, ads_change_history: { van: "2026-11-15", tot: "2026-12-09" } } })) ?? "")
       && databasisRedenVoorBronnen(["ads_keyword_performance_monthly"], o) === null);
