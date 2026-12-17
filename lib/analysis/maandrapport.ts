@@ -36,6 +36,8 @@ import { metValutateken, normaliseerValuta } from "@/lib/format/bedrag";
 import { corrigeerMomClaims, type CampagneMom } from "@/lib/analysis/maand-logtoets";
 
 export const SAMENVATTING_KOP = "## Samenvatting";
+/** De kop van de klantversie (lib/analysis/maand-v3/format.ts, KLANTVERSIE_KOP); hier los om geen kringimport te maken. */
+export const KLANTVERSIE_KOP_RAPPORT = "## In het kort";
 /**
  * De merktekens om wat de code bovenaan zet (dekkingsregel en samenvatting): scoorTegenScenarios knipt
  * ze weg (zonderBerekendeSecties), zodat de evaluatieset alleen modeltekst scoort. Zonder merktekens
@@ -295,7 +297,9 @@ export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[
   // K11
   if (ctx.eisSamenvatting) {
     const s = delen.find((d) => `## ${d.kop}` === SAMENVATTING_KOP);
-    const eersteKop = delen.find((d) => d.kop !== "(begin)");
+    // Jury maandrun 17 december 2026, verbeterpunt 10: de klantversie van één pagina ("## In het kort") mag vóór de
+    // samenvatting staan; daarna moet de samenvatting de eerste kop zijn.
+    const eersteKop = delen.find((d) => d.kop !== "(begin)" && `## ${d.kop}` !== KLANTVERSIE_KOP_RAPPORT);
     const aantal = s ? s.regels.filter((r) => r.trim() !== "" && !r.trim().startsWith("<!--")).length : 0;
     if (!s || eersteKop?.kop !== s.kop) fouten.push("K11 geen samenvatting bovenaan.");
     else if (aantal > MAX_SAMENVATTING_REGELS) fouten.push(`K11 samenvatting te lang: ${aantal} regels (hooguit ${MAX_SAMENVATTING_REGELS}).`);
