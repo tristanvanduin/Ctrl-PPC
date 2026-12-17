@@ -86,8 +86,11 @@ export const CHAT_BRON = "intercom|zendesk|livechat|tawk|crisp|drift|hubspot-mes
 /** Een prijs in tekst: €, EUR, $, £ met een bedrag (Nederlandse en Engelse notatie). */
 export const PRIJS_BRON = "(?:€|eur|\\$|£)\\s?\\d{1,3}(?:[.,\\s]\\d{3})*(?:[.,]\\d{1,2}|,-)?|\\d{1,3}(?:[.,]\\d{3})*[.,]\\d{2}\\s?(?:€|eur)";
 
-/** Intentie van een CTA uit zijn tekst. */
-export const CTA_TRANSACTIE = /(in (de |mijn )?winkel(wagen|mandje)|winkelmand|add to (cart|bag|basket)|bestel|koop|buy|checkout|afrekenen|reserveer|book now|boek)/i;
+/**
+ * Intentie van een CTA uit zijn tekst. Een configurator-knop ("Customize yours", "Stel je bank samen") is bij maatwerk de
+ * koopweg en telt als transactie (jury 17 december 2026, derde ronde).
+ */
+export const CTA_TRANSACTIE = /(in (de |mijn )?winkel(wagen|mandje)|winkelmand|add to (cart|bag|basket)|bestel|koop|buy|checkout|afrekenen|reserveer|book now|boek|customi[sz]e|configur|build (your|yours|my|it)|design (your|yours)|(stel|bouw) (je|uw|jouw) .{0,30}samen|samenstellen|personali[sz]e|personaliseer|choose (your |a )?(layout|options?|size|configuration|style)|select options|^\+ ?select$|kies (je |uw )?(opstelling|uitvoering|opties|maat))/i;
 export const CTA_LEAD = /(offerte|afspraak|aanvra|vraag .* aan|contact|demo|bel (ons|me|mij|direct)|call|plan (een|je)|gratis (advies|proef|scan|consult)|quote|request|get started|start (nu|gratis)|probeer|trial|sign ?up|aanmelden|inschrijven|download)/i;
 export const CTA_VAAG = /^(meer (info|informatie)|lees meer|bekijk|ontdek|klik hier|learn more|read more|more|discover|view|see more|verder|>|→)\b/i;
 
@@ -102,7 +105,20 @@ export function ctaIntentie(tekst: string): CtaIntentie {
 }
 
 /** Woorden die geen CTA zijn, ook al hebben ze een knopvorm (cookiebanner, taal, sluiten, menu). */
-export const GEEN_CTA = /^(accept|accepteer|akkoord|alle cookies|cookie|weiger|reject|instellingen|settings|sluit|close|menu|zoek|search|nl|en|de|fr|×|x|ok|inloggen|login|log in|account|mijn account|wishlist|verlanglijst)\b/i;
+export const GEEN_CTA = /^(accept|accepteer|akkoord|alle cookies|cookie|weiger|reject|instellingen|settings|sluit|close|menu|zoek|search|nl|en|de|fr|×|x|ok|inloggen|login|log in|account|mijn account|my account|my cart|wishlist|verlanglijst|skip to|ga naar (de )?inhoud|open (navigation|menu)|previous|next|vorige|volgende|usd|eur|aud|gbp|currency|valuta)\b/i;
+
+/**
+ * Knoppen die nooit de primaire CTA zijn, waar het woord ook staat: reviews en sterren (een reviewbalk is een
+ * vertrouwenssignaal, geen actie), galerij- en fotoknoppen, zoom en volledig scherm (jury 17 december 2026, derde ronde:
+ * "4.6 536 Reviews" en "Load image 1 in gallery view" werden de primaire CTA).
+ */
+export const NIET_CTA = /(\breviews?\b|beoordeling|\brating|sterren|\bstars?\b|out of 5|uit 5|write a review|schrijf een review|gallery|galerij|load image|show image|\bphotos?\b|\bfoto'?s?\b|\bimage \d|afbeelding \d|\bzoom|full ?screen|volledig scherm|\blarger\b|vergroot|thumbnail|\bslide \d|carousel|q&a|vraag en antwoord|compare|vergelijk|wishlist|verlanglijst)/i;
+
+/** Een link naar mandje, afrekenen, account of inloggen: een kop- of mandjelink, nooit de CTA van de pagina. */
+export const MANDJE_HREF = /\/(cart|checkout|checkouts|winkelwagen|winkelmand|basket|afrekenen|kassa|account|login|inloggen)(\/|$|\?|#)/i;
+
+/** Een afteller ("11 DAYS 14 HRS 51 MIN", "2 dagen 3 uur"): geen USP. */
+export const AFTELLER = /(\d+\s*(days?|dagen|dag|d|hrs?|hours?|uur|u|h|mins?|minutes?|minuten|m|secs?|seconds?|seconden|s)\b[\s:·,]*){2,}/i;
 
 /** USP-categorieën voor #7 en #8. Elk met een patroon en, waar zinvol, een uitlezing van de waarde. */
 export interface UspCategorie {
@@ -114,10 +130,12 @@ export interface UspCategorie {
 }
 
 export const USP_CATEGORIEEN: readonly UspCategorie[] = [
-  { sleutel: "verzending", label: "verzending", patroon: /(gratis (verzending|verzonden|bezorg)|free (shipping|delivery)|verzendkosten|vanaf € ?\d+ gratis)/i },
+  { sleutel: "verzending", label: "verzending", patroon: /(gratis (verzending|verzonden|bezorg)|free (curbside |white[- ]glove |standard |express )?(shipping|delivery)|ships? free|shipped free|white[- ]glove|verzendkosten|vanaf € ?\d+ gratis)/i },
   { sleutel: "levertijd", label: "levertijd", patroon: /(vandaag besteld|morgen (in huis|geleverd|bezorgd)|same[- ]day|next[- ]day|binnen \d+ (werk)?dagen (geleverd|in huis)|\d+ ?uur geleverd|snelle levering|fast delivery)/i, waarde: { patroon: /binnen (\d+) (?:werk)?dag|(\d+) ?uur/i, beter: "lager" } },
-  { sleutel: "retour", label: "retour", patroon: /(\d+ dagen (retour|bedenktijd|omruilen|niet goed)|gratis retour|free returns|\d+[- ]day returns?|niet goed,? geld terug)/i, waarde: { patroon: /(\d+)[- ]?(?:dagen|day)/i, beter: "hoger" } },
-  { sleutel: "prijs", label: "prijs", patroon: /(laagste prijs|beste prijs|prijsgarantie|price match|scherpe prijs|voordelig|goedkoopst|lowest price)/i },
+  { sleutel: "retour", label: "retour", patroon: /(\d+ dagen (retour|bedenktijd|omruilen|niet goed)|gratis retour|free returns|easy returns|\d+[- ]day returns?|returns? within \d+|niet goed,? geld terug|money[- ]back)/i, waarde: { patroon: /(\d+)[- ]?(?:dagen|day)/i, beter: "hoger" } },
+  { sleutel: "prijs", label: "prijs", patroon: /(laagste prijs|beste prijs|prijsgarantie|price match|scherpe prijs|voordelig|goedkoopst|lowest price|best price|beat (any|it|their|the) ?(price)?|we'?ll beat)/i },
+  { sleutel: "korting", label: "korting", patroon: /(\d+ ?% ?(korting|off|discount|voordeel)|(save|bespaar) (up to |tot )?(\$|€|£)?\d+|korting|uitverkoop|\bsale\b|discount|code:? ?[a-z0-9]{4,})/i },
+  { sleutel: "financiering", label: "financiering", patroon: /(no interest|0 ?% (rente|interest|apr)|financ|gespreid betalen|in termijnen|achteraf betalen|pay (later|over time|in \d)|afterpay|klarna|affirm|\/mo\b|per maand)/i },
   { sleutel: "assortiment", label: "assortiment", patroon: /(\d[\d.]* (producten|artikelen|merken)|grootste assortiment|ruim assortiment|largest selection|op voorraad)/i, waarde: { patroon: /(\d[\d.]*) (?:producten|artikelen|merken)/i, beter: "hoger" } },
   { sleutel: "service", label: "service", patroon: /(persoonlijk advies|klantenservice|7 dagen per week|24\/7|deskundig advies|expert advice|live chat|bereikbaar)/i },
   { sleutel: "ervaring", label: "ervaring", patroon: /(\d+ jaar (ervaring|actief)|sinds (19|20)\d{2}|\d+ years? (of )?experience|opgericht in)/i, waarde: { patroon: /(\d+) (?:jaar|years?)/i, beter: "hoger" } },
@@ -128,9 +146,23 @@ export const USP_CATEGORIEEN: readonly UspCategorie[] = [
   { sleutel: "beoordeling", label: "klantwaardering", patroon: /(\d[.,]\d ?(\/ ?(5|10)|sterren|stars)|\d[\d.]* (reviews|beoordelingen)|klanten geven|rated)/i },
 ];
 
-/** Een USP met een getal of een specifieke voorwaarde ("30 dagen retour", "voor 23:00 besteld"). */
+/**
+ * De categorieën waarin een USP een belofte met inhoud kan zijn: verzending, levertijd, retour, garantie, financiering,
+ * korting. Een categorie als "service" of "duurzaamheid" is een kenmerk, geen toezegging.
+ */
+export const INHOUD_CATEGORIEEN: ReadonlySet<string> = new Set(["verzending", "levertijd", "retour", "garantie", "financiering", "korting"]);
+
+/**
+ * Een concrete USP: een belofte met inhoud (een categorie uit INHOUD_CATEGORIEEN) met een getal of een vaste toezegging
+ * ("gratis verzending boven 50 euro", "30 dagen retour", "12 months no interest", "SAVE UP TO 30%", "free shipping").
+ * Een getal alleen is niet genoeg (jury 17 december 2026, derde ronde: "5-Piece Bar Set" en een afteller telden als
+ * concreet, en "SAVE UP TO 30%" en "12 months no interest" heetten "geen concrete USP").
+ */
 export function isConcreet(tekst: string): boolean {
-  return /\d/.test(tekst);
+  if (AFTELLER.test(tekst)) return false;
+  const cats = uspCategorieenIn(tekst).filter((c) => INHOUD_CATEGORIEEN.has(c.sleutel));
+  if (cats.length === 0) return false;
+  return /\d/.test(tekst) || /(gratis|free|lifetime|levenslang)/i.test(tekst);
 }
 
 /** De categorieën die in een tekst voorkomen. */
@@ -144,9 +176,11 @@ export const GENERIEKE_USP = /(beste (service|kwaliteit)|hoge kwaliteit|top ?kwa
 /** Signalen voor #5 (PDP) en #2 (vertrouwen) in de zichtbare tekst. */
 export const TEKST = {
   voorraad: /(op voorraad|in stock|direct leverbaar|nog \d+ (op voorraad|beschikbaar)|uitverkocht|out of stock|niet op voorraad|levertijd)/i,
-  levertijd: /(vandaag besteld|morgen (in huis|geleverd|bezorgd)|\d+[-–]\d+ werkdagen|\d+ werkdagen|werkdag(en)?|levertijd|delivered (tomorrow|within)|ships (in|within))/i,
-  verzending: /(gratis (verzending|verzonden|bezorging)|verzendkosten|free (shipping|delivery)|shipping (costs?|fee))/i,
-  retour: /(retour|bedenktijd|terugsturen|return(s)? (policy|within)|ruilen)/i,
+  // Nederlands en Engels (jury 17 december 2026, derde ronde: "Estimated Shipping Date", "Shipping Info", "white glove"
+  // en "delivery window" werden niet herkend).
+  levertijd: /(vandaag besteld|morgen (in huis|geleverd|bezorgd)|\d+[-–]\d+ werkdagen|\d+ werkdagen|werkdag(en)?|levertijd|leverdatum|bezorgdatum|verwachte (levering|leverdatum|bezorging)|delivered (tomorrow|within|by|on|in)|ships (in|within|by|on)|ready to ship|in stock,? ships|estimated (shipping|delivery|arrival) (date|time)|arrives? (by|on|in|within)|delivery (window|date|time|timing|estimate)|lead time|\d+ (to|-|–) ?\d+ (business )?(days|weeks))/i,
+  verzending: /(gratis (verzending|verzonden|bezorging)|verzendkosten|bezorgkosten|verzendinformatie|free (curbside |white[- ]glove |standard |express )?(shipping|delivery)|shipping (costs?|fee|info|information|details|calculated|rates?|policy)|white[- ]glove|curbside (delivery|shipping)|freight (delivery|shipping)|ships? free|shipped free)/i,
+  retour: /(retour|bedenktijd|terugsturen|ruilen|return(s)? (policy|within|accepted)|free returns|easy returns|\d+[- ]day returns?|money[- ]back)/i,
   ratingTekst: /(\d[.,]\d ?\/ ?(5|10)|\d[.,]\d (sterren|stars|uit 5|out of 5)|\d[\d.]* (reviews|beoordelingen|ervaringen))/i,
   kvk: /\b(kvk|kamer van koophandel|chamber of commerce)\b[^0-9]{0,20}\d{8}/i,
   postcode: /\b\d{4} ?[a-z]{2}\b/i,

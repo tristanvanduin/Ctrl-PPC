@@ -22,7 +22,9 @@ global.fetch = (async () => { throw new Error("geen netwerk in deze test"); }) a
 function resultaat(datum: string): WebsiteAuditResultaat {
   const oordelen = allesNietBeoordeeld("Niet beoordeeld: test.");
   oordelen[1] = { punt: 1, score: "goed", toelichting: "Navigatie met 6 items.", bewijs: [{ signaal: "navigatie", url: "https://www.winkel.example/", viewport: "desktop", elementId: "E1", citaat: "Planten" }], vereist: ["navigatie"] };
-  oordelen[2] = { punt: 2, score: "onvoldoende", toelichting: "Geen reviewsignaal.", bewijs: [] };
+  oordelen[2] = { punt: 2, score: "onvoldoende", toelichting: "Geen reviewsignaal.", bewijs: [{ signaal: "contact", url: "https://www.winkel.example/", viewport: "desktop", citaat: "tel:0200000000" }] };
+  // Een meting van vóór de derde ronde: Onvoldoende met alleen een kale tagnaam als bewijs.
+  oordelen[3] = { punt: 3, score: "onvoldoende", toelichting: "CTA onder de vouw.", bewijs: [{ signaal: "review", url: "https://www.winkel.example/", viewport: "desktop", elementId: "E40", citaat: "div" }] };
   oordelen[8] = { punt: 8, score: "voldoende", toelichting: "USP's alleen op de homepage.", bewijs: [], opmerkingen: ["USP-balk verborgen op mobiel."] };
   return {
     versie: 1, datum, hoofddomein: "winkel.example", concurrenten: [], oordelen, beeldoordeel: "uit", beperking: null,
@@ -44,6 +46,9 @@ async function main() {
   const goed = websitePuntOordeel(vers, 1, { webshop: true });
   check("verse meting: Goed met bewijs en datum", goed.score === "Goed" && /Planten/.test(goed.comments) && /2026-12-15/.test(goed.comments) && !goed.handmatig);
   check("Onvoldoende komt door", websitePuntOordeel(vers, 2, { webshop: true }).score === "Onvoldoende");
+  // Jury 17 december 2026, derde ronde: geen Onvoldoende zonder bewijs, en "div" is geen bewijs.
+  const kaal = websitePuntOordeel(vers, 3, { webshop: true });
+  check("Onvoldoende met alleen 'div' als bewijs: Niet beoordeeld, zonder het citaat", kaal.score === "Niet beoordeeld" && !/"div"/.test(kaal.comments) && /geen element of citaat/.test(kaal.comments), kaal.comments);
   check("opmerking komt in de toelichting", /verborgen op mobiel/.test(websitePuntOordeel(vers, 8, { webshop: true }).comments));
   check("#6 zonder webshop: NvT, ook zonder meting", websitePuntOordeel({ soort: "geen" }, 6, { webshop: false }).score === "Niet van toepassing");
   check("leesfout: Niet beoordeeld met de reden", /kon niet worden gelezen/.test(websitePuntOordeel({ soort: "mislukt", detail: "x" }, 3, { webshop: true }).comments));

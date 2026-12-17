@@ -87,6 +87,22 @@ export interface ElementFeit {
   /** Contrast tussen tekst en achtergrond (WCAG-verhouding, 1-21), alleen bij een CTA-kandidaat. */
   contrast?: number;
   href?: string | null;
+  /**
+   * Waar het element staat (jury 17 december 2026, derde ronde: de "Checkout" uit het minimandje telde als winkelwagenknop
+   * en de prijs $0.00 uit dat mandje als productprijs): header, mandje (minicart, cart-drawer, quick-checkout), nav, footer,
+   * main, productformulier (form naar /cart/add of een productformulier), review (binnen een reviewwidget). Ontbreekt bij
+   * metingen van vóór die dag.
+   */
+  context?: string[];
+}
+
+/** Eén offer uit de Product-JSON-LD. */
+export interface JsonLdOffer {
+  prijs: number | null;
+  valuta: string | null;
+  sku: string | null;
+  url: string | null;
+  beschikbaarheid: string | null;
 }
 
 export interface JsonLdFeiten {
@@ -95,6 +111,13 @@ export interface JsonLdFeiten {
   productValuta: string | null;
   beschikbaarheid: string | null;
   aggregateRating: { waarde: number | null; aantal: number | null } | null;
+  /** Alle offers van het Product (hoogstens 50), om de offer van de getoonde variant of het feeditem te kiezen. */
+  productOffers?: JsonLdOffer[];
+  productSku?: string | null;
+  /** Aantal afbeeldingen in de Product-JSON-LD (image als lijst of enkel adres). */
+  productAfbeeldingen?: number;
+  /** Lengte van de description in de Product-JSON-LD (tekens). */
+  productBeschrijving?: number;
   breadcrumb: boolean;
   itemList: boolean;
   organisatie: boolean;
@@ -137,6 +160,15 @@ export interface PaginaFeiten {
   contactLink: string | null;
   /** Gevonden klassen of id's die op een reviewwidget wijzen (Trustpilot, Kiyoh, ...). */
   reviewMarkup: string[];
+  /**
+   * De zichtbare tekst van het hoofdgedeelte (main, [role=main]), zonder header, menu en footer; null als de pagina geen
+   * main heeft. Een linkje "Shipping & Returns" in de footer is geen belofte op de productpagina.
+   */
+  hoofdTekst?: string | null;
+  /** De variant die het productformulier nu toont (Shopify: input name="id", of ?variant= in het adres). */
+  geselecteerdeVariant?: string | null;
+  /** Er staat een menulade (details/drawer met menulinks) in de pagina: zonder gevonden knop is #1 dan niet te beoordelen. */
+  menuLade?: boolean;
   lcpMs: number | null;
 }
 
@@ -189,6 +221,10 @@ export interface KlantKenmerken {
   feedPrijs?: number | null;
   /** De titel van dat product in de feed: de prijs wordt alleen vergeleken op een PDP van DIT product (review 17 december 2026). */
   feedTitel?: string | null;
+  /** Het item-id van dat product in de feed (vaak de SKU of het variant-id): om de juiste offer op de pagina te kiezen. */
+  feedId?: string | null;
+  /** Merchant Center meldt voor dat item een prijsprobleem (price_mismatch en dergelijke). */
+  feedPrijsProbleem?: boolean;
   /** De koppen van de advertenties voor de LP (message match in #5), als bekend. */
   advertentieKoppen?: string[];
 }

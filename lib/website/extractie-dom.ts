@@ -88,6 +88,34 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     }
     return { rgb: [255, 255, 255], eigen: false };
   }
+  // Waar een element staat (types.ts, ElementFeit.context). "mandje": een voorouder die een minicart, cart-drawer of
+  // quick-checkout is, maar niet het productformulier zelf (een knop "add-to-cart" heeft cart in zijn eigen klasse).
+  var MANDJE_KLASSE = /^(mini-?cart|cart|cart-?drawer|cart-?popup|cart-?notification|cart-?summary|cart-?dropdown|side-?cart|ajax-?cart|slide-?cart|quick-?checkout|checkout|header__cart|basket|mini-?basket|winkelwagen|winkelmand)([_-].*)?$/;
+  function contextVan(el) {
+    var c = [];
+    try {
+      if (el.closest('header, [role="banner"], sticky-header, #shopify-section-header, [id*="header-group" i], [class*="header-wrapper" i]')) c.push("header");
+      if (el.closest("nav")) c.push("nav");
+      if (el.closest('footer, [role="contentinfo"], [id*="footer" i]')) c.push("footer");
+      if (el.closest('main, [role="main"], #MainContent, #main-content')) c.push("main");
+      var form = el.closest('form[action*="/cart/add" i], form[action*="winkelwagen" i], [data-product-form], product-form, [class*="product-form" i], [id*="product-form" i]');
+      if (form) c.push("productformulier");
+      var n = el.parentElement;
+      while (n && n !== document.body && n.nodeType === 1) {
+        if (form && n === form) break;
+        var tokens = klassen(n).split(/\s+/);
+        if (/^(CART-DRAWER|CART-NOTIFICATION|MINI-CART|CART-ITEMS)$/.test(n.tagName)) { c.push("mandje"); break; }
+        if (tokens.some(function (t) { return t && MANDJE_KLASSE.test(t) && !/add|product|item-?count/.test(t); })) { c.push("mandje"); break; }
+        n = n.parentElement;
+      }
+      var r = el;
+      while (r && r !== document.body && r.nodeType === 1) {
+        if (RE.review.test(klassen(r))) { c.push("review"); break; }
+        r = r.parentElement;
+      }
+    } catch (e) { /* closest niet beschikbaar: geen context */ }
+    return c;
+  }
   function registreer(el, soort, extra) {
     var id = gezien.get(el);
     if (id) {
@@ -103,7 +131,7 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     var y = r.top + window.scrollY;
     var e = { id: id, tag: el.tagName.toLowerCase(), rol: el.getAttribute("role"), tekst: tekstVan(el),
       x: Math.round(r.left), y: Math.round(y), breedte: Math.round(r.width), hoogte: Math.round(r.height),
-      bovenVouw: y < H && zichtbaar(el), zichtbaar: zichtbaar(el), soorten: [soort] };
+      bovenVouw: y < H && zichtbaar(el), zichtbaar: zichtbaar(el), soorten: [soort], context: contextVan(el) };
     if (el.tagName === "A") e.href = el.href || null;
     if (extra) Object.assign(e, extra);
     elementen.push(e);
@@ -112,7 +140,17 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   function absY(el) { return Math.round(el.getBoundingClientRect().top + window.scrollY); }
 
   // JSON-LD
-  var ld = { typen: [], productPrijs: null, productValuta: null, beschikbaarheid: null, aggregateRating: null, breadcrumb: false, itemList: false, organisatie: false };
+  var ld = { typen: [], productPrijs: null, productValuta: null, beschikbaarheid: null, aggregateRating: null, productOffers: [], productSku: null, productAfbeeldingen: 0, productBeschrijving: 0, breadcrumb: false, itemList: false, organisatie: false };
+  // Een bedrag uit "5474.00", "$2,150.00", "€ 1.234,56" of "49,-" (de laatste punt of komma met 1-2 cijfers is de decimaal).
+  function getal(p) {
+    if (p == null) return null;
+    if (typeof p === "number") return isNaN(p) ? null : p;
+    var t = String(p).replace(/[^0-9.,]/g, "").replace(/,-?$/, "");
+    if (!t) return null;
+    var d = t.match(/[.,](\d{1,2})$/);
+    var x = Number((d ? t.slice(0, -d[0].length) : t).replace(/[.,]/g, "") + (d ? "." + d[1] : ""));
+    return isNaN(x) ? null : x;
+  }
   function loopLd(o, diepte) {
     if (!o || diepte > 8) return;
     if (Array.isArray(o)) { o.forEach(function (x) { loopLd(x, diepte + 1); }); return; }
@@ -124,6 +162,23 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     if (typen.indexOf("ItemList") >= 0 || typen.indexOf("CollectionPage") >= 0) ld.itemList = true;
     if (typen.indexOf("Organization") >= 0 || typen.indexOf("LocalBusiness") >= 0 || typen.indexOf("Store") >= 0) ld.organisatie = true;
     if (typen.indexOf("Product") >= 0) {
+      var alle = Array.isArray(o.offers) ? o.offers : o.offers ? [o.offers] : [];
+      alle.forEach(function (of) {
+        if (!of || typeof of !== "object" || ld.productOffers.length >= 50) return;
+        var lijst = Array.isArray(of.offers) ? of.offers : [of];
+        lijst.forEach(function (x) {
+          if (!x || typeof x !== "object" || ld.productOffers.length >= 50) return;
+          ld.productOffers.push({ prijs: getal(x.price != null ? x.price : x.lowPrice), valuta: x.priceCurrency ? String(x.priceCurrency) : null,
+            sku: x.sku ? String(x.sku) : null, url: x.url ? String(x.url) : null,
+            beschikbaarheid: x.availability ? String(x.availability).replace(/^https?:\/\/schema.org\//, "") : null });
+        });
+      });
+      if (o.sku && !ld.productSku) ld.productSku = String(o.sku);
+      var img = o.image;
+      var nImg = Array.isArray(img) ? img.length : img ? 1 : 0;
+      if (nImg > ld.productAfbeeldingen) ld.productAfbeeldingen = nImg;
+      var beschr = typeof o.description === "string" ? o.description.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().length : 0;
+      if (beschr > ld.productBeschrijving) ld.productBeschrijving = beschr;
       var offers = Array.isArray(o.offers) ? o.offers[0] : o.offers;
       if (offers) {
         var p = offers.price != null ? offers.price : offers.lowPrice;
@@ -169,13 +224,16 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
 
   // Menuknop (mobiel), zoekveld, logo
   var menuknop = null;
-  document.querySelectorAll('button, a, [role="button"], [aria-controls], [aria-expanded]').forEach(function (b) {
+  // summary: het menu van een Shopify-thema als Dawn zit in <details><summary class="header__icon--menu"> (jury 17 december
+  // 2026, derde ronde: elke Dawn-winkel kreeg "geen menuknop").
+  document.querySelectorAll('button, a, summary, [role="button"], [aria-controls], [aria-expanded], [class*="hamburger" i], [class*="icon--menu" i]').forEach(function (b) {
     if (menuknop) return;
     var sig = klassen(b) + " " + (b.getAttribute("aria-label") || "") + " " + (b.innerText || "");
-    if (RE.menu.test(sig) && zichtbaar(b) && b.getBoundingClientRect().top < 160) {
+    if (RE.menu.test(sig) && zichtbaar(b) && b.getBoundingClientRect().top < Math.max(160, 0.35 * H)) {
       menuknop = { zichtbaar: true, y: Math.round(b.getBoundingClientRect().top), elementId: registreer(b, "menuknop") };
     }
   });
+  var menuLade = !!document.querySelector('details[id*="menu" i], details[class*="menu" i], [class*="menu-drawer" i], [id*="menu-drawer" i], [class*="mobile-menu" i], [id*="mobile-menu" i], [class*="nav-drawer" i], [class*="offcanvas" i], header-drawer');
   var zoekveld = null;
   var zoekEl = document.querySelector('input[type="search"], form[role="search"] input, input[name*="search" i], input[name="q"], input[name*="zoek" i], input[placeholder*="zoek" i], input[placeholder*="search" i]');
   if (!zoekEl) zoekEl = Array.prototype.find.call(document.querySelectorAll("button, a"), function (b) { return RE.zoek.test((b.getAttribute("aria-label") || "") + " " + klassen(b)) && zichtbaar(b); });
@@ -262,17 +320,28 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     if (RE.keurmerk.test(sig) && zichtbaar(img)) registreer(img, "keurmerk");
   });
 
-  // Reviewwidgets op klasse of id
+  // Reviewwidgets op klasse of id. Geregistreerd wordt alleen het DIEPSTE zichtbare element met een beoordeling in de
+  // tekst ("4,6 uit 5", "536 reviews"), van hoogstens 200 tekens en 40% van de schermhoogte, nooit body, header, nav of
+  // een style of svg (jury 17 december 2026, derde ronde: de sitebrede wrapper van een widget, met de hele saleregel als
+  // tekst, gold als review boven de vouw). Zonder zo'n element staat de widget alleen in reviewMarkup.
   var reviewMarkup = [];
+  var RATING = /(\d[.,]\d|\d+ ?\/ ?(5|10)|\d[\d.,]* (reviews|beoordelingen|ervaringen|ratings)|out of 5|uit 5|sterren|stars)/i;
+  var reviewKandidaten = [];
   Array.prototype.forEach.call(document.querySelectorAll("[class], [id]"), function (n) {
-    if (reviewMarkup.length >= 20) return;
     var k = klassen(n);
     var m = k.match(RE.review);
-    if (m) {
-      if (reviewMarkup.indexOf(m[0]) < 0) reviewMarkup.push(m[0]);
-      if (reviewMarkup.length <= 5) registreer(n, "review");
-    }
+    if (!m) return;
+    if (reviewMarkup.length < 20 && reviewMarkup.indexOf(m[0]) < 0) reviewMarkup.push(m[0]);
+    var tag = n.tagName;
+    if (/^(BODY|HTML|HEADER|NAV|STYLE|SCRIPT|SVG|PATH|LINEARGRADIENT|CIRCLE|TEXT|G|USE|STOP)$/i.test(tag)) return;
+    if (!zichtbaar(n)) return;
+    var t = kort(n.innerText, 400);
+    if (!t || t.length > 200 || !RATING.test(t)) return;
+    if (n.getBoundingClientRect().height > 0.4 * H) return;
+    reviewKandidaten.push(n);
   });
+  reviewKandidaten.filter(function (n) { return !reviewKandidaten.some(function (x) { return x !== n && n.contains(x); }); })
+    .sort(function (a, b) { return absY(a) - absY(b); }).slice(0, 4).forEach(function (n) { registreer(n, "review"); });
 
   // Tegels: >= 8 broers met dezelfde klassen en een link
   var tegels = null;
@@ -296,11 +365,19 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   });
 
   // Filters, sorteren, productaantal, paginering
+  // Het citaat is wat een bezoeker ziet (tekst of aria-label), nooit een klassenaam (jury 17 december 2026, derde ronde:
+  // "mobile-sort-wrapper ... js-filter" stond als bewijs). Een element zonder tekst telt niet; het volgende wel.
   function vind(reg, sel) {
-    var el = Array.prototype.find.call(document.querySelectorAll(sel), function (n) {
-      return reg.test(klassen(n) + " " + (n.getAttribute("name") || "") + " " + (n.getAttribute("aria-label") || "") + " " + kort(n.innerText, 40));
+    var tekstVanEl = null;
+    Array.prototype.some.call(document.querySelectorAll(sel), function (n) {
+      if (!reg.test(klassen(n) + " " + (n.getAttribute("name") || "") + " " + (n.getAttribute("aria-label") || "") + " " + kort(n.innerText, 40))) return false;
+      var t = kort(n.innerText || n.getAttribute("aria-label") || "", 60);
+      if (!t && n.tagName === "SELECT") t = kort(Array.prototype.map.call(n.options || [], function (o) { return o.text; }).join(", "), 60);
+      if (!t) return false;
+      tekstVanEl = t;
+      return true;
     });
-    return el ? kort(el.innerText || el.getAttribute("aria-label") || el.getAttribute("name") || klassen(el), 60) : null;
+    return tekstVanEl;
   }
   var filters = vind(RE.filter, "aside, form, section, div[class], button, details");
   var sorteren = vind(RE.sorteer, "select, button, div[class]");
@@ -312,6 +389,14 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     if (n.children.length > 3) return false;
     var t = (n.innerText || "").trim();
     return t.length > 0 && t.length <= 30 && RE.prijs.test(t) && zichtbaar(n);
+  });
+  // Nooit een bedrag van 0 en nooit een prijs uit het mandje of de kop (jury 17 december 2026, derde ronde: het totaal
+  // "$0.00" van het minimandje werd de productprijs).
+  prijzen = prijzen.filter(function (n) {
+    var w = getal((n.innerText || "").match(RE.prijs) ? (n.innerText || "").match(RE.prijs)[0] : "");
+    if (w === null || w <= 0) return false;
+    var c = contextVan(n);
+    return c.indexOf("mandje") < 0 && c.indexOf("header") < 0;
   });
   prijzen.sort(function (a, b) {
     var pa = /price|prijs/i.test(klassen(a) + (a.getAttribute("itemprop") || "")) ? 0 : 1;
@@ -330,9 +415,37 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     if (c.closest("nav") || kids.some(function (k) { return k.querySelectorAll("a").length > 1; })) return;
     kids.forEach(function (k) { registreer(k, "usp"); });
   });
+  // Aankondigingsbalken (announcement bar, sale-banner, promo-bar), ongeacht de positie: het diepste element met de
+  // tekst van één belofte (jury 17 december 2026, derde ronde: "Free Shipping On Orders Over $99" stond in zo'n balk en
+  // werd gemist).
+  var balkTeksten = [];
+  var balkElementen = [];
+  Array.prototype.forEach.call(document.querySelectorAll('[class*="announcement" i], [id*="announcement" i], [class*="sale-banner" i], [class*="promo-bar" i], [class*="promobar" i], [class*="topbar" i], [class*="top-bar" i], [class*="ticker" i], [class*="marquee" i], [class*="usp-bar" i], [class*="usps" i]'), function (balk) {
+    if (balkTeksten.length >= 12) return;
+    Array.prototype.forEach.call(balk.querySelectorAll("*"), function (n) {
+      if (balkTeksten.length >= 12 || !zichtbaar(n)) return;
+      var t = kort(n.innerText, 200);
+      if (!t || t.length < 6 || t.length > 120) return;
+      // Alleen het element van één belofte: niet de balk zelf (blokken naast elkaar) en niet een omhulsel van één kind met
+      // dezelfde tekst. Een kop met een regel eronder (onder elkaar) is één belofte en telt als geheel.
+      if (balkElementen.some(function (x) { return x.contains(n); })) return;
+      var metTekst = Array.prototype.filter.call(n.children, function (k) { return kort(k.innerText, 200).length > 0; });
+      if (metTekst.some(function (k) { return kort(k.innerText, 200) === t; })) return;
+      if (metTekst.length >= 2) {
+        var onderElkaar = metTekst.every(function (k, i) { return i === 0 || k.getBoundingClientRect().top >= metTekst[i - 1].getBoundingClientRect().bottom - 2; });
+        if (!onderElkaar) return;
+      }
+      if (balkTeksten.indexOf(t) >= 0) return;
+      balkTeksten.push(t);
+      balkElementen.push(n);
+      registreer(n, "usp");
+    });
+  });
   Array.prototype.forEach.call(document.querySelectorAll("li"), function (li) {
     var t = (li.innerText || "").trim();
     if (!t || t.length > 120 || li.closest("nav")) return;
+    // Een producttegel (afbeelding, productlink of prijs) of een reviewregel is geen vinklijst.
+    if (li.querySelector('img, picture, a[href*="/product" i]') || RE.prijs.test(t) || contextVan(li).indexOf("review") >= 0) return;
     var vink = /^[✓✔☑✅]/.test(t) || /check|vink|tick|usp/i.test(klassen(li)) || !!li.querySelector("[class*='check' i], [class*='vink' i], [class*='tick' i], svg");
     if (vink && zichtbaar(li)) registreer(li, "vinklijst");
   });
@@ -340,6 +453,13 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     var t = (n.innerText || "").trim();
     if (t && t.length <= 80 && n.children.length <= 3 && zichtbaar(n)) registreer(n, "usp");
   });
+
+  // Het hoofdgedeelte zonder header, menu en footer, en de getoonde variant.
+  var mainEl = Array.prototype.find.call(document.querySelectorAll('main, [role="main"], #MainContent'), zichtbaar) || null;
+  var hoofdTekst = mainEl ? (mainEl.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 30000) : null;
+  var variantEl = document.querySelector('form[action*="/cart/add" i] [name="id"]');
+  var geselecteerdeVariant = variantEl && variantEl.value ? String(variantEl.value) : null;
+  if (!geselecteerdeVariant) { try { geselecteerdeVariant = new URL(location.href).searchParams.get("variant"); } catch (e) { /* geen adres */ } }
 
   // Contact
   var telA = document.querySelector('a[href^="tel:"]');
@@ -363,7 +483,8 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     horizontaleScroll: document.documentElement.scrollWidth > W + 2,
     tegels: tegels, filters: filters, sorteren: sorteren, productTelling: tel ? tel[0] : null, paginering: paginering,
     telLink: telA ? telA.getAttribute("href") : null, contactLink: contactA ? contactA.href : null,
-    reviewMarkup: reviewMarkup, lcpMs: lcp
+    reviewMarkup: reviewMarkup, lcpMs: lcp,
+    hoofdTekst: hoofdTekst, geselecteerdeVariant: geselecteerdeVariant, menuLade: menuLade
   };
 })`;
 

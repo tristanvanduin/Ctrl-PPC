@@ -11,10 +11,11 @@
 import { headlineH1Overlap } from "@/lib/analysis/landing-message-match";
 import { normaliseerUrl } from "./paginakeuze";
 import {
-  GEEN_CTA, GENERIEKE_USP, REVIEW_HOSTS, TEKST, ctaIntentie, isConcreet, uspCategorieenIn, type CtaIntentie,
+  AFTELLER, GEEN_CTA, MANDJE_HREF, NIET_CTA, PRIJS_BRON, REVIEW_HOSTS, TEKST, ctaIntentie, isConcreet, uspCategorieenIn,
+  type CtaIntentie,
 } from "./signalen";
 import {
-  nietLeesbaarTekst, type Bewijs, type ElementFeit, type KlantKenmerken, type NietLeesbaarReden, type PaginaFeiten,
+  nietLeesbaarTekst, type Bewijs, type ElementFeit, type JsonLdOffer, type KlantKenmerken, type NietLeesbaarReden, type PaginaFeiten,
   type PaginaType, type Viewport, type WebsiteOordeel, type WebsitePunt, type WebsiteScore,
 } from "./types";
 
@@ -72,15 +73,38 @@ function nietGeladenReden(m: WebsiteMeting, typen: PaginaType[], wat: string): s
   return `Niet beoordeeld: de website kon niet worden geladen (${redenen.length > 0 ? redenen.join("; ") : "onbekende reden"}).`;
 }
 
+const TAGNAMEN = new Set(["div", "span", "section", "p", "a", "li", "ul", "ol", "button", "img", "svg", "main", "header", "nav", "footer",
+  "article", "aside", "form", "input", "body", "html", "b", "strong", "i", "em", "small", "label", "summary", "details", "picture", "figure"]);
+
+/**
+ * Een citaat dat iets bewijst: niet leeg, geen leeg aanhalingsteken ("o.a. \"\""), geen kale tagnaam ("div") en geen
+ * rij CSS-klassen ("mobile-sort-wrapper js-filter"). Jury 17 december 2026, derde ronde: alle drie stonden als bewijs in
+ * het rapport.
+ */
+export function geldigCitaat(citaat: string | null | undefined): boolean {
+  const t = (citaat ?? "").replace(/\s+/g, " ").trim();
+  if (!t || /""|''/.test(t)) return false;
+  if (TAGNAMEN.has(t.replace(/[<>/]/g, "").toLowerCase())) return false;
+  const tokens = t.split(" ");
+  if (tokens.every((w) => /^[a-z0-9]+(?:[_-]+[a-z0-9]*)*$/.test(w)) && tokens.some((w) => /[_-]/.test(w))) return false;
+  return true;
+}
+
 function bewijsEl(f: PaginaFeiten, signaal: string, el: ElementFeit | null | undefined, citaat?: string): Bewijs | null {
   if (!el) return null;
-  const c = (citaat ?? el.tekst).trim();
-  return { signaal, url: f.eindUrl || f.url, viewport: f.viewport, elementId: el.id, citaat: c || `<${el.tag}>` };
+  const c = (citaat ?? el.tekst).replace(/\s+/g, " ").trim();
+  if (!geldigCitaat(c)) return null;
+  return { signaal, url: f.eindUrl || f.url, viewport: f.viewport, elementId: el.id, citaat: c.slice(0, 120) };
 }
 
 function bewijsTekst(f: PaginaFeiten, signaal: string, citaat: string | null | undefined): Bewijs | null {
-  if (!citaat) return null;
-  return { signaal, url: f.eindUrl || f.url, viewport: f.viewport, citaat: citaat.slice(0, 120) };
+  if (!citaat || !geldigCitaat(citaat)) return null;
+  return { signaal, url: f.eindUrl || f.url, viewport: f.viewport, citaat: citaat.replace(/\s+/g, " ").trim().slice(0, 120) };
+}
+
+/** De gemeten pagina zelf als bewijs bij een oordeel over iets dat ONTBREEKT (titel of kop van de pagina). */
+function paginaBewijs(f: PaginaFeiten, signaal: string): Bewijs | null {
+  return bewijsTekst(f, signaal, `gemeten pagina: ${f.h1 ?? f.titel ?? f.eindUrl}`) ?? bewijsTekst(f, signaal, `gemeten pagina: ${f.eindUrl || f.url}`);
 }
 
 function element(f: PaginaFeiten, id: string | null | undefined): ElementFeit | null {
@@ -101,9 +125,13 @@ function tekstMatch(f: PaginaFeiten, re: RegExp): string | null {
  * ontbrekende signalen in de toelichting.
  */
 function uitkomst(punt: WebsitePunt, score: WebsiteScore, toelichting: string, bewijzen: Array<Bewijs | null>, vereist: string[] = [], opmerkingen: string[] = []): WebsiteOordeel {
-  const bewijs = bewijzen.filter((b): b is Bewijs => !!b);
+  const bewijs = bewijzen.filter((b): b is Bewijs => !!b && geldigCitaat(b.citaat));
   let s = score;
   let t = toelichting;
+  // Geen Onvoldoende zonder bewijs (jury 17 december 2026, derde ronde: #3 was Onvoldoende zonder één element of citaat).
+  if (s === "onvoldoende" && bewijs.length === 0) {
+    return { punt, score: "niet_beoordeeld", toelichting: `Niet beoordeeld: de meting wijst op een tekortkoming (${t.replace(/\.$/, "")}), maar er is geen element of citaat als bewijs vastgelegd.`, bewijs: [], ...(opmerkingen.length > 0 ? { opmerkingen } : {}) };
+  }
   if (s === "goed") {
     const zonder = vereist.filter((v) => !bewijs.some((b) => b.signaal === v));
     if (vereist.length === 0 || zonder.length > 0) {
@@ -137,20 +165,81 @@ export interface CtaKeuze {
   verhouding: number;
 }
 
-function prominentie(e: ElementFeit): number {
-  return e.breedte * e.hoogte * Math.max(1, e.contrast ?? 1) * (e.knopachtig ? 1.5 : 1);
+/**
+ * Een contrast onder 1,2 bij een zichtbare knop met tekst is een meetfout (de achtergrond kwam van een verloop, afbeelding
+ * of pseudo-element), geen onleesbare knop: dan geldt het WCAG-minimum 4,5 als onbekend contrast.
+ */
+function contrastVan(e: ElementFeit): number {
+  const c = e.contrast ?? 1;
+  return c < 1.2 && e.knopachtig ? 4.5 : Math.max(1, c);
 }
 
-/** De meest prominente CTA boven de vouw (of overal met `overal`), met zijn intentie en de verhouding. */
-export function primaireCta(f: PaginaFeiten, overal = false): CtaKeuze | null {
-  const kandidaten = f.elementen
-    .filter((e) => e.soorten.includes("cta") && e.zichtbaar && (overal || e.bovenVouw) && e.tekst && !GEEN_CTA.test(e.tekst))
-    .sort((a, b) => prominentie(b) - prominentie(a));
-  const dominant = kandidaten[0];
-  if (!dominant) return null;
+function prominentie(e: ElementFeit): number {
+  return e.breedte * e.hoogte * contrastVan(e) * (e.knopachtig ? 1.5 : 1);
+}
+
+/**
+ * Kan dit element de CTA van de pagina zijn? Nooit: een kop-, menu- of mandjelink (header, nav, minicart, /cart,
+ * /checkout, /account), een knop in de footer of in een reviewwidget, een review- of ratingbalk, een galerij- of
+ * fotoknop, zoom, cookie, taal of valuta. Jury 17 december 2026, derde ronde: "Checkout" uit het minimandje, de
+ * reviewbalk "4.6 536 Reviews" en "Load image 1 in gallery view" werden de CTA.
+ */
+export function isCtaKandidaat(e: ElementFeit): boolean {
+  if (!e.soorten.includes("cta") || !e.zichtbaar || !e.tekst || e.y < 0) return false;
+  if (e.soorten.includes("review") || e.soorten.includes("menuknop") || e.soorten.includes("zoek") || e.soorten.includes("keurmerk")) return false;
+  const ctx = e.context ?? [];
+  if (ctx.includes("mandje") || ctx.includes("review") || ctx.includes("footer") || ctx.includes("nav")) return false;
+  if (ctx.includes("header") && !ctx.includes("productformulier")) return false;
+  if (GEEN_CTA.test(e.tekst) || NIET_CTA.test(e.tekst)) return false;
+  if (e.href && MANDJE_HREF.test(e.href)) return false;
+  return true;
+}
+
+/** De intentie die bij de klant past: een webshop koopt, een leadklant vraagt aan. */
+function gewensteIntentie(k: KlantKenmerken | null | undefined): CtaIntentie | null {
+  if (!k) return null;
+  if (k.conversie === "transactie") return "transactie";
+  if (k.conversie === "lead") return "lead";
+  return k.webshop ? "transactie" : null;
+}
+
+function plaatsRang(e: ElementFeit): number {
+  const ctx = e.context ?? [];
+  return ctx.includes("productformulier") ? 0 : ctx.includes("main") ? 1 : 2;
+}
+
+/**
+ * De primaire CTA van een pagina, voor #3, #4 en #5 dezelfde keuze (jury 17 december 2026, derde ronde: #3 zei "CTA onder
+ * de vouw" terwijl #4 ADD TO CART boven de vouw vond). Eerst de CTA met de intentie van de klant (bij een webshop de
+ * transactie, ook een configurator), in het productformulier, dan in main, dan elders; daarbinnen de meest prominente.
+ * Zonder zo'n CTA de meest prominente kandidaat. Met `alleenBoven` alleen kandidaten boven de vouw.
+ */
+export function primaireCta(f: PaginaFeiten, k?: KlantKenmerken | null, opties: { alleenBoven?: boolean } = {}): CtaKeuze | null {
+  const kandidaten = f.elementen.filter((e) => isCtaKandidaat(e) && (!opties.alleenBoven || e.bovenVouw));
+  if (kandidaten.length === 0) return null;
+  const gewenst = gewensteIntentie(k);
+  // Zonder CTA met de gewenste intentie: eerst een andere actie (transactie of lead), pas dan de rest (een kleurstaal of
+  // maatkeuze is geen CTA, ook al is hij groot).
+  const passend = gewenst ? kandidaten.filter((e) => ctaIntentie(e.tekst) === gewenst) : [];
+  const actie = kandidaten.filter((e) => { const i = ctaIntentie(e.tekst); return i === "transactie" || i === "lead"; });
+  const pool = passend.length > 0 ? passend : actie.length > 0 ? actie : kandidaten;
+  // Binnen de beste plaats (productformulier, main, elders) de bovenste van de knoppen die minstens half zo prominent zijn
+  // als de grootste: twee gelijkwaardige koopknoppen ("Choose layout" en verderop "+ Select") geven de eerste.
+  const rang = Math.min(...pool.map(plaatsRang));
+  const inRang = pool.filter((e) => plaatsRang(e) === rang);
+  const max = Math.max(...inRang.map(prominentie));
+  const dominant = inRang.filter((e) => prominentie(e) >= 0.5 * max).sort((a, b) => a.y - b.y || prominentie(b) - prominentie(a))[0];
   const intentie = ctaIntentie(dominant.tekst);
-  const volgende = kandidaten.slice(1).find((k) => ctaIntentie(k.tekst) !== intentie);
+  // De concurrentie: een andere intentie in hetzelfde zicht (boven de vouw als de CTA daar staat).
+  const volgende = kandidaten
+    .filter((x) => x !== dominant && ctaIntentie(x.tekst) !== intentie && (!dominant.bovenVouw || x.bovenVouw))
+    .sort((a, b) => prominentie(b) - prominentie(a))[0];
   return { dominant, intentie, verhouding: volgende ? prominentie(dominant) / Math.max(1, prominentie(volgende)) : Infinity };
+}
+
+/** "op 1027 px (scherm 768 px hoog)" */
+function positie(e: ElementFeit, f: PaginaFeiten): string {
+  return `op ${Math.round(e.y)} px (scherm ${f.hoogte} px hoog)`;
 }
 
 function intentiePast(intentie: CtaIntentie, k: KlantKenmerken): boolean {
@@ -171,19 +260,26 @@ export function controleerNavigatie(m: WebsiteMeting, k: KlantKenmerken): Websit
   const d = home?.feiten.desktop;
   const mob = home?.feiten.mobiel;
   if (!home || !d) return nietBeoordeeld(1, home && mob ? "Niet beoordeeld: de homepage is op desktop niet geladen; de navigatie is daar niet te zien." : nietGeladenReden(m, ["home"], "homepage"));
-  const navEl = metSoort(d, "nav").find((e) => e.zichtbaar);
+  // Alleen een navigatielink MET tekst als bewijs (jury 17 december 2026, derde ronde: 9 items, o.a. "").
+  const navEl = metSoort(d, "nav").find((e) => e.zichtbaar && e.tekst.trim()) ?? metSoort(d, "nav").find((e) => e.zichtbaar);
   if (!d.nav.zichtbaar || !navEl) {
-    return uitkomst(1, "onvoldoende", "Op desktop staat op de homepage geen zichtbare navigatie.", [bewijsTekst(d, "geen_navigatie", d.titel || d.eindUrl)]);
+    return uitkomst(1, "onvoldoende", "Op desktop staat op de homepage geen zichtbare navigatie.", [paginaBewijs(d, "geen_navigatie")]);
   }
-  const bewijs: Array<Bewijs | null> = [bewijsEl(d, "navigatie", navEl, `${d.nav.topItems} items, o.a. "${navEl.tekst}"`)];
+  const voorbeeld = d.nav.links.find((l) => l.zichtbaar && /[a-z]{3}/i.test(l.tekst) && !/^(tel|mailto):/i.test(l.href))?.tekst
+    ?? d.nav.links.find((l) => l.zichtbaar && l.tekst.trim())?.tekst ?? navEl.tekst;
+  const bewijs: Array<Bewijs | null> = [voorbeeld.trim() ? bewijsEl(d, "navigatie", navEl, `${d.nav.topItems} items, o.a. "${voorbeeld.trim()}"`) : bewijsEl(d, "navigatie", navEl, `${d.nav.topItems} items in de hoofdnavigatie`)];
   const afwijkingen: string[] = [];
   const opmerkingen: string[] = [];
   const vereist = ["navigatie", "menuknop_mobiel"];
   if (mob) {
-    const knop = mob.menuknop && mob.menuknop.zichtbaar && mob.menuknop.y <= 120 ? element(mob, mob.menuknop.elementId) : null;
+    // Bovenaan: in het bovenste kwart tot derde van het scherm (een aankondigingsbalk kan de kop omlaag duwen).
+    const knop = mob.menuknop && mob.menuknop.zichtbaar && mob.menuknop.y <= Math.max(120, 0.3 * mob.hoogte) ? element(mob, mob.menuknop.elementId) : null;
     if (knop) bewijs.push(bewijsEl(mob, "menuknop_mobiel", knop, knop.tekst || "menuknop"));
     else if (mob.nav.zichtbaar) bewijs.push(bewijsEl(mob, "menuknop_mobiel", metSoort(mob, "nav").find((e) => e.zichtbaar), "navigatie zichtbaar op mobiel"));
-    else return uitkomst(1, "onvoldoende", "Op mobiel is de navigatie verborgen en staat er geen zichtbare menuknop bovenaan.", bewijs);
+    // De pagina heeft wel een menulade, maar de meting vond de knop niet: dat is een gat in de meting, geen gebrek van de
+    // site (jury 17 december 2026, derde ronde: een Dawn-menuknop in <summary> werd niet gezien en werd "Onvoldoende, Hoog").
+    else if (mob.menuLade) return nietBeoordeeld(1, "Niet beoordeeld: op mobiel is de navigatie ingeklapt en de pagina heeft een menulade, maar de meting vond de knop die hem opent niet; controleer de menuknop met de hand.");
+    else return uitkomst(1, "onvoldoende", "Op mobiel is de navigatie verborgen en staat er geen zichtbare menuknop bovenaan.", [...bewijs, paginaBewijs(mob, "geen_menuknop_mobiel")]);
   } else {
     opmerkingen.push(nietGemetenOpmerking(home, "mobiel"));
   }
@@ -220,33 +316,69 @@ function reviewHosts(f: PaginaFeiten): string[] {
   return f.hosts.filter((h) => REVIEW_HOSTS.some((r) => h === r || h.endsWith(`.${r}`)));
 }
 
+/** Een zichtbare beoordeling: "4,6 uit 5", "536 reviews", "4.7/5". */
+const ZICHTBARE_BEOORDELING = /(\b\d[.,]\d\b|\d ?\/ ?(5|10)\b|\d[\d.,]* (reviews|beoordelingen|ervaringen|ratings)|sterren|stars|★)/i;
+
+const REVIEW_AANBIEDER: ReadonlyArray<[RegExp, string]> = [
+  [/jdgm|judge/i, "Judge.me"], [/yotpo/i, "Yotpo"], [/trustpilot/i, "Trustpilot"], [/kiyoh|klantenvertellen/i, "Kiyoh"],
+  [/feedback/i, "Feedback Company"], [/webwinkelkeur/i, "WebwinkelKeur"], [/trusted/i, "Trusted Shops"], [/ekomi/i, "eKomi"],
+  [/reviews-?io/i, "REVIEWS.io"], [/trustindex|ti-widget/i, "Trustindex"], [/elfsight/i, "Elfsight"], [/feefo/i, "Feefo"],
+  [/thuiswinkel/i, "Thuiswinkel Waarborg"],
+];
+
+function aanbiederVan(markup: readonly string[]): string | null {
+  for (const m of markup) for (const [re, naam] of REVIEW_AANBIEDER) if (re.test(m)) return naam;
+  return null;
+}
+
+/**
+ * Een review- of keurmerkelement dat als bewijs kan dienen: een keurmerk (afbeelding), of een element met een zichtbare
+ * beoordeling, kort (hoogstens 200 tekens) en niet hoger dan 40% van het scherm (jury 17 december 2026, derde ronde: de
+ * sitebrede wrapper van een widget gold als "review boven de vouw", met de saleregel als citaat).
+ */
+function bruikbaarReview(e: ElementFeit, f: PaginaFeiten): boolean {
+  if (!e.zichtbaar) return false;
+  if (e.soorten.includes("keurmerk")) return true;
+  if (!e.soorten.includes("review")) return false;
+  if (["body", "html", "header", "nav", "main"].includes(e.tag)) return false;
+  return e.tekst.length > 0 && e.tekst.length <= 200 && e.hoogte <= 0.4 * f.hoogte && ZICHTBARE_BEOORDELING.test(e.tekst);
+}
+
 export function controleerVertrouwen(m: WebsiteMeting): WebsiteOordeel {
   const paginas = vanType(m, "home", "pdp", "lp").filter(gerenderd);
   if (paginas.length === 0) return nietBeoordeeld(2, nietGeladenReden(m, ["home", "pdp", "lp"], "homepage, product- of landingspagina"));
   const feiten = paginas.flatMap((p) => [p.feiten.desktop, p.feiten.mobiel].filter((f): f is PaginaFeiten => !!f));
   let boven: Bewijs | null = null;
   let ergens: Bewijs | null = null;
+  let alleenCode: Bewijs | null = null;
   let contact: Bewijs | null = null;
   let https: Bewijs | null = null;
   for (const f of feiten) {
-    const elBoven = f.elementen.find((e) => (e.soorten.includes("review") || e.soorten.includes("keurmerk")) && e.bovenVouw && e.zichtbaar);
-    if (!boven && elBoven) boven = bewijsEl(f, "review_boven_vouw", elBoven, elBoven.tekst || elBoven.tag);
+    const elBoven = f.elementen.find((e) => bruikbaarReview(e, f) && e.bovenVouw);
+    if (!boven && elBoven) boven = bewijsEl(f, "review_boven_vouw", elBoven);
     if (!ergens) {
-      const el = f.elementen.find((e) => e.soorten.includes("review") || e.soorten.includes("keurmerk"));
+      const el = f.elementen.find((e) => bruikbaarReview(e, f));
       const host = reviewHosts(f)[0];
-      ergens = el ? bewijsEl(f, "review", el, el.tekst || el.tag)
-        : host ? bewijsTekst(f, "review", `script van ${host}`)
-        : f.jsonLd.aggregateRating ? bewijsTekst(f, "review", `AggregateRating ${f.jsonLd.aggregateRating.waarde ?? ""} (JSON-LD)`)
-        : bewijsTekst(f, "review", tekstMatch(f, TEKST.ratingTekst));
+      ergens = (el ? bewijsEl(f, "review", el) : null)
+        ?? (host ? bewijsTekst(f, "review", `script van ${host}`) : null)
+        ?? (f.jsonLd.aggregateRating ? bewijsTekst(f, "review", `AggregateRating ${f.jsonLd.aggregateRating.waarde ?? ""} (JSON-LD)`) : null)
+        ?? bewijsTekst(f, "review", tekstMatch(f, TEKST.ratingTekst));
+    }
+    if (!alleenCode && f.reviewMarkup.length > 0) {
+      const naam = aanbiederVan(f.reviewMarkup);
+      alleenCode = bewijsTekst(f, "review_code", `reviewwidget${naam ? ` van ${naam}` : ""} in de code van de pagina, zonder zichtbare beoordeling`);
     }
     if (!contact) {
       const telEl = metSoort(f, "contact")[0];
-      contact = telEl ? bewijsEl(f, "contact", telEl, f.telLink ?? telEl.tekst) : bewijsTekst(f, "contact", tekstMatch(f, TEKST.telefoonNl) ?? (f.contactLink ? `contactpagina ${f.contactLink}` : null));
+      contact = (telEl ? bewijsEl(f, "contact", telEl, f.telLink ?? telEl.tekst) : null) ?? bewijsTekst(f, "contact", tekstMatch(f, TEKST.telefoonNl) ?? (f.contactLink ? `contactpagina ${f.contactLink}` : null));
     }
     if (!https && /^https:/i.test(f.eindUrl)) https = bewijsTekst(f, "https", f.eindUrl);
   }
   const cmp = feiten.find((f) => f.cmp)?.cmp ?? null;
   if (!boven && !ergens) {
+    if (alleenCode) {
+      return uitkomst(2, "voldoende", "Er staat een reviewwidget in de code, maar de meting zag geen zichtbare beoordeling (score of aantal reviews); hoogstens Voldoende tot die zichtbaar is.", [alleenCode, contact, https], ["review_boven_vouw", "contact", "https"]);
+    }
     if (cmp) return nietBeoordeeld(2, `Niet beoordeeld: geen review- of keurmerksignaal gevonden, maar de cookiebanner (${cmp}) kan een reviewwidget tegenhouden tot er toestemming is; de meting klikt die niet weg.`);
     return uitkomst(2, "onvoldoende", "Op geen enkele gemeten pagina een review- of keurmerksignaal (widget, beoordeling, keurmerklogo).", [contact, https]);
   }
@@ -263,8 +395,9 @@ export function controleerFrictie(m: WebsiteMeting, k: KlantKenmerken): WebsiteO
   if (!p) return nietBeoordeeld(3, nietGeladenReden(m, ["lp", "pdp"], "landings- of productpagina"));
   const d = p.feiten.desktop;
   const mob = p.feiten.mobiel;
-  const ctaD = d ? primaireCta(d, true) : null;
-  const ctaM = mob ? primaireCta(mob, true) : null;
+  // Dezelfde keuze als #4 (primaireCta met de klant): staat die boven de vouw, dan zegt #3 dat ook.
+  const ctaD = d ? primaireCta(d, k) : null;
+  const ctaM = mob ? primaireCta(mob, k) : null;
   if (!ctaD && !ctaM) return nietBeoordeeld(3, `Niet beoordeeld: op ${p.url} is geen CTA gevonden.`);
   const afwijkingen: string[] = [];
   const opmerkingen: string[] = [];
@@ -272,12 +405,18 @@ export function controleerFrictie(m: WebsiteMeting, k: KlantKenmerken): WebsiteO
   let ernstig: string | null = null;
   if (d && ctaD) {
     if (ctaD.dominant.bovenVouw) bewijs.push(bewijsEl(d, "cta_desktop", ctaD.dominant));
-    else afwijkingen.push("de CTA staat op desktop onder de vouw");
+    else {
+      afwijkingen.push(`de CTA ("${ctaD.dominant.tekst}") staat op desktop onder de vouw, ${positie(ctaD.dominant, d)}`);
+      bewijs.push(bewijsEl(d, "cta_desktop_positie", ctaD.dominant));
+    }
   } else if (d) afwijkingen.push("geen CTA op desktop");
   else opmerkingen.push(nietGemetenOpmerking(p, "desktop"));
   if (mob && ctaM) {
     if (ctaM.dominant.bovenVouw) bewijs.push(bewijsEl(mob, "cta_mobiel", ctaM.dominant));
-    else afwijkingen.push("de CTA staat op mobiel onder de vouw");
+    else {
+      afwijkingen.push(`de CTA ("${ctaM.dominant.tekst}") staat op mobiel onder de vouw, ${positie(ctaM.dominant, mob)}`);
+      bewijs.push(bewijsEl(mob, "cta_mobiel_positie", ctaM.dominant));
+    }
     if (ctaM.dominant.y > 2 * mob.hoogte) ernstig = `de CTA staat op mobiel pas na ${Math.floor(ctaM.dominant.y / mob.hoogte)} schermhoogtes`;
     if (ctaM.dominant.hoogte < 44) afwijkingen.push(`de CTA is op mobiel ${ctaM.dominant.hoogte} px hoog (minder dan 44)`);
   } else if (mob) afwijkingen.push("geen CTA op mobiel");
@@ -285,8 +424,9 @@ export function controleerFrictie(m: WebsiteMeting, k: KlantKenmerken): WebsiteO
   for (const f of [d, mob].filter((x): x is PaginaFeiten => !!x)) {
     const ov = f.overlays.filter((o) => !o.cmp);
     const max = ov.reduce((a, o) => Math.max(a, o.aandeel), 0);
-    if (max > 0.5) ernstig = ernstig ?? `een laag bedekt ${Math.round(max * 100)}% van het scherm (${f.viewport})`;
-    else if (max > 0.3) afwijkingen.push(`een laag bedekt ${Math.round(max * 100)}% van het scherm (${f.viewport})`);
+    const grootste = ov.find((o) => o.aandeel === max);
+    if (max > 0.5) { ernstig = ernstig ?? `een laag bedekt ${Math.round(max * 100)}% van het scherm (${f.viewport})`; bewijs.push(bewijsEl(f, "laag", element(f, grootste?.elementId), grootste?.tekst)); }
+    else if (max > 0.3) { afwijkingen.push(`een laag bedekt ${Math.round(max * 100)}% van het scherm (${f.viewport})`); bewijs.push(bewijsEl(f, "laag", element(f, grootste?.elementId), grootste?.tekst)); }
     if (f.cmp || f.overlays.some((o) => o.cmp)) opmerkingen.push(`Cookiebanner${f.cmp ? ` (${f.cmp})` : ""} op ${f.viewport}; die telt niet mee, de meting klikt hem niet weg.`);
   }
   if (mob?.horizontaleScroll) afwijkingen.push("de pagina scrolt op mobiel zijwaarts");
@@ -306,15 +446,26 @@ export function controleerCta(m: WebsiteMeting, k: KlantKenmerken): WebsiteOorde
   if (!p) return nietBeoordeeld(4, nietGeladenReden(m, ["lp", "pdp"], "landings- of productpagina"));
   const d = p.feiten.desktop;
   const mob = p.feiten.mobiel;
-  const ctaD = d ? primaireCta(d) : null;
-  const ctaM = mob ? primaireCta(mob) : null;
+  const ctaD = d ? primaireCta(d, k) : null;
+  const ctaM = mob ? primaireCta(mob, k) : null;
   if (!ctaD && !ctaM) {
-    if (d && mob) return uitkomst(4, "onvoldoende", `Op ${p.url} staat boven de vouw geen CTA, op desktop én mobiel.`, [bewijsTekst(d, "geen_cta", d.h1 ?? d.titel)]);
-    return nietBeoordeeld(4, `Niet beoordeeld: op ${p.url} is boven de vouw geen CTA gevonden en niet beide viewports zijn gemeten.`);
+    if (d && mob) return uitkomst(4, "onvoldoende", `Op ${p.url} staat geen CTA, op desktop én mobiel.`, [paginaBewijs(d, "geen_cta")]);
+    return nietBeoordeeld(4, `Niet beoordeeld: op ${p.url} is geen CTA gevonden en niet beide viewports zijn gemeten.`);
   }
   const f = ctaD ? d! : mob!;
   const keuze = (ctaD ?? ctaM)!;
   const b = bewijsEl(f, "primaire_cta", keuze.dominant, keuze.dominant.tekst);
+  // Dezelfde CTA als in #3: staat hij onder de vouw, dan zegt #4 dat ook (en geen andere knop als "dominant").
+  if (!keuze.dominant.bovenVouw) {
+    const past = intentiePast(keuze.intentie, k);
+    // Op geen van beide schermen een CTA boven de vouw (de andere viewport heeft er geen, of ook alleen onder de vouw).
+    const ander = f === d ? ctaM : ctaD;
+    const anderF = f === d ? mob : d;
+    if (anderF && (!ander || !ander.dominant.bovenVouw)) {
+      return uitkomst(4, "onvoldoende", `Op ${p.url} staat op desktop én mobiel geen CTA boven de vouw; de primaire CTA ("${keuze.dominant.tekst}") staat op ${f.viewport} ${positie(keuze.dominant, f)}${ander ? ` en op ${anderF.viewport} ${positie(ander.dominant, anderF)}` : `; op ${anderF.viewport} is er geen`}.`, [b, ander ? bewijsEl(anderF, "primaire_cta", ander.dominant) : null]);
+    }
+    return uitkomst(4, "voldoende", `De primaire CTA ("${keuze.dominant.tekst}") staat op ${f.viewport} onder de vouw, ${positie(keuze.dominant, f)}${past ? "" : `, en hij past niet bij het conversietype van de klant (${k.conversie})`}.`, [b]);
+  }
   const verhouding = keuze.verhouding === Infinity ? "geen concurrerende CTA" : `${keuze.verhouding.toFixed(1)}× prominenter dan de volgende`;
   if (keuze.intentie === "vaag") return uitkomst(4, "voldoende", `De meest prominente knop is vaag: "${keuze.dominant.tekst}" (${verhouding}).`, [b]);
   if (keuze.verhouding < 1.5) return uitkomst(4, "voldoende", `Meerdere CTA's concurreren boven de vouw; de meest prominente is "${keuze.dominant.tekst}" (${verhouding}).`, [b]);
@@ -352,43 +503,158 @@ function eigenTekstMatch(f: PaginaFeiten, re: RegExp, sitebreed: readonly string
   return null;
 }
 
+/** Een bedrag uit een prijstekst ("$5,474", "€ 49,95", "$2,150.00", "1.234,-"); null zonder bedrag. */
+export function bedragUit(tekst: string | null | undefined): number | null {
+  const m = (tekst ?? "").match(new RegExp(PRIJS_BRON, "i"));
+  if (!m) return null;
+  const ruw = m[0].replace(/[^0-9.,]/g, "").replace(/,-$/, "");
+  if (!ruw) return null;
+  const dec = ruw.match(/[.,](\d{1,2})$/);
+  const heel = (dec ? ruw.slice(0, -dec[0].length) : ruw).replace(/[.,\s]/g, "");
+  const w = Number(`${heel}${dec ? `.${dec[1]}` : ""}`);
+  return Number.isFinite(w) ? w : null;
+}
+
+/**
+ * De offer uit de Product-JSON-LD die bij deze pagina hoort: die van de getoonde variant (?variant= of het productformulier),
+ * anders die van het feeditem (sku of variant-id in het item-id), anders de eerste met een prijs boven 0 (Shopify zet de
+ * gekozen variant voorop). Jury 17 december 2026, derde ronde: een willekeurige offer gaf een vals "risico op afkeuring".
+ */
+export function kiesOffer(f: PaginaFeiten, k: KlantKenmerken): { prijs: number; valuta: string | null; bron: "variant" | "feeditem" | "eerste" } | null {
+  const offers = (f.jsonLd.productOffers ?? []).filter((o) => o.prijs !== null && o.prijs > 0);
+  const variantVan = (o: { url: string | null }) => { try { return o.url ? new URL(o.url, f.eindUrl || f.url).searchParams.get("variant") : null; } catch { return null; } };
+  const v = f.geselecteerdeVariant ?? null;
+  const opVariant = v ? offers.find((o) => variantVan(o) === v) : undefined;
+  if (opVariant) return { prijs: opVariant.prijs!, valuta: opVariant.valuta, bron: "variant" };
+  const opFeed = offerVanFeeditem(f, k);
+  if (opFeed && opFeed.prijs) return { prijs: opFeed.prijs, valuta: opFeed.valuta, bron: "feeditem" };
+  if (offers[0]) return { prijs: offers[0].prijs!, valuta: offers[0].valuta, bron: "eerste" };
+  if (f.jsonLd.productPrijs && f.jsonLd.productPrijs > 0) return { prijs: f.jsonLd.productPrijs, valuta: f.jsonLd.productValuta, bron: "eerste" };
+  return null;
+}
+
+/** De offer op deze pagina met de sku of het variant-id van het feeditem (k.feedId), of null. */
+export function offerVanFeeditem(f: PaginaFeiten, k: KlantKenmerken): JsonLdOffer | null {
+  const id = (k.feedId ?? "").trim().toLowerCase();
+  if (!id) return null;
+  const variantVan = (o: { url: string | null }) => { try { return o.url ? new URL(o.url, f.eindUrl || f.url).searchParams.get("variant") : null; } catch { return null; } };
+  return (f.jsonLd.productOffers ?? []).find((o) => {
+    const v = variantVan(o);
+    return (o.sku ?? "").toLowerCase() === id || (!!v && new RegExp(`(^|[^0-9])${v}($|[^0-9])`).test(id));
+  }) ?? null;
+}
+
+/** Galerijknoppen ("Photo 11", "Load image 3 in gallery view"): het aantal productafbeeldingen dat de galerij aanbiedt. */
+function galerijAantal(f: PaginaFeiten): number {
+  const nummers = new Set<number>();
+  for (const e of f.elementen) {
+    const m = e.tekst.match(/^(?:photo|image|foto|afbeelding|slide)\s*(\d+)$|(?:load|show|go to) (?:image|slide|item) (\d+)/i);
+    if (m) nummers.add(Number(m[1] ?? m[2]));
+  }
+  return nummers.size;
+}
+
+/** Het stuk tekst (regel, en daarbinnen de zin) waarin `index` valt. */
+function regelRond(tekst: string, index: number): string {
+  const begin = tekst.lastIndexOf("\n", index) + 1;
+  const eindN = tekst.indexOf("\n", index);
+  const regel = tekst.slice(begin, eindN < 0 ? undefined : eindN);
+  const rel = index - begin;
+  const grens = /[.!?•|]\s+/g;
+  let zinBegin = 0;
+  let zinEind = regel.length;
+  for (const g of regel.matchAll(grens)) {
+    const na = (g.index ?? 0) + g[0].length;
+    if (na <= rel) zinBegin = na;
+    else if ((g.index ?? 0) >= rel) { zinEind = (g.index ?? 0) + 1; break; }
+  }
+  return regel.slice(zinBegin, zinEind).trim();
+}
+
+/**
+ * Een informatiesignaal (verzending, levertijd, retour, voorraad, reviews) op de productpagina. Eerst tekst die alleen op
+ * deze pagina staat; dan een sitebrede belofte in het hoofdgedeelte (staat ook op de homepage) of in een balk bovenaan
+ * de pagina, met die vermelding (jury 17 december 2026, derde ronde: "FREE SHIPPING ... $75" stond boven de vouw op de
+ * productpagina en toch heette verzending "afwezig"). Een link in de footer of het menu is geen belofte.
+ */
+function infoSignaal(f: PaginaFeiten, re: RegExp, sitebreed: readonly string[]): string | null {
+  const bron = f.hoofdTekst ?? f.tekst;
+  const globaal = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  let sitebreedVondst: string | null = null;
+  for (const m of bron.matchAll(globaal)) {
+    const regel = regelRond(bron, m.index ?? 0) || m[0];
+    const opHome = sitebreed.some((t) => t.toLowerCase().includes(regel.toLowerCase()) || (t.toLowerCase().includes(m[0].toLowerCase()) && regel.length <= m[0].length + 2));
+    if (!opHome) return regel.slice(0, 100);
+    // Alleen met een hoofdgedeelte: zonder main kan de regel uit de footer of het menu komen.
+    if (!sitebreedVondst && f.hoofdTekst) sitebreedVondst = `${regel.slice(0, 90)} (sitebreed: staat ook op de homepage)`;
+  }
+  if (sitebreedVondst) return sitebreedVondst;
+  const balk = f.elementen.find((e) => e.soorten.includes("usp") && e.zichtbaar && e.bovenVouw && !(e.context ?? []).includes("footer") && re.test(e.tekst));
+  return balk ? `${balk.tekst.slice(0, 90)} (sitebrede balk bovenaan de pagina)` : null;
+}
+
+const BESCHRIJVING_KOP = /(specificaties|kenmerken|productinformatie|productbeschrijving|beschrijving|omschrijving|afmetingen|description|specifications|specs|dimensions|product details|details|about this|overview|features)/i;
+
 function pdpOordeel(p: PaginaMeting, k: KlantKenmerken, sitebreed: readonly string[]): WebsiteOordeel {
   const f = (p.feiten.desktop ?? p.feiten.mobiel)!;
-  const eigen = (re: RegExp) => eigenTekstMatch(f, re, sitebreed);
-  const prijsEl = metSoort(f, "prijs").find((e) => e.bovenVouw);
+  const info = (re: RegExp) => infoSignaal(f, re, sitebreed);
+  // De prijs: eerst de offer uit de JSON-LD, met het element op de pagina dat dat bedrag toont; nooit een bedrag van 0
+  // en nooit een prijs uit het mandje of de kop (jury 17 december 2026, derde ronde: "$0.00" uit het minimandje).
+  const offer = kiesOffer(f, k);
+  const prijsEls = metSoort(f, "prijs").filter((e) => {
+    const w = bedragUit(e.tekst);
+    const ctx = e.context ?? [];
+    return w !== null && w > 0 && !ctx.includes("mandje") && !ctx.includes("header");
+  });
+  const gelijk = offer ? prijsEls.filter((e) => Math.abs(bedragUit(e.tekst)! - offer.prijs) <= Math.max(0.01, offer.prijs * 0.005)) : [];
+  const prijsEl = gelijk.find((e) => e.bovenVouw) ?? gelijk[0] ?? (offer ? null : prijsEls.find((e) => e.bovenVouw));
+  const prijsBewijs = prijsEl ? bewijsEl(f, "prijs", prijsEl) : offer ? bewijsTekst(f, "prijs", `${offer.prijs}${offer.valuta ? ` ${offer.valuta}` : ""} (productgegevens, JSON-LD)`) : null;
+  const afbeeldingen = Math.max(f.afbeeldingen.groot, galerijAantal(f), f.jsonLd.productAfbeeldingen ?? 0);
+  const afbeeldingTekst = f.afbeeldingen.groot >= 3 ? `${f.afbeeldingen.groot} afbeeldingen van minstens 300 px`
+    : galerijAantal(f) >= 3 ? `galerij met ${galerijAantal(f)} productfoto's`
+    : (f.jsonLd.productAfbeeldingen ?? 0) >= 3 ? `${f.jsonLd.productAfbeeldingen} afbeeldingen in de productgegevens (JSON-LD)` : null;
+  const beschrijvingKop = f.tekstLengte >= 1500 ? (infoSignaal(f, BESCHRIJVING_KOP, []) ?? null) : null;
+  const beschrijving = beschrijvingKop ? bewijsTekst(f, "beschrijving", beschrijvingKop)
+    : (f.jsonLd.productBeschrijving ?? 0) >= 200 ? bewijsTekst(f, "beschrijving", `beschrijving van ${f.jsonLd.productBeschrijving} tekens in de productgegevens (JSON-LD)`) : null;
   const signalen: Array<{ naam: string; bewijs: Bewijs | null }> = [
-    { naam: "prijs", bewijs: prijsEl ? bewijsEl(f, "prijs", prijsEl) : null },
-    { naam: "voorraad", bewijs: f.jsonLd.beschikbaarheid ? bewijsTekst(f, "voorraad", `${f.jsonLd.beschikbaarheid} (JSON-LD)`) : bewijsTekst(f, "voorraad", eigen(TEKST.voorraad)) },
-    { naam: "levertijd", bewijs: bewijsTekst(f, "levertijd", eigen(TEKST.levertijd)) },
-    { naam: "verzending", bewijs: bewijsTekst(f, "verzending", eigen(TEKST.verzending)) },
-    { naam: "retour", bewijs: bewijsTekst(f, "retour", eigen(TEKST.retour)) },
-    { naam: "afbeeldingen", bewijs: f.afbeeldingen.groot >= 3 ? bewijsTekst(f, "afbeeldingen", `${f.afbeeldingen.groot} afbeeldingen van minstens 300 px`) : null },
-    { naam: "beschrijving", bewijs: f.tekstLengte >= 1500 ? bewijsTekst(f, "beschrijving", eigen(/(specificaties|kenmerken|productinformatie|productbeschrijving|beschrijving|description|specifications)/i)) : null },
-    { naam: "productreviews", bewijs: f.jsonLd.aggregateRating ? bewijsTekst(f, "productreviews", `AggregateRating (JSON-LD)`) : bewijsTekst(f, "productreviews", eigen(TEKST.ratingTekst)) },
+    { naam: "prijs", bewijs: prijsBewijs },
+    { naam: "voorraad", bewijs: f.jsonLd.beschikbaarheid ? bewijsTekst(f, "voorraad", `${f.jsonLd.beschikbaarheid} (JSON-LD)`) : bewijsTekst(f, "voorraad", info(TEKST.voorraad)) },
+    { naam: "levertijd", bewijs: bewijsTekst(f, "levertijd", info(TEKST.levertijd)) },
+    { naam: "verzending", bewijs: bewijsTekst(f, "verzending", info(TEKST.verzending)) },
+    { naam: "retour", bewijs: bewijsTekst(f, "retour", info(TEKST.retour)) },
+    { naam: "afbeeldingen", bewijs: afbeeldingen >= 3 && afbeeldingTekst ? bewijsTekst(f, "afbeeldingen", afbeeldingTekst) : null },
+    { naam: "beschrijving", bewijs: beschrijving },
+    { naam: "productreviews", bewijs: f.jsonLd.aggregateRating ? bewijsTekst(f, "productreviews", `AggregateRating (JSON-LD)`) : bewijsTekst(f, "productreviews", eigenTekstMatch(f, TEKST.ratingTekst, sitebreed)) },
   ];
-  const knop = f.elementen.find((e) => e.soorten.includes("cta") && e.zichtbaar && ctaIntentie(e.tekst) === "transactie");
+  // De koopknop: dezelfde keuze als #3 en #4, alleen een transactieknop (nooit "Checkout" uit het mandje).
+  const keuze = primaireCta(f, { ...k, conversie: "transactie" });
+  const knop = keuze && keuze.intentie === "transactie" ? keuze.dominant : null;
   const knopBewijs = bewijsEl(f, "winkelwagenknop", knop);
   const aanwezig = signalen.filter((s) => s.bewijs);
   const ontbreekt = signalen.filter((s) => !s.bewijs).map((s) => s.naam);
   const opmerkingen: string[] = [];
-  const paginaPrijs = f.jsonLd.productPrijs;
-  if (k.feedPrijs && paginaPrijs && isFeedProduct(k.feedTitel, f) && Math.abs(paginaPrijs - k.feedPrijs) / k.feedPrijs > 0.01) {
-    opmerkingen.push(`De prijs op de pagina (${paginaPrijs}) wijkt meer dan 1% af van de prijs in de productfeed (${k.feedPrijs}): risico op afkeuring in Merchant Center.`);
+  // Vergelijk de offer van het feeditem als die op de pagina staat (een andere getoonde variant mag anders kosten).
+  const paginaPrijs = offerVanFeeditem(f, k)?.prijs ?? offer?.prijs ?? null;
+  const ditProduct = isFeedProduct(k.feedTitel, f) || !!offerVanFeeditem(f, k);
+  if (k.feedPrijs && paginaPrijs && ditProduct && Math.abs(paginaPrijs - k.feedPrijs) / k.feedPrijs > 0.01) {
+    opmerkingen.push(k.feedPrijsProbleem
+      ? `De prijs op de pagina (${paginaPrijs}) wijkt meer dan 1% af van de prijs in de productfeed (${k.feedPrijs}), en Merchant Center meldt een prijsprobleem voor dit item: risico op afkeuring.`
+      : `De prijs op de pagina (${paginaPrijs}) wijkt af van de prijs in de productfeed (${k.feedPrijs}); Merchant Center meldt voor dit item geen prijsprobleem. Controleer de prijs van de getoonde variant en of de feed een actieprijs meestuurt.`);
   }
   const bewijs = [...aanwezig.map((s) => s.bewijs), knopBewijs];
   const telling = `${aanwezig.length} van 8 informatiesignalen op ${p.url}`;
   const mist = ontbreekt.length > 0 ? ` Ontbreekt: ${ontbreekt.join(", ")}.` : "";
   const prijs = signalen[0].bewijs;
   if (aanwezig.length <= 3 || !prijs || !knop) {
-    return uitkomst(5, "onvoldoende", `${telling}${!prijs ? ", geen prijs boven de vouw" : ""}${!knop ? ", geen in-winkelwagenknop" : ""}.${mist}`, bewijs, [], opmerkingen);
+    return uitkomst(5, "onvoldoende", `${telling}${!prijs ? ", geen prijs" : ""}${!knop ? ", geen koopknop (in winkelwagen of configurator)" : ""}.${mist}`, bewijs.length > 0 ? bewijs : [paginaBewijs(f, "gemeten_pagina")], [], opmerkingen);
   }
-  if (aanwezig.length >= 6 && signalen[5].bewijs) return uitkomst(5, "goed", `${telling}, met prijs, afbeeldingen en in-winkelwagenknop.${mist}`, bewijs, ["prijs", "afbeeldingen", "winkelwagenknop"], opmerkingen);
+  if (aanwezig.length >= 6 && signalen[5].bewijs) return uitkomst(5, "goed", `${telling}, met prijs, afbeeldingen en koopknop ("${knop.tekst}").${mist}`, bewijs, ["prijs", "afbeeldingen", "winkelwagenknop"], opmerkingen);
   return uitkomst(5, "voldoende", `${telling}.${mist}`, bewijs, [], opmerkingen);
 }
 
 function lpOordeel(p: PaginaMeting, k: KlantKenmerken, sitebreed: readonly string[]): WebsiteOordeel {
   const f = (p.feiten.desktop ?? p.feiten.mobiel)!;
-  const cta = primaireCta(f, true);
+  const cta = primaireCta(f, k);
   const vink = f.elementen.filter((e) => e.soorten.includes("vinklijst") || e.soorten.includes("usp"));
   const review = f.elementen.find((e) => e.soorten.includes("review") || e.soorten.includes("keurmerk"));
   const form = f.formulieren.reduce((a, x) => Math.max(a, x.velden), 0);
@@ -408,7 +674,7 @@ function lpOordeel(p: PaginaMeting, k: KlantKenmerken, sitebreed: readonly strin
   const telling = `${aanwezig.length} van ${meetbaar.length} signalen op de landingspagina ${p.url}`;
   const mist = ontbreekt.length > 0 ? ` Ontbreekt: ${ontbreekt.join(", ")}.` : "";
   const bewijs = aanwezig.map((s) => s.bewijs);
-  if (!cta || aanwezig.length <= 2) return uitkomst(5, "onvoldoende", `${telling}${!cta ? ", geen CTA" : ""}.${mist}`, bewijs);
+  if (!cta || aanwezig.length <= 2) return uitkomst(5, "onvoldoende", `${telling}${!cta ? ", geen CTA" : ""}.${mist}`, [...bewijs, paginaBewijs(f, "gemeten_pagina")]);
   // "Goed" eist een VASTE set (CTA, voordelen, social proof, en de kop tegen de advertenties als die te meten is), niet
   // de signalen die toevallig bewijs hadden: anders kon `uitkomst` nooit iets tegenhouden (review 17 december 2026).
   const vereist = ["cta", "voordelen", "social_proof", ...(signalen[0].meetbaar ? ["kop_past_bij_advertentie"] : [])];
@@ -472,12 +738,19 @@ export function controleerPlp(m: WebsiteMeting, k: KlantKenmerken): WebsiteOorde
   if (t.metPrijs === 0) return uitkomst(6, "onvoldoende", `Op de categoriepagina ${p.url} staan geen prijzen bij de ${t.aantal} producttegels.`, [bewijsEl(f, "tegels", element(f, t.elementId), `${t.aantal} tegels, geen met prijs`)]);
   const aantal = Math.max(t.aantal, productAantal(f.productTelling));
   const bewijs: Array<Bewijs | null> = [bewijsEl(f, "tegels", element(f, t.elementId), `${t.aantal} tegels, ${t.metPrijs} met prijs`)];
-  if (f.filters) bewijs.push(bewijsTekst(f, "filters", f.filters));
-  if (f.sorteren) bewijs.push(bewijsTekst(f, "sorteren", f.sorteren));
+  // Een filter of sorteerkeuze die alleen op een klassenaam herkend is (geen zichtbare tekst), is geen bewijs: hij telt
+  // niet als aanwezig voor "Goed" en niet als afwezig voor "Onvoldoende" (jury 17 december 2026, derde ronde).
+  const filtersBewijs = bewijsTekst(f, "filters", f.filters);
+  const sorterenBewijs = bewijsTekst(f, "sorteren", f.sorteren);
+  bewijs.push(filtersBewijs, sorterenBewijs);
   if (!f.filters && !f.sorteren && aantal > 24) return uitkomst(6, "onvoldoende", `${aantal} producten op ${p.url} zonder filters en zonder sorteren.`, bewijs);
   const eersteMobiel = mob?.tegels && mob.tegels.eersteY !== null && mob.tegels.eersteY < mob.hoogte ? element(mob, mob.tegels.elementId) : null;
   if (eersteMobiel) bewijs.push(bewijsEl(mob!, "eerste_product_mobiel", eersteMobiel));
-  const mist = [!f.filters ? "geen filters" : null, !f.sorteren ? "geen sorteren" : null, !eersteMobiel && mob ? "het eerste product staat op mobiel onder de vouw" : null].filter(Boolean);
+  const mist = [
+    !f.filters ? "geen filters" : !filtersBewijs ? "filters alleen in de code herkend (geen zichtbare tekst)" : null,
+    !f.sorteren ? "geen sorteren" : !sorterenBewijs ? "sorteren alleen in de code herkend (geen zichtbare tekst)" : null,
+    !eersteMobiel && mob ? "het eerste product staat op mobiel onder de vouw" : null,
+  ].filter(Boolean);
   const opmerkingen = mob ? [] : [nietGemetenOpmerking(p, "mobiel")];
   const vereist = ["tegels", "filters", "sorteren", "eerste_product_mobiel"];
   if (mist.length === 0 && mob) return uitkomst(6, "goed", `Categoriepagina met ${t.aantal} producttegels met prijs en afbeelding, filters en sorteren; het eerste product staat op mobiel boven de vouw.`, bewijs, vereist);
@@ -495,19 +768,38 @@ export interface GevondenUsp {
   bewijs: Bewijs;
 }
 
-/** De USP's op een pagina: elementen uit een USP-balk, vinklijst of USP-klasse met een categorie of een getal. */
+/** Een tekst om USP's mee te vergelijken: kleine letters, zonder leestekens en dubbele spaties. */
+function uspSleutel(t: string): string {
+  return t.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9%$€£]+/g, " ").trim();
+}
+
+/**
+ * De USP's op een pagina: elementen uit een USP- of aankondigingsbalk of vinklijst met een CATEGORIE (verzending,
+ * retour, garantie, korting, financiering, ...). Geen afteller, geen producttegel of productlink, geen menu- of
+ * mandjelink, niets uit de footer of een reviewwidget, en elke belofte één keer (jury 17 december 2026, derde ronde: de
+ * afteller, productnamen en "Live Chat" uit het menu telden als USP, en dezelfde USP stond er twee keer).
+ */
 export function uspsOp(f: PaginaFeiten): GevondenUsp[] {
-  const gezien = new Set<string>();
+  const gezien: string[] = [];
   const uit: GevondenUsp[] = [];
   for (const e of f.elementen) {
     if (!(e.soorten.includes("usp") || e.soorten.includes("vinklijst"))) continue;
-    const t = e.tekst.replace(/^[✓✔☑✅\s]+/, "").trim();
-    if (!t || gezien.has(t.toLowerCase())) continue;
+    if (e.soorten.includes("nav") || e.soorten.includes("tegel")) continue;
+    const ctx = e.context ?? [];
+    if (ctx.includes("footer") || ctx.includes("review") || ctx.includes("mandje")) continue;
+    if (e.href && (/\/products?\//i.test(e.href) || MANDJE_HREF.test(e.href) || /^javascript:/i.test(e.href))) continue;
+    if (e.hoogte > 200) continue;
+    // Een afteller is geen belofte; staat hij in dezelfde balk als de belofte, dan telt alleen de belofte.
+    const t = e.tekst.replace(/^[✓✔☑✅\s]+/, "").replace(new RegExp(AFTELLER.source, "gi"), " ").replace(/\s+/g, " ").trim();
+    if (t.length < 4) continue;
     const cats = uspCategorieenIn(t).map((c) => c.sleutel);
-    const generiek = GENERIEKE_USP.test(t);
-    if (cats.length === 0 && !isConcreet(t) && !generiek) continue;
-    gezien.add(t.toLowerCase());
-    uit.push({ tekst: t, categorieen: cats, concreet: isConcreet(t) && cats.length > 0, bovenVouw: e.bovenVouw && e.zichtbaar, bewijs: bewijsEl(f, "usp", e, t)! });
+    if (cats.length === 0) continue;
+    const sleutel = uspSleutel(t);
+    if (gezien.some((g) => g.includes(sleutel) || sleutel.includes(g))) continue;
+    gezien.push(sleutel);
+    const b = bewijsEl(f, "usp", e, t);
+    if (!b) continue;
+    uit.push({ tekst: t, categorieen: cats, concreet: isConcreet(t), bovenVouw: e.bovenVouw && e.zichtbaar, bewijs: b });
   }
   return uit;
 }
@@ -520,17 +812,24 @@ export function controleerUsps(m: WebsiteMeting): WebsiteOordeel {
   const convD = conv.map((p) => p.feiten.desktop).filter((f): f is PaginaFeiten => !!f);
   const homeUsps = homeD ? uspsOp(homeD) : [];
   const convUsps = convD.map(uspsOp).sort((a, b) => b.filter((u) => u.bovenVouw).length - a.filter((u) => u.bovenVouw).length)[0] ?? [];
-  const alle = [...homeUsps, ...convUsps, ...[home?.feiten.mobiel, ...conv.map((p) => p.feiten.mobiel)].filter((f): f is PaginaFeiten => !!f).flatMap(uspsOp)];
+  // Elke belofte één keer in de opsomming en het bewijs, ook als hij op meer pagina's staat.
+  const alle: GevondenUsp[] = [];
+  for (const u of [...homeUsps, ...convUsps, ...[home?.feiten.mobiel, ...conv.map((p) => p.feiten.mobiel)].filter((f): f is PaginaFeiten => !!f).flatMap(uspsOp)]) {
+    const k = uspSleutel(u.tekst);
+    if (!alle.some((x) => { const y = uspSleutel(x.tekst); return y.includes(k) || k.includes(y); })) alle.push(u);
+  }
   const opmerkingen: string[] = [];
   const mobielHome = home?.feiten.mobiel;
   if (homeUsps.some((u) => u.bovenVouw) && mobielHome && uspsOp(mobielHome).filter((u) => u.bovenVouw).length === 0) {
     opmerkingen.push("De USP's boven de vouw op desktop staan op mobiel niet boven de vouw (verborgen of weggevallen).");
   }
   if (alle.length === 0) {
-    const inTekst = [homeD, ...convD].filter((f): f is PaginaFeiten => !!f).flatMap((f) => uspCategorieenIn(f.tekst).map((c) => ({ f, c })));
-    if (inTekst.length === 0) return uitkomst(8, "onvoldoende", "Op de gemeten pagina's is geen enkele USP gevonden (geen USP-balk, vinklijst of herkenbare belofte over verzending, levertijd, retour, garantie en dergelijke).", [], [], opmerkingen);
+    const inTekst = [homeD, ...convD].filter((f): f is PaginaFeiten => !!f).flatMap((f) => uspCategorieenIn(f.hoofdTekst ?? f.tekst).map((c) => ({ f, c })));
+    if (inTekst.length === 0) return uitkomst(8, "onvoldoende", "Op de gemeten pagina's is geen enkele USP gevonden (geen USP-balk, vinklijst of herkenbare belofte over verzending, levertijd, retour, garantie, korting of financiering).", [homeD ? paginaBewijs(homeD, "gemeten_pagina") : null, convD[0] ? paginaBewijs(convD[0], "gemeten_pagina") : null], [], opmerkingen);
     const eerste = inTekst[0];
-    return uitkomst(8, "voldoende", `USP's alleen in de lopende tekst (${[...new Set(inTekst.map((x) => x.c.label))].join(", ")}), niet als USP-balk of vinklijst.`, [bewijsTekst(eerste.f, "usp", tekstMatch(eerste.f, eerste.c.patroon))], [], opmerkingen);
+    const bron = eerste.f.hoofdTekst ?? eerste.f.tekst;
+    const vondst = bron.match(eerste.c.patroon);
+    return uitkomst(8, "voldoende", `USP's alleen in de lopende tekst (${[...new Set(inTekst.map((x) => x.c.label))].join(", ")}), niet als USP-balk of vinklijst.`, [bewijsTekst(eerste.f, "usp", vondst ? regelRond(bron, vondst.index ?? 0) : null)], [], opmerkingen);
   }
   const homeBoven = homeUsps.filter((u) => u.bovenVouw);
   const convBoven = convUsps.filter((u) => u.bovenVouw);
@@ -540,12 +839,14 @@ export function controleerUsps(m: WebsiteMeting): WebsiteOordeel {
       [{ ...homeBoven[0].bewijs, signaal: "usp_home" }, { ...convBoven[0].bewijs, signaal: "usp_conversiepagina" }, { ...concreet.bewijs, signaal: "concrete_usp" }],
       ["usp_home", "usp_conversiepagina", "concrete_usp"], opmerkingen);
   }
+  const concreteOnder = alle.filter((u) => u.concreet);
   const waarom = [
     homeBoven.length < 3 ? `op de homepage ${homeBoven.length} boven de vouw` : null,
     conv.length === 0 ? "geen product- of landingspagina gemeten" : convBoven.length < 3 ? `op de product- of landingspagina ${convBoven.length} boven de vouw` : null,
-    !concreet ? "geen concrete USP (met een getal of voorwaarde)" : null,
+    !concreet ? (concreteOnder.length > 0 ? `de concrete belofte ("${concreteOnder[0].tekst}") staat niet boven de vouw` : "geen concrete belofte (gratis verzending vanaf een bedrag, retour binnen een aantal dagen, garantie, financiering of korting)") : null,
   ].filter(Boolean);
-  return uitkomst(8, "voldoende", `USP's gevonden (${alle.slice(0, 4).map((u) => `"${u.tekst}"`).join(", ")}), maar: ${waarom.join("; ")}.`, alle.slice(0, 3).map((u) => u.bewijs), [], opmerkingen);
+  const concreetTelling = `${alle.length} USP${alle.length === 1 ? "" : "'s"}, waarvan ${concreteOnder.length} concreet`;
+  return uitkomst(8, "voldoende", `${concreetTelling} (${alle.slice(0, 4).map((u) => `"${u.tekst}"`).join(", ")}), maar: ${waarom.join("; ")}.`, alle.slice(0, 3).map((u) => u.bewijs), [], opmerkingen);
 }
 
 /** Alle vaste controles behalve #7 (die vergelijkt met concurrenten, usp-vergelijk.ts). */

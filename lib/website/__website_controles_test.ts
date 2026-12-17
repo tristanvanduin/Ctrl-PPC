@@ -102,7 +102,8 @@ async function main() {
   const vaag = pagina(`${D}/offerte`, "lp", lpF("desktop", { elementen: [el("E1", ["cta"], "Lees meer", { breedte: 300, hoogte: 52, contrast: 6 })] }), null);
   assert(zie(controleerCta(m(vaag), lead)).score === "voldoende", "vage tekst als meest prominente: Voldoende");
   const geen = pagina(`${D}/offerte`, "lp", lpF("desktop", { elementen: [el("E1", ["cta"], "Vraag een offerte aan", { y: 1500, bovenVouw: false })] }), lpF("mobiel", { elementen: [] }));
-  assert(zie(controleerCta(m(geen), lead)).score === "onvoldoende", "geen CTA boven de vouw op desktop en mobiel: Onvoldoende");
+  const geenBoven = zie(controleerCta(m(geen), lead));
+  assert(geenBoven.score === "onvoldoende" && geenBoven.bewijs.some((b) => b.elementId === "E1"), "geen CTA boven de vouw op desktop en mobiel: Onvoldoende, met de CTA en zijn positie als bewijs");
   assert(zie(controleerCta(m(), lead)).score === "niet_beoordeeld", "niets gemeten: Niet beoordeeld");
 
   console.log("#5 informatie:");
@@ -116,8 +117,11 @@ async function main() {
   assert(iVold.score === "onvoldoende" || iVold.score === "voldoende", `PDP met weinig informatie zakt (${iVold.score})`);
   const middel = pdp({ afbeeldingen: { groot: 1, altSrc: [] }, jsonLd: { ...pdpD.jsonLd, aggregateRating: null }, tekst: "Vijgenboom € 49,95. Op voorraad. Gratis verzending. 30 dagen retour." , tekstLengte: 200 });
   assert(zie(controleerInformatie(m(middel), shop)).score === "voldoende", "4-5 signalen: Voldoende");
-  const prijsAnders = zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95, feedTitel: "Vijgenboom 120 cm" }));
-  assert((prijsAnders.opmerkingen ?? []).some((o) => /afkeuring in Merchant Center/.test(o)), "prijs wijkt >1% af van de feed: opmerking");
+  // Jury 17 december 2026, derde ronde: "risico op afkeuring" alleen als Merchant Center zelf een prijsprobleem meldt.
+  const prijsAnders = zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95, feedTitel: "Vijgenboom 120 cm", feedPrijsProbleem: true }));
+  assert((prijsAnders.opmerkingen ?? []).some((o) => /afkeuring/.test(o)), "prijs wijkt >1% af en Merchant Center meldt een prijsprobleem: risico op afkeuring");
+  const prijsAndersZonderProbleem = zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95, feedTitel: "Vijgenboom 120 cm" }));
+  assert((prijsAndersZonderProbleem.opmerkingen ?? []).some((o) => /geen prijsprobleem/.test(o) && /Controleer/.test(o)) && !(prijsAndersZonderProbleem.opmerkingen ?? []).some((o) => /afkeuring/.test(o)), "prijs wijkt af zonder melding in Merchant Center: controleer, geen afkeuringsrisico");
   assert(!(zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 49.95, feedTitel: "Vijgenboom 120 cm" })).opmerkingen ?? []).length, "gelijke prijs: geen opmerking");
   const lpLead = zie(controleerInformatie(m(pagina(`${D}/offerte`, "lp", lpF("desktop", {
     elementen: [el("E1", ["cta"], "Vraag een offerte aan", { breedte: 300, hoogte: 52, contrast: 6 }), el("E3", ["vinklijst"], "Gratis advies"), el("E4", ["vinklijst"], "Binnen 2 werkdagen reactie"), el("E5", ["vinklijst"], "15 jaar ervaring"), el("E6", ["review"], "9,2 uit 300 reviews")],
@@ -159,12 +163,17 @@ async function main() {
   const anderProduct = zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95, feedTitel: "Olijfboom in pot 80 cm" }));
   assert(!(anderProduct.opmerkingen ?? []).some((o) => /Merchant Center/.test(o)), "PDP van een ander product dan het feedproduct: geen prijsopmerking");
   assert(!(zie(controleerInformatie(m(pdp()), { ...shop, feedPrijs: 59.95 })).opmerkingen ?? []).length, "zonder feedtitel: geen vergelijking");
-  // (9) Een sitebrede belofte (ook op de homepage) is geen productsignaal.
+  // (9) Een sitebrede belofte (ook op de homepage) telt sinds 17 december 2026 (derde ronde) WEL, met de vermelding dat
+  // hij sitebreed is, als hij in een balk boven de vouw of in het hoofdgedeelte van de productpagina staat; een link in de
+  // footer of het menu niet.
   const bar = "Gratis verzending vanaf 50 euro. 30 dagen retour.";
   const pdpBar = pdp({ tekst: `Vijgenboom 120 cm. ${bar}`, tekstLengte: 2000, jsonLd: { ...pdpD.jsonLd, aggregateRating: null } });
   const zonderHome = zie(controleerInformatie(m(pdpBar), shop));
   const metHome = zie(controleerInformatie(m(pagina(`${D}/`, "home", leegFeiten(`${D}/`, "desktop", { tekst: `Welkom. ${bar}` }), null), pdpBar), shop));
-  assert(zonderHome.bewijs.some((b) => b.signaal === "retour") && !metHome.bewijs.some((b) => b.signaal === "retour" || b.signaal === "verzending"), "retour en verzending uit de sitebrede balk tellen niet als productsignaal");
+  assert(zonderHome.bewijs.some((b) => b.signaal === "retour") && metHome.bewijs.some((b) => b.signaal === "verzending" && /sitebre/.test(b.citaat)), "verzending uit de sitebrede balk boven de vouw telt mee, met de vermelding sitebreed");
+  const footerAlleen = pdp({ tekst: "Vijgenboom 120 cm. Retourbeleid", tekstLengte: 2000, hoofdTekst: "Vijgenboom 120 cm.", elementen: pdpD.elementen.filter((e) => !e.soorten.includes("usp")) });
+  const metFooter = zie(controleerInformatie(m(pagina(`${D}/`, "home", leegFeiten(`${D}/`, "desktop", { tekst: "Welkom. Retourbeleid" }), null), pagina(`${D}/vijg`, "pdp", footerAlleen.feiten.desktop!, null)), shop));
+  assert(!metFooter.bewijs.some((b) => b.signaal === "retour"), "een retourlink buiten het hoofdgedeelte (footer) telt niet als retourbelofte");
   const lpZonderSocial = zie(controleerInformatie(m(pagina(`${D}/offerte`, "lp", lpF("desktop", {
     elementen: [el("E1", ["cta"], "Vraag een offerte aan", { breedte: 300, hoogte: 52, contrast: 6 }), el("E3", ["vinklijst"], "Gratis advies"), el("E4", ["vinklijst"], "Binnen 2 werkdagen reactie"), el("E5", ["vinklijst"], "15 jaar ervaring")],
     telLink: "tel:0200000000", h1: "Zonnepanelen offerte", tekst: "Zonnepanelen offerte", formulieren: [],

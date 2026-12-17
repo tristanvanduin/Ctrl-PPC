@@ -87,6 +87,20 @@ export interface DomeinKandidaat {
 export interface CreatieKostenRij {
   final_urls: unknown;
   cost: number | null;
+  /** De campagne van de creatie: een landingspagina van alleen niet-actieve campagnes wordt overgeslagen. */
+  campaign_name?: string | null;
+}
+
+/**
+ * Een test- of kladpagina (een collectie "test-all", "copy-of-...", "draft"): geen pagina om een klant op te beoordelen
+ * (jury 17 december 2026, derde ronde: #6 mat een testcollectie).
+ */
+export function isTestAdres(url: string): boolean {
+  try {
+    return new URL(url).pathname.toLowerCase().split("/").some((deel) => /(^|[-_])(test|testing|tmp|temp|draft|copy-of|kopie|staging|dummy)([-_]|$)/.test(deel));
+  } catch {
+    return false;
+  }
 }
 
 export interface Startkeuze {
@@ -244,6 +258,12 @@ export function kiesStartpaginas(invoer: {
   creaties: readonly CreatieKostenRij[];
   domeinKosten?: readonly CreatieKostenRij[];
   campagneKosten?: readonly CampagneKostenRij[];
+  /**
+   * De namen van de campagnes die nu lopen. Met deze lijst valt een landingspagina die alleen kosten had in campagnes die
+   * nu niet lopen weg (jury 17 december 2026, derde ronde: een van de twee gemeten pagina's hoorde bij een gepauzeerde
+   * campagne); zonder lijst (of leeg) telt elke campagne, zoals voorheen.
+   */
+  actieveCampagnes?: ReadonlySet<string> | null;
 }): Startkeuze {
   const opgegeven = invoer.website ? normaliseerUrl(/^https?:\/\//i.test(invoer.website) ? invoer.website : `https://${invoer.website}`) : null;
   const keuze = opgegeven ? null : kiesHoofddomein({ eindadressen: invoer.eindadressen, creatieKosten: invoer.domeinKosten ?? invoer.creaties, campagneKosten: invoer.campagneKosten });
@@ -257,13 +277,19 @@ export function kiesStartpaginas(invoer: {
   }
   const homepage = opgegeven && isHomepage(opgegeven) ? opgegeven : `https://${hoofddomein}/`;
   const kosten = new Map<string, number>();
+  const actiefKosten = new Map<string, number>();
+  const actief = invoer.actieveCampagnes && invoer.actieveCampagnes.size > 0 ? invoer.actieveCampagnes : null;
   for (const r of invoer.creaties) {
     const urls = [...new Set(urlsUit(r.final_urls).map(normaliseerUrl).filter((u): u is string => !!u))];
     const c = Number(r.cost) || 0;
-    for (const u of urls) kosten.set(u, (kosten.get(u) ?? 0) + c / Math.max(1, urls.length));
+    const loopt = !actief || !r.campaign_name || actief.has(r.campaign_name);
+    for (const u of urls) {
+      kosten.set(u, (kosten.get(u) ?? 0) + c / Math.max(1, urls.length));
+      if (loopt) actiefKosten.set(u, (actiefKosten.get(u) ?? 0) + c / Math.max(1, urls.length));
+    }
   }
-  const landingspaginas = [...kosten.entries()]
-    .filter(([u, c]) => c > 0 && geregistreerdDomein(u) === hoofddomein && !isHomepage(u) && !isOverslaanPad(u))
+  const landingspaginas = [...(actief ? actiefKosten : kosten).entries()]
+    .filter(([u, c]) => c > 0 && geregistreerdDomein(u) === hoofddomein && !isHomepage(u) && !isOverslaanPad(u) && !isTestAdres(u))
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, MAX_LANDINGSPAGINAS)
     .map(([u]) => u);
@@ -304,7 +330,7 @@ const CATEGORIE_WOORD = /(categor|collect|shop|assortiment|producten|products|wi
 export function kandidaatPlp(home: PaginaFeiten, hoofddomein: string, al: ReadonlySet<string>): string | null {
   const links = home.nav.links
     .map((l) => ({ ...l, url: normaliseerUrl(l.href) }))
-    .filter((l): l is typeof l & { url: string } => !!l.url && geregistreerdDomein(l.url) === hoofddomein && !isHomepage(l.url) && !isOverslaanPad(l.url) && !al.has(l.url))
+    .filter((l): l is typeof l & { url: string } => !!l.url && geregistreerdDomein(l.url) === hoofddomein && !isHomepage(l.url) && !isOverslaanPad(l.url) && !isTestAdres(l.url) && !al.has(l.url))
     .filter((l) => !/(contact|over-ons|about|blog|faq|klantenservice|vacature|jobs|privacy|voorwaarden|terms)/i.test(l.url));
   return (links.find((l) => CATEGORIE_WOORD.test(l.url)) ?? links[0])?.url ?? null;
 }

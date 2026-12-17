@@ -3,6 +3,7 @@
 // als handmatig punt (de checklist van de PDF). #6 is "Niet van toepassing" bij een account dat geen webshop is,
 // ook zonder meting.
 
+import { geldigCitaat } from "@/lib/website/controles";
 import { MAX_LEEFTIJD_DAGEN, type WebsiteStand } from "@/lib/website/opslag";
 import { nietLeesbaarTekst, TIJDELIJKE_REDENEN, VASTE_REDENEN, type WebsiteAuditResultaat, type WebsitePunt, type WebsiteScore } from "@/lib/website/types";
 import type { AuditRunContext, AuditScore } from "./types";
@@ -58,10 +59,15 @@ export function websitePuntOordeel(stand: WebsiteStand | null | undefined, punt:
     return { score: "Niet beoordeeld", comments: `${o.toelichting} (${pogingVervolg(stand.resultaat)})`, confidence: "low", handmatig: true };
   }
   const o = stand.resultaat.oordelen[punt];
-  const score = SCORE[o.score];
-  const bewijs = o.bewijs.slice(0, 2).map((b) => `"${b.citaat.slice(0, 60)}" (${b.viewport}, ${b.url})`);
+  // Een meting van vóór 17 december 2026 (derde ronde) kan nog "div", een rij CSS-klassen of een leeg citaat als bewijs
+  // hebben: die tonen we niet, en een Onvoldoende zonder enig echt bewijs wordt "Niet beoordeeld" (de meting van na die
+  // dag geeft er nooit een, controles.ts).
+  const echt = o.bewijs.filter((b) => geldigCitaat(b.citaat));
+  const zonderBewijs = o.score === "onvoldoende" && echt.length === 0;
+  const score = zonderBewijs ? "Niet beoordeeld" : SCORE[o.score];
+  const bewijs = echt.slice(0, 2).map((b) => `"${b.citaat.slice(0, 60)}" (${b.viewport}, ${b.url})`);
   const delen = [
-    o.toelichting,
+    zonderBewijs ? `Niet beoordeeld: de meting wees op een tekortkoming (${o.toelichting.replace(/\.$/, "")}), maar er is geen element of citaat als bewijs vastgelegd.` : o.toelichting,
     ...(o.opmerkingen ?? []),
     o.visueel ?? null,
     bewijs.length > 0 ? `Bewijs: ${bewijs.join("; ")}.` : null,
