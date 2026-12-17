@@ -20,6 +20,7 @@ import { lastCompleteMonth, addMonths } from "@/lib/period/period-range";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "period_evaluation_v1";
 const SOP_TYPE = "period_evaluation";
@@ -114,8 +115,8 @@ export async function POST(request: NextRequest) {
     fetchClientContext(supabase, clientId),
   ]);
 
-  if (monthlyRes.error) return Response.json({ error: `Maanddata laden faalde: ${monthlyRes.error.message}` }, { status: 500 });
-  if (hypothesisRes.error) return Response.json({ error: `Hypotheses laden faalde: ${hypothesisRes.error.message}` }, { status: 500 });
+  if (monthlyRes.error) return rustigFoutAntwoord("api/analysis/period-evaluation (Maanddata laden faalde)", monthlyRes.error);
+  if (hypothesisRes.error) return rustigFoutAntwoord("api/analysis/period-evaluation (Hypotheses laden faalde)", hypothesisRes.error);
   const months: PeriodMonthRow[] = (monthlyRes.data ?? []).map((r) => ({
     month: String(r.month).slice(0, 7),
     cost: Number(r.cost ?? 0),

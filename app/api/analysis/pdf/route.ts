@@ -23,6 +23,8 @@ import {
 } from "@/lib/progress/server";
 import { gestartDoorUitVerzoek } from "@/lib/progress/gestart-door";
 import { logger } from "@/lib/logger";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { rustigeZin, korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 // sop_analysis_output/agency_analysis_output slaan "output" op als tekst (soms al als object
 // terugkomend via de Supabase-client, afhankelijk van de kolomconfiguratie) -- zelfde
@@ -354,7 +356,7 @@ export async function GET(request: NextRequest) {
       await markProgressCompleted(supabase, {
         jobId,
         message: "SOP PDF gereed (niet blijvend opgeslagen: upload mislukt).",
-        metadata: { sop_type: sopType, storage_error: uploadError.message },
+        metadata: { sop_type: sopType, storage_error: korteTechnischeRegel(uploadError) },
       });
       return new Response(new Uint8Array(pdfBuffer), {
         headers: {
@@ -424,8 +426,8 @@ export async function GET(request: NextRequest) {
     logger.error("[sop-pdf] Generation failed:", err);
     await markProgressFailed(supabase, {
       jobId,
-      errorMessage: err instanceof Error ? err.message : "PDF generatie mislukt",
+      errorMessage: rustigeZin(err),
     });
-    return Response.json({ error: err instanceof Error ? err.message : "PDF generatie mislukt" }, { status: 500 });
+    return rustigFoutAntwoord("api/analysis/pdf", err);
   }
 }

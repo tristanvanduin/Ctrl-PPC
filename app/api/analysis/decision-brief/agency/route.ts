@@ -19,6 +19,7 @@ import {
   type AgencyPortfolioBrief,
 } from "@/lib/analysis/decision-brief";
 import { renderAgencyPortfolioBriefPdf } from "@/lib/analysis/decision-brief-pdf-renderer";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /** GET /api/analysis/decision-brief/agency?agency_id=xxx&format=pdf|md (default pdf) */
 export async function GET(request: NextRequest) {
@@ -43,10 +44,7 @@ export async function GET(request: NextRequest) {
   } catch (e) {
     const dataFout = dataFoutNaarResponse(e);
     if (dataFout) return dataFout;
-    return Response.json(
-      { error: "Agency portfolio brief kon niet worden opgebouwd", detail: e instanceof Error ? e.message : String(e) },
-      { status: 500 }
-    );
+    return rustigFoutAntwoord("decision-brief agency", e);
   }
   if (!brief) {
     return Response.json(

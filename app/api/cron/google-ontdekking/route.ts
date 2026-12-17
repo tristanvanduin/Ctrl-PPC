@@ -16,6 +16,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { ontdekAlleBureaus } from "@/lib/tenancy/google-automatisch";
 import { leesOntdekPlanning } from "@/lib/sync/nacht-stand-lezen";
 import { ontdekkingKeuze } from "@/lib/sync/nacht-tijdzone";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export const dynamic = "force-dynamic";
 // Geen nieuw bureau meer na 240 s (NACHT_STOP_MS), elk bureau hoogstens 45 s; juridisch G8: <= 600.
@@ -48,6 +49,6 @@ export async function GET(request: NextRequest) {
     if (alleenBureaus.length === 0) return Response.json({ timestamp: new Date().toISOString(), ok: true, droog, bureaus: [], doorgeschoven: [], wachten, planning: "tijdzone" });
   }
   const uit = await ontdekAlleBureaus(db, { agencyId, droog, alleenBureaus });
-  if (!uit.ok) return Response.json({ error: uit.error ?? "ontdekking mislukt" }, { status: 500 });
+  if (!uit.ok) return rustigFoutAntwoord("api/cron/google-ontdekking", uit.error ?? "ontdekking mislukt");
   return Response.json({ timestamp: new Date().toISOString(), ...uit, wachten, planning: alleenBureaus ? "tijdzone" : "alle" });
 }

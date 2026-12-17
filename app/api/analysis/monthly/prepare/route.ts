@@ -5,6 +5,7 @@ import {
   savePreparedContext,
 } from "@/lib/analysis/monthly-prepared-context";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function POST(request: NextRequest) {
   const supabase = getSupabase();
@@ -37,8 +38,6 @@ export async function POST(request: NextRequest) {
       analysis_date: prepared.analysis_date,
     });
   } catch (error) {
-    return Response.json({
-      error: error instanceof Error ? error.message : "Prepared context opbouw mislukt",
-    }, { status: 500 });
+    return rustigFoutAntwoord("api/analysis/monthly/prepare", error);
   }
 }

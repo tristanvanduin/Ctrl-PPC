@@ -13,6 +13,7 @@ import { today, addDays } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "meta_funnel_v1";
 const SOP_TYPE = "meta_funnel";
@@ -87,7 +88,7 @@ export async function POST(request: NextRequest) {
       output, model_used: "deterministisch", tokens_used: 0, step_number: 1, step_name: "Meta funnel",
     },
   });
-  if (saveError) return Response.json({ error: "Opslaan mislukt", detail: saveError }, { status: 500 });
+  if (saveError) return rustigFoutAntwoord("meta-funnel (opslaan)", saveError);
 
   const proposals: SprintHypothesisRow[] = facts.worst
     ? [{

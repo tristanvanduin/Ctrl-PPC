@@ -12,6 +12,7 @@ import { canAccessClient } from "@/lib/auth/roles";
 import { synckandidaten } from "@/lib/tenancy/klanten";
 import { datastandVoorBureau, samenvatDatastanden } from "@/lib/sync/datastand";
 import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function GET() {
   const auth = await requireCapability("client:read");
@@ -33,6 +34,6 @@ export async function GET() {
       klanten: standen.map((s) => ({ clientId: s.clientId, naam: s.naam, toestand: s.stand.toestand, laatsteMaand: s.stand.laatsteMaand, laatsteGeslaagdeSync: s.stand.laatsteGeslaagdeSync })),
     });
   } catch (e) {
-    return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Onbekende fout" }, { status: 500 });
+    return dataFoutNaarResponse(e) ?? rustigFoutAntwoord("api/sync/datastand", e);
   }
 }

@@ -18,6 +18,9 @@ function check(label: string, cond: boolean, detail = ""): void {
   else { failed += 1; console.error(`  FAIL  ${label}  ${detail}`); }
 }
 
+// De lichamen van de antwoorden (async) worden aan het eind getoetst: geen top-level await in dit bestand (cjs).
+let lichamen: Promise<[Record<string, unknown>, Record<string, unknown>]> | null = null;
+
 console.log("eis: een queryfout is een fout, geen lege uitkomst");
 {
   check("data komt door", eis({ data: [1, 2], error: null }, "x").length === 2);
@@ -29,7 +32,9 @@ console.log("eis: een queryfout is een fout, geen lege uitkomst");
     check("fout gooit DataLaagFout", e instanceof DataLaagFout);
     check("met context en oorzaak", String(e).includes("tabel-y") && String(e).includes("kolom bestaat niet"));
     const res = dataFoutNaarResponse(e);
-    check("en wordt een 500 met uitleg", res !== null && res.status === 500);
+    check("en wordt een 500", res !== null && res.status === 500);
+    const beheer = dataFoutNaarResponse(e, true);
+    lichamen = Promise.all([res ? res.json() : {}, beheer ? beheer.json() : {}]) as Promise<[Record<string, unknown>, Record<string, unknown>]>;
   }
   check("andere fouten gaan niet mee", dataFoutNaarResponse(new Error("los")) === null);
 }
@@ -60,6 +65,13 @@ console.log("\nmaandhulpjes: de -01-val kan niet meer");
 }
 
 async function asyncDeel(): Promise<void> {
+  console.log("\ndataFoutNaarResponse: geen ruwe databasetekst (17 december 2026)");
+  {
+    const [lichaam, beheerLichaam] = lichamen ? await lichamen : [{}, {}];
+    check("zonder de ruwe databasetekst voor een gebruiker", lichamen !== null && !JSON.stringify(lichaam).includes("kolom bestaat niet") && typeof lichaam.error === "string", JSON.stringify(lichaam));
+    check("een platformbeheerder krijgt de korte regel met de databron", String(beheerLichaam.technisch).includes("tabel-y"), JSON.stringify(beheerLichaam));
+  }
+
   console.log("\nalleRijen: pagineert langs de cap en meldt afkap");
 
   // Nepbron met 2500 rijen in pagina's van max 1000.

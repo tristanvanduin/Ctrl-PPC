@@ -12,7 +12,7 @@ import { metLivePlafond, operatiesUitSleutel, tellerSleutel } from "@/lib/sync/l
 import { leesAuditInstellingen, AUDIT_INSTELLINGEN_OPERATIES, INSTELLING_NIET_OPGEHAALD } from "./live-uitzondering";
 import { recordFetchFailure } from "@/lib/api/fetch-failures";
 import { lijstDepsOnderPlafond, lijstNietNu, LijstNietNu } from "@/lib/tenancy/google-lijst-plafond";
-import { korteTechnischeRegel, rustigFoutLichaam, RUSTIGE_MELDING } from "./rustige-fout";
+import { FOUT_ZINNEN, korteTechnischeRegel, rustigFoutLichaam, RUSTIGE_MELDING } from "./rustige-fout";
 import { conversieactieUitTabel } from "./conversieacties-uit-db";
 import { zoektermenUitDb, tekstLijst, advertentietekstenUitDb, landenMetKostenUitDb } from "./zoektermen-uit-db";
 import { GOOGLE_DAGQUOTA, MAX_ONTDEK_OPERATIES_PER_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
@@ -182,7 +182,9 @@ async function main() {
   {
     const ruw = new Error("Google Ads API error (429): RESOURCE_EXHAUSTED quotaError.RESOURCE_EXHAUSTED: Number of operations for explorer access, retry 61211s {\"error\":{\"code\":429,\"details\":[{}]}}");
     const gebruiker = rustigFoutLichaam(ruw, false);
-    check("een gebruiker ziet de rustige zin, zonder technische regel", gebruiker.error === RUSTIGE_MELDING && !("technisch" in gebruiker));
+    // Sinds 17 december 2026 herkend als het Google-quotum (lib/google-db/rustige-fout.ts, herkenFout): een eigen
+    // code en vaste zin, nog steeds zonder Google-tekst, statuscode of quotumgetal.
+    check("een gebruiker ziet de vaste zin van het quotum, zonder technische regel", gebruiker.error === FOUT_ZINNEN.google_quotum && gebruiker.code === "google_quotum" && !("technisch" in gebruiker) && !/Google Ads API|429|RESOURCE_EXHAUSTED|\{/.test(gebruiker.error), JSON.stringify(gebruiker));
     check("de rustige zin noemt geen Google-fout", !/Google Ads API|429|RESOURCE_EXHAUSTED|\{/.test(RUSTIGE_MELDING));
     const beheer = rustigFoutLichaam(ruw, true);
     check("een platformbeheerder krijgt één korte regel, zonder JSON", typeof beheer.technisch === "string" && beheer.technisch.includes("429") && !beheer.technisch.includes("{") && beheer.technisch.length <= 160, beheer.technisch);

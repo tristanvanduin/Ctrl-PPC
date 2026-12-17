@@ -13,6 +13,8 @@ import { verwerkGoogleToegang } from "@/lib/sync/toegangsfout";
 import { syncAntwoordStatus } from "@/lib/sync/sync-knop";
 import { lopendeSync } from "@/lib/sync/eerste-sync";
 import { dagquotumOp, quotumMelding } from "@/lib/sync/quotum";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { korteTechnischeRegel, rustigeZin, RUSTIGE_MELDING } from "@/lib/google-db/rustige-fout";
 
 export const maxDuration = 120; // 2 minutes for full sync
 
@@ -100,13 +102,15 @@ export async function POST(request: NextRequest) {
     // met dezelfde zin als `quotumMelding` erbij.
     const quotumTekst = result.quotum ? quotumMelding(result.quotum) : null;
     return Response.json(
-      result.status === "failed" ? { ...result, error: quotumTekst ?? result.errorSummary ?? "Sync mislukt" } : { ...result, quotumMelding: quotumTekst },
+      result.status === "failed" ? { ...result, error: quotumTekst ?? korteTechnischeRegel(result.errorSummary ?? "Sync mislukt") } : { ...result, quotumMelding: quotumTekst },
       { status: syncAntwoordStatus(result) },
     );
   } catch (err) {
+    // Alleen de platformbeheerder of de cron komt hier (vereisSyncRecht): de korte regel, nooit de ruwe tekst.
     const melding = err instanceof Error ? err.message : "Sync mislukt";
     const quotum = dagquotumOp(melding);
-    return Response.json({ error: quotum ? quotumMelding(quotum) : melding }, { status: quotum ? 429 : 500 });
+    if (quotum) return Response.json({ error: quotumMelding(quotum) }, { status: 429 });
+    return rustigFoutAntwoord("api/sync", err);
   }
 }
 
@@ -149,7 +153,8 @@ export async function GET(request: NextRequest) {
   try {
     datastand = await datastandVoorKlant(supabase, clientId);
   } catch (e) {
-    datastandFout = e instanceof Error ? e.message : String(e);
+    console.error(`[sync GET] datastand ${clientId}: ${e instanceof Error ? e.message : String(e)}`);
+    datastandFout = rustigeZin(e, RUSTIGE_MELDING);
   }
 
   // Per bron van de wekelijkse laag en de maandlaag: wanneer laatst volledig opgehaald (lib/sync/wekelijkse-laag.ts).
@@ -163,6 +168,6 @@ export async function GET(request: NextRequest) {
     datastand,
     datastandFout,
     bronStanden: laagstand.bronnen,
-    bronStandenFout: laagstand.fout,
+    bronStandenFout: laagstand.fout ? (console.error(`[sync GET] laagstand ${clientId}: ${laagstand.fout}`), RUSTIGE_MELDING) : null,
   });
 }

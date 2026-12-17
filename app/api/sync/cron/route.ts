@@ -21,6 +21,8 @@ import { nachtsyncKeuze, begrensOpQuotumdag, kanaalUur, KANAAL_UUR_UTC, type Nac
 import { leesNachtStand, leesCronRunsDezeQuotumdag, leesQuotumOpRijen, leesDagquotumRunsDezeQuotumdag, CRON_EERSTE_SYNC_TYPE } from "@/lib/sync/nacht-stand-lezen";
 import { ruimVastgelopenCronRuns } from "@/lib/sync/cron-sporen";
 import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 /**
  * GET /api/sync/cron — Nightly scheduled sync for all active clients.
@@ -137,7 +139,7 @@ export async function GET(request: NextRequest) {
         laatstePoging.set(String(r.client_id ?? ""), r.last_sync_at ? String(r.last_sync_at) : null);
       }
     } catch (e) {
-      return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Onbekende fout" }, { status: 500 });
+      return dataFoutNaarResponse(e) ?? rustigFoutAntwoord("api/sync/cron", e);
     }
   }
   const gesorteerd = sorteerOpStaleness(kandidaten, laatsteSync);
@@ -312,10 +314,12 @@ export async function GET(request: NextRequest) {
         credentials: cred.credentials,
       });
 
-      return { clientId: client.clientId, status: result.status, rows: result.totalRowsWritten, quotum: result.quotum, ...(result.quotum ? { error: result.errorSummary?.slice(0, 300) ?? "dagquotum op" } : {}) };
+      return { clientId: client.clientId, status: result.status, rows: result.totalRowsWritten, quotum: result.quotum, ...(result.quotum ? { error: result.errorSummary ? korteTechnischeRegel(result.errorSummary) : "dagquotum op" } : {}) };
     } catch (err) {
+      // Het antwoord van de cron staat in de Vercel-logs: de korte regel zonder geheimen; de melding in de log.
       const melding = err instanceof Error ? err.message : "Onbekende fout";
-      return { clientId: client.clientId, status: "failed", rows: 0, error: melding, quotum: dagquotumOp(melding) };
+      console.error(`[sync/cron] ${client.clientId}: ${melding}`);
+      return { clientId: client.clientId, status: "failed", rows: 0, error: korteTechnischeRegel(err), quotum: dagquotumOp(melding) };
     }
   }
 
@@ -394,12 +398,13 @@ export async function GET(request: NextRequest) {
         kanaalGefaald++;
         kanaalResults.push({
           clientId, kanaal, status: "failed",
-          detail: uitkomst.soort === "klaar" ? uitkomst.failed.join("; ").slice(0, 300) : uitkomst.melding,
+          detail: korteTechnischeRegel(uitkomst.soort === "klaar" ? uitkomst.failed.join("; ") : uitkomst.melding),
         });
       }
     } catch (err) {
       kanaalGefaald++;
-      kanaalResults.push({ clientId, kanaal, status: "failed", detail: err instanceof Error ? err.message : "Onbekende fout" });
+      console.error(`[sync/cron] ${kanaal} ${clientId}: ${err instanceof Error ? err.message : String(err)}`);
+      kanaalResults.push({ clientId, kanaal, status: "failed", detail: korteTechnischeRegel(err) });
     }
   }
 

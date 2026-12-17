@@ -65,6 +65,8 @@ import { leesPeildatum, leesMaxEuro, terugtestWeigering } from "@/lib/terugtest/
 import { vereisTerugtestToegang } from "@/lib/terugtest/toegang";
 import { draaiTerugtest } from "@/lib/terugtest/run";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { rustigeZin } from "@/lib/google-db/rustige-fout";
 
 // Zelfde reden als app/api/analysis/monthly/route.ts: zonder dit valt de route terug op Vercel's
 // (veel kortere) platformdefault en breekt een lange analyse af met een platte foutpagina i.p.v.
@@ -201,7 +203,7 @@ async function runGoogleBiWeeklyAnalysis(supabase: SupabaseClient, apiKey: strin
     const freshness = await checkDataFreshness(supabase, clientId);
     await markProgressFailed(supabase, {
       jobId,
-      errorMessage: freshness.message,
+      errorMessage: rustigeZin(freshness),
     });
     return Response.json({
       error: freshness.message,
@@ -1634,8 +1636,8 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     await markProgressFailed(supabase, {
       jobId,
-      errorMessage: err instanceof Error ? err.message : "Onbekende fout",
+      errorMessage: rustigeZin(err),
     });
-    return Response.json({ error: err instanceof Error ? err.message : "Onbekende fout" }, { status: 500 });
+    return rustigFoutAntwoord("api/analysis/biweekly", err);
   }
 }

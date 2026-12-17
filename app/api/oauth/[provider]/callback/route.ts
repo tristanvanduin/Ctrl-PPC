@@ -21,6 +21,7 @@ import { exchangeMetaAuthCode } from "@/lib/api/meta-oauth";
 import { bewaarMetaKoppeling } from "@/lib/meta/gegevensverwijdering";
 import { exchangeLinkedInAuthCode } from "@/lib/api/linkedin-oauth";
 import { redirectUriFor } from "../start/route";
+import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 export const dynamic = "force-dynamic";
 
@@ -194,7 +195,9 @@ export async function GET(req: NextRequest, context: { params: Promise<{ provide
     res.cookies.delete(`oauth_state_${provider}`);
     return res;
   } catch (e) {
-    const fout = e instanceof Error ? e.message : String(e);
+    console.error(`[oauth ${provider}] callback mislukt: ${e instanceof Error ? e.message : String(e)}`);
+    // last_error is zichtbaar in Instellingen en Beheer: de korte regel zonder geheimen (lib/google-db/rustige-fout.ts).
+    const fout = korteTechnischeRegel(e);
     try {
       await markeerKoppelingFout(supabase, agencyId, provider, fout);
     } catch {

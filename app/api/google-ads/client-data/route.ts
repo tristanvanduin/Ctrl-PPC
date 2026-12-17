@@ -7,6 +7,7 @@ import { bouwGoogleClientData, leesGoogleDbRijen } from "@/lib/google-db/client-
 import { leesLandData } from "@/lib/google-db/landen-uit-db";
 import { leesWaardeSignaal } from "@/lib/google-db/waarde-signaal";
 import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { RUSTIGE_MELDING } from "@/lib/google-db/rustige-fout";
 import { logger } from "@/lib/logger";
 
 /**
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
   if (geweigerd) return geweigerd;
 
   const sb = getSupabaseAdmin();
-  if (!sb) return rustigFoutAntwoord("client-data", new Error("Supabase niet geconfigureerd"));
+  if (!sb) return rustigFoutAntwoord("client-data", new Error("Supabase niet geconfigureerd"), 500, { zin: RUSTIGE_MELDING });
 
   // ?alleen=waarde: alleen het oordeel of de conversiewaarde betekenisvol is (lib/indeling/waarde-betekenisvol.ts).
   // Apart en op verzoek, niet bij elke aanroep: het telt alleen bij een leadklant met omzet (de hook vraagt het dan,
@@ -51,7 +52,7 @@ export async function GET(request: NextRequest) {
     try {
       return Response.json(await seededDemoClientData(sb, clientId));
     } catch (error) {
-      return rustigFoutAntwoord("client-data demo", error);
+      return rustigFoutAntwoord("client-data demo", error, 500, { zin: RUSTIGE_MELDING });
     }
   }
 
@@ -68,6 +69,6 @@ export async function GET(request: NextRequest) {
     const landen = await leesLandData(sb, clientId, campagneNamen);
     return Response.json({ ...antwoord, ...landen });
   } catch (error) {
-    return rustigFoutAntwoord("client-data", error);
+    return rustigFoutAntwoord("client-data", error, 500, { zin: RUSTIGE_MELDING });
   }
 }

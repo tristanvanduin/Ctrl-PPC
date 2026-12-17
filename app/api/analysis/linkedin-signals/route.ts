@@ -33,6 +33,7 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { eis, alleRijen, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import { resolveChannelConversionConfig, selectedConversionLabels, sumSelectedConversions } from "@/lib/analysis/channel-conversion-config";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // LinkedIn-pivot → leesbare demografische dimensie voor de segment-efficiëntie-detector.
 const PIVOT_TO_DIM: Record<string, string> = {
@@ -215,7 +216,7 @@ export async function POST(request: NextRequest) {
       step_name: "LinkedIn-signalen",
     },
   });
-  if (saveError) return Response.json({ error: "Opslaan mislukt", detail: saveError }, { status: 500 });
+  if (saveError) return rustigFoutAntwoord("linkedin-signals (opslaan)", saveError);
 
   await saveSignalHypotheses(supabase, merged.triggered, "linkedin_signals", { clientId, analysisId: null });
 

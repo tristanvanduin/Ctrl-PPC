@@ -23,6 +23,7 @@
 // deze fouten niet meer maken; routes die hem omzeilen vallen op in review.
 
 import { lastCompleteMonth } from "@/lib/period/period-range";
+import { ALGEMENE_MELDING, rustigFoutLichaam } from "@/lib/google-db/rustige-fout";
 
 /** Een databankfout mét de plek waar hij optrad — voor een 500 die iets uitlegt. */
 export class DataLaagFout extends Error {
@@ -70,15 +71,15 @@ export async function alleRijen<T>(
 }
 
 /**
- * DataLaagFout → een 500 die zegt wélke databron faalde; al het andere gooit door.
- * Gebruik in het catch-blok van de route, vóór de generieke afhandeling.
+ * DataLaagFout → een 500; al het andere gooit door. Gebruik in het catch-blok van de route, vóór de
+ * generieke afhandeling. Sinds 17 december 2026 zonder de ruwe databasetekst (lib/google-db/rustige-fout.ts):
+ * de gebruiker krijgt de vaste zin, een platformbeheerder (`isPlatform`, als de route dat weet) de korte
+ * technische regel met de databron erbij; de volledige melding gaat naar de serverlog.
  */
-export function dataFoutNaarResponse(e: unknown): Response | null {
+export function dataFoutNaarResponse(e: unknown, isPlatform = false): Response | null {
   if (e instanceof DataLaagFout) {
-    return Response.json(
-      { error: `Databron faalde (${e.context})`, detail: e.oorzaak },
-      { status: 500 }
-    );
+    console.error(`[databron] ${e.context}: ${e.oorzaak}`);
+    return Response.json(rustigFoutLichaam(e, isPlatform, ALGEMENE_MELDING), { status: 500 });
   }
   return null;
 }

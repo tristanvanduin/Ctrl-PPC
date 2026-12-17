@@ -10,6 +10,7 @@ import { computePmaxScorecard, type PmaxCampaignMonthlyRow, type PmaxPlacementRo
 import type { AssetRegel } from "@/lib/pmax/assetdekking";
 import type { NetworkRow } from "@/lib/pmax/network-split";
 import { eis, dataFoutNaarResponse, lopendeMaandStart } from "@/lib/analysis/db-veilig";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Zelfde venster als lib/analysis/pmax-expert-layer.ts: twaalf maanden voor asset-/netwerk-/
 // placementdata, zodat deze route niet stilzwijgend afwijkt van de signalen die dezelfde tabellen
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
     .select("campaign_id, campaign_name")
     .eq("client_id", clientId)
     .eq("campaign_type", "PERFORMANCE_MAX");
-  if (metaError) return Response.json({ error: metaError.message }, { status: 500 });
+  if (metaError) return rustigFoutAntwoord("api/analysis/pmax-scorecard", metaError);
 
   const pmaxCampaigns = pmaxMeta ?? [];
   if (pmaxCampaigns.length === 0) {

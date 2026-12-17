@@ -16,6 +16,7 @@ import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { compareScorecards, type DeterministicScorecard } from "@/lib/eval/scorecard";
 import { buildComparisonMarkdown, buildDifferencesPrompt, TopDifferencesSchema, type TopDifference } from "@/lib/eval/comparison-report";
 import type { JudgeRunResult } from "@/lib/eval/replay-core";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 interface EvalRunRow {
   id: number;
@@ -55,7 +56,7 @@ export async function POST(request: NextRequest) {
     .from("eval_runs")
     .select("id, model, fixture_set, scorecard, judge_result")
     .in("id", [body.run_id_a, body.run_id_b]);
-  if (runError) return Response.json({ error: `Runs laden faalde: ${runError.message}` }, { status: 500 });
+  if (runError) return rustigFoutAntwoord("api/eval/compare (Runs laden faalde)", runError);
 
   const runA = (runRows ?? []).find((r) => r.id === body.run_id_a) as EvalRunRow | undefined;
   const runB = (runRows ?? []).find((r) => r.id === body.run_id_b) as EvalRunRow | undefined;

@@ -22,6 +22,7 @@ import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Zelfde reden als app/api/analysis/monthly/route.ts: zonder dit valt de route terug op Vercel's
 // (veel kortere) platformdefault en breekt een lange analyse af met een platte foutpagina i.p.v.
@@ -132,6 +133,6 @@ export async function POST(request: NextRequest) {
     if (f) return f;
     // Wél JSON en geen doorgooi: de aanroepers (UI-knop, cron) lezen `error` uit de body; een
     // platte Next-foutpagina leest daar als "Unexpected token" — zie de maxDuration-toelichting.
-    return Response.json({ error: e instanceof Error ? e.message : "Synthese mislukt" }, { status: 500 });
+    return rustigFoutAntwoord("api/analysis/cross-channel-synthesis", e);
   }
 }

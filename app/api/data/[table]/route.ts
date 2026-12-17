@@ -20,6 +20,7 @@ import { leesFoutAntwoord } from "@/lib/data-access/lees-fout";
 import { beslisserVan, stempelBeslissing, type HuidigeStand } from "@/lib/learning/beslis-stempel";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
 import { kanaalFilterPostgrest } from "@/lib/insights/channel-of";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /** De stand van precies een sprint_hypotheses-rij, of undefined als dat niet vast te stellen is. */
 async function huidigeHypotheseStand(match: Record<string, unknown> | undefined): Promise<HuidigeStand | undefined> {
@@ -118,7 +119,7 @@ export async function POST(request: Request, context: { params: Promise<{ table:
           ? await filtered(from.update(check.values)).select()
           : await filtered(from.delete()).select();
 
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/data/table", error);
   return Response.json({ ok: true, data: data ?? [] });
 }
 

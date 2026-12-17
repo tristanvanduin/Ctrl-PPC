@@ -4,6 +4,7 @@
 // sessie, lezen alleen via deze laag of /api/admin.
 
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null) as
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
     bedrijf: body?.bedrijf?.trim() || null,
     bericht: body?.bericht?.trim() || null,
   });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/public/demo-request", error);
 
   return Response.json({ ok: true });
 }

@@ -16,6 +16,7 @@ import {
   encodeHypothesisPersistenceMetadata,
   decodeHypothesisPersistenceMetadata,
 } from "@/lib/analysis/monthly-hypotheses-insights";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 type StructuredMonthlyRow = {
   id: string;
@@ -89,7 +90,7 @@ async function loadLatestMonthlyContext(clientId: string, sopType: string) {
     .eq("client_id", clientId);
 
   if (hypothesisRowsError) {
-    return { supabase, error: Response.json({ error: hypothesisRowsError.message }, { status: 500 }) };
+    return { supabase, error: await rustigFoutAntwoord("api/insights/monthly-hypotheses", hypothesisRowsError) };
   }
 
   const hypothesisRows = (hypothesisRowsData ?? []) as PersistedSprintHypothesisRow[];
@@ -102,7 +103,7 @@ async function loadLatestMonthlyContext(clientId: string, sopType: string) {
     : { data: [], error: null };
 
   if (sprintItemsData.error) {
-    return { supabase, error: Response.json({ error: sprintItemsData.error.message }, { status: 500 }) };
+    return { supabase, error: await rustigFoutAntwoord("api/insights/monthly-hypotheses", sprintItemsData.error) };
   }
 
   const sprintItems = (sprintItemsData.data ?? []) as PersistedSprintItemRow[];
@@ -322,7 +323,7 @@ export async function POST(request: NextRequest) {
       .eq("id", persisted.id);
 
     if (rejectError) {
-      return Response.json({ error: rejectError.message }, { status: 500 });
+      return rustigFoutAntwoord("api/insights/monthly-hypotheses", rejectError);
     }
 
     // Zelfde bescherming als de accept-tak: geen dubbel event bij een idempotente herhaling
@@ -341,7 +342,7 @@ export async function POST(request: NextRequest) {
       .neq("status", "done");
 
     if (expireError) {
-      return Response.json({ error: expireError.message }, { status: 500 });
+      return rustigFoutAntwoord("api/insights/monthly-hypotheses", expireError);
     }
 
     const refreshed = await loadLatestMonthlyContext(clientId, sopType);
@@ -362,7 +363,7 @@ export async function POST(request: NextRequest) {
     .in("task", sprintDrafts.map((draft) => draft.task));
 
   if (existingItemsError) {
-    return Response.json({ error: existingItemsError.message }, { status: 500 });
+    return rustigFoutAntwoord("api/insights/monthly-hypotheses", existingItemsError);
   }
 
   const existingItems = (existingItemsData ?? []) as PersistedSprintItemRow[];
@@ -401,7 +402,7 @@ export async function POST(request: NextRequest) {
       .in("id", reusableItems.map((item) => item.id));
 
     if (relinkError) {
-      return Response.json({ error: relinkError.message, partial: true }, { status: 409 });
+      return rustigFoutAntwoord("api/insights/monthly-hypotheses", relinkError, 409, { extra: { partial: true } });
     }
   }
 
@@ -417,7 +418,7 @@ export async function POST(request: NextRequest) {
         .in("id", duplicateIds);
 
       if (expireDuplicateError) {
-        return Response.json({ error: expireDuplicateError.message, partial: true }, { status: 409 });
+        return rustigFoutAntwoord("api/insights/monthly-hypotheses", expireDuplicateError, 409, { extra: { partial: true } });
       }
     }
   }
@@ -450,7 +451,7 @@ export async function POST(request: NextRequest) {
       })));
 
     if (insertItemsError) {
-      return Response.json({ error: insertItemsError.message, partial: true }, { status: 409 });
+      return rustigFoutAntwoord("api/insights/monthly-hypotheses", insertItemsError, 409, { extra: { partial: true } });
     }
   }
 
@@ -460,7 +461,7 @@ export async function POST(request: NextRequest) {
     .eq("hypothesis_id", persisted.id);
 
   if (finalItemsError) {
-    return Response.json({ error: finalItemsError.message, partial: true }, { status: 409 });
+    return rustigFoutAntwoord("api/insights/monthly-hypotheses", finalItemsError, 409, { extra: { partial: true } });
   }
 
   const finalItems = (finalItemsData ?? []) as PersistedSprintItemRow[];
@@ -510,7 +511,7 @@ export async function POST(request: NextRequest) {
     .eq("id", persisted.id);
 
   if (acceptError) {
-    return Response.json({ error: acceptError.message, partial: true }, { status: 409 });
+    return rustigFoutAntwoord("api/insights/monthly-hypotheses", acceptError, 409, { extra: { partial: true } });
   }
 
   // Alleen bij de echte overgang, niet bij een idempotente herhaling -- anders zou een

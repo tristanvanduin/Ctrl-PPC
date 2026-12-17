@@ -13,6 +13,7 @@ import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang"
 import { bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKeuzes, schrijfBureaustandaard, schrijfKeuzes, volgKeuze } from "@/lib/indeling/keuze-opslag";
 import { telProefrun } from "@/lib/indeling/bureaustandaard";
 import { valideerIndeling } from "@/lib/indeling/valideer";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /**
  * De bulklijst "Indelingen" (fase 2): alle klanten van één bureau met hun voorstel, de reden en
@@ -53,7 +54,7 @@ export async function GET(request: NextRequest) {
 
   if (!agencyId) {
     const { data, error } = await db.from("agencies").select("id, name").order("name");
-    if (error) return Response.json({ error: error.message }, { status: 500 });
+    if (error) return rustigFoutAntwoord("api/indeling/bureau", error);
     const alle = (data ?? []) as Array<{ id: string; name: string }>;
     const mag = user ? eigenBureaus(user, alle).filter((b) => magBureauIndelen(user, String(b.id))) : alle;
     return Response.json({ bureaus: mag.map((b) => ({ id: String(b.id), naam: b.name })) });
@@ -62,7 +63,7 @@ export async function GET(request: NextRequest) {
   if (user && !magBureauIndelen(user, agencyId)) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
 
   const { data, error } = await db.from("accounts").select("client_id, name, agency_id, is_primary").eq("agency_id", agencyId);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/indeling/bureau", error);
   const klanten = klantenUitAccounts((data ?? []) as Array<{ client_id: unknown; name: unknown; agency_id: unknown; is_primary: unknown }>)
     .filter((k) => !user || canAccessClient(user.scope, k.clientId));
   try {
@@ -78,7 +79,7 @@ export async function GET(request: NextRequest) {
       eigenIndeling: !lic.error && magEigenIndeling((lic.data as { licentie?: string } | null)?.licentie),
     });
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 500 });
+    return rustigFoutAntwoord("api/indeling/bureau", e);
   }
 }
 
@@ -111,7 +112,7 @@ export async function POST(request: Request) {
     if (weigering) return Response.json({ error: weigering.error }, { status: weigering.status });
   }
   const { data: lic, error: licFout } = await db.from("agencies").select("licentie").eq("id", agencyId).maybeSingle();
-  if (licFout) return Response.json({ error: `Pakket niet te lezen: ${licFout.message}` }, { status: 500 });
+  if (licFout) return rustigFoutAntwoord("api/indeling/bureau (Pakket niet te lezen)", licFout);
   if (!magEigenIndeling((lic as { licentie?: string } | null)?.licentie)) return Response.json({ error: GEEN_EIGEN_INDELING_TEKST }, { status: 403 });
 
   const klanten = await klantenVanBureau(db, agencyId, user ? user.scope : null);

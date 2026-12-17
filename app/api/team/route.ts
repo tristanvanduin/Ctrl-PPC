@@ -24,6 +24,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { alleAuthGebruikers, zichtbaarInLijst } from "@/lib/auth/bureaugrens";
 // De naam die een mens herkent; gedeeld met de herstelknop van de dashboard-indelingen.
 import { weergavenaam } from "@/lib/auth/weergavenaam";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function GET() {
   // sprint:write en niet user:manage — zie de kop. Wie taken mag toewijzen, mag weten aan wie.
@@ -38,7 +39,7 @@ export async function GET() {
   const { users: alle, error } = await alleAuthGebruikers(admin);
   if (error) return Response.json({ error }, { status: 500 });
   const filter = await zichtbaarInLijst(admin, auth);
-  if (filter.error !== null) return Response.json({ error: filter.error }, { status: 500 });
+  if (filter.error !== null) return rustigFoutAntwoord("api/team", filter.error);
 
   // Gedeactiveerde accounts vallen af: iemand die niet meer kan inloggen kun je geen werk geven.
   // Bestaande toewijzingen blijven staan — die verliezen hun persoon pas als het account echt

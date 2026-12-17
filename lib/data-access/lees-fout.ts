@@ -11,10 +11,14 @@
 
 import { isOntbrekendeTabel } from "@/lib/meta/sync";
 import { TABEL_ONTBREEKT } from "./client-read";
+import { RUSTIGE_MELDING, rustigFoutLichaam } from "@/lib/google-db/rustige-fout";
 
-export function leesFoutAntwoord(error: { code?: string; message?: string }): { body: Record<string, unknown>; status: number } {
+// Nooit de ruwe databasetekst in het antwoord (lib/google-db/rustige-fout.ts, 17 december 2026): de
+// gebruiker krijgt de vaste zin, een platformbeheerder de korte technische regel; de melding gaat naar de log.
+export function leesFoutAntwoord(error: { code?: string; message?: string }, isPlatform = false): { body: Record<string, unknown>; status: number } {
+  console.error(`[api/data] ${error.code ?? ""} ${error.message ?? "onbekende fout"}`);
   if (isOntbrekendeTabel(error)) {
-    return { body: { ok: false, code: TABEL_ONTBREEKT, error: error.message ?? "tabel ontbreekt" }, status: 200 };
+    return { body: { ok: false, code: TABEL_ONTBREEKT, error: "tabel ontbreekt" }, status: 200 };
   }
-  return { body: { error: error.message ?? "onbekende fout" }, status: 500 };
+  return { body: rustigFoutLichaam(error, isPlatform, RUSTIGE_MELDING), status: 500 };
 }

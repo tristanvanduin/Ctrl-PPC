@@ -28,6 +28,7 @@ import type { CodeRoodOordeel } from "@/lib/adoptie/code-rood";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { leesNachtStand } from "@/lib/sync/nacht-stand-lezen";
 import { naNachtsync } from "@/lib/sync/nacht-tijdzone";
+import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 export const maxDuration = 300;
 
@@ -103,7 +104,8 @@ export async function GET(request: Request) {
       const uitkomst = await verwerkOordeel(admin, k.clientId, oordeel);
       resultaten.push({ clientId: k.clientId, status: uitkomst, licht: oordeel.licht });
     } catch (err) {
-      resultaten.push({ clientId: k.clientId, status: "failed", error: String(err) });
+      console.error(`[evaluate-code-rood] ${k.clientId}: ${String(err)}`);
+      resultaten.push({ clientId: k.clientId, status: "failed", error: korteTechnischeRegel(err) });
     }
   }
 

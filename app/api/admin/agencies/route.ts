@@ -10,6 +10,7 @@
 import { requireCapability } from "@/lib/auth/server";
 import { eigenBureaus } from "@/lib/auth/bureaugrens";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function GET() {
   const auth = await requireCapability("user:manage");
@@ -19,6 +20,6 @@ export async function GET() {
   if (!admin) return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
 
   const { data, error } = await admin.from("agencies").select("id, name").order("name");
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/agencies", error);
   return Response.json({ agencies: eigenBureaus(auth, data ?? []) });
 }

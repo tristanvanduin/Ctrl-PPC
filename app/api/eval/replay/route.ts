@@ -40,6 +40,7 @@ import { DEFAULT_REQUIRED_SECTIONS } from "@/lib/eval/output-checks";
 import { scoorTegenScenarios, kanalenVanSopType, cadansVanSopType } from "@/lib/eval/demo-scenarios";
 import { isToetsKlantId } from "@/lib/demo/projectie-opruimen";
 import { isEindtoetsKlantId } from "@/lib/eval/echte-testset";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Bewust GEEN maxDuration-export: de monthly route heeft die ook niet, en een replay van
 // een volledige stappenreeks moet dezelfde platform-limieten volgen als de run zelf.
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
     .select("step, payload")
     .eq("fixture_set", fixtureSet)
     .order("step", { ascending: true });
-  if (fixtureError) return Response.json({ error: `Fixtures laden faalde: ${fixtureError.message}` }, { status: 500 });
+  if (fixtureError) return rustigFoutAntwoord("api/eval/replay (Fixtures laden faalde)", fixtureError);
   if (!fixtureRows || fixtureRows.length === 0) {
     return Response.json({ error: `Geen fixtures gevonden voor fixture_set "${fixtureSet}"; draai eerst een analyse met capture_fixtures: true` }, { status: 404 });
   }
@@ -148,7 +149,7 @@ export async function POST(request: NextRequest) {
     .insert({ fixture_set: fixtureSet, model, judge_model: wantsJudge ? body.judge_model : null, judge_prompt_version: null })
     .select("id")
     .single();
-  if (runInsertError || !runRow) return Response.json({ error: `eval_runs insert faalde: ${runInsertError?.message ?? "onbekend"}` }, { status: 500 });
+  if (runInsertError || !runRow) return rustigFoutAntwoord("api/eval/replay (eval_runs insert faalde)", runInsertError);
   const runId = runRow.id as number;
 
   const runKey = `eval-replay:${runId}`;
@@ -213,7 +214,7 @@ export async function POST(request: NextRequest) {
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await supabase.from("eval_runs").update({ finished_at: new Date().toISOString(), scorecard: { error: message } }).eq("id", runId);
-    return Response.json({ error: `Replay faalde: ${message}`, run_id: runId }, { status: 500 });
+    return rustigFoutAntwoord("api/eval/replay (Replay faalde)", e, 500, { extra: { run_id: runId } });
   }
 }
 

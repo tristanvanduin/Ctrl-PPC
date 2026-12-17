@@ -11,6 +11,7 @@ import { useSidebarMobile } from "./sidebar-mobile-context";
 import { useNieuweChrome } from "@/lib/use-weergave";
 import { useAccess } from "@/lib/auth/use-access";
 import { syncMeldingen, type KlantSyncRegel } from "@/lib/sync/platform-datastand";
+import { aiBudgetMelding } from "@/lib/google-db/ai-budget-melding";
 import { paginaTitel } from "@/lib/weergave/paginatitel";
 
 interface Notification {
@@ -119,7 +120,12 @@ export function TopBar() {
     let afgebroken = false;
     fetch("/api/admin/datastand")
       .then((r) => (r.ok ? r.json() : null))
-      .then((body) => { if (!afgebroken && body?.regels) setSyncNotifications(syncMeldingen(body.regels as KlantSyncRegel[])); })
+      .then((body) => {
+        if (afgebroken || !body?.regels) return;
+        // Het AI-budget van het platform (lib/google-db/ai-budget-melding.ts): bovenaan, rood.
+        const budget = aiBudgetMelding(typeof body.aiBudget === "string" ? body.aiBudget : null);
+        setSyncNotifications([...(budget ? [budget] : []), ...syncMeldingen(body.regels as KlantSyncRegel[])]);
+      })
       .catch(() => { /* een leesfout is geen melding; Beheer toont hem */ });
     return () => { afgebroken = true; };
   }, [isPlatform]);

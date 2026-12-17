@@ -11,6 +11,7 @@ import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { draaiLinkedinSync } from "@/lib/sync/kanaal-runs";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export const maxDuration = 300; // backfill kan lang duren
 
@@ -57,7 +58,7 @@ export async function POST(request: NextRequest) {
     if (!uitkomst.ok) return Response.json({ ...body, failed: uitkomst.failed }, { status: 502 });
     return Response.json(body);
   } catch (err) {
-    return Response.json({ error: err instanceof Error ? err.message : "Sync mislukt" }, { status: 500 });
+    return rustigFoutAntwoord("api/sync/linkedin", err);
   }
 }
 

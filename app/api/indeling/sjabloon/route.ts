@@ -9,6 +9,7 @@ import { bouwIndelingAntwoord, GEEN_RECHTEN } from "@/lib/indeling/indeling-serv
 import { bureauVoorToets, weigeringVoorKeuzes } from "@/lib/indeling/rechten";
 import { valideerIndeling } from "@/lib/indeling/valideer";
 import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /**
  * Het gekozen dashboardsjabloon per klant (fase 1 tot en met 3 van de dashboard-indelingen).
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest) {
   const user = afgedwongen ? await getAuthUser() : null;
   if (!db) return Response.json({ keuze: null, bureaustandaard: null, kijker: afgedwongen && user?.role === "viewer", rechten: GEEN_RECHTEN, opslag: false });
   const { antwoord, fout } = await bouwIndelingAntwoord(db, clientId, user, afgedwongen, { metKanalen: true });
-  if (!antwoord) return Response.json({ error: fout ?? "Keuze niet te lezen" }, { status: 500 });
+  if (!antwoord) return rustigFoutAntwoord("api/indeling/sjabloon (keuze)", fout ?? "Keuze niet te lezen", 500, { isPlatform: user?.isPlatform === true });
   return Response.json(antwoord);
 }
 
@@ -99,7 +100,7 @@ export async function POST(request: Request) {
   // Het bureau per klant, met de service-rol: dat is de grens, dus niet uit iets wat de browser stuurt.
   // Ook zonder toegangscontrole: de tabel slaat de keuze op onder dat bureau.
   const { bureaus, error } = await bureausVanKlanten(db, uniek.map((k) => k.clientId));
-  if (error) return Response.json({ error: `Bureaus niet te lezen: ${error}` }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/indeling/sjabloon (bureaus)", error);
   // Per klant het bureau voor de toets en de opslag. Een klant met accounts in twee bureaus: alleen als
   // ELK bureau van jou is, dus het eerste dat niet van jou is komt hier te staan en weigert. Anders
   // kiesBureau, hetzelfde bureau dat leesKeuzes en de GET gebruiken, zodat de keuze ook teruggelezen wordt
@@ -122,14 +123,14 @@ export async function POST(request: Request) {
     const bureaus = [...new Set(metBlokken.map((k) => bureauVan.get(k.clientId) ?? ""))];
     if (bureaus.includes("")) return Response.json({ error: "Een eigen indeling kan alleen bij een klant van een bureau" }, { status: 400 });
     const { data: lic, error: licFout } = await db.from("agencies").select("id, licentie").in("id", bureaus);
-    if (licFout) return Response.json({ error: `Pakket niet te lezen: ${licFout.message}` }, { status: 500 });
+    if (licFout) return rustigFoutAntwoord("api/indeling/sjabloon (Pakket niet te lezen)", licFout);
     const licentie = new Map(((lic ?? []) as Array<{ id: unknown; licentie: unknown }>).map((r) => [String(r.id), String(r.licentie ?? "")]));
     if (bureaus.some((b) => !magEigenIndeling(licentie.get(b)))) return Response.json({ error: GEEN_EIGEN_INDELING_TEKST }, { status: 403 });
   }
 
   if (body?.proef === true) {
     const { keuzes: huidig, error } = await leesKeuzes(db, uniek.map((k) => k.clientId));
-    if (error) return Response.json({ error: `Keuzes niet te lezen: ${error}` }, { status: 500 });
+    if (error) return rustigFoutAntwoord("api/indeling/sjabloon (keuzes)", error);
     const gewijzigd = uniek.filter((k) => (k.volgen ? huidig.has(k.clientId) : huidig.get(k.clientId)?.sjabloon !== k.sjabloon || (k.blokken?.length ?? 0) > 0)).length;
     return Response.json({ proef: true, aantal: uniek.length, gewijzigd, telling: telPerSjabloon(uniek.filter((k) => !k.volgen).map((k) => k.sjabloon)) });
   }

@@ -76,6 +76,9 @@ export function classifyLLMError(error: unknown): LLMErrorClassification {
     const status = Number(statusMatch[1]);
     if (status === 401) return build("auth", false);
     if (status === 402) return build("credits", false);
+    // Een 403 op het budget (een guardrail of het maandbudget van het platform, 17 december 2026) is een leeg
+    // budget, geen rechtenkwestie: niet retrybaar, en herkend als zodanig (lib/google-db/rustige-fout.ts, herkenFout).
+    if (status === 403 && /budget|guardrail|credit|limit exceeded/i.test(msg)) return build("credits", false);
     if (status === 403) return build("permission", false);
     if (status === 429) return build("rate_limit", true);
     if (status === 400 || status === 422) return build("bad_request", false);

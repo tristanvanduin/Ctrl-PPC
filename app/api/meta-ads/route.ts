@@ -11,6 +11,7 @@ import { vereisKlantToegangUitBody, getAuthUser } from "@/lib/auth/server";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { toegestaneMetaAccounts, vereisKlantToegangVoorMetaAccount } from "@/lib/auth/klanttoegang";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 function getCredentials(): MetaAdsCredentials | null {
   const accessToken = process.env.META_ADS_ACCESS_TOKEN;
@@ -50,7 +51,7 @@ export async function GET(request: NextRequest) {
       .select("status, last_sync_at, last_error")
       .eq("client_id", clientId)
       .maybeSingle();
-    if (error) return Response.json({ error: error.message }, { status: 500 });
+    if (error) return rustigFoutAntwoord("api/meta-ads", error);
     return Response.json({ status: data?.status ?? null, lastSyncAt: data?.last_sync_at ?? null, faalt: !!data?.last_error });
   }
 
@@ -116,7 +117,6 @@ export async function GET(request: NextRequest) {
         return Response.json({ error: "Unknown action" }, { status: 400 });
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown error";
-    return Response.json({ error: message, connected: false }, { status: 500 });
+    return rustigFoutAntwoord("api/meta-ads", error, 500, { extra: { connected: false } });
   }
 }

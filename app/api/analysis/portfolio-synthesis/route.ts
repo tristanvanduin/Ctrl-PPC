@@ -20,6 +20,7 @@ import { runPortfolioSynthesis, SECTION } from "@/lib/analysis/portfolio-synthes
 import { getOpenRouterKey } from "@/lib/analysis/helpers";
 import { eis, dataFoutNaarResponse, laatsteAfgeslotenMaandGrenzen } from "@/lib/analysis/db-veilig";
 import { today } from "@/lib/reporting-date";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Zelfde reden als app/api/analysis/monthly/route.ts: zonder dit valt de route terug op Vercel's
 // (veel kortere) platformdefault en breekt een lange analyse af met een platte foutpagina i.p.v.
@@ -133,6 +134,6 @@ export async function POST(request: NextRequest) {
     const f = dataFoutNaarResponse(e);
     if (f) return f;
     // JSON en geen doorgooi: de aanroeper leest `error` uit de body (zie de maxDuration-toelichting).
-    return Response.json({ error: e instanceof Error ? e.message : "Portfolio-synthese mislukt" }, { status: 500 });
+    return rustigFoutAntwoord("api/analysis/portfolio-synthesis", e);
   }
 }

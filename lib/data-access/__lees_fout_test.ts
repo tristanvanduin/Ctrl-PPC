@@ -20,7 +20,8 @@ console.log("Het antwoord van de route");
   const schema = leesFoutAntwoord({ code: "PGRST205", message: "Could not find the table 'public.ads_account_daily' in the schema cache" });
   check("ook in de vorm van PostgREST", schema.body.code === TABEL_ONTBREEKT);
   const echt = leesFoutAntwoord({ code: "57014", message: "canceling statement due to statement timeout" });
-  check("een echte databasefout blijft een 500", echt.status === 500 && echt.body.code === undefined);
+  check("een echte databasefout blijft een 500", echt.status === 500 && echt.body.code !== TABEL_ONTBREEKT);
+  check("zonder de ruwe databasetekst", !JSON.stringify(echt.body).includes("canceling statement") && !JSON.stringify(weg.body).includes("ads_account_daily"), JSON.stringify([echt.body, weg.body]));
 }
 
 async function browserkant(): Promise<void> {
