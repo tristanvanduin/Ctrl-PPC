@@ -6,6 +6,7 @@
 // En de rangorde over twaalf maanden heette "groen, binnen de spreiding". Op de oude code: geen uitKolomGehaald, geen
 // feit op gelijke definitie, en een groene breukdiagnose. Verzonnen actienamen.
 
+import { readFileSync } from "node:fs";
 import { bouwFeitenblad } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import { BASIS_CA_AANTAL, BASIS_YOY_GELIJKE_DEFINITIE, definitieBreuken, uitKolomGehaald } from "./diagnose-feiten";
@@ -100,6 +101,34 @@ check("geen open verwijzing", !/\{A\d+\}/.test(vulVerwijzingenIn(mix?.toelichtin
   check("17-2: zonder breuk geen feit op gelijke definitie", !blad3.feiten.some((f) => f.basis === BASIS_YOY_GELIJKE_DEFINITIE));
   const mix3 = stelDiagnoses(blad3, diagnoseContext({ conversieactieMaanden: zonder })).diagnoses.find((d) => d.detector === "mix");
   check("17-2: zonder breuk noemt D6 de halvering wel", !!mix3 && /halveerde "Bellen"/.test(mix3.toelichting), mix3?.toelichting);
+}
+
+// ── Review 17 december 2026: "erbij gekomen" alleen voor wat echt nieuw is ──
+// Een kleine belactie had in de lente en zomer van vorig jaar elke maand een conversie, in de maand vorig jaar niets, en
+// telt sinds januari weer. Dat is geen actie die erbij kwam. De rijen van vóór het venster komen apart (de route laadt
+// ze met laadActieMaandenEerder). Verzonnen namen en aantallen.
+{
+  const r3 = (m: string, naam: string, c: number) => ({ month: `${m}-01`, campaign_id: "1", conversion_action_id: naam, conversion_action_name: naam, conversions: c, all_conversions: c, conversions_value: 0 });
+  const venster = maanden.flatMap((m) => [
+    r3(m, "Chat", 40),
+    ...(m >= "2026-01" ? [r3(m, "Belklik", 3)] : []),
+    ...(m >= "2026-07" ? [r3(m, "Verkoop import", 10)] : []),
+  ]);
+  const eerder = ["2025-05", "2025-06", "2025-08"].map((m) => r3(m, "Belklik", 1));
+  const db = definitieBreuken([...eerder, ...venster], "2026-11");
+  const bel = db.erbij.find((x) => x.naam === "Belklik"), verkoop = db.erbij.find((x) => x.naam === "Verkoop import");
+  check("6: een actie met conversies vóór de maand vorig jaar heeft 'eerder' (augustus 2025), een echt nieuwe niet", bel?.eerder === "2025-08" && verkoop?.eerder === null && db.gelijk?.nu === 40, JSON.stringify(db.erbij));
+  const bladE = bouwFeitenblad({ ...lfDiagnoseInvoer(), conversieactieMaanden: venster });
+  const uE = stelDiagnoses(bladE, diagnoseContext({ conversieactieMaanden: venster, conversieactieMaandenEerder: eerder }));
+  koppelDiagnoses(bladE, uE);
+  const brE = uE.diagnoses.find((d) => d.detector === "breuk" && /meetbreuk/.test(d.label));
+  check("6: D3 zegt 'weer meegeteld' voor de belactie en 'erbij gekomen' alleen voor de verkoopimport", !!brE && /erbij gekomen: "Verkoop import" sinds juli 2026/.test(brE.toelichting) && !/erbij gekomen:[^;]*Belklik/.test(brE.toelichting) && /weer meegeteld \(in november 2025 zonder conversies, eerder wel\): "Belklik" sinds januari 2026 \(in november 2026 \{CA\d+\}\), daarvoor laatst in augustus 2025/.test(brE.toelichting), brE?.toelichting);
+  // Tegenvoorbeeld: zonder de eerdere rijen blijft het oude woord (de route kon ze niet lezen).
+  const uZ = stelDiagnoses(bladE, diagnoseContext({ conversieactieMaanden: venster }));
+  const brZ = uZ.diagnoses.find((d) => d.detector === "breuk" && /meetbreuk/.test(d.label));
+  check("6 tegenvoorbeeld: zonder eerdere rijen 'erbij gekomen' voor beide", !!brZ && /erbij gekomen: "Verkoop import" sinds juli 2026[^;]* en "Belklik" sinds januari 2026/.test(brZ.toelichting), brZ?.toelichting);
+  const bron = readFileSync(new URL("../../../app/api/analysis/monthly/route.ts", import.meta.url), "utf8");
+  check("6: de route laadt de eerdere maanden en geeft ze door", /laadActieMaandenEerder\(supabase, clientId, monthsAgo\(25\), monthsAgo\(14\)\)/.test(bron) && /conversieactieMaandenEerder: actieMaandenEerder/.test(bron));
 }
 
 console.log(`\nmeetbreuk: ${passed} geslaagd, ${failed} gefaald`);

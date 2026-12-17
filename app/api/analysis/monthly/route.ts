@@ -163,10 +163,10 @@ import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen, haalBreuktaalWeg, breuktaalWegMelding, breukInModelvelden, breukModelveldenMelding, geblokkeerdeTekst } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadActieMaandenEerder, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { apparatenPerCampagneSectie, feedKoppelingSectie, plaatsingenSectie, rsaAssetsSectie } from "@/lib/analysis/maand-v3/bronnen-blokken";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
-import { actieSoort, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
+import { actieSoort, batchWekenVan, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
 import type { Afkapping } from "@/lib/analysis/maand-v3/feitenblad";
 import type { Niveau as FeitNiveau } from "@/lib/eval/cijfercontrole";
 import { callLogMark, logCacheSummary } from "@/lib/analysis/openrouter-client";
@@ -2469,6 +2469,12 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     // (diagnose-feiten.ts filtert op de maand). In een terugtest is "vandaag" de peildatum (analyseNu).
     const conversieRes = await laadConversieacties(supabase, clientId, monthsAgo(13), analyseNu().toISOString().slice(0, 10));
     if (conversieRes.fout) logger.warn("[monthly] conversieacties niet geladen; de analyse kent ze niet", { clientId, fout: conversieRes.fout });
+    // De weken voor de batchtoets (review 17 december 2026): drie maanden vóór de focusmaand tot vandaag (in een terugtest de
+    // peildatum). De weken van het feitenblad (weeklyData) stoppen bij de focusmaand en zijn te weinig voor een gewoon niveau.
+    // De twaalf maanden vóór het venster van de conversieacties, alleen voor "erbij gekomen" of "weer meegeteld" (review 17
+    // december 2026, definitieBreuken). Null bij een leesfout: dan het woord zoals zonder deze rijen.
+    const actieMaandenEerder = await laadActieMaandenEerder(supabase, clientId, monthsAgo(25), monthsAgo(14));
+    const batchWeken = await laadAccountWeken(supabase, clientId, batchWekenVan(analysisMonth), analyseNu().toISOString().slice(0, 10)).catch(leesFout("accountweken voor de batchtoets"));
     // C5: de custom labels over alle productrijen. Een leesfout maakt het labelfeit onbekend, geen fout van de run.
     const labelRes = await laadProductLabels(supabase, clientId, monthsAgo(3), periodEnd).catch((e: unknown) => {
       logger.warn("[monthly] productlabels niet geladen; geen labelfeit", { clientId, fout: e instanceof Error ? e.message : String(e) });
@@ -2624,9 +2630,10 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       conversieacties: conversieRes.acties ? conversieactiesUitRijen(conversieRes.acties, conversieRes.maanden, { focusMaand: analysisMonth }) : null,
       // Beslisbomen (eigenaar, vraag 4): gebruiken alle campagnes dezelfde conversieacties? Null zonder migratie 127.
       conversieactieMaanden: conversieRes.maanden ?? null,
+      conversieactieMaandenEerder: actieMaandenEerder,
       // Jury 17 december: de categorie per actie (verkoop of lead) en het terugkijkvenster; de weken voor de batchimport.
       conversieactieCategorieen: conversieRes.acties ?? null,
-      accountWeken: weeklyData as Record<string, unknown>[],
+      accountWeken: batchWeken.data as Record<string, unknown>[],
       productdata: productDimensiesRes.error ? null : productStand,
       // Pakket 1 (migratie 135): de meetinstellingen (auto-tagging, conversiemeting) en de doelgroeplijsten; null = niet gemeten.
       accountInstellingen: syncStand.accountInstellingen,

@@ -11,7 +11,8 @@
 
 import { bouwFeitenblad } from "./feitenblad";
 import { doelenInAccount, koppelDiagnoses, stelDiagnoses } from "./diagnose";
-import { batchImport, type Conversieactie } from "./detectoren-blok-c-data";
+import { readFileSync } from "node:fs";
+import { batchImport, batchWekenVan, BATCH_MIN_BASIS_WEKEN, BATCH_RECENTE_WEKEN, type Conversieactie } from "./detectoren-blok-c-data";
 import { WAARDE_UIT_VERKOPEN_MIN, waardeUitVerkopen } from "./kansen";
 import { kiesActies, renderKlantFormat } from "./format";
 import { vulVerwijzingenIn } from "./feit-render";
@@ -91,6 +92,28 @@ const rijen = (verkoopWaarde: number) => maanden.flatMap((m) => [
   const maandLaag = rijen(30000).map((r) => (r.conversion_action_name === "Verkoop import" && r.month.startsWith("2026-11") ? { ...r, conversions_value: 4000 } : r));
   const bm = batchImport({ focusMaand: "2026-11", acties, actieMaanden: maandLaag });
   check("7: zonder weken de maandtoets, met het standaardvenster van 90 dagen", !!bm && bm.voorlopigVanaf === "2026-11-01" && bm.terugkijkDagen === 90 && bm.uiterlijk === "2027-02-28", JSON.stringify(bm));
+
+  // Review 17 december 2026: een losse lage week tussen gewone weken is ruis, geen batch die nog niet kwam (de oude regel
+  // "een lage week midden in de recente weken telt ook" markeerde hem). Ook één lage week aan het eind is te weinig.
+  const ruis = weekStarts.map((w, i) => ({ week_start: w, conversions_value: i === weekStarts.length - 4 ? 200 : 7000 }));
+  check("7 tegenvoorbeeld: een losse lage week gevolgd door gewone weken geeft geen signaal", batchImport({ focusMaand: "2026-11", acties, actieRijen, actieMaanden: rijen(30000), weken: ruis }) === null, JSON.stringify(batchImport({ focusMaand: "2026-11", acties, actieRijen, actieMaanden: rijen(30000), weken: ruis })));
+  const eenLaag = weekStarts.map((w, i) => ({ week_start: w, conversions_value: i === weekStarts.length - 1 ? 200 : 7000 }));
+  check("7 tegenvoorbeeld: één lage week aan het eind geeft geen signaal", batchImport({ focusMaand: "2026-11", acties, actieRijen, actieMaanden: rijen(30000), weken: eenLaag }) === null);
+
+  // Review 17 december 2026: de route laadde de weken van twee maanden tot het eind van de focusmaand (8 of 9 weken), dus
+  // hoogstens 3 basisweken: de weektoets kwam nooit verder dan "geen niveau". Nu vanaf drie maanden ervoor tot vandaag.
+  check("7: het weekvenster van de route begint drie maanden voor de focusmaand", batchWekenVan("2026-11") === "2026-08-01", batchWekenVan("2026-11"));
+  // Alle hele weken vanaf 1 augustus tot een run op 17 december (week_start + 6 <= vandaag: t/m 7 december).
+  const routeWeken: string[] = [];
+  for (let d = new Date(Date.UTC(2026, 7, 3)); d.toISOString().slice(0, 10) <= "2026-12-11"; d.setUTCDate(d.getUTCDate() + 7)) routeWeken.push(d.toISOString().slice(0, 10));
+  check("7: dat zijn genoeg weken voor een gewoon niveau", routeWeken.length >= BATCH_RECENTE_WEKEN + BATCH_MIN_BASIS_WEKEN, String(routeWeken.length));
+  // Basisweken die zelf schommelen (ook twee lage na elkaar in september), november gewoon, de twee weken erna nog niet binnen.
+  const schommel = [9000, 4000, 15000, 6000, 11000, 300, 150, 2500, 20000, 40000, 18000, 3500, 9000, 12000, 16000, 14000];
+  const metNa = routeWeken.map((w, i) => ({ week_start: w, conversions_value: w >= "2026-11-30" ? 150 : schommel[i % schommel.length] }));
+  const bn = batchImport({ focusMaand: "2026-11", acties, actieRijen, actieMaanden: rijen(30000), weken: metNa });
+  check("7: met de weken na de focusmaand: voorlopig vanaf de eerste week die nog niet binnen is", !!bn && bn.wekenLaag.join(",") === "2026-11-30,2026-12-07" && bn.voorlopigVanaf === "2026-11-30", JSON.stringify(bn));
+  const bron = readFileSync(new URL("../../../app/api/analysis/monthly/route.ts", import.meta.url), "utf8");
+  check("7: de route laadt de batchweken vanaf batchWekenVan tot vandaag en geeft die door", /laadAccountWeken\(supabase, clientId, batchWekenVan\(analysisMonth\), analyseNu\(\)\.toISOString\(\)\.slice\(0, 10\)\)/.test(bron) && /accountWeken: batchWeken\.data/.test(bron));
 
   // In de meetdiagnose: de voorlopige weken, het venster, een vraag naar de upload, en de kanttekening in de samenvatting.
   const blad = bouwFeitenblad({ ...lfDiagnoseInvoer(), conversieactieMaanden: rijen(30000) });

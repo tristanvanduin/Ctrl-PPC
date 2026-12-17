@@ -149,6 +149,11 @@ export interface DiagnoseContext {
    */
   conversieactieMaanden?: readonly Rij[] | null;
   /**
+   * ads_conversion_action_monthly van de twaalf maanden VÓÓR dezelfde maand vorig jaar (laadActieMaandenEerder; review 17
+   * december 2026): alleen om "erbij gekomen" van "weer meegeteld" te onderscheiden. Weggelaten: niet geladen.
+   */
+  conversieactieMaandenEerder?: readonly Rij[] | null;
+  /**
    * ads_conversion_actions als ruwe rijen (categorie, type, terugkijkvenster): welke actie een verkoop is (kansen.ts,
    * verkoopTeller) en hoe lang een import nog mag binnenkomen (click_through_lookback_window_days). Weggelaten of null:
    * de grens per conversie, en het standaardvenster.
@@ -616,7 +621,11 @@ function meetbreukZin(breuken: readonly UitKolomGehaald[] | DefinitieBreuken, bl
     delen.push(`${opsomming(b.weg.map((x) => { const a = aantal(x.naam, vjM); return `"${x.naam}"${a ? ` (in ${maandTekst(vjM)} ${a})` : ""}`; }))} ${b.weg.length === 1 ? "telt" : "tellen"} nu niet meer mee`);
   }
   if (b.erbij.length > 0 && blad) {
-    delen.push(`erbij gekomen: ${opsomming(b.erbij.map((x) => { const a = aantal(x.naam, blad.focusMaand); return `"${x.naam}" sinds ${maandTekst(x.vanaf)}${a ? ` (in ${maandTekst(blad.focusMaand)} ${a})` : ""}`; }))}`);
+    const erbijTekst = (x: DefinitieBreuken["erbij"][number]) => { const a = aantal(x.naam, blad.focusMaand); return `"${x.naam}" sinds ${maandTekst(x.vanaf)}${a ? ` (in ${maandTekst(blad.focusMaand)} ${a})` : ""}`; };
+    const nieuw = b.erbij.filter((x) => !x.eerder), weer = b.erbij.filter((x) => !!x.eerder);
+    if (nieuw.length > 0) delen.push(`erbij gekomen: ${opsomming(nieuw.map(erbijTekst))}`);
+    // Review 17 december 2026: een actie die al eerder conversies had en alleen in de maand vorig jaar niets, is niet "erbij gekomen".
+    if (weer.length > 0) delen.push(`weer meegeteld (in ${maandTekst(vjM)} zonder conversies, eerder wel): ${opsomming(weer.map((x) => `${erbijTekst(x)}, daarvoor laatst in ${maandTekst(x.eerder!)}`))}`);
   }
   if (b.gehalveerd.length > 0 && blad) {
     delen.push(`binnen dezelfde definitie ${b.gehalveerd.length === 1 ? "halveerde" : "halveerden"} ${opsomming(b.gehalveerd.map((x) => { const a = aantal(x.naam, vjM), c = aantal(x.naam, blad.focusMaand); return `"${x.naam}"${a && c ? ` (van ${a} naar ${c})` : ""}`; }))}`);
@@ -1562,7 +1571,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const wanneer = seizoen.naPiek ? `na de piek, vanaf ${seizoen.naPiek}` : "deze maand";
   // Jury 12 december, verbeterpunt 3: acties die uit de kolom Conversies zijn gehaald (primair naar secundair).
   // Jury 17 december, fout b: ook wat erbij kwam en wat halveerde (definitieBreuken).
-  const meetbreuken = definitieBreuken(ctx.conversieactieMaanden ?? null, blad.focusMaand);
+  const meetbreuken = definitieBreuken(ctx.conversieactieMaanden ? [...(ctx.conversieactieMaandenEerder ?? []), ...ctx.conversieactieMaanden] : null, blad.focusMaand);
   const breuk = diagnoseBreuk(blad, meetbreuken, ctx.conversieactieMaanden ?? null);
   const signalen = meetSignalen({ instellingen: ctx.accountInstellingen, acties: ctx.conversieacties, strategieen: ctx.strategieen, vandaag: ctx.vandaag });
   const meting = diagnoseMeting(blad, at.type, { ...ctx, klantfeiten: kf, signalen }, seizoen.naPiek ? `nalopen nu; de primaire acties wijzigen ${wanneer}` : "deze maand",

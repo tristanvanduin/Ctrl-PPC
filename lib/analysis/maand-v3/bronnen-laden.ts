@@ -103,6 +103,23 @@ export async function laadConversieacties(supabase: SupabaseClient, clientId: st
 }
 
 /**
+ * De conversies per actie per maand van `van` t/m `tot` (alleen maand, actienaam en conversies), voor de maanden vóór het
+ * venster van laadConversieacties (review 17 december 2026: "erbij gekomen" of "weer meegeteld", definitieBreuken). Null
+ * bij een leesfout of een afkapping: dan blijft het woord zoals zonder deze rijen.
+ */
+export async function laadActieMaandenEerder(supabase: SupabaseClient, clientId: string, van: string, tot: string): Promise<Rij[] | null> {
+  try {
+    const { rijen, afgekapt } = await alleRijen<Rij>(
+      (a, b) => supabase.from("ads_conversion_action_monthly").select("month, campaign_id, conversion_action_id, conversion_action_name, conversions").eq("client_id", clientId).gte("month", van).lte("month", tot).gt("conversions", 0).order("month").order("campaign_id").order("conversion_action_id").range(a, b),
+      "ads_conversion_action_monthly",
+    );
+    return afgekapt ? null : rijen;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * De stand van de productdata voor S-01 (C5): de Shopping-productrijen in de geladen maanden, en of de sync
  * "ophalen mislukt" meldde (ads_dimension_availability, lib/sync/product-dekking.ts). Zuiver: de route geeft
  * de rijen en het dimensieprofiel.

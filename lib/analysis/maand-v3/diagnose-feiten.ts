@@ -656,7 +656,18 @@ export function uitKolomGehaald(maanden: readonly Rij[] | null | undefined, focu
  * conversies (jury maandrun 17 december 2026, fout b: een verkoopimport en een nieuwe belactie telden in de focusmaand mee,
  * terwijl de vergelijking "op gelijke definitie" heette).
  */
-export interface ErbijGekomen { naam: string; /** De eerste maand na vorig jaar met conversies in de kolom. */ vanaf: string; nu: number }
+export interface ErbijGekomen {
+  naam: string;
+  /** De eerste maand na vorig jaar met conversies in de kolom. */
+  vanaf: string;
+  nu: number;
+  /**
+   * De laatste maand VÓÓR dezelfde maand vorig jaar met conversies in de kolom, als de meegegeven rijen zo ver teruggaan
+   * (review 17 december 2026: een actie met een conversie per maand in de lente en zomer van vorig jaar en 0 in de maand
+   * vorig jaar heette "erbij gekomen"). Null: geen eerdere conversies in de rijen. Dan "weer meegeteld", niet "erbij".
+   */
+  eerder: string | null;
+}
 /** Een actie die in beide maanden telde en meer dan halveerde (jury 17 december: de grootste actie halveerde, niet genoemd). */
 export interface Gehalveerd { naam: string; vorigJaar: number; nu: number }
 
@@ -693,9 +704,12 @@ export function definitieBreuken(maanden: readonly Rij[] | null | undefined, foc
   if (!maanden || maanden.length === 0 || !/^\d{4}-\d{2}$/.test(focus)) return leeg;
   const vj = maandPlus(focus, -12);
   const per = new Map<string, Map<string, number>>();
+  // De laatste maand vóór vorig jaar met conversies per actie (alleen voor het woord: erbij of weer meegeteld).
+  const laatsteEerder = new Map<string, string>();
   for (const r of maanden) {
     const m = maandVan(r.month);
     const naam = s(r.conversion_action_name);
+    if (naam && /^\d{4}-\d{2}$/.test(m) && m < vj && n(r.conversions) > 0 && m > (laatsteEerder.get(naam) ?? "")) laatsteEerder.set(naam, m);
     if (!naam || m < vj || m > focus) continue;
     const reeks = per.get(naam) ?? new Map<string, number>();
     reeks.set(m, (reeks.get(m) ?? 0) + n(r.conversions));
@@ -716,7 +730,7 @@ export function definitieBreuken(maanden: readonly Rij[] | null | undefined, foc
     } else if (cNu > 0) {
       let vanaf = focus;
       for (let m = maandPlus(vj, 1); m <= focus; m = maandPlus(m, 1)) if ((reeks.get(m) ?? 0) > 0) { vanaf = m; break; }
-      erbij.push({ naam, vanaf, nu: cNu });
+      erbij.push({ naam, vanaf, nu: cNu, eerder: laatsteEerder.get(naam) ?? null });
     } else if (cToen > 0 && !isUitgehaald.has(naam)) weg.push({ naam, vorigJaar: cToen });
   }
   return {

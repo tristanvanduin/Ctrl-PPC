@@ -27,6 +27,7 @@
 
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { opsomming } from "@/lib/util/tekst";
+import { median } from "@/lib/util/stats";
 import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR, structuurVenster } from "./diagnose-feiten";
 import { actiesPerCampagne, biedband, cpcPortfolioActie, cpcSignaal, googleAanbeveling, nieuwAccount, portfolioGroepen, portfolioKandidaten, startadvies, waardebiedenBijKapotteMeting, zelfdeActies } from "./biedlat";
 import { wachtOpMeetfix } from "./actielagen";
@@ -250,6 +251,16 @@ export interface ActieWissel {
   naarTot: string;
   /** `vorige` is de maand direct vóór `maand` (geen maanden zonder duidelijke hoofdbron ertussen). */
   aaneengesloten: boolean;
+  /**
+   * Heen en terug (review 17 december 2026): de ene bron was maar ÉÉN maand de hoofdbron, met in de maand ervoor en erna
+   * (aaneengesloten) dezelfde andere bron (A-B-A). Dat is een uitschieter, geen wissel: geen vraag, niet in de toelichting.
+   */
+  heenEnTerug?: boolean;
+  /**
+   * De focusmaand heeft geen actie met een meerderheid, en de grootste is een andere dan de laatste hoofdbron (review 17
+   * december 2026: de jury noemde de grootste actie van de focusmaand, zonder meerderheid). `naar` is dan de grootste, zonder meerderheid.
+   */
+  zonderMeerderheid?: boolean;
 }
 
 /**
@@ -279,10 +290,29 @@ export function hoofdactieWissels(blad: FeitenBlad): ActieWissel[] {
       let k = i;
       while (k + 1 < reeks.length && reeks[k + 1][1].naam === fn.naam && opeen(reeks[k][0], reeks[k + 1][0])) k += 1;
       const wat = metriek === "waarde" ? "de conversiewaarde" : "de conversies";
+      // A-B-A: B alleen in `maand`, aaneengesloten A ervoor en erna (de wissel heen), of B alleen in `vorige` met
+      // aaneengesloten A ervoor en `maand` (de wissel terug).
+      const heen = k === i && opeen(vorige, maand) && i + 1 < reeks.length && reeks[i + 1][1].naam === fv.naam && opeen(maand, reeks[i + 1][0]);
+      const terug = j === i - 1 && opeen(vorige, maand) && i - 2 >= 0 && reeks[i - 2][1].naam === fn.naam && opeen(reeks[i - 2][0], vorige);
       uit.push({
         metriek, maand, vorige, van: fv.naam, naar: fn.naam, bewijs: [fv.id, fn.id],
         vanSinds: reeks[j][0], naarTot: reeks[k][0], aaneengesloten: opeen(vorige, maand),
+        ...(heen || terug ? { heenEnTerug: true } : {}),
         tekst: `de hoofdbron van ${wat} wisselde in ${maandTekst(maand)}: in ${maandTekst(vorige)} kwam ${v(fv)} uit ${q(fv.naam)}, in ${maandTekst(maand)} ${v(fn)} uit ${q(fn.naam)}`,
+      });
+    }
+    // De focusmaand zonder meerderheid, met een andere grootste bron dan de laatste hoofdbron (review 17 december 2026).
+    const focus = perMaand.get(blad.focusMaand);
+    const laatste = reeks.at(-1);
+    if (focus && focus.waarde < CONVERSIEACTIE_HOOFD_MIN_AANDEEL && laatste && laatste[0] < blad.focusMaand && laatste[1].naam !== focus.naam) {
+      const [vorige, fv] = laatste;
+      let j = reeks.length - 1;
+      while (j > 0 && reeks[j - 1][1].naam === fv.naam && opeen(reeks[j - 1][0], reeks[j][0])) j -= 1;
+      const wat = metriek === "waarde" ? "de conversiewaarde" : "de conversies";
+      uit.push({
+        metriek, maand: blad.focusMaand, vorige, van: fv.naam, naar: focus.naam, bewijs: [fv.id, focus.id],
+        vanSinds: reeks[j][0], naarTot: blad.focusMaand, aaneengesloten: opeen(vorige, blad.focusMaand), zonderMeerderheid: true,
+        tekst: `in ${maandTekst(blad.focusMaand)} kwam het grootste deel van ${wat} uit ${q(focus.naam)} (${v(focus)}, geen meerderheid), in ${maandTekst(vorige)} nog ${v(fv)} uit ${q(fv.naam)}`,
       });
     }
   }
@@ -301,7 +331,8 @@ export const vraagWissel = (w: ActieWissel): string => {
   const voor = w.vanSinds && w.vanSinds < w.vorige ? `van ${maandTekst(w.vanSinds)} t/m ${maandTekst(w.vorige)}` : `in ${maandTekst(w.vorige)}`;
   const na = w.naarTot && w.naarTot > w.maand ? `van ${maandTekst(w.maand)} t/m ${maandTekst(w.naarTot)}` : `in ${maandTekst(w.maand)}`;
   const tussen = w.aaneengesloten === false ? " (de maanden ertussen hadden geen actie met meer dan de helft)" : "";
-  return `Wat veranderde er rond ${maandTekst(w.maand)} aan de conversieacties? ${voor.charAt(0).toUpperCase()}${voor.slice(1)} ${kwam} ${wat} vooral uit ${q(w.van)}, ${na} uit ${q(w.naar)}${tussen}: is er een actie toegevoegd, primair gezet of gestopt met meten?`;
+  const uitNaar = w.zonderMeerderheid ? `het meest uit ${q(w.naar)} (zonder meerderheid)` : `uit ${q(w.naar)}`;
+  return `Wat veranderde er rond ${maandTekst(w.maand)} aan de conversieacties? ${voor.charAt(0).toUpperCase()}${voor.slice(1)} ${kwam} ${wat} vooral uit ${q(w.van)}, ${na} ${uitNaar}${tussen}: is er een actie toegevoegd, primair gezet of gestopt met meten?`;
 };
 
 export interface ActieDeel {
@@ -339,7 +370,8 @@ export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversiea
   const convFocus = feit(BASIS_CA_CONVERSIES, blad.focusMaand)[0] ?? null;
   const waardeFocus = feit(BASIS_CA_WAARDE, blad.focusMaand)[0] ?? null;
   const waardeTwaalf = twaalf ? feit(BASIS_CA_WAARDE, twaalf)[0] ?? null : null;
-  const wissels = hoofdactieWissels(blad).slice(-2);
+  // Een heen-en-terug van één maand is een uitschieter, geen wissel (review 17 december 2026).
+  const wissels = hoofdactieWissels(blad).filter((w) => !w.heenEnTerug).slice(-2);
   const zinnen = [
     meetellend.length > 0 ? `Primair in de kolom Conversies: ${meetellend.slice(0, 5).map(actieTekst).join(", ")}` : "Geen actieve primaire conversieactie die in de kolom Conversies meetelt",
     convFocus ? `in ${maandTekst(blad.focusMaand)} kwam ${v(convFocus)} van de conversies uit ${q(convFocus.naam)}` : "",
@@ -456,6 +488,21 @@ export const BATCH_RECENTE_WEKEN = 6;
 /** Zoveel weken ervoor zijn minstens nodig voor een gewoon niveau; anders de maandtoets. */
 export const BATCH_MIN_BASIS_WEKEN = 4;
 /**
+ * Zoveel lage weken aan het eind zijn minstens nodig (review 17 december 2026): één lage week is ruis (bij de klant van de
+ * jury stond tussen gewone weken van duizenden euro's een losse week van een paar honderd, en ook de basisweken schommelden).
+ */
+export const BATCH_MIN_LAGE_WEKEN = 2;
+
+/**
+ * Vanaf welke dag de route de weken voor de batchtoets laadt (review 17 december 2026: met de weken van twee maanden waren
+ * er hoogstens 9, dus 3 basisweken, en kwam de toets nooit verder dan "niveau 0"). Drie maanden vóór de focusmaand: genoeg
+ * voor BATCH_RECENTE_WEKEN + BATCH_MIN_BASIS_WEKEN (13 of meer hele weken). De route laadt ze tot VANDAAG, niet tot het eind
+ * van de focusmaand: of de import in batches komt, zie je aan de weken die nog niet binnen zijn, en die liggen na de maand.
+ */
+export function batchWekenVan(focusMaand: string): string {
+  return `${maandPlus(focusMaand, -3)}-01`;
+}
+/**
  * Het terugkijkvenster als de sync het niet heeft (click_through_lookback_window_days ontbreekt): 90 dagen, het langste
  * venster van Google Ads voor klikconversies en geïmporteerde conversies. Herkomst: Google Ads Help, "About conversion
  * windows" (maximaal 90 dagen).
@@ -483,7 +530,8 @@ export interface BatchImport {
  *
  * Signaal (puur): een actieve primaire importactie die meer dan de helft van de conversiewaarde draagt (zes maanden t/m de
  * focusmaand, VERDWENEN_MIN_AANDEEL), en dan
- *   - weektoets: de laatste weken (hoogstens BATCH_RECENTE_WEKEN, aaneengesloten tot de laatste week) met minder dan
+ *   - weektoets: de laatste weken (hoogstens BATCH_RECENTE_WEKEN, aaneengesloten tot de laatste week, minstens
+ *     BATCH_MIN_LAGE_WEKEN) met minder dan
  *     BATCH_MAX_DEEL van de mediaan van de weken ervoor (minstens BATCH_MIN_BASIS_WEKEN);
  *   - zonder genoeg weken de maandtoets: de importactie bracht in de focusmaand minder dan BATCH_MAX_DEEL van haar mediaan
  *     over de maanden ervoor met waarde (een focusmaand met 0 is de verdwenen actie, verdwenenWaardeacties).
@@ -495,7 +543,7 @@ export function batchImport(opts: {
   /** ads_conversion_actions als ruwe rijen (name, click_through_lookback_window_days); voor het terugkijkvenster. */
   actieRijen?: readonly Rij[] | null;
   actieMaanden: readonly Rij[] | null | undefined;
-  /** ads_account_weekly: week_start en conversions_value, hele weken tot het einde van de focusmaand. */
+  /** ads_account_weekly: week_start en conversions_value, hele weken vanaf batchWekenVan(focusMaand) tot vandaag. */
   weken?: readonly Rij[] | null;
 }): BatchImport | null {
   const { focusMaand } = opts;
@@ -518,7 +566,6 @@ export function batchImport(opts: {
   }
   if (!(totaal > 0) || (uitImport / totaal) * 100 <= VERDWENEN_MIN_AANDEEL) return null;
   const acties = [...dragers.entries()].filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).map(([n]) => n);
-  const mediaan = (xs: number[]) => { const z = [...xs].sort((a, b) => a - b); return z.length === 0 ? 0 : (z[(z.length - 1) >> 1] + z[z.length >> 1]) / 2; };
 
   let wekenLaag: string[] = [];
   let voorlopigVanaf: string | null = null;
@@ -527,19 +574,19 @@ export function batchImport(opts: {
   if (weken.length >= BATCH_MIN_BASIS_WEKEN + 1) {
     const recent = weken.slice(-BATCH_RECENTE_WEKEN);
     const basis = weken.slice(0, weken.length - recent.length);
-    const niveau = basis.length >= BATCH_MIN_BASIS_WEKEN ? mediaan(basis.map((x) => x.w)) : 0;
+    const niveau = basis.length >= BATCH_MIN_BASIS_WEKEN ? (median(basis.map((x) => x.w)) ?? 0) : 0;
     if (niveau > 0) {
-      // Van achteren: aaneengesloten lage weken tot de laatste; de eerste daarvan begint het voorlopige stuk.
-      for (let i = recent.length - 1; i >= 0 && recent[i].w < niveau * BATCH_MAX_DEEL; i--) wekenLaag.unshift(recent[i].start);
-      // Een lage week midden in de recente weken (gevolgd door een gewone) telt ook: de batch van die week kwam nog niet.
-      const eersteLaag = recent.findIndex((x) => x.w < niveau * BATCH_MAX_DEEL);
-      if (eersteLaag >= 0 && wekenLaag.length === 0) wekenLaag = recent.slice(eersteLaag).filter((x) => x.w < niveau * BATCH_MAX_DEEL).map((x) => x.start);
-      if (wekenLaag.length > 0) voorlopigVanaf = wekenLaag[0];
+      // Van achteren: aaneengesloten lage weken tot de laatste; de eerste daarvan begint het voorlopige stuk. Een lage week
+      // die door een gewone gevolgd wordt, telt niet (review 17 december 2026: dat was een losse ruisweek, de batch van die
+      // week was er al), en minder dan BATCH_MIN_LAGE_WEKEN lage weken aan het eind ook niet.
+      const laag: string[] = [];
+      for (let i = recent.length - 1; i >= 0 && recent[i].w < niveau * BATCH_MAX_DEEL; i--) laag.unshift(recent[i].start);
+      if (laag.length >= BATCH_MIN_LAGE_WEKEN) { wekenLaag = laag; voorlopigVanaf = laag[0]; }
     }
   } else {
     const eerder = [...perMaand.entries()].filter(([m, w]) => m < focusMaand && w > 0).map(([, w]) => w);
     const nu = perMaand.get(focusMaand) ?? 0;
-    if (eerder.length >= 2 && nu > 0 && nu < mediaan(eerder) * BATCH_MAX_DEEL) voorlopigVanaf = `${focusMaand}-01`;
+    if (eerder.length >= 2 && nu > 0 && nu < (median(eerder) ?? 0) * BATCH_MAX_DEEL) voorlopigVanaf = `${focusMaand}-01`;
   }
   if (!voorlopigVanaf) return null;
   const dagen = Math.max(0, ...(opts.actieRijen ?? []).filter((r) => isImport.has(String(r.name ?? "").trim().toLowerCase())).map((r) => getal(r.click_through_lookback_window_days)));

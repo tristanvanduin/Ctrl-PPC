@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import {
-  actieSoort, conversieactiesUitRijen, CONVERSIEACTIE_HOOFD_MIN_AANDEEL, CONVERSIEACTIE_NIEUW_MARGE_DAGEN, CONVERSIEACTIE_NIEUW_RECENT_MAANDEN, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN,
+  actieSoort, conversieactieDeel, conversieactiesUitRijen, CONVERSIEACTIE_HOOFD_MIN_AANDEEL, CONVERSIEACTIE_NIEUW_MARGE_DAGEN, CONVERSIEACTIE_NIEUW_RECENT_MAANDEN, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN,
   hoofdactieWissels, vraagWissel, PRODUCTDATA_OBJECT, WAARDE_PLAATSHOUDER_MAX,
   type Conversieactie, type ProductdataStand,
 } from "./detectoren-blok-c-data";
@@ -271,6 +271,35 @@ console.log("jury maandrun 17 december 2026, fout d: de wissel met de werkelijk 
   const w2 = hoofdactieWissels(maak(lfBlokCInvoer({ conversieactieMaanden: gat }), { conversieacties: a }).blad).find((x) => x.metriek === "conversies" && x.maand === "2026-09");
   const vraag2 = w2 ? vraagWissel(w2) : "";
   check("17-d een periode alleen over aaneengesloten maanden, en het gat erbij", !!w2 && /Van mei 2026 t\/m juli 2026 kwamen de conversies vooral uit "Chatlead", van september 2026 t\/m oktober 2026 uit "Belverzoek" \(de maanden ertussen hadden geen actie met meer dan de helft\)/.test(vraag2), vraag2);
+}
+
+console.log("review 17 december 2026: heen en terug is geen wissel; de focusmaand zonder meerderheid wel");
+{
+  const a = conversieactiesUitRijen([actieRij("Belverzoek"), actieRij("Chatlead"), actieRij("Overig")]);
+  const rij = (m: string, naam: string, conversions: number) => ({ month: `${m}-01`, campaign_id: "1", conversion_action_name: naam, conversions, conversions_value: 0 });
+  // Belverzoek maart en april, Chatlead alleen mei, Belverzoek weer juni t/m oktober: A-B-A. In november (de focusmaand)
+  // is Chatlead de grootste, zonder meerderheid.
+  const aba = [
+    ...["2026-03", "2026-04"].flatMap((m) => [rij(m, "Belverzoek", 55), rij(m, "Chatlead", 45)]),
+    rij("2026-05", "Chatlead", 55), rij("2026-05", "Belverzoek", 45),
+    ...["2026-06", "2026-07", "2026-08", "2026-09", "2026-10"].flatMap((m) => [rij(m, "Belverzoek", 65), rij(m, "Chatlead", 35)]),
+    rij("2026-11", "Chatlead", 40), rij("2026-11", "Belverzoek", 35), rij("2026-11", "Overig", 25),
+  ];
+  const { blad } = maak(lfBlokCInvoer({ conversieactieMaanden: aba }), { conversieacties: a });
+  const ws = hoofdactieWissels(blad).filter((x) => x.metriek === "conversies");
+  check("17-5 de wissels naar en van mei zijn heen en terug", ws.filter((x) => x.maand === "2026-05" || x.maand === "2026-06").every((x) => x.heenEnTerug === true) && ws.some((x) => x.maand === "2026-06"), JSON.stringify(ws.map((x) => [x.maand, x.van, x.naar, x.heenEnTerug, x.zonderMeerderheid])));
+  const deel = conversieactieDeel(blad, a);
+  const vragen = (deel?.vragen ?? []).join(" | ");
+  check("17-5 geen vraag over de uitschieter van mei", !/mei 2026/.test(vragen) && !/mei 2026/.test(deel?.tekst ?? ""), vragen);
+  check("17-5 wel de wissel in de focusmaand: Chatlead de grootste zonder meerderheid, juni t/m oktober Belverzoek", /Van juni 2026 t\/m oktober 2026 kwamen de conversies vooral uit "Belverzoek", in november 2026 het meest uit "Chatlead" \(zonder meerderheid\)/.test(vragen) && /in november 2026 kwam het grootste deel van de conversies uit "Chatlead"/.test(deel?.tekst ?? ""), `${vragen} || ${deel?.tekst}`);
+  // Tegenvoorbeeld: B twee maanden achter elkaar is een echte wissel, geen uitschieter.
+  const twee = [
+    ...["2026-03", "2026-04"].flatMap((m) => [rij(m, "Belverzoek", 55), rij(m, "Chatlead", 45)]),
+    ...["2026-05", "2026-06"].flatMap((m) => [rij(m, "Chatlead", 55), rij(m, "Belverzoek", 45)]),
+    ...["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"].flatMap((m) => [rij(m, "Belverzoek", 65), rij(m, "Chatlead", 35)]),
+  ];
+  const w2 = hoofdactieWissels(maak(lfBlokCInvoer({ conversieactieMaanden: twee }), { conversieacties: a }).blad).filter((x) => x.metriek === "conversies");
+  check("17-5 tegenvoorbeeld: twee maanden B is een wissel, geen heen en terug, en zonder focuswissel", w2.length === 2 && w2.every((x) => !x.heenEnTerug && !x.zonderMeerderheid), JSON.stringify(w2.map((x) => [x.maand, x.heenEnTerug])));
 }
 
 console.log("review C-c: nieuw en zonder waarde uit de data (punt 5)");
