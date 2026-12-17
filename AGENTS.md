@@ -758,8 +758,7 @@ niet, de proef met twee mensen, het eerste bezoek aan een echte klant met meer k
 
 ## Website-analyse (Second Opinion #1-8)
 
-Voorlopig, ter bevestiging door de eigenaar (17 december 2026: beide renderopties voorgelegd, antwoord "Akkoord op de rest
-denk ik", geen uitdrukkelijke keuze): de browser draait in Vercel zelf (`@sparticuz/chromium` 152.0.0, alleen in de functie van
+Besluit eigenaar (17 december 2026: "Van mij mag het in vercel als dat jouw advies is. Ik heb geen voorkeur"): de browser draait in Vercel zelf (`@sparticuz/chromium` 152.0.0, alleen in de functie van
 `/api/analysis/website-audit` via `outputFileTracingIncludes`), geen externe renderdienst; het beeldoordeel staat achter
 `WEBSITE_BEELDOORDEEL=aan` en heeft nog geen model (`BEELD_REGISTRATIE` is `null`, eerst de proefbank met akkoord). Alles in
 `lib/website/`; de Second Opinion meet zonder verse meting (30 dagen) eerst de website via een interne aanroep. Regels:
@@ -770,7 +769,7 @@ enkele pagina van de klant laadde, telt nooit als verse meting en kost geen cred
 (sop_type `website_audit`) hoort niet als "laatste SOP" in een prompt of in de publieke teller; nooit klikken of invullen; geen schermafbeelding of volledige paginatekst opgeslagen (G17 in de juridische
 test). "Goed" alleen met bewijs voor elk vereist signaal. Browsercontrole (niet in de poorten):
 `tsx --tsconfig ./tsconfig.json scripts/check-website-extractie.ts --zelftest`. Migratie 144 (website en concurrenten als
-klantfeit) is KLAARGEZET, niet gedraaid. Uitleg, drempels en open punten: `docs/website-analyse.md`.
+klantfeit) is GEDRAAID op 17 december 2026 (akkoord eigenaar); een invoerveld in Instellingen is er nog niet. Uitleg, drempels en open punten: `docs/website-analyse.md`.
 
 ## De browser-rookproef
 

@@ -2,7 +2,7 @@
 // van een pagina, naast de elementinventaris en de uitkomst van de vaste controles, voor de visuele punten #1, #3, #4
 // en #6.
 //
-// STAAT UIT (voorlopig, 17 december 2026, ter bevestiging door de eigenaar): alleen met WEBSITE_BEELDOORDEEL=aan (exact), en ook dan alleen als er
+// STAAT UIT (17 december 2026; aan pas na de proefbank met akkoord van de eigenaar): alleen met WEBSITE_BEELDOORDEEL=aan (exact), en ook dan alleen als er
 // in model-registratie.ts een beeldmodel staat (BEELD_REGISTRATIE, nu voor beide beleiden null: dan 0 aanroepen). Het
 // model gaat pas aan na de proefbank, met apart akkoord (kost geld).
 //

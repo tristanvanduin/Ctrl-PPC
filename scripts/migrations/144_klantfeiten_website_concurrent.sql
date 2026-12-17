@@ -1,6 +1,6 @@
 -- 144: klantfeiten van soort `website` en `concurrent` (website-analyse, Second Opinion #7).
 --
--- KLAARGEZET op 17 december 2026, NIET gedraaid: draaien alleen met akkoord van de eigenaar.
+-- GEDRAAID op 17 december 2026 (akkoord eigenaar), via scripts/supabase-sql.mjs --file.
 --
 -- Wat: de check op klantfeiten.soort (migratie 129) krijgt er twee soorten bij.
 --   website     sleutel "1", waarde {"url": "https://..."}: het adres van de website als het hoofddomein van de

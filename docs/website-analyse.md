@@ -1,8 +1,6 @@
 # Website- en aanbodanalyse (Second Opinion #1-8)
 
-Voorlopig, ter bevestiging door de eigenaar (17 december 2026): het advies hieronder is voorgelegd met beide renderopties,
-en het antwoord was "Akkoord op de rest denk ik". Dat is geen uitdrukkelijke keuze tussen de browser in Vercel en een
-externe renderdienst; daarom staat het als open punt 12.
+Besluit eigenaar (17 december 2026: "Van mij mag het in vercel als dat jouw advies is. Ik heb geen voorkeur").
 
 - De headless browser draait in Vercel zelf (`@sparticuz/chromium` 152.0.0 met `playwright-core` 1.62.1), geen externe
   renderdienst en dus geen nieuwe subverwerker. Werkt dat te slecht, dan later een renderdienst (dan eerst privacy en
@@ -116,7 +114,7 @@ dat de concurrent het niet biedt). Een viewport die niet laadde, is nooit een ge
 ("Mobiel niet gemeten (reden)") en houdt alleen "Goed" tegen. Een drempel wijzigen: eerst hier, dan in de code, en meten
 tegen de lat.
 
-## Concurrenten en website-adres (migratie 144, KLAARGEZET, niet gedraaid)
+## Concurrenten en website-adres (migratie 144, GEDRAAID op 17 december 2026)
 
 `scripts/migrations/144_klantfeiten_website_concurrent.sql` voegt de klantfeiten `website` (sleutel "1") en `concurrent`
 (sleutel "1"-"3"), waarde `{ "url": ... }`, toe. `lib/website/invoer.ts` leest ze; de maandanalyse slaat ze over
@@ -169,7 +167,7 @@ Bestaand risico, niet in deze bouw opgelost: `app/api/analysis/meta-creatives/ro
 ## Open punten
 
 1. Vercel-preview: functiegrootte, koude start, geheugen en playwright-core 1.62.1 met Chromium 152 (niet nagekeken).
-2. Migratie 144 draaien (akkoord) en een invoerveld voor website en concurrenten in Instellingen (route met `client:write`
+2. Migratie 144 is gedraaid (17 december 2026). Nog nodig: een invoerveld voor website en concurrenten in Instellingen (route met `client:write`
    die `klantfeiten_zet` aanroept). Tot dan is #7 altijd "Niet beoordeeld".
 3. Cookiebanner: niet wegklikken (zo gebouwd). Gevolg: vaker "Niet beoordeeld" bij #2 als de banner de reviewwidget
    tegenhoudt.
