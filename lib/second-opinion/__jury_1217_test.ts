@@ -18,6 +18,7 @@ import { meetcontrole } from "./meetcontrole";
 import { isBeginSignaal } from "./conversiemix";
 import { markeerNietTeruggekomen, nietTeruggekomen, verseMetadata, NIET_INGESCHAKELD } from "../sync/campagne-metadata-stand";
 import { campagneMetaRij, upsertBatch } from "../sync/orchestrator";
+import { markeerVerouderdeMeta } from "../analysis/actiepoort";
 import type { CampaignMetadata } from "../api/google-ads";
 import { readFileSync } from "node:fs";
 
@@ -61,6 +62,10 @@ interface Opties {
   rmKosten?: number;
   /** De metadata van Remarketing A is niet bijgewerkt bij de laatste sync (gepauzeerd). */
   rmVerouderd?: boolean;
+  /** Het moment van de laatste sync voor alle metadatarijen (standaard VERS, vandaag). */
+  stand?: string;
+  /** Een oudere remarketingcampagne (gestopt in augustus) met 10 conversies per maand: de historiebreuk van #34. */
+  oudeRm?: boolean;
 }
 
 /** Kosten per campagne per maand: Search en Shopping stijgen vanaf september (de CPA stijgt, de meting niet). */
@@ -95,7 +100,7 @@ function zaai(sb: FakeSupabase, o: Opties) {
   const camp = (campaign_name: string, campaign_type: string, bidding_strategy: string, extra: Record<string, unknown> = {}) => ({
     client_id: KLANT, campaign_id: campaign_name, campaign_name, campaign_type, bidding_strategy, bidding_strategy_target: 0, bidding_target_bron: "geen", budget_amount: 100,
     serving_status: "SERVING", primary_status: "ELIGIBLE", primary_status_reasons: null, geo_target_positive: "PRESENCE", geo_target_negative: "PRESENCE",
-    start_date_time: "2025-01-01 00:00:00", experiment_type: "BASE", updated_at: VERS, ...extra,
+    start_date_time: "2025-01-01 00:00:00", experiment_type: "BASE", updated_at: o.stand ?? VERS, ...extra,
   });
   sb.seed("ads_campaign_metadata", [
     // Beperkt, maar Google gaf als reden alleen UNKNOWN.
@@ -117,6 +122,7 @@ function zaai(sb: FakeSupabase, o: Opties) {
       hist.push({ client_id: KLANT, month, campaign_id: c, campaign_name: c, campaign_type: c === SH ? "SHOPPING" : c === RMA ? "DEMAND_GEN" : "SEARCH", cost: k, conversions: rc.reduce((s, x) => s + x[2], 0), conversions_value: rc.reduce((s, x) => s + x[3], 0) });
     }
   }
+  if (o.oudeRm) for (const month of MAANDEN.slice(12, 21)) hist.push({ client_id: KLANT, month, campaign_id: "Remarketing Oud", campaign_name: "Remarketing Oud", campaign_type: "DEMAND_GEN", cost: 900, conversions: 10, conversions_value: 0 });
   sb.seed("ads_campaign_monthly", hist);
   sb.seed("ads_campaign_impression_share", [[S1, 0.7], [S2, 0.5]].map(([campaign_name, search_budget_lost_is]) => ({ client_id: KLANT, month: NOV, campaign_name, search_budget_lost_is, search_rank_lost_is: 0.1, daily_budget: 100 })));
   // Zoekwoorden met verkeer in november: 10 in één groep van S1, 5 in de groep van S2, en 4 van het afgelopen experiment.
@@ -190,8 +196,25 @@ async function main() {
   check("de sync markeert na de upsert van de metadata", blok.includes("markeerNietTeruggekomen(") && blok.indexOf("schrijfMetTerugval(") < blok.indexOf("markeerNietTeruggekomen("));
 
   const verouderd = await run({ rmVerouderd: true });
-  check("audit: de gepauzeerde remarketing (niet bijgewerkt bij de laatste sync) telt niet in #34", !verouderd.rij(34).comments.includes(RMA), verouderd.rij(34).comments);
-  check("audit: #40 telt hem niet als ingeschakeld en zegt dat", verouderd.rij(40).comments.includes("1 campagne(s) uit eerdere syncs zijn niet meer ingeschakeld") && verouderd.rij(40).comments.includes("stand van vandaag"), verouderd.rij(40).comments);
+  // Review 17 december 2026, punt 1: de gepauzeerde campagne had kosten in het venster en hoort in het OORDEEL over het
+  // venster (#34-#37); alleen het advies over haar vervalt. Tot deze reparatie gaf #34 "Geen remarketingcampagne die in
+  // november al bestond", terwijl ze in november kosten maakte zonder conversie.
+  const v34 = verouderd.rij(34);
+  check("audit: de gepauzeerde remarketing met kosten in het venster blijft in het oordeel van #34", v34.score === "Voldoende" && v34.comments.includes(`(${RMA}), samen US$900 kosten en 0 conversies`) && !v34.comments.includes("Geen remarketingcampagne die"), `${v34.score}: ${v34.comments}`);
+  check("audit: #34 zegt dat hij niet meer aan staat en geeft geen advies over hem", v34.comments.includes(`Inmiddels niet meer ingeschakeld (stand bij de laatste sync, vandaag): ${RMA}.`) && !v34.comments.includes("volg ze") && !v34.comments.includes("Toets doelgroepen"), v34.comments);
+  check("audit: #35, #36 en #37 oordelen ook over hem (geen Niet beoordeeld/N.v.t. op 'bestond niet')", [35, 36, 37].every((id) => !verouderd.rij(id).comments.includes("die in november 2026 al bestond")) && verouderd.rij(37).score === "Voldoende" && verouderd.rij(35).comments.includes("op 1 remarketingcampagne(s)") && verouderd.rij(36).score !== "Niet van toepassing",
+    [35, 36, 37].map((id) => `${id} ${verouderd.rij(id).score}: ${verouderd.rij(id).comments}`).join(" || "));
+  check("audit: #40 telt hem niet als ingeschakeld en zegt dat", verouderd.rij(40).comments.includes("1 campagne(s) uit eerdere syncs zijn niet meer ingeschakeld") && verouderd.rij(40).comments.includes("bij de laatste sync (vandaag)"), verouderd.rij(40).comments);
+  check("audit: #42 (contentuitsluitingen, de stand van nu) telt hem niet", !verouderd.rij(42).comments.includes(RMA), verouderd.rij(42).comments);
+  // Boven de bewijsdrempel: #34 en #37 blijven Onvoldoende over november, maar zonder bedrag in de top 5 en zonder advies.
+  const verouderdDuur = await run({ rmVerouderd: true, rmKosten: 3000 });
+  check("audit: gepauzeerd en boven de drempel: #34 Onvoldoende over het venster, geen bedrag, geen advies om te stoppen", verouderdDuur.rij(34).score === "Onvoldoende" && verouderdDuur.rij(34).geldwaarde == null && verouderdDuur.rij(34).comments.includes("Ze staan inmiddels niet meer aan"), `${verouderdDuur.rij(34).score} ${verouderdDuur.rij(34).geldwaarde}: ${verouderdDuur.rij(34).comments}`);
+  check("audit: gepauzeerd en boven de drempel: #37 Onvoldoende zonder strategieadvies", verouderdDuur.rij(37).score === "Onvoldoende" && !verouderdDuur.rij(37).comments.includes("campagnespecifiek") && verouderdDuur.rij(37).comments.includes("geen strategieadvies meer"), verouderdDuur.rij(37).comments);
+  // De historiebreuk blijft: de oude remarketing tegen de (nu gepauzeerde) opvolger.
+  const breuk = await run({ rmVerouderd: true, oudeRm: true });
+  check("audit: #34 houdt de historiebreuk als de opvolger inmiddels gepauzeerd is", breuk.rij(34).comments.includes(`Bij de overstap van Remarketing Oud naar ${RMA} viel het resultaat weg`), breuk.rij(34).comments);
+  // Review punt 4: de kosten van de gepauzeerde campagne (Conversies maximaliseren) tellen in #9 bij "op conversies".
+  check("audit: #9 telt de vensterkosten van de gepauzeerde campagne met haar strategie", verouderd.rij(9).comments.includes("biedt 30% van de kosten in november 2026") && !verouderd.rij(9).comments.includes("niet meer ingeschakeld"), verouderd.rij(9).comments);
   check("audit: #51 telt hem niet als lopend", verouderd.rij(51).comments.includes("op de 4 lopende campagnes"), verouderd.rij(51).comments);
 
   const { rij } = await run();
@@ -208,15 +231,18 @@ async function main() {
   const r12 = rij(12).comments;
   check("#12 zegt niet dat de verkopen apart binnenkomen", !r12.includes("apart binnenkomen") && !r12.includes("telt hier niet mee"), r12);
   check("#12 beoordeelt op de verkopen, niet op de CPA per lead", r12.includes("Beoordeeld op de verkopen, niet op de CPA per lead") && /tegen die van het account \(1,3\d×\)/.test(r12), r12);
-  check("#12 noemt de campagne boven het account rendabel", r12.includes(`rendabel genoeg voor meer budget: ${S2}.`), r12);
+  // Review 17 december 2026, punt 2: een ROAS van 1 is geen break-even (inkoop en marge zitten er niet in); de tekst vraagt naar de marge.
+  check("#12 noemt de campagne boven het account een kandidaat, als de marge het draagt", r12.includes(`kandidaat voor meer budget, als de marge het draagt: ${S2}.`), r12);
   check("#12 noemt de campagne onder het account geen kandidaat voor meer budget", r12.includes(`niet ver: geen extra budget op de gok: ${S1}.`), r12);
+  check("#12 noemt ROAS 1 geen break-even en vraagt naar de brutomarge", !r12.includes("break-even (ROAS 1)") && !r12.includes("boven break-even") && r12.includes("welke brutomarge geldt"), r12);
   check("#12 zet het aantal verkopen erbij als voorbehoud", r12.includes("10 verkopen") && r12.includes("Voorbehoud: 30 verkopen in 5 maand(en)"), r12);
   check("#12 geeft geen 'bewezen verlies'", !r12.includes("bewezen verlies"), r12);
 
   console.log("4. #50 gesplitst: meting tegen rendement; een stijgende kost per lead is geen Onvoldoende");
   // Jury: "#50 geeft Onvoldoende op een stijgende kost per lead ... het deel 'verdient het account zijn kosten terug' krijgt geen oordeel."
   check("#50: een stijgende CPA alleen is Voldoende, geen Onvoldoende", rij(50).score === "Voldoende", `${rij(50).score}: ${rij(50).comments}`);
-  check("#50 zegt dat het geen meetfout is en noemt het rendement", rij(50).comments.includes("geen meetfout") && rij(50).comments.includes("Rendement: de geregistreerde waarde dekt de kosten"), rij(50).comments);
+  check("#50 zegt dat het geen meetfout is en noemt het rendement", rij(50).comments.includes("geen meetfout") && rij(50).comments.includes("Rendement: de geregistreerde waarde dekt de advertentiekosten"), rij(50).comments);
+  check("#50 zegt niet dat de waarde 'de kosten' dekt zonder de marge", !rij(50).comments.includes("dekt de kosten,") && rij(50).comments.includes("hangt van de marge af") && rij(50).comments.includes("welke brutomarge geldt"), rij(50).comments);
   // Jury: "#27 hangt eraan."
   check("#27 zegt niet dat de meetcontrole faalt", !rij(27).comments.includes("faalt") && !rij(27).comments.includes("meetfout"), rij(27).comments);
   const geld = (n: number) => `$${Math.round(n)}`;
@@ -255,6 +281,11 @@ async function main() {
   check("#51 meldt beperkt zonder leesbare reden", r51.includes("de reden is niet leesbaar") && r51.includes(S1), r51);
   check("#51 koppelt dat aan het budgetverlies uit het venster", r51.includes(`${S1} 70%`), r51);
   check("#51 zegt dat het de stand van vandaag is", r51.startsWith("Stand bij de laatste sync (vandaag), niet over november 2026"), r51);
+  // Review punt 5: de datum van de laatste sync, niet vast "vandaag".
+  const oud = await run({ stand: "2026-12-10T08:17:00Z" });
+  check("#51 en #40 noemen de datum van de laatste sync als die niet vandaag was", oud.rij(51).comments.startsWith("Stand bij de laatste sync (10 december 2026)") && oud.rij(40).comments.includes("bij de laatste sync (10 december 2026)") && !oud.rij(40).comments.includes("vandaag"), `${oud.rij(51).comments} || ${oud.rij(40).comments}`);
+  // Review punt 6: geen implementatiedetail in de klanttekst.
+  check("#40 noemt geen synchronisatiedetail", !rij(40).comments.includes("gesynchroniseerd"), rij(40).comments);
   // Jury: "#35 trekt een conclusie op 38% dekking ... Een lege lijstnaam verschijnt als 'REMARKETING'."
   check("#35 trekt geen conclusie onder 80% dekking", rij(35).score === "Niet beoordeeld" && rij(35).comments.includes("De lijsten dekken 40%"), `${rij(35).score}: ${rij(35).comments}`);
   check("#35 noemt een lijst zonder naam niet naar zijn type", rij(35).comments.includes("lijst zonder naam (type remarketing)") && !rij(35).comments.includes("REMARKETING ("), rij(35).comments);
@@ -263,6 +294,41 @@ async function main() {
   check("#11 noemt de cijfers per apparaat", rij(11).comments.includes("Per apparaat in november 2026") && rij(11).comments.includes("tablet"), rij(11).comments);
   // PMax-teksten: "Geen PMax campagnes in dit account" terwijl er gepauzeerde PMax kunnen zijn.
   check("#21 zegt 'geen ingeschakelde PMax-campagnes', niet 'geen in dit account'", rij(21).comments.includes("Geen ingeschakelde PMax-campagnes"), rij(21).comments);
+
+  console.log("9. Review van 17 december 2026: één regel en één markering, gepagineerd markeren");
+  // Punt 3: dezelfde regel (zes uur ouder dan de nieuwste rij) stond in de sync-module en in de actiepoort, met twee markeringen.
+  const ap = readFileSync("lib/analysis/actiepoort.ts", "utf8");
+  check("de actiepoort gebruikt verseMetadata en kent geen eigen markering of zes-uursregel", ap.includes("verseMetadata(") && !ap.includes("NIET_MEER_ENABLED") && !/6 \* 3_600_000/.test(ap), "");
+  const gemarkeerdDoorSync = markeerVerouderdeMeta([
+    { campaign_name: "A", serving_status: "SERVING", bidding_strategy_system_status: "ELIGIBLE", updated_at: VERS },
+    { campaign_name: "B", serving_status: NIET_INGESCHAKELD, primary_status: NIET_INGESCHAKELD, bidding_strategy_system_status: "MISCONFIGURED_CONVERSION_TYPES", updated_at: VERS },
+  ]);
+  const b = gemarkeerdDoorSync.find((r) => r.campaign_name === "B")!;
+  check("markeerVerouderdeMeta: een rij die de sync markeerde, telt als verouderd (biedstatus niet gemeten), ook met een verse updated_at", b.serving_status === NIET_INGESCHAKELD && b.bidding_strategy_system_status === null, JSON.stringify(b));
+  const wk = readFileSync("app/api/analysis/weekly/route.ts", "utf8");
+  check("de weekanalyse markeert verouderde metadata op dezelfde manier", wk.includes("markeerVerouderdeMeta(campaignMetaRuw.data"), "");
+  // Punt 9: markeren las zonder paginering (PostgREST geeft er hoogstens 1.000) en zette alle id's in één .in().
+  const veel = Array.from({ length: 1205 }, (_, i) => ({ campaign_id: `c${String(i).padStart(4, "0")}`, serving_status: "SERVING", primary_status: "ELIGIBLE" }));
+  const inGroottes: number[] = [];
+  const gemarkeerdeIds = new Set<string>();
+  const nepDb = {
+    from: () => ({
+      select: () => ({
+        eq: () => {
+          const alle = [...veel];
+          const begrensd = { data: alle.slice(0, 1000), error: null };
+          return {
+            then: (ok: (v: unknown) => unknown) => Promise.resolve(begrensd).then(ok),
+            order: () => ({ range: (van: number, tot: number) => Promise.resolve({ data: alle.slice(van, Math.min(tot + 1, van + 1000)), error: null }) }),
+          };
+        },
+      }),
+      update: () => ({ eq: () => ({ in: (_k: string, ids: string[]) => { inGroottes.push(ids.length); ids.forEach((id) => gemarkeerdeIds.add(id)); return Promise.resolve({ error: null }); } }) }),
+    }),
+  };
+  const res = await markeerNietTeruggekomen(nepDb as never, KLANT, ["c0000"]);
+  check("markeerNietTeruggekomen leest gepagineerd: ook de rijen na de eerste 1.000 worden gemarkeerd", res.fout === null && gemarkeerdeIds.size === 1204 && gemarkeerdeIds.has("c1204"), `${res.gemarkeerd} ${res.fout} ${gemarkeerdeIds.size}`);
+  check("markeerNietTeruggekomen zet de id's in stukken in de update", inGroottes.length > 1 && Math.max(...inGroottes) <= 200, JSON.stringify(inGroottes));
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);

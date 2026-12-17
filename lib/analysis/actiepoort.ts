@@ -50,6 +50,7 @@ import { metValutateken } from "@/lib/format/bedrag";
 import { isOntkend } from "@/lib/analysis/maandreeks";
 import type { Afspraak, AfspraakIngreep } from "@/lib/memory/klantfeiten";
 import { genoemdeCampagnes, LABELSTRATEGIE, LABELSTRATEGIE_VRAAG, mengtMerkEnGeneriek, raaktLabelstrategie } from "@/lib/analysis/maand-v3/rollen";
+import { NIET_INGESCHAKELD, verseMetadata } from "@/lib/sync/campagne-metadata-stand";
 
 export type Strategiesoort =
   | "handmatig" | "max_klikken" | "max_conversies" | "max_conversiewaarde"
@@ -149,29 +150,23 @@ const num = (v: unknown): number | null => {
 const META_STAND_KOLOMMEN: readonly string[] = [
   "bidding_strategy_system_status", "primary_status", "primary_status_reasons", "budget_recommended",
 ];
-/** Een rij die zoveel ouder is dan de nieuwste rij van de klant, kwam niet uit de laatste geslaagde schrijfactie. */
-export const META_VEROUDERD_MS = 6 * 3_600_000;
-/** De status van een rij die de laatste sync niet meer opleverde (de vraag haalt alleen ENABLED campagnes op). */
-export const META_NIET_MEER_ACTIEF = "NIET_MEER_ENABLED";
-
 /**
  * Review pakket 1, punt 5. ads_campaign_metadata komt uit `WHERE campaign.status = 'ENABLED'` (getCampaignMetadata) en
  * wordt met upsert geschreven: een campagne die werd gepauzeerd of verwijderd, verdwijnt uit het antwoord en houdt haar
  * oude rij, met serving_status SERVING en de biedstatus van toen. Die rij maakte haar "actief" en voedde de meet- en
- * biedendiagnose (een oude MISCONFIGURED_CONVERSION_*, een leerfase die niet meer bestaat). Hier: een rij met een
- * updated_at die meer dan META_VEROUDERD_MS ouder is dan de nieuwste rij van de klant (dus niet in de laatste geslaagde
- * schrijfactie zat) krijgt serving_status NIET_MEER_ENABLED en de standkolommen van 135 op null (niet gemeten). Rijen
- * zonder updated_at (tests, de terugtest) blijven zoals ze zijn. Puur; getest in lib/analysis/maand-v3/__sync_stand_test.ts.
+ * biedendiagnose (een oude MISCONFIGURED_CONVERSION_*, een leerfase die niet meer bestaat). Hier: een rij die de sync als
+ * niet meer ingeschakeld markeerde, of die niet in de laatste geslaagde schrijfactie zat, krijgt serving_status
+ * NIET_INGESCHAKELD en de standkolommen van 135 op null (niet gemeten). Welke rij verouderd is, beslist verseMetadata
+ * (lib/sync/campagne-metadata-stand.ts): één regel en één markering voor de sync, de Second Opinion en de analyses
+ * (review 17 december 2026: hier stond een tweede kopie van de regel van zes uur met een eigen markering). Rijen zonder
+ * updated_at (tests, de terugtest) blijven zoals ze zijn. Puur; getest in lib/analysis/maand-v3/__sync_stand_test.ts.
  */
 export function markeerVerouderdeMeta<T extends Record<string, unknown>>(meta: readonly T[]): T[] {
-  const tijd = (r: Record<string, unknown>) => { const t = Date.parse(String(r.updated_at ?? "")); return Number.isFinite(t) ? t : null; };
-  const tijden = meta.map(tijd).filter((t): t is number => t !== null);
-  if (tijden.length === 0) return [...meta];
-  const nieuwste = Math.max(...tijden);
+  const { verouderd } = verseMetadata(meta as ReadonlyArray<T & { updated_at?: string | null; serving_status?: string | null; primary_status?: string | null }>);
+  const weg = new Set<T>(verouderd);
   return meta.map((r) => {
-    const t = tijd(r);
-    if (t === null || nieuwste - t <= META_VEROUDERD_MS) return r;
-    const uit: Record<string, unknown> = { ...r, serving_status: META_NIET_MEER_ACTIEF };
+    if (!weg.has(r)) return r;
+    const uit: Record<string, unknown> = { ...r, serving_status: NIET_INGESCHAKELD };
     for (const k of META_STAND_KOLOMMEN) if (k in uit) uit[k] = null;
     return uit as T;
   });

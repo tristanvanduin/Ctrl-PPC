@@ -57,6 +57,7 @@ import { actieveTerugtest } from "@/lib/terugtest/actief";
 import { leesPeildatum, leesMaxEuro, terugtestWeigering } from "@/lib/terugtest/peildatum";
 import { vereisTerugtestToegang } from "@/lib/terugtest/toegang";
 import { draaiTerugtest } from "@/lib/terugtest/run";
+import { markeerVerouderdeMeta } from "@/lib/analysis/actiepoort";
 
 // Zelfde reden als app/api/analysis/monthly/route.ts: zonder dit valt de route terug op Vercel's
 // (veel kortere) platformdefault en breekt een lange analyse af met een platte foutpagina i.p.v.
@@ -87,7 +88,7 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
   // Phase 1: Fetch data + client context + forecast targets in parallel
   const [
     weeklyResult, searchResult, campaignResult, accountMonthlyResult,
-    clientCtx, targetResult, campaignMetaResult, impressionShareResult,
+    clientCtx, targetResult, campaignMetaRuw, impressionShareResult,
   ] = await Promise.all([
     supabase.from("ads_account_weekly").select("*").eq("client_id", clientId).gte("week_start", periodStart).order("week_start"),
     // Nieuwste stand eerst, dan op kosten: zo zijn de eerste rijen de top van de laatste stand.
@@ -103,7 +104,7 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
     // maar de route stuurde het nooit mee: er was dus geen enkele manier om die vraag te
     // beantwoorden zonder te gokken. ads_campaign_metadata draagt budget_amount en budget_type
     // en wordt door de bestaande sync gevuld.
-    supabase.from("ads_campaign_metadata").select("campaign_name, campaign_type, budget_amount, budget_type, bidding_strategy, serving_status").eq("client_id", clientId),
+    supabase.from("ads_campaign_metadata").select("campaign_name, campaign_type, budget_amount, budget_type, bidding_strategy, serving_status, updated_at").eq("client_id", clientId),
     // Impressieaandeel verloren aan budget: het DIRECTE bewijs voor de "Budget vs. Vraag"-vraag uit
     // stap 3. Zonder deze kolom moest het model budgetkrapte afleiden uit spend versus dagbudget --
     // een omweg die niet onderscheidt tussen "budget op" en "te weinig vraag". search_budget_lost_is
@@ -114,6 +115,12 @@ async function runGoogleWeeklyAnalysis(supabase: SupabaseClient, apiKey: string,
       .eq("client_id", clientId).order("month", { ascending: false }).limit(60),
   ]);
 
+  // Een campagne die niet meer ingeschakeld is (door de sync gemarkeerd, of niet bijgewerkt bij de laatste sync) staat met
+  // dezelfde markering als in de maandanalyse (markeerVerouderdeMeta, review 17 december 2026); updated_at gaat niet de prompt in.
+  const campaignMetaResult = {
+    ...campaignMetaRuw,
+    data: campaignMetaRuw.data ? markeerVerouderdeMeta(campaignMetaRuw.data as Record<string, unknown>[]).map(({ updated_at: _u, ...r }) => r) : campaignMetaRuw.data,
+  };
   const { goalsSection, accountType } = clientCtx;
 
   // ── De voorberekende weekfeiten (lib/analysis/advies-cijferpoort.ts) ─────────────────────────

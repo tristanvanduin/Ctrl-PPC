@@ -97,7 +97,6 @@ const n = (v: unknown): number => {
   return Number.isFinite(x) ? x : 0;
 };
 
-/** Een upload: de cijfers komen pas als iemand (of een koppeling) ze aanlevert. */
 /**
  * Een actie die het BEGIN van een contact meet, niet het contact zelf: een chat die geopend of gestart wordt, een formulier
  * dat begint (jury 17 december 2026: de grootste primaire conversie was een GA4-gebeurtenis van een chatwidget die bij het
@@ -114,6 +113,7 @@ export function isBeginSignaal(a: Pick<ActieInfo, "name" | "ga4EventName">): boo
   });
 }
 
+/** Een upload: de cijfers komen pas als iemand (of een koppeling) ze aanlevert. */
 export function isImport(type: string | null | undefined): boolean {
   return /^(UPLOAD_|STORE_SALES|SALESFORCE)/.test(String(type ?? "").toUpperCase());
 }

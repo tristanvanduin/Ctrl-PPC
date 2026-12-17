@@ -77,7 +77,7 @@ import {
   statusUitLijst,
 } from "./bronnen";
 import { type AuditVenster, dagenSindsEinde, kiesAuditVenster, maandBereik } from "./venster";
-import { type MaandRij, MEETCONTROLE_MIN_MAANDEN, meetcontrole } from "./meetcontrole";
+import { type MaandRij, MARGE_VRAAG, MEETCONTROLE_MIN_MAANDEN, meetcontrole } from "./meetcontrole";
 import {
   type ActieInfo,
   type ActieMaandRij,
@@ -203,9 +203,13 @@ interface AccountContext {
   }>;
   /**
    * Rijen uit ads_campaign_metadata die bij de laatste sync NIET meer ingeschakeld waren (gemarkeerd of verouderd,
-   * lib/sync/campagne-metadata-stand.ts). Ze staan niet in `campaigns`; alleen om te tellen en te noemen.
+   * lib/sync/campagne-metadata-stand.ts). Ze staan niet in `campaigns` (de stand van nu), maar wel in een oordeel OVER HET
+   * VENSTER als ze daar kosten maakten (gestoptInVenster; review 17 december 2026: een remarketingcampagne met kosten in
+   * november die nu gepauzeerd is, verdween uit #34-#37 en die gaven "geen remarketing die in november al bestond").
    */
-  nietMeerIngeschakeld?: Array<{ campaign_name: string; campaign_type: string }>;
+  nietMeerIngeschakeld?: Array<AccountContext["campaigns"][number]>;
+  /** Het moment van de nieuwste metadatarij (de laatste sync van deze klant, ISO); null of weggelaten als onbekend. */
+  metadataStand?: string | null;
   /** ads_region_monthly in de venstermaand (#43); null als niet gelezen. */
   regio?: Array<{ region_name: string | null; country_code: string | null; cost: number; conversions: number }> | null;
   /** ads_device_performance_monthly op accountniveau in de venstermaand (#11); null als niet gelezen. */
@@ -764,7 +768,7 @@ async function loadFromSupabase(
 
   // Alleen de campagnes die bij de laatste sync ingeschakeld waren (jury 17 december 2026: een campagne die de klant de
   // dag ervoor pauzeerde, stond nog als SERVING in de tabel en kreeg zes remarketingpunten).
-  const { vers: campaigns, verouderd } = verseMetadata((campaignsRes.data ?? []) as AccountContext["campaigns"]);
+  const { vers: campaigns, verouderd, stand: metadataStand } = verseMetadata((campaignsRes.data ?? []) as AccountContext["campaigns"]);
   const zoekEnShopping = campaigns
     .filter((c) => (c.campaign_type === "SEARCH" || c.campaign_type === "SHOPPING") && !isBeeindigd(c.serving_status))
     .map((c) => c.campaign_name);
@@ -794,7 +798,8 @@ async function loadFromSupabase(
     dataSource: "supabase",
     autoApply,
     campaigns,
-    nietMeerIngeschakeld: verouderd.map((c) => ({ campaign_name: c.campaign_name, campaign_type: c.campaign_type })),
+    nietMeerIngeschakeld: verouderd,
+    metadataStand,
     keywords: (keywordsRes.data ?? []) as AccountContext["keywords"],
     impressionShare: (isRes.data ?? []) as AccountContext["impressionShare"],
     networkPerformance: (networkRes.data ?? []) as AccountContext["networkPerformance"],
@@ -879,11 +884,53 @@ function campagnesMetType(campagnes: AccountContext["campaigns"]): string {
   return `${namen.join(", ")}${campagnes.length > 3 ? ", ..." : ""}`;
 }
 
-/** Remarketing: de doelgroeptypes (Display, Video, Discovery, Demand Gen) of de naam zegt het. */
-function remarketingCampagnes(ctx: AccountContext): AccountContext["campaigns"] {
-  return actief(ctx).filter((c) =>
-    DOELGROEP_TYPES.includes(c.campaign_type) ||
-    c.campaign_name.toLowerCase().includes("remarketing") || c.campaign_name.toLowerCase().includes("retargeting"));
+/**
+ * Campagnes die nu niet meer ingeschakeld zijn maar in het venster kosten maakten. Ze horen in elk oordeel OVER HET
+ * VENSTER (review 17 december 2026, punt 1: de jury vroeg om een oordeel over de campagnes met kosten in het venster, en
+ * alleen geen advies meer over een campagne die al gepauzeerd is), niet in de stand van nu (#40, #42, #51). Puur.
+ */
+function gestoptInVenster(ctx: AccountContext): AccountContext["campaigns"] {
+  const nu = new Set(ctx.campaigns.map((c) => c.campaign_name));
+  return (ctx.nietMeerIngeschakeld ?? []).filter((c) => !nu.has(c.campaign_name) && (campagneCijfers(ctx, c.campaign_name)?.kosten ?? 0) > 0);
+}
+
+/**
+ * Wanneer de stand van de campagnes is: "vandaag" als de laatste sync (de nieuwste metadatarij) op de rundatum viel, anders
+ * die datum ("10 december 2026"). null zonder bekende stand. Review 17 december 2026, punt 5: de tekst zei vast "vandaag",
+ * ook bij een klant waarvan de laatste sync een week oud was. De datum in Amsterdam, zoals de rundatum.
+ */
+function standDatum(ctx: AccountContext): string | null {
+  const t = Date.parse(String(ctx.metadataStand ?? ""));
+  if (!Number.isFinite(t)) return null;
+  const dag = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Amsterdam", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(t));
+  if (dag === ctx.vandaag) return "vandaag";
+  return new Intl.DateTimeFormat("nl-NL", { timeZone: "Europe/Amsterdam", day: "numeric", month: "long", year: "numeric" }).format(new Date(t));
+}
+
+/** De namen van gestoptInVenster. */
+function gestoptNamen(ctx: AccountContext): Set<string> {
+  return new Set(gestoptInVenster(ctx).map((c) => c.campaign_name));
+}
+
+/**
+ * De zin bij een vensteroordeel waarin campagnes meetellen die nu niet meer ingeschakeld zijn; leeg zonder. Het oordeel
+ * blijft over het venster, het advies geldt niet voor die campagnes.
+ */
+function gestoptZin(ctx: AccountContext, campagnes: AccountContext["campaigns"]): string {
+  const weg = gestoptNamen(ctx);
+  const namen = campagnes.filter((c) => weg.has(c.campaign_name)).map((c) => c.campaign_name);
+  if (namen.length === 0) return "";
+  return ` Inmiddels niet meer ingeschakeld (stand bij de laatste sync${standDatum(ctx) ? `, ${standDatum(ctx)}` : ""}): ${namenLijst(namen, 3)}. Het oordeel gaat over ${ctx.venster.kort}; over ${namen.length === 1 ? "die campagne" : "die campagnes"} volgt geen advies meer.`;
+}
+
+/**
+ * Remarketing: de doelgroeptypes (Display, Video, Discovery, Demand Gen) of de naam zegt het. `metGestopt`: ook de
+ * remarketing die nu niet meer ingeschakeld is maar in het venster kosten maakte (voor een oordeel over het venster).
+ */
+function remarketingCampagnes(ctx: AccountContext, metGestopt = false): AccountContext["campaigns"] {
+  const isRm = (c: AccountContext["campaigns"][number]) => DOELGROEP_TYPES.includes(c.campaign_type) ||
+    c.campaign_name.toLowerCase().includes("remarketing") || c.campaign_name.toLowerCase().includes("retargeting");
+  return [...actief(ctx), ...(metGestopt ? gestoptInVenster(ctx) : [])].filter(isRm);
 }
 
 /**
@@ -1284,11 +1331,14 @@ const STRATEGIE_NAAM: Record<string, string> = {
 
 /**
  * #9: welk deel van de kosten in het venster op een conversiestrategie biedt. Alleen die campagnes laten de conversiekolom
- * het bieden sturen; handmatige CPC en Klikken maximaliseren niet. null zonder kosten. Campagnes zonder metadata (niet meer
- * ingeschakeld) staan apart.
+ * het bieden sturen; handmatige CPC en Klikken maximaliseren niet. null zonder kosten. Een campagne die nu niet meer
+ * ingeschakeld is, telt met de strategie uit haar laatste metadatarij (review 17 december 2026, punt 4: haar kosten in het
+ * venster stonden onder "niet meer ingeschakeld ... daar sturen de conversieacties het bieden niet", terwijl ze toen op
+ * conversies bood); alleen een campagne zonder enige metadata staat apart. De strategie is die bij de laatste sync waarin
+ * de campagne meekwam, niet die van het venster: een wissel binnen het venster is hier niet te zien (dat staat erbij).
  */
 function biedAandeel(ctx: AccountContext): { aandeel: number; tekst: string } | null {
-  const strat = new Map(ctx.campaigns.map((c) => [c.campaign_name, c.bidding_strategy]));
+  const strat = new Map([...(ctx.nietMeerIngeschakeld ?? []), ...ctx.campaigns].map((c) => [c.campaign_name, c.bidding_strategy]));
   let op = 0, onbekend = 0, totaal = 0;
   const anders = new Map<string, number>();
   for (const r of ctx.campaignMonthly) {
@@ -1303,11 +1353,11 @@ function biedAandeel(ctx: AccountContext): { aandeel: number; tekst: string } | 
   if (totaal <= 0) return null;
   const pct = (x: number) => `${Math.round((x / totaal) * 100)}%`;
   const rest = [...anders].sort((a, b) => b[1] - a[1]).map(([st, k]) => `${STRATEGIE_NAAM[st] ?? st} ${pct(k)}`);
-  if (onbekend > 0) rest.push(`campagnes die niet meer ingeschakeld zijn ${pct(onbekend)}`);
+  if (onbekend > 0) rest.push(`campagnes zonder bekende strategie ${pct(onbekend)}`);
   const tekst = op >= totaal - 0.005
     ? `Alle kosten in ${ctx.venster.kort} staan op campagnes die op conversies bieden.`
     : `Op conversies (doel-CPA/-ROAS, conversies of waarde maximaliseren) biedt ${pct(op)} van de kosten in ${ctx.venster.kort}; de rest staat op ${rest.join(", ")}: daar sturen de conversieacties het bieden niet.`;
-  return { aandeel: op / totaal, tekst };
+  return { aandeel: op / totaal, tekst: `${tekst} (Strategie per campagne volgens de laatste sync waarin ze meekwam; een wissel binnen ${ctx.venster.kort} is daarin niet te zien.)` };
 }
 
 /**
@@ -1432,7 +1482,9 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
       const v = verkoopOordeel.rijen.find((r) => r.naam === c.campaign_name) ?? null;
       const acc = verkoopOordeel.accountRoas!;
       const genoeg = !!v && v.verkopen >= VERKOOP_MIN_OORDEEL;
-      // Boven het account EN boven break-even: een campagne boven een account dat zelf verlies draait, is niet rendabel.
+      // Boven het account EN boven een ROAS van 1 (de verkoopwaarde dekt minstens de advertentiekosten): een campagne boven
+      // een account dat zijn advertentiekosten niet eens terugverdient, is geen kandidaat. Een ROAS van 1 is GEEN break-even:
+      // inkoop en marge zitten er niet in (review 17 december 2026, punt 2); de tekst vraagt naar de marge.
       const rendabel = genoeg && v!.roas >= acc && v!.roas >= 1;
       const onder = genoeg && v!.roas < acc * DREMPELS.verliesRoasFactor;
       const rendement = v ? `verkoop-ROAS ${formatRoas(v.roas)} uit ${eenDecimaal(v.verkopen)} verkopen${cpa != null ? `; CPA per lead ${bedrag(ctx, cpa)}` : ""}` : "geen verkoopcijfers";
@@ -1473,13 +1525,14 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
     const onder = rijen.filter((r) => r.onder);
     const weinig = rijen.filter((r) => !r.genoeg);
     delen.push(`Beoordeeld op de verkopen, niet op de CPA per lead (die is in dit account een kost per lead): verkoop-ROAS per campagne in ${verkoopOordeel.bereik} (de maanden met verkoopmeting) tegen die van het account (${formatRoas(acc)}).`);
-    if (rendabel.length > 0) delen.push(`Boven het account en boven break-even, met minstens ${VERKOOP_MIN_OORDEEL} verkopen: rendabel genoeg voor meer budget: ${namenLijst(rendabel.map((r) => r.naam), 3)}.`);
+    if (rendabel.length > 0) delen.push(`Boven het account, met minstens ${VERKOOP_MIN_OORDEEL} verkopen: kandidaat voor meer budget, als de marge het draagt: ${namenLijst(rendabel.map((r) => r.naam), 3)}.`);
     if (onder.length > 0) delen.push(`Onder ${eenDecimaal(DREMPELS.verliesRoasFactor)}x de account-ROAS: geen extra budget, eerst rendement: ${namenLijst(onder.map((r) => r.naam), 3)}.`);
     const tussen = rijen.filter((r) => r.genoeg && !r.rendabel && !r.onder);
-    if (tussen.length > 0) delen.push(`Onder het account of onder break-even (ROAS 1), maar niet ver: geen extra budget op de gok: ${namenLijst(tussen.map((r) => r.naam), 3)}.`);
+    if (tussen.length > 0) delen.push(`Onder het account (of onder een ROAS van 1: dan dekt de verkoopwaarde de advertentiekosten niet eens), maar niet ver: geen extra budget op de gok: ${namenLijst(tussen.map((r) => r.naam), 3)}.`);
     if (weinig.length > 0) delen.push(`Minder dan ${VERKOOP_MIN_OORDEEL} verkopen, nog geen oordeel: ${namenLijst(weinig.map((r) => r.naam), 3)}.`);
     delen.push(verkoopTekst(ctx, verkoopOordeel));
     delen.push(`Voorbehoud: ${eenDecimaal(verkoopOordeel.accountVerkopen)} verkopen in ${verkoopOordeel.maanden.length} maand(en) in het hele account; per campagne zijn het er weinig, dus één verkoop meer of minder verschuift de ROAS van een campagne sterk. Verhoog stapsgewijs en volg de verkopen, niet de leads.`);
+    delen.push(MARGE_VRAAG);
   } else {
     if (rendabel.length > 0) delen.push(`Rendabel genoeg voor meer budget: ${namenLijst(rendabel.map((r) => r.naam), 3)}.`);
     if (verlies.length > 0) delen.push(`Niet meer budget, bewezen verlies (${lat}): ${namenLijst(verlies.map((r) => r.naam), 3)}. Meer budget vergroot het verlies: eerst bod, zoekwoorden en landingspagina.`);
@@ -1705,7 +1758,7 @@ function gezondheidOordeel(ctx: AccountContext): Oordeel {
     return { score: "Niet beoordeeld", comments: "De status van de campagnes (primary_status) is niet gesynchroniseerd; de accountgezondheid is niet te toetsen.", confidence: "low" };
   }
   // De stand van vandaag, niet van het venster (jury 17 december 2026: #12 ging over november, #51 zei niet over wanneer).
-  const wanneer = `Stand bij de laatste sync (vandaag), niet over ${ctx.venster.kort}:`;
+  const wanneer = `Stand bij de laatste sync (${standDatum(ctx) ?? "datum onbekend"}), niet over ${ctx.venster.kort}:`;
   const perReden = new Map<string, string[]>();
   for (const c of lopend) {
     const redenen = String(c.primary_status_reasons ?? "").split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
@@ -1989,12 +2042,16 @@ const evaluators: Record<number, Evaluator> = {
 
   // #34: Remarketing campagnes actief?
   34: (ctx) => {
-    if (ctx.campaigns.length === 0) return { score: "Niet beoordeeld", comments: "Geen campagnes.", confidence: "low" };
-    const alleRm = remarketingCampagnes(ctx);
+    if (ctx.campaigns.length === 0 && gestoptInVenster(ctx).length === 0) return { score: "Niet beoordeeld", comments: "Geen campagnes.", confidence: "low" };
+    // Ook de remarketing die nu niet meer aan staat maar in het venster kosten maakte (review 17 december 2026, punt 1).
+    const alleRm = remarketingCampagnes(ctx, true);
     if (alleRm.length === 0) return { score: "Onvoldoende", comments: "Geen remarketing campagnes gevonden (Display, Discovery, YouTube, Demand Gen). Overweeg remarketing op te zetten.", confidence: "high" };
     // Alleen wat in het venster liep of al bestond (jury 17 december 2026).
     const { binnen: remarketing, erna } = splitsOpVenster(ctx, alleRm);
-    const na = naVensterZin(ctx, erna);
+    const na = `${gestoptZin(ctx, remarketing)}${naVensterZin(ctx, erna)}`;
+    const weg = gestoptNamen(ctx);
+    const nogAan = remarketing.filter((c) => !weg.has(c.campaign_name));
+    const aantal = `${remarketing.length} remarketing campagne(s) ${nogAan.length < remarketing.length ? `met kosten in ${ctx.venster.kort}` : "actief"}`;
     if (remarketing.length === 0) return { score: "Niet beoordeeld", comments: `Geen remarketingcampagne die in ${ctx.venster.kort} al bestond.${na}`, confidence: "low" };
     // Bestaan is niet genoeg (11 december 2026: "Goed" voor een remarketingcampagne met $608 kosten en 0 conversies).
     const p = remarketingPrestatie(ctx, remarketing);
@@ -2010,20 +2067,27 @@ const evaluators: Record<number, Evaluator> = {
       // Onvoldoende alleen boven de bewijsdrempel (dezelfde regel als #37, jury 17 december 2026).
       const { bewijs, accCpa } = remarketingZonderConversieBewijs(ctx, p.kosten);
       const lat = accCpa != null ? ` (account-CPA ${bedrag(ctx, accCpa)} in ${ctx.venster.kort})` : "";
-      return { score: bewijs ? "Onvoldoende" : "Voldoende", comments: metTijd(`${remarketing.length} remarketing campagne(s) met kosten of gestart in ${ctx.venster.kort} (${namen}), samen ${bedrag(ctx, p.kosten)} kosten en 0 conversies: ${bewijs ? `genoeg kosten om te zeggen dat ze niets opleveren${lat}. Toets doelgroepen, frequentie en creatives, of zet het budget elders in.` : `nog te weinig kosten om te bewijzen dat ze niets opleveren${lat}; volg ze, maar trek nog geen conclusie.`}`), confidence: bewijs ? "high" : "medium",
-        ...(bewijs ? { geld: { bedrag: p.kosten, actie: `Remarketing zonder conversies herzien of stoppen (${bedrag(ctx, p.kosten)} in ${ctx.venster.kort})` } } : {}) };
+      // Het oordeel gaat over het venster, het advies en het bedrag voor de top 5 alleen over wat nu nog aan staat: een
+      // campagne die al gepauzeerd is, hoeft niet meer herzien of gestopt te worden (review 17 december 2026, punt 1).
+      const aanKosten = remarketingPrestatie(ctx, nogAan).kosten;
+      const advies = aanKosten > 0
+        ? "Toets doelgroepen, frequentie en creatives, of zet het budget elders in."
+        : "Ze staan inmiddels niet meer aan: daar is geen actie meer nodig; neem dit mee als er weer remarketing komt.";
+      return { score: bewijs ? "Onvoldoende" : "Voldoende", comments: metTijd(`${remarketing.length} remarketing campagne(s) met kosten of gestart in ${ctx.venster.kort} (${namen}), samen ${bedrag(ctx, p.kosten)} kosten en 0 conversies: ${bewijs ? `genoeg kosten om te zeggen dat ze niets opleveren${lat}. ${advies}` : `nog te weinig kosten om te bewijzen dat ze niets opleveren${lat}; ${aanKosten > 0 ? "volg ze, maar trek nog geen conclusie." : "ze staan inmiddels niet meer aan."}`}`), confidence: bewijs ? "high" : "medium",
+        ...(bewijs && aanKosten > 0 ? { geld: { bedrag: aanKosten, actie: `Remarketing zonder conversies herzien of stoppen (${bedrag(ctx, aanKosten)} in ${ctx.venster.kort})` } } : {}) };
     }
-    const comments = metTijd(`${remarketing.length} remarketing campagne(s) actief: ${namen}; ${eenDecimaal(p.conversies)} conversies voor ${bedrag(ctx, p.kosten)} in ${ctx.venster.kort}.`);
+    const comments = metTijd(`${aantal}: ${namen}; ${eenDecimaal(p.conversies)} conversies voor ${bedrag(ctx, p.kosten)} in ${ctx.venster.kort}.`);
     if (tijd?.breuk) return { score: "Voldoende", comments, confidence: "high" };
     return { score: "Goed", comments, confidence: "high" };
   },
 
   // #37: Remarketing biedstrategie logisch?
   37: (ctx) => {
-    const alleRm = remarketingCampagnes(ctx);
+    const alleRm = remarketingCampagnes(ctx, true);
     if (alleRm.length === 0) return { score: "Niet van toepassing", comments: "Geen remarketing campagnes in dit account.", confidence: "high" };
     const { binnen: remarketing, erna } = splitsOpVenster(ctx, alleRm);
-    const na = naVensterZin(ctx, erna);
+    const na = `${gestoptZin(ctx, remarketing)}${naVensterZin(ctx, erna)}`;
+    const weg = gestoptNamen(ctx);
     if (remarketing.length === 0) return { score: "Niet beoordeeld", comments: `Geen remarketingcampagne die in ${ctx.venster.kort} al bestond.${na}`, confidence: "low" };
     const strategies = [...new Set(remarketing.map((c) => c.bidding_strategy))];
     const p = remarketingPrestatie(ctx, remarketing);
@@ -2032,7 +2096,9 @@ const evaluators: Record<number, Evaluator> = {
     if (opConversie.length > 0 && p.conversies === 0 && p.kosten > 0) {
       // Dezelfde bewijsregel als #34 (jury 17 december 2026), en het advies per campagnetype.
       const { bewijs } = remarketingZonderConversieBewijs(ctx, p.kosten);
-      const advies = remarketingStrategieAdvies(opConversie.map((c) => c.campaign_type));
+      // Advies alleen voor wat nu nog aan staat (review 17 december 2026, punt 1); de strategie in het venster blijft het oordeel.
+      const opConversieAan = opConversie.filter((c) => !weg.has(c.campaign_name));
+      const advies = opConversieAan.length > 0 ? remarketingStrategieAdvies(opConversieAan.map((c) => c.campaign_type)) : "Die campagne(s) staan inmiddels niet meer aan: geen strategieadvies meer.";
       return { score: bewijs ? "Onvoldoende" : "Voldoende", comments: `Remarketing biedt op conversies (${strategies.join(", ")}), maar registreerde er 0 in ${ctx.venster.kort} bij ${bedrag(ctx, p.kosten)} kosten: de strategie heeft geen signaal om op te sturen${bewijs ? "" : " (nog onder de bewijsdrempel van #34)"}. ${advies}${na}`, confidence: bewijs ? "high" : "medium" };
     }
     if (opConversie.length === remarketing.length) return { score: "Goed", comments: `Remarketing biedt op conversies (${strategies.join(", ")}) en registreerde er ${eenDecimaal(p.conversies)} in ${ctx.venster.kort}.${na}`, confidence: "medium" };
@@ -2048,7 +2114,9 @@ const evaluators: Record<number, Evaluator> = {
     // die voorbij is. Gepauzeerde campagnes staan niet in de metadata: die tellen hier niet mee, en dat staat erbij.
     const lopend = actief(ctx).length;
     const weg = ctx.nietMeerIngeschakeld?.length ?? 0;
-    const comments = `${count} ingeschakelde campagnes bij de laatste sync (stand van vandaag), waarvan ${lopend} lopend${count - lopend > 0 ? ` en ${count - lopend} beëindigd` : ""}, over ${types.length} type(s): ${types.join(", ")}.${weg > 0 ? ` ${weg} campagne(s) uit eerdere syncs zijn niet meer ingeschakeld (gepauzeerd of verwijderd) en tellen niet mee.` : ""} Gepauzeerde campagnes worden niet als metadata gesynchroniseerd.`;
+    // De datum van de stand uit de laatste sync, niet vast "vandaag" (review 17 december 2026, punt 5), en geen
+    // implementatiedetail in de tekst (punt 6).
+    const comments = `${count} ingeschakelde campagnes bij de laatste sync (${standDatum(ctx) ?? "datum onbekend"}), waarvan ${lopend} lopend${count - lopend > 0 ? ` en ${count - lopend} beëindigd` : ""}, over ${types.length} type(s): ${types.join(", ")}.${weg > 0 ? ` ${weg} campagne(s) uit eerdere syncs zijn niet meer ingeschakeld (gepauzeerd of verwijderd) en tellen niet mee.` : ""} Gepauzeerde campagnes staan niet in deze telling.`;
     if (count <= 5) return { score: "Goed", comments: comments + " Compact en overzichtelijk.", confidence: "medium" };
     if (count <= 15) return { score: "Voldoende", comments, confidence: "medium" };
     return { score: "Voldoende", comments: comments + " Relatief veel campagnes — controleer of structuur logisch is.", confidence: "low" };
@@ -2120,10 +2188,10 @@ const evaluators: Record<number, Evaluator> = {
 
   // #35: Remarketing doelgroepen gesegmenteerd?
   35: (ctx) => {
-    const alleRm = remarketingCampagnes(ctx);
+    const alleRm = remarketingCampagnes(ctx, true);
     if (alleRm.length === 0) return { score: "Niet van toepassing", comments: "Geen remarketing campagnes in dit account.", confidence: "high" };
     const { binnen: remarketing, erna } = splitsOpVenster(ctx, alleRm);
-    const na = naVensterZin(ctx, erna);
+    const na = `${gestoptZin(ctx, remarketing)}${naVensterZin(ctx, erna)}`;
     // Uit de doelgroepdata (review 12 december 2026): welke lijsten, met welk budget en welke conversies.
     const lijsten = doelgroepLijsten(ctx, remarketing.map((c) => c.campaign_name));
     if (lijsten) {
@@ -2144,17 +2212,19 @@ const evaluators: Record<number, Evaluator> = {
     }
     if (remarketing.length === 0) return { score: "Niet beoordeeld", comments: `Geen remarketingcampagne die in ${ctx.venster.kort} al bestond.${na}`, confidence: "low" };
     // Zonder doelgroepdata: het aantal campagnes als (zwak) teken van segmentatie.
-    if (remarketing.length >= 3) return { score: "Goed", comments: `${remarketing.length} remarketing campagnes: ${remarketing.map((c) => c.campaign_name).slice(0, 4).join(", ")}. Goede segmentatie.`, confidence: "medium" };
-    if (remarketing.length === 2) return { score: "Voldoende", comments: `${remarketing.length} remarketing campagnes. Overweeg verdere segmentatie (bijv. op basis van tijd/intentie).`, confidence: "medium" };
-    return { score: "Onvoldoende", comments: `Slechts 1 remarketing campagne (${remarketing[0].campaign_name}). Overweeg segmentatie op basis van activiteit, intentie en tijd.`, confidence: "medium" };
+    if (remarketing.length >= 3) return { score: "Goed", comments: `${remarketing.length} remarketing campagnes: ${remarketing.map((c) => c.campaign_name).slice(0, 4).join(", ")}. Goede segmentatie.${na}`, confidence: "medium" };
+    if (remarketing.length === 2) return { score: "Voldoende", comments: `${remarketing.length} remarketing campagnes. Overweeg verdere segmentatie (bijv. op basis van tijd/intentie).${na}`, confidence: "medium" };
+    return { score: "Onvoldoende", comments: `Slechts 1 remarketing campagne (${remarketing[0].campaign_name}). Overweeg segmentatie op basis van activiteit, intentie en tijd.${na}`, confidence: "medium" };
   },
 
   // #36: Uitsluitingsplaatsingen?
   36: (ctx) => {
     // Er worden geen plaatsingsuitsluitingen gesynchroniseerd: met zulke campagnes is dit handmatig
     // werk, geen "Voldoende" (die telde mee in het sectiegemiddelde zonder meting).
-    const { binnen: display, erna } = splitsOpVenster(ctx, actief(ctx).filter((c) => DOELGROEP_TYPES.includes(c.campaign_type)));
-    const na = naVensterZin(ctx, erna);
+    // Ook wat nu niet meer aan staat maar in het venster kosten maakte (review 17 december 2026, punt 1).
+    const { binnen: display, erna } = splitsOpVenster(ctx, [...actief(ctx), ...gestoptInVenster(ctx)].filter((c) => DOELGROEP_TYPES.includes(c.campaign_type)));
+    const na = `${gestoptZin(ctx, display)}${naVensterZin(ctx, erna)}`;
+    const weg36 = gestoptNamen(ctx);
     if (display.length === 0) return { score: "Niet van toepassing", comments: `Geen actieve ${typenTekst(DOELGROEP_TYPES)}-campagnes in dit account die in ${ctx.venster.kort} al bestonden.${na}`, confidence: "high" };
     // De uitsluitingen zelf worden niet gesynchroniseerd, de plaatsingen wel (ads_video_placements). Een plaatsing die
     // de laatste drie maanden kosten maakte zonder één conversie, en in de venstermaand nog kosten had, is niet
@@ -2180,14 +2250,16 @@ const evaluators: Record<number, Evaluator> = {
       // naast één maand). Plaatsingen op een remarketingcampagne die #34 al als geheel ter discussie stelt (0 conversies
       // in het venster, met de volle kosten in de top 5), tellen niet nog eens mee in het bedrag.
       // Alleen als #34 die kosten zelf in de top 5 zet: met bewijs dat ze niets opleveren (jury 17 december 2026).
-      const remarketing = splitsOpVenster(ctx, remarketingCampagnes(ctx)).binnen;
+      const remarketing = splitsOpVenster(ctx, remarketingCampagnes(ctx, true)).binnen;
       const r34 = remarketingPrestatie(ctx, remarketing);
       const in34 = r34.metCijfers > 0 && r34.kosten > 0 && r34.conversies === 0 && remarketingZonderConversieBewijs(ctx, r34.kosten).bewijs ? new Set(remarketing.map((c) => c.campaign_name)) : new Set<string>();
       const venster = pl.verspild.reduce((s2, x) => s2 + x.kostenVenster, 0);
-      const eigen = pl.verspild.reduce((s2, x) => s2 + x.kostenVensterPer.filter(([c]) => !in34.has(c)).reduce((t, [, k]) => t + k, 0), 0);
+      // Ook niet in het bedrag: wat op een campagne viel die nu niet meer aan staat (daar is niets meer uit te sluiten).
+      const eigen = pl.verspild.reduce((s2, x) => s2 + x.kostenVensterPer.filter(([c]) => !in34.has(c) && !weg36.has(c)).reduce((t, [, k]) => t + k, 0), 0);
+      const alleenGestopt = pl.verspild.every((x) => x.kostenVensterPer.every(([c, k]) => weg36.has(c) || !(k > 0)));
       const drie = pl.verspild.reduce((s2, x) => s2 + x.kosten, 0);
       const overlap = venster - eigen > 0.005 ? ` Daarvan valt ${bedrag(ctx, venster - eigen)} op remarketing die bij #34 al als geheel zonder conversies staat; dat bedrag telt daar, niet hier.` : "";
-      const comments = `${kop} ${pl.verspild.length} plaatsing(en) met meer dan ${bedrag(ctx, PMAX_PLACEMENT_MIN_COST)} kosten en 0 conversies over ${pl.bereik} (samen ${bedrag(ctx, drie)}), die in ${ctx.venster.kort} nog kosten maakten (${bedrag(ctx, venster)}): ${pl.verspild.slice(0, 4).map((x) => `${x.naam} (${bedrag(ctx, x.kosten)})`).join(", ")}${pl.verspild.length > 4 ? `, +${pl.verspild.length - 4} meer` : ""}. Ze draaiden in ${ctx.venster.kort} nog, dus ze waren toen niet uitgesloten: zet ze op de uitsluitingslijst.${overlap}${zonderData}`;
+      const comments = `${kop} ${pl.verspild.length} plaatsing(en) met meer dan ${bedrag(ctx, PMAX_PLACEMENT_MIN_COST)} kosten en 0 conversies over ${pl.bereik} (samen ${bedrag(ctx, drie)}), die in ${ctx.venster.kort} nog kosten maakten (${bedrag(ctx, venster)}): ${pl.verspild.slice(0, 4).map((x) => `${x.naam} (${bedrag(ctx, x.kosten)})`).join(", ")}${pl.verspild.length > 4 ? `, +${pl.verspild.length - 4} meer` : ""}. Ze draaiden in ${ctx.venster.kort} nog, dus ze waren toen niet uitgesloten: ${alleenGestopt ? "de campagne(s) staan inmiddels niet meer aan; neem ze op in een uitsluitingslijst op accountniveau als er weer campagnes op plaatsingen komen" : "zet ze op de uitsluitingslijst"}.${overlap}${zonderData}`;
       // Onvoldoende als de verspilling in de venstermaand minstens één conversie aan account-CPA kost; een vast bedrag
       // zonder valuta zei niets (review 16 december 2026).
       const acc = vensterAccount(ctx);

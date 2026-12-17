@@ -121,6 +121,13 @@ function procent(ratio: number): string {
 }
 
 /**
+ * Een ROAS is omzet gedeeld door advertentiekosten: een ROAS van 1 dekt de advertentiekosten, niet de inkoop of de marge.
+ * Break-even ligt op 1 / brutomarge (bij 40% marge op 2,5). De audit kent de marge niet, dus vraagt hij ernaar in plaats
+ * van ROAS 1 "break-even" te noemen (review 17 december 2026, punt 2). Eén zin voor #12 en #50.
+ */
+export const MARGE_VRAAG = "Vraag aan de klant: welke brutomarge geldt? Een ROAS van 1 dekt alleen de advertentiekosten; break-even ligt op 1 gedeeld door de brutomarge (bij 40% marge een ROAS van 2,5).";
+
+/**
  * @param rijen      ads_account_monthly van de klant (alle maanden die er zijn)
  * @param eindMaand  de laatste volle maand van het venster ("2026-11-01"); de lopende maand telt nooit mee
  * @param ecommerce  verkoopt het account online (Shopping/PMax of geregistreerde waarde)? Dan tellen ROAS en waarde per conversie.
@@ -324,7 +331,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   // Het rendement in één zin als het WEL te zeggen is en de kosten dekt (jury 17 december 2026: "verdient het account zijn
   // kosten terug" kreeg geen antwoord naast een stijgende kost per lead).
   const rendementGoed = ecommerce && roasW != null && roasW >= 1 && waardeMaanden.length >= 3 && rendementFouten.length === 0
-    ? `Rendement: de geregistreerde waarde dekt de kosten, ROAS over ${bereikW} ${formatRoas(roasW)} (${geld(tW.waarde)} waarde op ${geld(tW.kosten)} kosten).`
+    ? `Rendement: de geregistreerde waarde dekt de advertentiekosten, ROAS over ${bereikW} ${formatRoas(roasW)} (${geld(tW.waarde)} waarde op ${geld(tW.kosten)} kosten); of dat winst is, hangt van de marge af. ${MARGE_VRAAG}`
     : null;
   if (meetFouten.length > 0 || rendementFouten.length > 0) {
     const delen = [
@@ -335,7 +342,13 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     return { score: "Onvoldoende", comments: [...delen, ...notities].join(" "), confidence: "high", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
   }
   if (signalen.length > 0) {
-    const meting = pa ? (beginBreuken.length > 0 ? "Meting: geen conversieactie die stopt." : "Meting: geen meetbreuk in de conversieacties.") : null;
+    // Met een actie die uit de kolom ging of er later bij kwam: dat zeggen, anders leest "geen actie die stopt" naast het
+    // voorbehoud over een actie die uit de kolom ging als tegenspraak (review 17 december 2026, punt 7).
+    const wel = [
+      beginBreuken.some((b) => b.uitKolom) ? "een actie die uit de conversiekolom ging" : null,
+      beginBreuken.some((b) => !b.uitKolom) ? "een actie die er later bij kwam" : null,
+    ].filter(Boolean).join(" en ");
+    const meting = pa ? (beginBreuken.length > 0 ? `Meting: geen conversieactie die stopt; wel ${wel} (zie het voorbehoud), en dat is geen meetfout.` : "Meting: geen meetbreuk in de conversieacties.") : null;
     return { score: "Voldoende", comments: [meting, rendementGoed, ...signalen, ...notities].filter(Boolean).join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
   }
   const goed = [

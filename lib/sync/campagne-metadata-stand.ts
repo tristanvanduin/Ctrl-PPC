@@ -21,7 +21,12 @@
  * Getest in lib/second-opinion/__jury_1217_test.ts (een campagne die tussen twee syncs pauzeert).
  */
 
-/** De markering van een rij die bij de laatste sync niet meer als ENABLED terugkwam. Geen waarde van Google. */
+/**
+ * De markering van een rij die bij de laatste sync niet meer als ENABLED terugkwam. Geen waarde van Google. EEN markering
+ * voor dit begrip: de sync schrijft hem, en markeerVerouderdeMeta (lib/analysis/actiepoort.ts) zet hem ook op een rij die
+ * alleen te oud is (review 17 december 2026: er stonden twee markeringen, NIET_INGESCHAKELD en NIET_MEER_ENABLED, met twee
+ * kopieën van de regel van zes uur).
+ */
 export const NIET_INGESCHAKELD = "NIET_INGESCHAKELD";
 
 /**
@@ -54,7 +59,7 @@ export function nietTeruggekomen(
  * METADATA_VERS_MARGE_MS ouder dan de nieuwste rij. Een rij zonder updated_at telt als vers (geen bewijs van het
  * tegendeel). Puur.
  */
-export function verseMetadata<T extends { updated_at?: string | null; serving_status?: string | null; primary_status?: string | null }>(rijen: readonly T[]): { vers: T[]; verouderd: T[] } {
+export function verseMetadata<T extends { updated_at?: string | null; serving_status?: string | null; primary_status?: string | null }>(rijen: readonly T[]): { vers: T[]; verouderd: T[]; stand: string | null } {
   const ongemarkeerd = rijen.filter((r) => !isNietIngeschakeld(r));
   const tijden = ongemarkeerd.map((r) => Date.parse(String(r.updated_at ?? ""))).filter(Number.isFinite);
   const nieuwste = tijden.length > 0 ? Math.max(...tijden) : null;
@@ -66,36 +71,58 @@ export function verseMetadata<T extends { updated_at?: string | null; serving_st
     if (nieuwste != null && Number.isFinite(t) && t < nieuwste - METADATA_VERS_MARGE_MS) verouderd.push(r);
     else vers.push(r);
   }
-  return { vers, verouderd };
+  // `stand`: het moment van de nieuwste rij (de laatste sync die deze klant schreef), niet de rundatum: een klant waarvan
+  // de sync een week stillag, heeft een stand van een week oud (review 17 december 2026, punt 5).
+  return { vers, verouderd, stand: nieuwste != null ? new Date(nieuwste).toISOString() : null };
 }
 
 /** Het deel van de Supabase-client dat markeerNietTeruggekomen gebruikt (een test geeft een nep). */
 interface MetadataDb {
   from(tabel: string): {
-    select(kolommen: string): { eq(k: string, v: string): PromiseLike<{ data: unknown; error: { message: string } | null }> };
+    select(kolommen: string): { eq(k: string, v: string): { order(k: string, o: { ascending: boolean }): { range(van: number, tot: number): PromiseLike<{ data: unknown; error: { message: string } | null }> } } };
     update(rij: Record<string, unknown>): { eq(k: string, v: string): { in(k: string, v: string[]): PromiseLike<{ error: { message: string } | null }> } };
   };
+}
+
+/** Rijen per leespagina (PostgREST geeft er standaard hoogstens 1.000 terug) en campaign_id's per update (de URL-lengte). */
+export const METADATA_PAGINA = 1000;
+export const METADATA_UPDATE_STUK = 200;
+
+type StandRij = { campaign_id: string | null; serving_status?: string | null; primary_status?: string | null };
+
+/** Alle rijen van de klant, gepagineerd op de unieke campaign_id (review 17 december 2026: zonder paginering afgekapt op 1.000). */
+async function leesAlle(supabase: MetadataDb, clientId: string, kolommen: string): Promise<{ rijen: StandRij[]; fout: string | null }> {
+  const rijen: StandRij[] = [];
+  for (let van = 0; ; van += METADATA_PAGINA) {
+    const { data, error } = await supabase.from("ads_campaign_metadata").select(kolommen).eq("client_id", clientId).order("campaign_id", { ascending: true }).range(van, van + METADATA_PAGINA - 1);
+    if (error) return { rijen, fout: error.message };
+    const pagina = (data ?? []) as StandRij[];
+    rijen.push(...pagina);
+    if (pagina.length < METADATA_PAGINA) return { rijen, fout: null };
+  }
 }
 
 /**
  * Na een GESLAAGDE upsert van de metadata (de vraag aan Google slaagde, dus `teruggekomen` is de volledige lijst
  * ingeschakelde campagnes): markeer de rijen van deze klant die niet terugkwamen. primary_status bestaat pas met
  * migratie 135; zonder die kolom alleen serving_status. Geeft het aantal gemarkeerde rijen, of een fout (de lezer
- * vangt het dan op met verseMetadata).
+ * vangt het dan op met verseMetadata). Gepagineerd lezen, en de update in stukken (een lange `.in()` kan de URL te lang maken).
  */
 export async function markeerNietTeruggekomen(supabase: MetadataDb, clientId: string, teruggekomen: readonly string[]): Promise<{ gemarkeerd: number; fout: string | null }> {
-  const { data, error } = await supabase.from("ads_campaign_metadata").select("campaign_id, serving_status, primary_status").eq("client_id", clientId);
-  let rijen = data as Array<{ campaign_id: string | null; serving_status?: string | null; primary_status?: string | null }> | null;
-  if (error) {
-    // Zonder migratie 135 bestaat primary_status niet: dan zonder die kolom.
-    const zonder = await supabase.from("ads_campaign_metadata").select("campaign_id, serving_status").eq("client_id", clientId);
-    if (zonder.error) return { gemarkeerd: 0, fout: zonder.error.message };
-    rijen = zonder.data as typeof rijen;
+  let lezing = await leesAlle(supabase, clientId, "campaign_id, serving_status, primary_status");
+  // Zonder migratie 135 bestaat primary_status niet: dan zonder die kolom.
+  if (lezing.fout) lezing = await leesAlle(supabase, clientId, "campaign_id, serving_status");
+  if (lezing.fout) return { gemarkeerd: 0, fout: lezing.fout };
+  const weg = nietTeruggekomen(lezing.rijen, teruggekomen);
+  let gemarkeerd = 0;
+  for (let i = 0; i < weg.length; i += METADATA_UPDATE_STUK) {
+    const stuk = weg.slice(i, i + METADATA_UPDATE_STUK);
+    const met = await supabase.from("ads_campaign_metadata").update({ serving_status: NIET_INGESCHAKELD, primary_status: NIET_INGESCHAKELD }).eq("client_id", clientId).in("campaign_id", stuk);
+    if (met.error) {
+      const zonder = await supabase.from("ads_campaign_metadata").update({ serving_status: NIET_INGESCHAKELD }).eq("client_id", clientId).in("campaign_id", stuk);
+      if (zonder.error) return { gemarkeerd, fout: zonder.error.message };
+    }
+    gemarkeerd += stuk.length;
   }
-  const weg = nietTeruggekomen(rijen ?? [], teruggekomen);
-  if (weg.length === 0) return { gemarkeerd: 0, fout: null };
-  const met = await supabase.from("ads_campaign_metadata").update({ serving_status: NIET_INGESCHAKELD, primary_status: NIET_INGESCHAKELD }).eq("client_id", clientId).in("campaign_id", weg);
-  if (!met.error) return { gemarkeerd: weg.length, fout: null };
-  const zonder = await supabase.from("ads_campaign_metadata").update({ serving_status: NIET_INGESCHAKELD }).eq("client_id", clientId).in("campaign_id", weg);
-  return zonder.error ? { gemarkeerd: 0, fout: zonder.error.message } : { gemarkeerd: weg.length, fout: null };
+  return { gemarkeerd, fout: null };
 }
