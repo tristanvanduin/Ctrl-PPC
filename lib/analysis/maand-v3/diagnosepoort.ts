@@ -422,6 +422,15 @@ function breukwoordGedragen(woord: string, zin: string, oordeel: PoortOordeel): 
   return false;
 }
 
+/**
+ * Draagt de diagnosepoort ELK breukwoord in deze zin (breukwoordGedragen)? K9 in de eindkeuring (maandrapport.ts)
+ * gebruikt dit, zodat wat de poort bewust doorlaat daar niet stil verdwijnt (review 17 december 2026, punt 6).
+ */
+export function breukZinGedragen(zin: string, oordeel: PoortOordeel): boolean {
+  const woorden = breukClaims(zin);
+  return woorden.length > 0 && woorden.every((w) => breukwoordGedragen(w, zin, oordeel));
+}
+
 // Jury maandrun 11 december 2026, punt 9: "Desktop levert een gezonde ROAS van 2,13x" bij een rode meting (89% van die
 // waarde kwam uit één maand). Een kwalificatie van de ROAS of het rendement ("gezond", "sterk", "rendabelste") is een
 // oordeel op een getal dat bij een rode meting niets bewijst; OORDEEL vangt de negatieve woorden, dit de positieve.
