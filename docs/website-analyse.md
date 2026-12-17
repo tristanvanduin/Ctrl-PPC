@@ -40,7 +40,9 @@ domein (http naar https en het kale domein naar www gaan door, een ander domein 
 
 ## Hoe het loopt
 
-1. De Second Opinion (`POST /api/second-opinion`) kijkt of er een meting van hoogstens 30 dagen is. Zo niet, dan roept hij
+1. De Second Opinion (`POST /api/second-opinion`) kijkt of er een meting van hoogstens 30 dagen is, gemaakt met de website
+   en concurrenten die NU opgegeven zijn (de meting legt ze vast in `opgegeven`; `invoerGewijzigd`, review 17 december
+   2026: anders telden net opgegeven concurrenten tot 30 dagen niet mee). Zo niet, dan roept hij
    `/api/analysis/website-audit` intern aan (`interneAanroep`, deadline 255 s; CRON_SECRET als doorgang), zodat Chromium
    niet in de bundel van de SO-route komt. `website_meten: false` in de body slaat dit over. Mislukt de meting, dan gaat de
    audit door. De SO-route heeft nu `maxDuration` 600.
@@ -120,7 +122,56 @@ tegen de lat.
 (sleutel "1"-"3"), waarde `{ "url": ... }`, toe. `lib/website/invoer.ts` leest ze; de maandanalyse slaat ze over
 (`lib/memory/klantfeiten.ts`), ze komen dus niet op het feitenblad of in een prompt. Zonder 144: de homepage komt uit de
 eindadressen en #7 is "Niet beoordeeld: geen concurrenten opgegeven". Schrijven kan na 144 alleen met `klantfeiten_zet`
-(service-rol); een invoerveld in Instellingen is nog niet gebouwd.
+(service-rol).
+
+### Het invoerveld (besluit eigenaar 17 december 2026)
+
+"Bouw het invoerveld voor website en concurrenten", met het advies: wij STELLEN VOOR uit de eigen data, het bureau
+BEVESTIGT (of past aan, of vult zelf in); alleen een bevestigde concurrent telt voor #7; nooit een voorstel stil gebruiken.
+
+| Onderdeel | Bestand |
+|---|---|
+| Controle, normalisatie, plan voor `klantfeiten_zet` (puur) | `lib/website/concurrent-invoer.ts` |
+| Voorstellen uit de eigen data (puur) | `lib/website/concurrent-voorstellen.ts` |
+| Lezen (alleen SELECTs) | `lib/website/concurrent-lezen.ts` |
+| Route `GET`/`PUT /api/klant/website-concurrenten` | `app/api/klant/website-concurrenten/route.ts`, kern `lib/website/concurrent-route-kern.ts` |
+| Scherm | `components/dashboard/website-concurrenten-invoer.tsx`, op het tabblad Second Opinion boven de auditknoppen |
+| Verwijzing vanuit #7 (alleen in de app) | `lib/second-opinion/concurrent-verwijzing.ts` |
+| Toetsen | `lib/website/__concurrent_route_test.ts`, `lib/website/__concurrent_voorstellen_test.ts` |
+
+- **Plek.** Het tabblad Second Opinion, boven "Snelle audit" en "Volledige audit": daar wordt het gebruikt, en een klant
+  heeft geen eigen instellingenpagina (Instellingen is van het bureau). #7 met "geen concurrenten opgegeven" of "maar één
+  concurrent opgegeven" krijgt in de app de link "Concurrenten opgeven" naar dat blok, alleen voor wie daar kan opslaan;
+  de PDF niet. Na Opslaan meet de volgende Second Opinion de website opnieuw (zie "Hoe het loopt", stap 1).
+- **Rechten.** GET: `insight:performance` (wie de Second Opinion ziet) EN het hele bureau zien (`zietHeleBureau`) of het
+  platform: dezelfde grens als de policy `klantfeiten_zichtbaar` van 129. De route leest met de service-rol en legt die
+  grens dus zelf (review 17 december 2026: een beursverantwoordelijke heeft `insight:performance` maar ziet het hele
+  bureau niet). Meekijker, brand strateeg, beursverantwoordelijke en IT krijgen 403 en zien het blok niet. PUT:
+  `settings:write` (admin, performance marketeer).
+  Zonder `settings:write` alleen lezend. Demo-klant en `toets-*`: alleen lezend, PUT 403.
+- **Validatie.** http(s), hoogstens 500 tekens, geen intern adres (`adresVorm`, daarna `veiligAdres` met de DNS),
+  geen platform- of marktplaatsdomein, opgeslagen zoals ingevuld zonder query en fragment (host met www of subdomein en
+  het pad blijven: een site die alleen op www antwoordt, "/nl/"), DNS-toets tegelijk met 5 s per naam; lost het hoofddomein
+  zelf niet op, dan `www.` ervoor (en dat opgeslagen). Geen concurrent op een eigen domein (de website EN het hoofddomein
+  van de eindadressen, dezelfde bronnen als de voorstellen), geen dubbelen (op het geregistreerde domein),
+  hoogstens drie. Vakje n is sleutel n: een leeg vakje sluit dat feit af (`geldig_tot`), de andere schuiven niet op.
+  Een feit van vandaag kan niet op vandaag eindigen (check van 129) en krijgt `geldig_tot` morgen; de lezer leest alleen
+  feiten zonder `geldig_tot`, dus het telt meteen niet meer. Bron `specialist`, `ingevoerd_door` het gebruikers-id. Een
+  afsluiting houdt bron, zekerheid en invoerder van het oude feit (de correctietak van `klantfeiten_zet` overschrijft
+  ze); wie afsloot staat nergens (geen kolom).
+- **Voorstellen** (nagekeken met SELECTs op 17 december 2026): zoekwoorden in een campagne of groep met "concurrent",
+  "competitor", "conquest" of "rival" in de naam; uitsluitingen in zo'n lijst, campagne of groep; een webadres in een
+  uitsluiting, zoekwoord of zoekterm (het enige bewijs voor een domein); en per naam hoe vaak hij als heel woord in de
+  zoektermen van de laatste twaalf maanden staat, met de klikken. Een naam zonder adres krijgt geen domein: het bureau
+  vult het in. Een naam neemt een domein alleen over bij dezelfde naam (compact gelijk), nooit via een woord in het
+  domeinlabel ("kas" en kas-xl). Een los adres zonder concurrentencampagne of -lijst staat altijd onder de voorstellen
+  met zo'n signaal, met "ga na of dit een concurrent is"; mailaanbieders nooit (review 17 december 2026). Niet beschikbaar: veilinginzichten en prijsconcurrentie (geen tabel), en het label "concurrent" van de
+  zoektermbeoordeling (niet opgeslagen). Website-adres: het hoofddomein van de eindadressen, op de host die de
+  advertenties het vaakst gebruiken. Voorstellen worden niet
+  opgeslagen.
+- **Open.** De privacytekst noemt in 2.2 al de concurrenten "als het bureau die opgeeft"; of 2.1 (klantfeiten) en 2.2
+  (voorstellen) een zin erbij krijgen, beslist de eigenaar (de voorstellen bewaren niets nieuws: ze komen uit
+  zoekwoorden, uitsluitingen en zoektermen die al bewaard worden).
 
 ## Het beeldoordeel (achter de vlag)
 

@@ -14,6 +14,8 @@ export const WEBSITE_KLANTFEIT_SOORTEN = ["website", "concurrent"] as const;
 
 export interface WebsiteInvoer {
   start: Startkeuze;
+  /** De opgegeven website en concurrenten (klantfeiten), voor resultaat.opgegeven. */
+  opgegeven?: { website: string | null; concurrenten: string[] };
   concurrentUrls: string[];
   kenmerken: KlantKenmerken;
   duursteProduct: string | null;
@@ -26,6 +28,11 @@ function urlUitWaarde(w: unknown): string | null {
 
 /** De opgegeven website en concurrenten (open klantfeiten). Een leesfout of ontbrekende soort: niets. */
 export async function leesWebsiteFeiten(supabase: SupabaseClient, clientId: string): Promise<{ website: string | null; concurrenten: string[] }> {
+  return (await leesWebsiteFeitenOfNull(supabase, clientId)) ?? { website: null, concurrenten: [] };
+}
+
+/** Als leesWebsiteFeiten, maar null bij een leesfout: "niet te lezen" is iets anders dan "niets opgegeven". */
+export async function leesWebsiteFeitenOfNull(supabase: SupabaseClient, clientId: string): Promise<{ website: string | null; concurrenten: string[] } | null> {
   const { data, error } = await supabase.from("klantfeiten")
     .select("soort, sleutel, waarde")
     .eq("client_id", clientId)
@@ -33,7 +40,7 @@ export async function leesWebsiteFeiten(supabase: SupabaseClient, clientId: stri
     .is("geldig_tot", null)
     .order("soort").order("sleutel")
     .limit(10);
-  if (error || !Array.isArray(data)) return { website: null, concurrenten: [] };
+  if (error || !Array.isArray(data)) return null;
   const rijen = data as Array<{ soort: string; sleutel: string; waarde: unknown }>;
   const website = rijen.filter((r) => r.soort === "website").map((r) => urlUitWaarde(r.waarde)).find((u) => !!u) ?? null;
   const concurrenten = rijen.filter((r) => r.soort === "concurrent").map((r) => urlUitWaarde(r.waarde)).filter((u): u is string => !!u).slice(0, MAX_CONCURRENTEN);
@@ -71,6 +78,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
   const webshop = feedRijen.length > 0 || aankoop;
   return {
     start,
+    opgegeven: feiten,
     concurrentUrls: feiten.concurrenten,
     kenmerken: {
       webshop,

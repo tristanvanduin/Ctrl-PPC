@@ -87,12 +87,29 @@ export function isMislukteMeting(r: WebsiteAuditResultaat): boolean {
 export const POGING_PAUZE_DAGEN = 1;
 
 export type WebsiteStand =
-  | { soort: "vers"; resultaat: WebsiteAuditResultaat; leeftijd: number }
+  /** `poging`: een mislukte poging die NA deze meting kwam (binnen de leeftijdsgrens), voor de pauze in so-start.ts. */
+  | { soort: "vers"; resultaat: WebsiteAuditResultaat; leeftijd: number; poging?: { resultaat: WebsiteAuditResultaat; leeftijd: number } }
   | { soort: "verouderd"; resultaat: WebsiteAuditResultaat; leeftijd: number }
   /** De laatste poging laadde geen enkele pagina, en er is geen verse geslaagde meting. */
   | { soort: "poging_mislukt"; resultaat: WebsiteAuditResultaat; leeftijd: number }
   | { soort: "geen" }
   | { soort: "mislukt"; detail: string };
+
+const vergelijkAdres = (u: string | null | undefined) => String(u ?? "").trim().toLowerCase().replace(/\/+$/, "");
+
+/**
+ * Zijn de opgegeven website of concurrenten anders dan bij de meting? Dan is een verse meting niet meer vers voor de
+ * Second Opinion (review 17 december 2026: wie na "#7 Niet beoordeeld: geen concurrenten opgegeven" concurrenten
+ * opgaf, kreeg tot 30 dagen lang dezelfde oude meting). Een meting van vóór het veld `opgegeven` telt als gewijzigd
+ * zodra er iets is opgegeven: hij gebruikte toen nog geen opgegeven waarden. Volgorde van de concurrenten telt niet.
+ */
+export function invoerGewijzigd(r: WebsiteAuditResultaat, nu: { website: string | null; concurrenten: readonly string[] }): boolean {
+  if (!r.opgegeven) return !!nu.website || nu.concurrenten.length > 0;
+  if (vergelijkAdres(r.opgegeven.website) !== vergelijkAdres(nu.website)) return true;
+  const a = r.opgegeven.concurrenten.map(vergelijkAdres).sort();
+  const b = nu.concurrenten.map(vergelijkAdres).sort();
+  return a.length !== b.length || a.some((x, i) => x !== b[i]);
+}
 
 /** Hoeveel rijen de lezer bekijkt om voorbij mislukte pogingen een geslaagde meting te vinden. */
 const LEES_RIJEN = 10;
@@ -121,7 +138,10 @@ export async function leesLaatsteWebsiteAudit(supabase: SupabaseClient, clientId
   const poging = metingen.find((r) => isMislukteMeting(r));
   if (geslaagd) {
     const leeftijd = leeftijdDagen(geslaagd.datum, vandaag);
-    if (leeftijd <= maxDagen) return { soort: "vers", resultaat: geslaagd, leeftijd };
+    if (leeftijd <= maxDagen) {
+      const later = poging && poging.datum >= geslaagd.datum && metingen.indexOf(poging) < metingen.indexOf(geslaagd) ? poging : null;
+      return later ? { soort: "vers", resultaat: geslaagd, leeftijd, poging: { resultaat: later, leeftijd: leeftijdDagen(later.datum, vandaag) } } : { soort: "vers", resultaat: geslaagd, leeftijd };
+    }
   }
   if (poging) {
     const leeftijd = leeftijdDagen(poging.datum, vandaag);

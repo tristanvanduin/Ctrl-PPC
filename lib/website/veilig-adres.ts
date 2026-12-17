@@ -18,7 +18,7 @@ export type AdresOordeel = { ok: true } | { ok: false; reden: string };
 
 export type Lookup = (host: string) => Promise<Array<{ address: string; family: number }>>;
 
-const standaardLookup: Lookup = (host) => dnsLookup(host, { all: true, verbatim: true });
+export const standaardLookup: Lookup = (host) => dnsLookup(host, { all: true, verbatim: true });
 
 /** De vorm van het adres, zonder DNS: protocol, poort, inloggegevens, een letterlijk IP of localhost. */
 export function adresVorm(url: string): { ok: true; host: string } | { ok: false; reden: string } {

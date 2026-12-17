@@ -14,6 +14,8 @@ import { GenerationProgressCard } from "@/components/ui/generation-progress-card
 import { Sectie } from "@/components/ui/sectie";
 import { Uitleg } from "@/components/ui/uitleg";
 import { BRAND_NAME } from "@/lib/branding/brand";
+import { CONCURRENT_INVOER_ANKER, vraagtOmConcurrenten } from "@/lib/second-opinion/concurrent-verwijzing";
+import { WebsiteConcurrentenInvoer } from "./website-concurrenten-invoer";
 
 interface Props { clientId: string; clientName: string; }
 
@@ -110,6 +112,8 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [editBuffer, setEditBuffer] = useState<Map<number, { score: AuditScore; comments: string }>>(new Map());
   const [saving, setSaving] = useState(false);
+  // Alleen wie het invoerveld kan opslaan, krijgt bij #7 de verwijzing "Concurrenten opgeven".
+  const [concurrentInvoerSchrijfbaar, setConcurrentInvoerSchrijfbaar] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activePdfJobId, setActivePdfJobId] = useState<string | null>(null);
   const progress = useGenerationProgress(activeJobId);
@@ -222,6 +226,9 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
           {access.resterend} van 5 gratis second opinions resterend
         </p>
       )}
+
+      {/* Website en concurrenten (punt 7): hier, naast de auditknoppen, omdat de audit ze gebruikt. */}
+      <WebsiteConcurrentenInvoer clientId={clientId} onSchrijfrecht={setConcurrentInvoerSchrijfbaar} />
 
       {/* ── Audit trigger cards ──
           De aantallen komen uit het template zelf en staan niet in de tekst. Er stond "10 Low
@@ -477,6 +484,12 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
                                 className="mt-1.5 w-full text-xs border border-border rounded px-2.5 py-1.5 bg-card focus:outline-none focus:border-blue-400 resize-none" rows={2} placeholder="Toelichting..." />
                             ) : (
                               comments && <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{comments}</p>
+                            )}
+                            {/* #7 zonder concurrenten: naar het invoerveld (alleen in de app, niet in de PDF). */}
+                            {!isRowEditing && concurrentInvoerSchrijfbaar && vraagtOmConcurrenten({ templateId: row.templateId, score, comments }) && (
+                              <a href={`#${CONCURRENT_INVOER_ANKER}`} className="mt-1 inline-block text-xs font-semibold text-brand-blue-ink underline" data-concurrent-verwijzing>
+                                Concurrenten opgeven
+                              </a>
                             )}
                           </div>
 

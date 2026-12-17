@@ -6,7 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { demoPaginas, leegFeiten } from "./nep-feiten";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isMislukteMeting, leesLaatsteWebsiteAudit, leesResultaat, SECTIE_FEITEN, SECTIE_MARKDOWN, WEBSITE_SOP_TYPE } from "./opslag";
+import { invoerGewijzigd, isMislukteMeting, leesLaatsteWebsiteAudit, leesResultaat, SECTIE_FEITEN, SECTIE_MARKDOWN, WEBSITE_SOP_TYPE } from "./opslag";
 import { nepRenderer, onbeschikbareRenderer, type Renderer } from "./renderer";
 import { ALLES_TOEGESTAAN } from "./robots";
 import { binnenTijd } from "./renderer-playwright";
@@ -140,6 +140,67 @@ async function main() {
     const syncRes = await behandelWebsiteAudit({ client_id: "k6" }, dep({ supabase: sb5, renderer: async () => syncGooit }));
     const sj = await syncRes.json() as { resultaat: WebsiteAuditResultaat };
     assert(syncRes.status === 502 && g5.length === 2 && /brak af \(browser weg\)/.test(sj.resultaat.oordelen[1].toelichting), `synchroon gooiende renderer: opgeslagen poging met de reden (${syncRes.status})`);
+  }
+
+  console.log("review 17 december 2026: opgegeven concurrenten tellen meteen, niet pas na 30 dagen:");
+  {
+    // Een nep-Supabase met ook klantfeiten (in/is), zoals leesWebsiteFeiten ze leest.
+    const rijen: Array<Record<string, unknown>> = [];
+    const keten = () => {
+      const f: Array<(r: Record<string, unknown>) => boolean> = [];
+      const q = {
+        select() { return q; },
+        eq(k: string, v: unknown) { f.push((r) => r[k] === v); return q; },
+        in(k: string, vs: unknown[]) { f.push((r) => vs.includes(r[k])); return q; },
+        is(k: string, v: unknown) { f.push((r) => (r[k] ?? null) === v); return q; },
+        order() { return q; },
+        limit() { return Promise.resolve({ data: rijen.filter((r) => f.every((x) => x(r))).sort((a, b) => String(b.analysis_date ?? "").localeCompare(String(a.analysis_date ?? ""))), error: null }); },
+        upsert(rij: Record<string, unknown>) {
+          const i = rijen.findIndex((r) => r.client_id === rij.client_id && r.sop_type === rij.sop_type && r.analysis_date === rij.analysis_date && r.section === rij.section);
+          if (i >= 0) rijen[i] = rij; else rijen.push(rij);
+          return Promise.resolve({ error: null });
+        },
+      };
+      return q;
+    };
+    const sbK = { from: keten } as unknown as SupabaseClient;
+    const feit = (sleutel: string, url: string) => rijen.push({ client_id: "k7", soort: "concurrent", sleutel, waarde: { url }, geldig_tot: null });
+    // De invoer zoals laadWebsiteInvoer hem geeft: de open klantfeiten van NU.
+    const invoerNu = async () => {
+      const concurrenten = rijen.filter((r) => r.soort === "concurrent" && r.client_id === "k7").map((r) => (r.waarde as { url: string }).url);
+      return { start: { hoofddomein: "winkel.example", homepage: `${D}/`, landingspaginas: [], reden: null }, opgegeven: { website: null, concurrenten }, concurrentUrls: concurrenten, kenmerken: { webshop: false, conversie: "lead" as const }, duursteProduct: null };
+    };
+    await behandelWebsiteAudit({ client_id: "k7" }, dep({ supabase: sbK, vandaag: "2026-12-10", invoer: invoerNu }));
+    const eerste = await leesLaatsteWebsiteAudit(sbK, "k7", "2026-12-12");
+    assert(eerste.soort === "vers" && JSON.stringify(eerste.resultaat.opgegeven) === JSON.stringify({ website: null, concurrenten: [] }), "de meting legt vast wat er opgegeven was");
+    let geroepen = 0;
+    const roep = async () => { geroepen += 1; return { status: 200, ok: true, data: {} }; };
+    assert((await zorgVoorVerseWebsiteMeting(sbK, "k7", "2026-12-12", "https://app.example", roep)).uitkomst === "al_vers" && geroepen === 0, "niets gewijzigd: de verse meting blijft");
+    feit("1", "https://bladwerk.example/");
+    const naOpgave = await zorgVoorVerseWebsiteMeting(sbK, "k7", "2026-12-12", "https://app.example", roep);
+    assert(naOpgave.uitkomst === "gemeten" && geroepen === 1, `concurrent opgegeven na de meting: opnieuw meten, binnen de 30 dagen (${naOpgave.uitkomst})`);
+    // De nieuwe meting mislukt (geen pagina): die legt de NIEUWE invoer vast, dus geen nieuwe poging bij elke Second
+    // Opinion dezelfde dag; de dag erna wel.
+    await behandelWebsiteAudit({ client_id: "k7" }, dep({ supabase: sbK, vandaag: "2026-12-12", invoer: invoerNu, renderer: async () => onbeschikbareRenderer("weg") }));
+    const naPoging = await leesLaatsteWebsiteAudit(sbK, "k7", "2026-12-12");
+    assert(naPoging.soort === "vers" && naPoging.resultaat.datum === "2026-12-10" && naPoging.poging?.resultaat.datum === "2026-12-12", "de lezer geeft de verse meting en de latere poging");
+    assert((await zorgVoorVerseWebsiteMeting(sbK, "k7", "2026-12-12", "https://app.example", roep)).uitkomst === "al_geprobeerd" && geroepen === 1, "dezelfde dag met dezelfde invoer: niet opnieuw 255 s wachten");
+    assert((await zorgVoorVerseWebsiteMeting(sbK, "k7", "2026-12-13", "https://app.example", roep)).uitkomst === "gemeten" && geroepen === 2, "de dag erna: opnieuw");
+    // Weer gewijzigd na de mislukte poging: meteen opnieuw.
+    feit("2", "https://groeihuis.example/");
+    assert((await zorgVoorVerseWebsiteMeting(sbK, "k7", "2026-12-12", "https://app.example", roep)).uitkomst === "gemeten" && geroepen === 3, "na de poging nog een concurrent erbij: opnieuw");
+    // Een meting met de opgegeven invoer is vers, ook als hij daarna gewoon slaagt.
+    await behandelWebsiteAudit({ client_id: "k7" }, dep({ supabase: sbK, vandaag: "2026-12-13", invoer: invoerNu }));
+    assert((await zorgVoorVerseWebsiteMeting(sbK, "k7", "2026-12-14", "https://app.example", roep)).uitkomst === "al_vers" && geroepen === 3, "een meting met de huidige invoer: vers");
+    // Klantfeiten niet te lezen: de oude regel (alleen de leeftijd), geen meting bij elke Second Opinion.
+    const kapot = { from: (t: string) => (t === "klantfeiten" ? { select() { throw new Error("relation does not exist"); } } : keten()) } as unknown as SupabaseClient;
+    assert((await zorgVoorVerseWebsiteMeting(kapot, "k7", "2026-12-14", "https://app.example", roep)).uitkomst === "al_vers" && geroepen === 3, "klantfeiten niet te lezen: alleen de leeftijd telt");
+
+    const r0 = { opgegeven: { website: "https://winkel.example/", concurrenten: ["https://a.example/", "https://b.example"] } } as unknown as WebsiteAuditResultaat;
+    assert(!invoerGewijzigd(r0, { website: "https://WINKEL.example", concurrenten: ["https://b.example/", "https://a.example/"] }), "volgorde, hoofdletters en slotslash tellen niet");
+    assert(invoerGewijzigd(r0, { website: "https://www.winkel.example/", concurrenten: ["https://a.example/", "https://b.example/"] }), "een ander website-adres telt wel");
+    const oudZonderVeld = {} as unknown as WebsiteAuditResultaat;
+    assert(invoerGewijzigd(oudZonderVeld, { website: null, concurrenten: ["https://a.example/"] }) && !invoerGewijzigd(oudZonderVeld, { website: null, concurrenten: [] }), "een meting van vóór het veld: gewijzigd zodra er iets is opgegeven");
   }
 
   console.log("de renderer: elke stap in de pagina met een grens, een gecrashte browser geen ongevangen fout:");

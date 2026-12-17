@@ -44,6 +44,8 @@ import { logger } from "@/lib/logger";
 import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 
 export const KLANTFEITEN_TABEL = "klantfeiten";
+/** De schrijffunctie van migratie 129: afsluiten, vervangen en invoegen in één transactie (service-rol). */
+export const KLANTFEITEN_ZET_FUNCTIE = "klantfeiten_zet";
 /**
  * Hoogstens zoveel GELDIGE feiten per klant per lezing. Er is per soort en sleutel één open feit (unieke index), en
  * de soorten zijn een vaste set: honderden geldige feiten voor één klant is een fout in het invoeren, geen klant.
