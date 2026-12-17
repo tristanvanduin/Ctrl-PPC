@@ -36,6 +36,7 @@ export type BronSleutel =
   | "pmaxNetwerk"
   | "pmaxAssets"
   | "pmaxPlaatsingen"
+  | "pmaxZoektermen"
   | "locatietargeting"
   | "urlUitbreiding"
   | "shoppingPrioriteit"
@@ -69,7 +70,9 @@ export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
   shoppingProducten: { label: "Merchant Center-producten", kern: false, venster: false },
   campagneHistorie: { label: "campagnecijfers over 12 maanden", kern: false, venster: false },
   doelgroepen: { label: "doelgroepen per maand", kern: false, venster: false },
-  videoPlaatsingen: { label: "plaatsingen per maand", kern: false, venster: false },
+  // Alleen de drie maanden tot en met het venster die #36 en #42 gebruiken (jury 17 december 2026: twaalf maanden liep op
+  // een time-out, en die mislukte bron stond nergens: #36 zei "geen plaatsingscijfers").
+  videoPlaatsingen: { label: "plaatsingen per maand (drie maanden)", kern: false, venster: false },
   impressieaandeel: { label: "vertoningsaandeel", kern: false, venster: true },
   netwerk: { label: "prestaties per netwerk", kern: false, venster: true },
   advertenties: { label: "advertenties", kern: false, venster: true },
@@ -82,6 +85,8 @@ export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
   pmaxNetwerk: { label: "PMax-netwerkverdeling", kern: false, venster: false },
   pmaxAssets: { label: "PMax-assets", kern: false, venster: false },
   pmaxPlaatsingen: { label: "PMax-plaatsingen", kern: false, venster: false },
+  // De zoektermen van Performance Max in de venstermaand (migratie 135): het merkverkeer in PMax (#23, jury 17 december 2026).
+  pmaxZoektermen: { label: "PMax-zoektermen", kern: false, venster: true },
   locatietargeting: { label: "locatietargeting (live)", kern: false, venster: false },
   urlUitbreiding: { label: "URL-uitbreiding (live)", kern: false, venster: false },
   // Uit ads_campaign_metadata, niet live (sinds 10 december 2026; het label zei tot 11 december nog "live").
@@ -109,7 +114,7 @@ export const BRONNEN_PER_PUNT: Record<number, readonly BronSleutel[]> = {
   20: ["advertenties"],
   21: ["campagnes"],
   22: ["urlUitbreiding", "campagnes"],
-  23: ["campagnes"],
+  23: ["campagnes", "pmaxZoektermen"],
   24: ["campagnes"],
   25: ["pmaxAssets", "campagnes"],
   26: ["producten", "campagnes"],
@@ -122,12 +127,14 @@ export const BRONNEN_PER_PUNT: Record<number, readonly BronSleutel[]> = {
   33: ["producten", "campagnes"],
   34: ["campagnes", "campagneMaand"],
   35: ["campagnes"],
-  36: ["campagnes"],
+  // De plaatsingen horen erbij (jury 17 december 2026): zonder deze regel zag een mislukte lezing (time-out) er voor #36
+  // uit als "geen plaatsingscijfers", en dat las als een feit over het account.
+  36: ["campagnes", "videoPlaatsingen"],
   37: ["campagnes", "campagneMaand"],
   38: ["targetingInstellingen", "campagnes"],
   39: ["frequentie", "campagnes"],
   40: ["campagnes"],
-  42: ["campagnes"],
+  42: ["campagnes", "videoPlaatsingen"],
   // De locatieoptie (PRESENCE) staat in ads_campaign_metadata; de live lijst met locaties is een aanvulling (#43
   // rust dus niet meer alleen op de live lezing, review 12 december 2026).
   43: ["campagnes"],
@@ -214,6 +221,7 @@ export const TABEL_VAN_BRON: Record<BronSleutel, string> = {
   pmaxNetwerk: "ads_pmax_network_breakdown",
   pmaxAssets: "ads_pmax_asset_performance",
   pmaxPlaatsingen: "ads_pmax_placements",
+  pmaxZoektermen: "ads_pmax_search_terms_monthly",
   locatietargeting: "campaign_criterion.location (live)",
   urlUitbreiding: "campaign.asset_automation_settings (live)",
   shoppingPrioriteit: "ads_campaign_metadata",

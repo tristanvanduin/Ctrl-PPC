@@ -163,8 +163,14 @@ export function autoApplyTypeTekst(type: string): string {
     IMPROVE_GOOGLE_TAG_COVERAGE: "Google-tag dekking verbeteren",
     REFRESH_CUSTOMER_MATCH_LIST: "Customer Match-lijst verversen",
   };
+  // UNKNOWN en UNSPECIFIED zijn geen type maar "Google benoemt het niet in deze API-versie" (jury 17 december 2026: de klant
+  // zag de ruwe waarde "UNKNOWN" in #41).
+  if (t === "UNKNOWN" || t === "UNSPECIFIED") return AUTO_APPLY_ONBENOEMD;
   return BEKEND[t] ?? t;
 }
+
+/** De tekst voor een Auto-Apply-type dat Google in deze API-versie niet benoemt (UNKNOWN). */
+export const AUTO_APPLY_ONBENOEMD = "een type dat Google in de API niet benoemt (kijk het na in Google Ads, Aanbevelingen, Automatisch toepassen)";
 
 /**
  * De stand uit de rij van ads_auto_apply_abonnementen, of null als hij niet gemeten is: geen rij, geen tijd, een
@@ -324,7 +330,8 @@ export function bewijsUitAbonnementen(stand: AutoApplyStand | null): AutoApplyBe
 export function autoApplyLijst(typen: readonly string[]): string {
   return typen.map((t) => {
     const tekst = autoApplyTypeTekst(t);
-    return tekst === t ? t : `${tekst} (${t})`;
+    // Geen ruwe code achter een onbenoemd type (UNKNOWN).
+    return tekst === t || tekst === AUTO_APPLY_ONBENOEMD ? tekst : `${tekst} (${t})`;
   }).join("; ");
 }
 
