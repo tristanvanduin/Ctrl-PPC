@@ -1038,7 +1038,9 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
         // 17 december 2026). Alleen hij ziet de rij (statusrijZichtbaar), dus de pixels boven het
         // eerste cijfer kosten een gebruiker niets.
         <div className="space-y-2">
-          {/* relative: op een telefoon hangt de eenmalige hint van de knop onder deze rij (pagina-aanpassen.tsx). */}
+          {/* relative: op een telefoon hangt de eenmalige hint van de knop onder deze rij (pagina-aanpassen.tsx).
+              Hij zweeft (absolute) over wat eronder staat: bij de platformbeheerder de bronrij, anders de
+              tabbladen. Zo ook in de vertrouwde weergave, en alleen tot de hint is weggeklikt. */}
           <div data-kopregel className="relative flex flex-wrap items-center gap-x-3 gap-y-2">
             <BrandHeaderBar compact geoClone={geoClone} fallbackName={client.name} edition={upcomingEdition} />
             {/* Op een telefoon staat de schakelaar naast de naam en de kiezer op de regel eronder;

@@ -40,7 +40,7 @@ De cookie `kanaalbalk` hoort hier **niet** bij: alleen de nieuwe weergave schrij
 | KPI-band | Vijf tegels met delta, "was" en een reeks per maand; de periode en de vergelijking in de voetregel |
 | (bestond niet) | Hoofdgrafiek: conversies of kosten per maand, per kanaal gestapeld, met de CPA als lijn |
 | (bestond niet) | Logboek "Wat er gebeurde": meldingen, syncs, analyses, voorstellen, hypothesen, notities van de laatste 30 dagen |
-| Bronrij boven de cijfers | Bronrij onder de bovenkant, met de datastand erbij ("data t/m ...", rood als de data stilstaat) |
+| Bronrij boven de cijfers | Bronrij direct onder de merkregel, vóór de tabbladen (zoals in de vertrouwde weergave), met de datastand erbij ("data t/m ...", rood als de data stilstaat). Alleen de platformbeheerder ziet hem, met de Sync-knop. Tot 17 december 2026 stond hij onder de bovenkant; daar viel de Sync-knop op het Overzicht buiten beeld |
 | Knop "Zoeken" en de datum in de bovenbalk | Weg op een klantpagina; zoeken via de zijbalk of de sneltoets |
 
 ### Alle kanalen
