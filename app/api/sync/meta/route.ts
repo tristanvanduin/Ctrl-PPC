@@ -51,9 +51,16 @@ export async function POST(request: NextRequest) {
     const uitkomst = await draaiMetaSync(supabase, clientId, scope);
     if (uitkomst.soort === "geen_koppeling") return Response.json({ error: uitkomst.melding }, { status: 404 });
     if (uitkomst.soort === "geen_credentials") return Response.json({ error: uitkomst.melding }, { status: 500 });
-    if (uitkomst.soort === "token_probleem") return Response.json({ error: uitkomst.melding }, { status: 502 });
+    // De melding van token_probleem kan ruwe tekst van het platform zijn ("Meta-preflight faalde: <Graph-tekst>"):
+    // naar de log, niet naar het scherm.
+    if (uitkomst.soort === "token_probleem") {
+      return rustigFoutAntwoord("api/sync/meta (token)", uitkomst.melding, 502, { zin: "De koppeling met Meta geeft nu geen toegang. Koppel opnieuw via Instellingen, of probeer het later opnieuw." });
+    }
     const body = { ok: uitkomst.ok, client_id: clientId, scope, rows_upserted: uitkomst.rowsUpserted, credential_bron: uitkomst.bron };
-    if (!uitkomst.ok) return Response.json({ ...body, failed: uitkomst.failed }, { status: 502 });
+    // `failed` bevat ruwe tekst van het platform en de database: naar de log; het antwoord telt alleen.
+    if (!uitkomst.ok) {
+      return rustigFoutAntwoord("api/sync/meta (deels mislukt)", uitkomst.failed.join("; "), 502, { extra: { ...body, mislukt: uitkomst.failed.length } });
+    }
     return Response.json(body);
   } catch (err) {
     return rustigFoutAntwoord("api/sync/meta", err);

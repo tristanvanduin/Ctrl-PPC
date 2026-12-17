@@ -488,7 +488,8 @@ async function main(): Promise<void> {
     check("b. de route kiest zelf geen bureau, leest zelf geen logo en geen full branding", !/kiesBureau|bureauVanKlant|agency-logos|AGENCY_LOGO|whitelabel_actief|full_branding|branding\/scope|\.download\(/.test(route));
     check("b. de indelingslezer leest geen merk (dat doet rapport-merk.ts)", !/bureauLogo|agency-logo|AGENCY_LOGO|whitelabel_actief|\.storage\b|from "\.\/rapport-merk"|leesRapportMerk\(/.test(bron));
     check("b. indeling: verslag precies twee keer (beide markProgressCompleted)", (route.match(/indeling: verslag/g) ?? []).length === 2);
-    check("b. niet te lezen: een 503, geen PDF", /if \(!indeling\.ok\)[\s\S]{0,600}status: 503/.test(route) && route.indexOf("status: 503") < route.indexOf("renderReportPdf("));
+    // Sinds 17 december 2026 via rustigFoutAntwoord (indeling.fout is ruwe tekst, alleen voor de log).
+    check("b. niet te lezen: een 503, geen PDF", /if \(!indeling\.ok\)[\s\S]{0,600}rustigFoutAntwoord\([^;]*indeling\.fout, 503/.test(route) && route.indexOf("indeling.fout, 503") < route.indexOf("renderReportPdf("));
 
     vergeetTabelstand();
     const db = new FakeSupabase();

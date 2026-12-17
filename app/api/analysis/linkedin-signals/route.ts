@@ -31,9 +31,9 @@ import { mergeDetections } from "@/lib/signals/types";
 import { today, addDays } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
-import { eis, alleRijen, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { eis, alleRijen } from "@/lib/analysis/db-veilig";
 import { resolveChannelConversionConfig, selectedConversionLabels, sumSelectedConversions } from "@/lib/analysis/channel-conversion-config";
-import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // LinkedIn-pivot → leesbare demografische dimensie voor de segment-efficiëntie-detector.
 const PIVOT_TO_DIM: Record<string, string> = {
@@ -225,7 +225,7 @@ export async function POST(request: NextRequest) {
     dekking: { laatsteDataDatum, rijenAfgekapt: dailyFetch.afgekapt || demoFetch.afgekapt },
   });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

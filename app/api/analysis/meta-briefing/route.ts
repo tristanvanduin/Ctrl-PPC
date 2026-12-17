@@ -15,7 +15,7 @@ import { callNiveau } from "@/lib/analysis/llm-router";
 import { extractGroundedNumbers, gateUngroundedNumbers } from "@/lib/analysis/weekly-number-gate";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
-import { alleRijen, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { alleRijen } from "@/lib/analysis/db-veilig";
 import { addDays } from "@/lib/reporting-date";
 import { isActionable } from "@/lib/learning/hypothesis-status";
 import { selectBriefingPatterns } from "@/lib/meta/briefing/selection";
@@ -27,7 +27,7 @@ import { emptyBrandGuide, brandContextForBriefing, type BrandGuide } from "@/lib
 import { FEATURES_VERSION } from "@/app/api/analysis/meta-creatives/route";
 import { today as vandaag } from "@/lib/reporting-date";
 import { resolveTargets, recordUsage, usageUitRespons, type TargetRow } from "@/lib/analysis/o2-targets-cost";
-import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "meta_briefing_v1";
 const SOP_TYPE = "meta_briefing";
@@ -296,7 +296,7 @@ export async function POST(request: NextRequest) {
 
   return Response.json({ status: "briefing", markdown, concepten: briefing.concepten.length, replacements: replacements.length, hypothesis_id: hypothesisId });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

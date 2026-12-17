@@ -139,6 +139,6 @@ export async function POST(request: Request) {
   // Een weigering die uit de opslag volgt (eigen blokken zonder migratie 119) is geen serverfout: een
   // 409 met de reden, zodat de editor van fase 4 kan zeggen wat er ontbreekt.
   if (fout?.soort === "kan_niet") return Response.json({ error: fout.melding }, { status: 409 });
-  if (fout) return Response.json({ error: `Opslaan mislukt: ${fout.melding}` }, { status: 500 });
+  if (fout) return rustigFoutAntwoord("api/indeling/sjabloon (opslaan)", fout.melding);
   return Response.json({ opgeslagen: uniek.length });
 }

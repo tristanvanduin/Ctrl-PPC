@@ -11,7 +11,11 @@
 // errorMessage, detail, fout, melding, bericht, storage_error) met een ruwe melding erin: `x.message`,
 // `String(err)`, `err.toString()`, een identifier die daaruit is toegewezen, of in een 5xx-antwoord een kale
 // foutvariabele (`{ error: error }`: een Supabase-fout wordt zo als JSON doorgegeven). Logregels, `throw` en
-// de rustige hulpjes tellen niet. Uitzonderingen alleen in UITZONDERINGEN, met reden.
+// de rustige hulpjes tellen niet. Sinds de review van 17 december 2026 ook: de korte vorm `{ error }` in een 4xx
+// of 5xx, en een veld van een uitkomst van een lib-functie (`${fout.melding}`, `${b.error}`, `${result.fout}` in
+// een sjabloon; `error: uitkomst.melding` of `failed: uitkomst.failed` in een 5xx). De besmetting volgt geen
+// functiegrenzen, dus de detector kijkt naar de vorm op de plek waar de uitkomst het antwoord in gaat; een eigen
+// tekst van een lib-functie in die vorm staat in UITZONDERINGEN, met reden. Uitzonderingen alleen daar.
 // Deel 2 toetst de herkenning (AI-budget, 429, time-out, Google-quotum) en dat er geen modelnaam, URL of id in
 // de regel voor de gebruiker of de beheerder komt.
 
@@ -19,8 +23,10 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { zonderCommentaar } from "../data-access/upsert-sleutels";
 import {
-  ALGEMENE_MELDING, FOUT_ZINNEN, herkenFout, korteTechnischeRegel, rustigeZin, rustigFoutLichaam, zonderGeheimen,
+  ALGEMENE_MELDING, FOUT_ZINNEN, antwoordStatus, herkenFout, korteTechnischeRegel, rustigeZin, rustigFoutLichaam, zonderGeheimen,
 } from "./rustige-fout";
+import { classifyLLMError } from "../analysis/llm-error";
+import { alleModellen } from "../analysis/model-registratie";
 import { aiBudgetDedupeSleutel, aiBudgetMelding } from "./ai-budget-melding";
 
 let passed = 0, failed = 0;
@@ -42,6 +48,10 @@ export const UITZONDERINGEN: Record<string, readonly (readonly [string, string])
     ["scorecard: { error: message }", "eval_runs, alleen platform; geen antwoord (het antwoord gaat via rustigFoutAntwoord)"],
   ],
   "app/api/sync/merchant/route.ts": [["result.message", "eigen tekst van syncMerchantProductSnapshots (\"Merchant snapshot vernieuwd\", ...)"]],
+  "app/api/sync/meta/route.ts": [["soort === \"geen_credentials\"", "eigen tekst van draai*Sync bij soort geen_credentials (lib/sync/kanaal-runs.ts: \"...-credentials niet geconfigureerd ... opnieuw koppelen\"), geen externe bron"]],
+  "app/api/sync/linkedin/route.ts": [["soort === \"geen_credentials\"", "eigen tekst van draai*Sync bij soort geen_credentials (lib/sync/kanaal-runs.ts: \"...-credentials niet geconfigureerd ... opnieuw koppelen\"), geen externe bron"]],
+  "app/api/sync/microsoft/route.ts": [["soort === \"geen_credentials\"", "eigen tekst van draai*Sync bij soort geen_credentials (lib/sync/kanaal-runs.ts: \"...-credentials niet geconfigureerd ... opnieuw koppelen\"), geen externe bron"]],
+  "app/api/indeling/bureau/route.ts": [["f?.soort === \"kan_niet\"", "SchrijfFout van soort kan_niet is eigen tekst van lib/indeling/keuze-opslag.ts (welke migratie of welk bureau ontbreekt); soort opslag gaat via rustigFoutAntwoord"]],
   "app/api/analysis/biweekly/route.ts": [["freshness.message", "eigen tekst van checkDataFreshness (de dataleeftijd), geen externe bron"]],
   "app/api/analysis/monthly/route.ts": [
     ["freshness.message", "eigen tekst van checkDataFreshness (de dataleeftijd), geen externe bron"],
@@ -62,6 +72,17 @@ const FOUTVELD = /\b(error|errorMessage|detail|fout|melding|bericht|storage_erro
 /** Zo ver na een toewijzing telt de variabele als besmet. */
 const BEREIK_REGELS = 25;
 const KALE_FOUT = /\berror\s*:\s*(e|err|error|\w+Error|\w+Fout|fout)\s*[,}]/;
+/** De korte vorm `{ error }` (of `{ ..., error }`): een foutvariabele zonder naam erbij. In een 4xx of 5xx. */
+const KORTE_FOUT = /[{,]\s*(error|fout|err|e)\s*[,}]/;
+/**
+ * Een veld van een uitkomst van een lib-functie (`x.error`, `x.fout`, `x.melding`, `x.reden`) in een sjabloon:
+ * `Opslaan mislukt: ${fout.melding}`. Zulke velden dragen vaak `error.message` uit de lib (review 17 december
+ * 2026: keuze-opslag, koppelingen, bureaugrens, kanaal-runs); de besmetting volgt geen functiegrenzen, dus de
+ * detector kijkt naar de vorm. In elk antwoord en elk foutveld.
+ */
+const UITKOMST_IN_SJABLOON = /\$\{\s*[\w.?!]+\.(error|fout|melding|reden|oorzaak)\b/;
+/** Hetzelfde veld als kale waarde in een 5xx-antwoord (`{ error: uitkomst.melding }, { status: 502 }`). */
+const UITKOMST_IN_5XX = /\b(error|errorMessage|detail|fout|melding|failed|fouten)\s*:\s*[\w?!]+(?:\.[\w?!]+)*\.(error|fout|melding|reden|oorzaak|failed|fouten)\b/;
 
 /** Het stuk tussen de haakjes vanaf `open` (de positie van "("), met strings en sjablonen meegeteld. */
 function tussenHaakjes(tekst: string, open: number): string {
@@ -126,7 +147,10 @@ export function ruweFoutVondsten(bron: string): RuweVondst[] {
     const b = besmetIn(args, m.index!);
     const waarom = RAUW.test(args) ? "ruwe melding in het antwoord"
       : b ? `variabele uit een ruwe melding (${b.naam}) in het antwoord`
+      : UITKOMST_IN_SJABLOON.test(args) ? "veld van een lib-uitkomst in een sjabloon in het antwoord"
       : status >= 500 && KALE_FOUT.test(args) ? "kale foutvariabele in een 5xx-antwoord"
+      : status >= 400 && KORTE_FOUT.test(args) ? "kale foutvariabele (korte vorm) in een foutantwoord"
+      : status >= 500 && UITKOMST_IN_5XX.test(args) ? "veld van een lib-uitkomst in een 5xx-antwoord"
       : null;
     if (waarom) uit.push({ regel: regelVan(m.index!), tekst: `${regelTekst(m.index!)} ${args.replace(/\s+/g, " ").slice(0, 160)}${b ? ` <= ${b.toewijzing}` : ""}`, waarom });
   }
@@ -134,7 +158,7 @@ export function ruweFoutVondsten(bron: string): RuweVondst[] {
   for (const m of tekst.matchAll(FOUTVELD)) {
     const waarde = m[2];
     const b = besmetIn(waarde, m.index!);
-    if (RAUW.test(waarde) || b) {
+    if (RAUW.test(waarde) || b || UITKOMST_IN_SJABLOON.test(waarde)) {
       const r = regelVan(m.index!);
       if (!uit.some((v) => v.regel === r)) uit.push({ regel: r, tekst: `${regelTekst(m.index!)}${b ? ` <= ${b.toewijzing}` : ""}`, waarom: `ruwe melding in het veld ${m[1]}` });
     }
@@ -193,7 +217,19 @@ console.log("2. De detector zelf (zelftest: hij moet de bekende vormen vinden)")
   check("NextResponse en een sjabloon", vind("return NextResponse.json({ error: `Faalde: ${e.message}` }, { status: 500 });") === 1);
   check("String(err) in een detailveld", vind(`resultaten.push({ id, error: String(err) });`) === 1);
   check("via een variabele", vind(`const melding = e instanceof Error ? e.message : String(e);\nreturn Response.json({ error: melding }, { status: 500 });`) === 1);
-  check("kale Supabase-fout in een 500", vind(`if (error) return Response.json({ error }, { status: 500 });\nif (error) return Response.json({ error: error }, { status: 500 });`) >= 1);
+  // Elke vorm apart (review H2: met twee vormen samen en ">= 1" bleef de korte vorm ongezien).
+  check("kale Supabase-fout in een 500, korte vorm", vind(`if (error) return Response.json({ error }, { status: 500 });`) === 1);
+  check("kale Supabase-fout in een 500, lange vorm", vind(`if (error) return Response.json({ error: error }, { status: 500 });`) === 1);
+  check("korte vorm naast andere velden", vind(`return Response.json({ ok: false, error }, { status: 502 });`) === 1);
+  check("korte vorm in een 4xx", vind(`if (error) return Response.json({ error }, { status: 409 });`) === 1);
+  check("veld van een lib-uitkomst in een sjabloon", vind("if (fout) return Response.json({ error: `Opslaan mislukt: ${fout.melding}` }, { status: 500 });") === 1);
+  check("veld van een lib-uitkomst in een sjabloon, ook in een 4xx", vind("return Response.json({ error: `Bureau niet te lezen: ${b.error}` }, { status: 409 });") === 1);
+  check("veld van een lib-uitkomst als kale waarde in een 5xx", vind(`if (x) return Response.json({ error: uitkomst.melding }, { status: 502 });`) === 1);
+  check("de lijst met mislukte onderdelen van een lib-uitkomst in een 5xx", vind(`if (!uitkomst.ok) return Response.json({ ...body, failed: uitkomst.failed }, { status: 502 });`) === 1);
+  check("result.fout met een standaard in een sjabloon", vind("return Response.json({ error: `${result.fout ?? \"Ontkoppelen mislukt\"}.`, revoke }, { status: 500 });") === 1);
+  check("veld van een lib-uitkomst in een foutveld", vind("await markProgressFailed(sb, { jobId, errorMessage: `Indeling niet te lezen: ${indeling.fout}` });") === 1);
+  check("een eigen weigering in een 4xx telt niet", vind(`if (toegang) return Response.json({ error: toegang.error }, { status: toegang.status });\nreturn Response.json({ error: besluit.fout }, { status: 403 });`) === 0);
+  check("een 2xx met een gewoon veld error telt niet", vind(`return Response.json({ ok: true, error });`) === 0);
   check("markProgressFailed met de ruwe tekst", vind(`await markProgressFailed(sb, { jobId, errorMessage: err.message });`) === 1);
   check("e.toString()", vind(`return new Response(JSON.stringify({ error: e.toString() }), { status: 500 });`) === 1);
   check("een logregel telt niet", vind(`logger.error("x", { error: err.message });\nconsole.error(\`\${e.message}\`);`) === 0);
@@ -222,6 +258,23 @@ console.log("3. De herkenning");
   check("Postgres statement timeout (Supabase-object): time_out", herkenFout({ code: "57014", message: "canceling statement due to statement timeout" })?.code === "time_out");
   check("de oorzaak telt mee", herkenFout(new Error("stap 3 mislukt", { cause: new Error("OpenRouter 429: slow") }))?.code === "rate_limit");
   check("onbekend: null", herkenFout(new Error("kolom bestaat niet")) === null);
+  // Review M1 (17 december 2026): verkeerde oordelen, nagelopen met een losse probe.
+  const orQuota = new Error('OpenRouter 429: {"error":{"message":"quota exceeded for this model"}}');
+  check("M1: een OpenRouter 429 met 'quota exceeded' is rate_limit, niet het Google-quotum", herkenFout(orQuota)?.code === "rate_limit", JSON.stringify(herkenFout(orQuota)));
+  const rechten = new Error("OpenRouter 403: Your account has insufficient permissions for this model");
+  check("M1: 'insufficient permissions' is geen budget", herkenFout(rechten)?.code !== "ai_budget", JSON.stringify(herkenFout(rechten)));
+  check("M1: en llm-error leest hem ook niet als budget (één oordeel)", classifyLLMError(rechten).type === "permission", classifyLLMError(rechten).type);
+  const inFlight = new Error('OpenRouter 402: {"error":{"message":"Too many concurrent requests","metadata":{"limit_source":"openrouter_in_flight_budget"}}}');
+  check("M1: een 402 op het in-flight-budget is tijdelijk (rate_limit), geen budget", herkenFout(inFlight)?.code === "rate_limit", JSON.stringify(herkenFout(inFlight)));
+  const dubbel = { code: "23505", message: "duplicate key value violates unique constraint \"x_pkey\"", details: "Key (id)=(429) already exists." };
+  check("M1: 429 in de details van een Supabase-fout is geen rate limit", herkenFout(dubbel) === null, JSON.stringify(herkenFout(dubbel)));
+  check("M1: ook niet als waarde in de melding zelf", herkenFout(new Error("Key (id)=(429) already exists.")) === null);
+  check("M1: een kortetermijnquotum van Google (429) blijft rate_limit", herkenFout(new Error("Google Ads API error (429): RESOURCE_TEMPORARILY_EXHAUSTED"))?.code === "rate_limit");
+  check("M1: het dagquotum volgt dagquotumOp", herkenFout(new Error("Google Ads API error (429): RESOURCE_EXHAUSTED Retry in 61211 seconds"))?.code === "google_quotum");
+  check("M1: de status van een bekend geval vervangt alleen de algemene 500", antwoordStatus(500, herkenFout(new Error("OpenRouter 429: slow"))) === 429);
+  check("M1: een bewuste 409 (partial) blijft 409", antwoordStatus(409, herkenFout(new Error("OpenRouter 429: slow"))) === 409);
+  check("M1: een 502 blijft 502", antwoordStatus(502, herkenFout(new Error("request timed out"))) === 502);
+  check("M1: zonder bekend geval de status van de route", antwoordStatus(500, null) === 500);
   check("rustigeZin: onbekend geeft de standaardzin", rustigeZin(new Error("x")) === ALGEMENE_MELDING && rustigeZin(new Error("x"), "eigen") === "eigen");
   check("rustigeZin: budget geeft de budgetzin", rustigeZin(budget) === FOUT_ZINNEN.ai_budget);
 }
@@ -248,6 +301,27 @@ console.log("4. Geen modelnaam, URL of id in de regels");
   check("budget: de beheerder ziet waarom", /ai_budget/.test(String(b.technisch)) && /OpenRouter 403/.test(String(b.technisch)), String(b.technisch));
   check("zonderGeheimen: een Bearer-token weg", !/abc\.def/.test(zonderGeheimen("401 Bearer abc.def.ghi")));
   check("zonderGeheimen: een e-mailadres weg", !/@/.test(zonderGeheimen("user jan@bureau.nl not found")));
+  // Review M2: modelnamen zonder schuine streep, geheimen als parameter, en geen [model] voor gewone paden.
+  // De modelnamen komen uit de registratie: in deze test staat er geen.
+  const ids = alleModellen();
+  check("M2: de registratie heeft modellen", ids.length > 0);
+  for (const id of ids) {
+    const naam = id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
+    const familie = naam.replace(/[-.:_]?\d.*$/, "");
+    const regels = [
+      zonderGeheimen(`Leeg antwoord van ${naam} na 3 pogingen`),
+      zonderGeheimen(`fout bij ${id}: leeg`),
+      ...(familie.length >= 3 ? [zonderGeheimen(`Leeg antwoord van ${familie}-9.9 na 3 pogingen`)] : []),
+    ];
+    check(`M2: geen modelnaam uit de registratie (${regels.length} vormen)`, regels.every((r) => !r.includes(naam) && !r.includes(id) && !(familie.length >= 3 && r.includes(`${familie}-9.9`))), regels.join(" | "));
+  }
+  const tokens = zonderGeheimen("access_token=EAABwzLixnjYBO1234abcd failed; client_secret=Abc~123xyz invalid; refresh_token: 1//0gAbCdEfGhIjKlMn; apikey=abc123def; ya29.a0AfH6SMBx");
+  check("M2: geen token of geheim als parameter", !/EAABwz|Abc~123xyz|1\/\/0gAb|abc123def|ya29\.a0/.test(tokens), tokens);
+  check("M2: een Meta-token zonder parameter", !/EAABwz/.test(zonderGeheimen("Graph: invalid token EAABwzLixnjYBO1234abcdEFGH")));
+  check("M2: een lange willekeurige reeks", !/Zx9/.test(zonderGeheimen("sleutel Zx9kQ2mN7pL4vB8cR1tY6wE3uI0oA5sD verlopen")));
+  const paden = zonderGeheimen("dagstand t/m gisteren, sync/cron gaf 500 voor customers/1234567890");
+  check("M2: t/m, sync/cron en customers/1234567890 blijven staan", /t\/m/.test(paden) && /sync\/cron/.test(paden) && /customers\/1234567890/.test(paden), paden);
+  check("M2: aanbieder/model-x blijft weg", !/model-x/.test(zonderGeheimen("leeg antwoord van aanbieder/model-x-1.5")));
   check("korteTechnischeRegel: een Supabase-object geeft zijn melding, niet de JSON", korteTechnischeRegel({ code: "42P01", message: "relation x does not exist", details: null }) === "42P01: relation x does not exist", korteTechnischeRegel({ code: "42P01", message: "relation x does not exist" }));
   check("de vaste zinnen noemen geen aanbieder, status of quotumgetal", Object.values(FOUT_ZINNEN).every((z) => !/OpenRouter|Google Ads API|\d{3}|quota|RESOURCE/.test(z)));
 }
@@ -258,6 +332,7 @@ console.log("5. De melding voor de platformbeheerder");
   const m = aiBudgetMelding("2026-12-17T10:00:00Z");
   check("een rode melding naar Beheer", m !== null && m.severity === "critical" && m.href === "/admin" && /maandbudget/.test(m.message), JSON.stringify(m));
   check("zonder stand geen melding", aiBudgetMelding(null) === null && aiBudgetMelding("onzin") === null);
+  check("L1: de melding noemt de eerste weigering van die dag, niet de laatste", /eerste weigering/.test(m?.message ?? "") && !/laatst/.test(m?.message ?? ""), m?.message);
   // De bel en Beheer lezen hem uit /api/admin/datastand.
   const route = readFileSync(join(WORTEL, "app/api/admin/datastand/route.ts"), "utf8");
   const bel = readFileSync(join(WORTEL, "components/layout/top-bar.tsx"), "utf8");

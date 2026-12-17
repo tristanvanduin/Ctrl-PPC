@@ -20,8 +20,8 @@ import { MAX_EERSTE_SYNCS_PER_NACHT, OPERATIES_PER_NACHTSYNC, OPERATIES_PER_SYNC
 import { nachtsyncKeuze, begrensOpQuotumdag, kanaalUur, KANAAL_UUR_UTC, type NachtReden, type NachtWacht } from "@/lib/sync/nacht-tijdzone";
 import { leesNachtStand, leesCronRunsDezeQuotumdag, leesQuotumOpRijen, leesDagquotumRunsDezeQuotumdag, CRON_EERSTE_SYNC_TYPE } from "@/lib/sync/nacht-stand-lezen";
 import { ruimVastgelopenCronRuns } from "@/lib/sync/cron-sporen";
-import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
-import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { eis } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 /**
@@ -139,7 +139,7 @@ export async function GET(request: NextRequest) {
         laatstePoging.set(String(r.client_id ?? ""), r.last_sync_at ? String(r.last_sync_at) : null);
       }
     } catch (e) {
-      return dataFoutNaarResponse(e) ?? rustigFoutAntwoord("api/sync/cron", e);
+      return (await dataFoutAntwoord(e)) ?? rustigFoutAntwoord("api/sync/cron", e);
     }
   }
   const gesorteerd = sorteerOpStaleness(kandidaten, laatsteSync);

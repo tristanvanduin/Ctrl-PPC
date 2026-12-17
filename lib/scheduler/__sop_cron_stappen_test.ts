@@ -12,7 +12,7 @@
 
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { verwerkDueItem, voerSopUit, triggerCrossChannelSynthesis, DataNietCompleet, type DueItem, type Vervolgstap } from "./sop-cron-stappen";
+import { verwerkDueItem, voerSopUit, triggerCrossChannelSynthesis, DataNietCompleet, foutUit, type DueItem, type Vervolgstap } from "./sop-cron-stappen";
 import { maakTijdbudget, analyseTimeoutMs, EINDMARGE_S } from "./sop-tijdbudget";
 import { verlaagFetchHeadersTimeout } from "./__fetch_drempel";
 
@@ -205,6 +205,17 @@ async function trageRoute(): Promise<void> {
   check("synthese 409: geen fout", fout409 === null, String(fout409));
 
   server.close();
+}
+
+// Review M4 (17 december 2026): de route geeft een vaste rustige zin; de diagnose (code, technisch) moet in het
+// resultaat van de cron blijven staan.
+{
+  const zin = "De AI-analyses zijn tijdelijk niet beschikbaar: het maandbudget van het platform is bereikt.";
+  check("foutUit: de code komt mee", foutUit({ error: zin, code: "ai_budget" }, "x") === `${zin} [ai_budget]`, foutUit({ error: zin, code: "ai_budget" }, "x"));
+  check("foutUit: de technische regel komt mee, zonder de code dubbel", foutUit({ error: zin, code: "ai_budget", technisch: "ai_budget: OpenRouter 403: Budget limit exceeded" }, "x") === `${zin} [ai_budget: OpenRouter 403: Budget limit exceeded]`);
+  check("foutUit: code en regel naast elkaar", foutUit({ error: "Dit lukte nu even niet.", code: "fout", technisch: "42P01: relation x does not exist" }, "x") === "Dit lukte nu even niet. [42P01: relation x does not exist]");
+  check("foutUit: zonder diagnose alleen de zin", foutUit({ error: "synthese kapot" }, "x") === "synthese kapot");
+  check("foutUit: zonder error de standaard", foutUit({}, "route gaf 500") === "route gaf 500");
 }
 
 lus()

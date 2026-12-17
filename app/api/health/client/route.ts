@@ -14,6 +14,7 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { datastandVoorKlant, dagstandVoorKlant } from "@/lib/sync/datastand";
 import { eis } from "@/lib/analysis/db-veilig";
 import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
+import { getAuthUser } from "@/lib/auth/server";
 
 function getClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -31,6 +32,10 @@ export async function GET(request: Request) {
   if (!supabase) return Response.json({ error: "Supabase is niet geconfigureerd" }, { status: 500 });
 
   const channels: ChannelHealth[] = [];
+  // Alleen een platformbeheerder krijgt de korte technische regel erbij (lib/google-db/rustige-fout.ts); een
+  // gebruiker ziet alleen dat een bron faalde. De volledige melding staat in de log.
+  const isPlatform = (await getAuthUser().catch(() => null))?.isPlatform === true;
+  const bronFaalde = (e: unknown) => (isPlatform ? `health-bron faalde: ${korteTechnischeRegel(e)}` : "health-bron faalde");
 
   // Google: gegrond op client_sync_status (bestaande waarheid, niet herbouwd), aangevuld met
   // de conversietracking-kwaliteit (hefboom 4): trackingbreuk en config-compleetheid.
@@ -87,7 +92,7 @@ export async function GET(request: Request) {
     // Een bron die faalt is geen "nooit gesynct": de check zegt welke bron het was.
     // Geen ruwe tekst in het antwoord (lib/google-db/rustige-fout.ts): de melding naar de log.
     console.error(`[health] google_ads ${clientId}: ${e instanceof Error ? e.message : String(e)}`);
-    channels.push({ channel: "google_ads", status: "fail", checks: [{ key: "bron", status: "fail", detail: "health-bron faalde" }] });
+    channels.push({ channel: "google_ads", status: "fail", checks: [{ key: "bron", status: "fail", detail: bronFaalde(e) }] });
   }
 
   // Meta, LinkedIn en Microsoft: connected zodra er een koppelingsrij is die niet op disabled
@@ -116,13 +121,13 @@ export async function GET(request: Request) {
         { key: "data_stand", status: stand.toestand === "actueel" ? "ok" : stand.toestand === "achter" || stand.syncDraait ? "warn" : "fail", detail: stand.tekst },
       ];
       if (rij?.status === "error" || rij?.last_error) {
-        checks.push({ key: "koppeling", status: rij.status === "error" ? "fail" : "warn", detail: `koppeling ${rij.status ?? "?"}: ${rij.last_error ? korteTechnischeRegel(rij.last_error) : "zonder detail"}` });
+        checks.push({ key: "koppeling", status: rij.status === "error" ? "fail" : "warn", detail: isPlatform && rij.last_error ? `koppeling ${rij.status ?? "?"}: ${korteTechnischeRegel(rij.last_error)}` : `koppeling ${rij.status ?? "?"}` });
       }
       const worst: HealthStatus = checks.some((c) => c.status === "fail") ? "fail" : checks.some((c) => c.status === "warn") ? "warn" : "ok";
       channels.push({ channel, status: worst, checks });
     } catch (e) {
       console.error(`[health] ${channel} ${clientId}: ${e instanceof Error ? e.message : String(e)}`);
-      channels.push({ channel, status: "fail", checks: [{ key: "bron", status: "fail", detail: "health-bron faalde" }] });
+      channels.push({ channel, status: "fail", checks: [{ key: "bron", status: "fail", detail: bronFaalde(e) }] });
     }
   }
 

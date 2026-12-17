@@ -11,7 +11,8 @@ import { saveProposalsReplacingPending, type SprintHypothesisRow } from "@/lib/s
 import { today, addDays } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
-import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { eis } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "linkedin_funnel_v1";
 const SOP_TYPE = "linkedin_funnel";
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
 
   return Response.json({ analysis: output, actionNeeded, stages: facts.stages.length, skipped: facts.skippedStages });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

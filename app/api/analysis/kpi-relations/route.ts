@@ -40,8 +40,9 @@ import { today, addDays } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import {
-  eis, alleRijen, dataFoutNaarResponse, lopendeMaandStart, maandSleutel,
+  eis, alleRijen, lopendeMaandStart, maandSleutel,
 } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type Kanaal = "google" | "meta" | "linkedin" | "microsoft";
@@ -321,7 +322,7 @@ export async function POST(request: NextRequest) {
 
     return Response.json({ analysis: output, signals: triggeredCount, checked: checkedIds.length, window: `${windows.prior.label} → ${windows.recent.label}` });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

@@ -103,7 +103,7 @@ export async function POST(request: Request) {
     const clientId = body.clientId.trim();
     if (user && !canAccessClient(user.scope, clientId)) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
     const b = await bureausVanKlanten(db, [clientId]);
-    if (b.error) return Response.json({ error: `Bureau niet te lezen: ${b.error}` }, { status: 500 });
+    if (b.error) return rustigFoutAntwoord("api/indeling/bureau (bureau niet te lezen)", b.error);
     agencyId = kiesBureau(b.bureaus.get(clientId)) ?? "";
   }
   if (!agencyId) return Response.json({ error: "Een bureaustandaard hoort bij een bureau" }, { status: 400 });
@@ -116,16 +116,16 @@ export async function POST(request: Request) {
   if (!magEigenIndeling((lic as { licentie?: string } | null)?.licentie)) return Response.json({ error: GEEN_EIGEN_INDELING_TEKST }, { status: 403 });
 
   const klanten = await klantenVanBureau(db, agencyId, user ? user.scope : null);
-  if (klanten.error) return Response.json({ error: `Klanten niet te lezen: ${klanten.error}` }, { status: 500 });
+  if (klanten.error) return rustigFoutAntwoord("api/indeling/bureau (klanten niet te lezen)", klanten.error);
   const huidig = await leesKeuzes(db, klanten.ids);
-  if (huidig.error) return Response.json({ error: `Keuzes niet te lezen: ${huidig.error}` }, { status: 500 });
+  if (huidig.error) return rustigFoutAntwoord("api/indeling/bureau (keuzes niet te lezen)", huidig.error);
   const ookEigen = body.ookEigen === true;
   const telling = telProefrun(klanten.ids, huidig.keuzes, v.indeling.sjabloon, ookEigen);
   if (body.proef === true) return Response.json({ proef: true, agencyId, ...telling });
 
   const fout = await schrijfBureaustandaard(db, { agencyId, sjabloon: v.indeling.sjabloon, blokken: v.indeling.blokken, door: user?.id ?? null });
   if (fout?.soort === "kan_niet") return Response.json({ error: fout.melding }, { status: 409 });
-  if (fout) return Response.json({ error: `Opslaan mislukt: ${fout.melding}` }, { status: 500 });
+  if (fout) return rustigFoutAntwoord("api/indeling/bureau (opslaan)", fout.melding);
   if (telling.teOverschrijven.length > 0) {
     // Dezelfde opslag als de voorstelbalk: een nieuwe versie per klant, de vorige blijft bewaard.
     const bureauVan = new Map(telling.teOverschrijven.map((id) => [id, agencyId] as const));
@@ -133,7 +133,10 @@ export async function POST(request: Request) {
     // met een ander sjabloon weer mis.
     const f = await schrijfKeuzes(db, telling.teOverschrijven.map(volgKeuze), { bureauVan, door: user?.id ?? null });
     // De standaard staat er al; zeg eerlijk dat de klanten niet meegingen, in plaats van alles te weigeren.
-    if (f) return Response.json({ opgeslagen: true, agencyId, ...telling, overschreven: 0, error: `De standaard is opgeslagen, de klanten met een eigen indeling niet: ${f.melding}` }, { status: f.soort === "kan_niet" ? 409 : 500 });
+    // "kan_niet" is een eigen tekst van de opslag (welke migratie ontbreekt); "opslag" is ruwe databasetekst.
+    const deels = { opgeslagen: true, agencyId, ...telling, overschreven: 0 };
+    if (f?.soort === "kan_niet") return Response.json({ ...deels, error: `De standaard is opgeslagen, de klanten met een eigen indeling niet: ${f.melding}` }, { status: 409 });
+    if (f) return rustigFoutAntwoord("api/indeling/bureau (klanten overschrijven)", f.melding, 500, { zin: "De standaard is opgeslagen, de klanten met een eigen indeling niet. Probeer het over een paar minuten opnieuw.", extra: deels });
   }
   return Response.json({ opgeslagen: true, agencyId, ...telling, overschreven: telling.teOverschrijven.length });
 }

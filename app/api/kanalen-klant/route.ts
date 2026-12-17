@@ -4,7 +4,7 @@
 import { NextRequest } from "next/server";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
-import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import { gekoppeldeKanalen } from "@/lib/kanaal-koppelen/klant";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +19,6 @@ export async function GET(request: NextRequest) {
   try {
     return Response.json({ client_id: clientId, kanalen: await gekoppeldeKanalen(db, clientId) });
   } catch (e) {
-    return dataFoutNaarResponse(e) ?? Response.json({ error: "Kanalen lezen mislukt" }, { status: 500 });
+    return (await dataFoutAntwoord(e)) ?? Response.json({ error: "Kanalen lezen mislukt" }, { status: 500 });
   }
 }

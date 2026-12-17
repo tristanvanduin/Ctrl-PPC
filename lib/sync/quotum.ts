@@ -213,6 +213,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "@/lib/logger";
 import { TOEGANG_VERLOPEN } from "./toegangsfout";
+import { dagquotumOp, type Dagquotum } from "./dagquotum";
 import { GOOGLE_DAGQUOTA, OVERDAG_SYNCS_PER_DAG, OPERATIES_PER_SYNC, MAX_ONTDEK_OPERATIES_PER_NACHT } from "@/lib/tenancy/google-accountkeuze-tekst";
 
 /**
@@ -276,25 +277,7 @@ function amsterdamsUur(ms: number): string {
   return new Intl.DateTimeFormat("nl-NL", { timeZone: "Europe/Amsterdam", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
 }
 
-export interface Dagquotum {
-  /** Wat Google vraagt te wachten, in seconden; null als de melding het niet zegt. */
-  retrySeconden: number | null;
-}
-
-const KORT_QUOTUM = /RESOURCE_TEMPORARILY_EXHAUSTED|EXCESSIVE_SHORT_TERM_QUERY_RESOURCE_CONSUMPTION/;
-const ACCOUNT_QUOTUM = /\[quotum: ACCOUNT\b/;
-const QUOTUM = /quotaError\.RESOURCE_EXHAUSTED\b|Google Ads API error \((?:stream )?429\)|\bRESOURCE_EXHAUSTED\b/;
-
-/**
- * Is deze melding het DAGquotum van Google Ads? Op onze eigen meldingen (lib/api/google-ads-fout.ts zet
- * de HTTP-status, de gRPC-status en de errorCode vooraan), net als lib/sync/toegangsfout.ts.
- */
-export function dagquotumOp(melding: string | null | undefined): Dagquotum | null {
-  const m = String(melding ?? "");
-  if (!m.trim() || !QUOTUM.test(m) || KORT_QUOTUM.test(m) || ACCOUNT_QUOTUM.test(m)) return null;
-  const retry = /Retry in (\d+) seconds?/i.exec(m) ?? /\bretry (\d+)(?:\.\d+)?s\b/.exec(m) ?? /retryDelay"?\s*:\s*"(\d+)(?:\.\d+)?s"/.exec(m);
-  return { retrySeconden: retry ? Number(retry[1]) : null };
-}
+export { dagquotumOp, type Dagquotum } from "./dagquotum";
 
 /** De eerste dagquotumfout uit een reeks meldingen, of null. */
 export function eersteDagquotum(meldingen: readonly string[]): Dagquotum | null {

@@ -6,11 +6,12 @@
 // datum). De module bestaat om ze onmogelijk te maken; deze test legt dat gedrag vast.
 
 import {
-  eis, alleRijen, DataLaagFout, dataFoutNaarResponse,
+  eis, alleRijen, DataLaagFout,
   maandStart, maandSleutel, laatsteAfgeslotenMaandStart, lopendeMaandStart,
   afgeslotenMaandenTerugStart, laatsteAfgeslotenMaandGrenzen,
 } from "./db-veilig";
 import { lastCompleteMonth } from "../period/period-range";
+import { dataFoutAntwoord } from "../google-db/rustige-fout-server";
 
 let passed = 0, failed = 0;
 function check(label: string, cond: boolean, detail = ""): void {
@@ -18,8 +19,8 @@ function check(label: string, cond: boolean, detail = ""): void {
   else { failed += 1; console.error(`  FAIL  ${label}  ${detail}`); }
 }
 
-// De lichamen van de antwoorden (async) worden aan het eind getoetst: geen top-level await in dit bestand (cjs).
-let lichamen: Promise<[Record<string, unknown>, Record<string, unknown>]> | null = null;
+// De DataLaagFout wordt aan het eind (async) tot een antwoord gemaakt: geen top-level await in dit bestand (cjs).
+let dataFout: unknown = null;
 
 console.log("eis: een queryfout is een fout, geen lege uitkomst");
 {
@@ -31,12 +32,8 @@ console.log("eis: een queryfout is een fout, geen lege uitkomst");
   } catch (e) {
     check("fout gooit DataLaagFout", e instanceof DataLaagFout);
     check("met context en oorzaak", String(e).includes("tabel-y") && String(e).includes("kolom bestaat niet"));
-    const res = dataFoutNaarResponse(e);
-    check("en wordt een 500", res !== null && res.status === 500);
-    const beheer = dataFoutNaarResponse(e, true);
-    lichamen = Promise.all([res ? res.json() : {}, beheer ? beheer.json() : {}]) as Promise<[Record<string, unknown>, Record<string, unknown>]>;
+    dataFout = e;
   }
-  check("andere fouten gaan niet mee", dataFoutNaarResponse(new Error("los")) === null);
 }
 
 console.log("\nmaandhulpjes: de -01-val kan niet meer");
@@ -65,10 +62,18 @@ console.log("\nmaandhulpjes: de -01-val kan niet meer");
 }
 
 async function asyncDeel(): Promise<void> {
-  console.log("\ndataFoutNaarResponse: geen ruwe databasetekst (17 december 2026)");
+  console.log("\ndataFoutAntwoord: geen ruwe databasetekst (17 december 2026)");
   {
-    const [lichaam, beheerLichaam] = lichamen ? await lichamen : [{}, {}];
-    check("zonder de ruwe databasetekst voor een gebruiker", lichamen !== null && !JSON.stringify(lichaam).includes("kolom bestaat niet") && typeof lichaam.error === "string", JSON.stringify(lichaam));
+    const res = await dataFoutAntwoord(dataFout, false);
+    check("een DataLaagFout wordt een 500", res !== null && res.status === 500, String(res?.status));
+    const beheer = await dataFoutAntwoord(dataFout, true);
+    const lichaam = (res ? await res.json() : {}) as Record<string, unknown>;
+    const beheerLichaam = (beheer ? await beheer.json() : {}) as Record<string, unknown>;
+    check("andere fouten gaan niet mee", (await dataFoutAntwoord(new Error("los"), false)) === null);
+    // Een statement timeout is een bekend geval: 504 met de vaste zin, zoals rustigFoutAntwoord (review M5).
+    const traag = await dataFoutAntwoord(new DataLaagFout("tabel-z", "canceling statement due to statement timeout"), false);
+    check("een statement timeout wordt een 504", traag?.status === 504, String(traag?.status));
+    check("zonder de ruwe databasetekst voor een gebruiker", dataFout !== null && !JSON.stringify(lichaam).includes("kolom bestaat niet") && typeof lichaam.error === "string", JSON.stringify(lichaam));
     check("een platformbeheerder krijgt de korte regel met de databron", String(beheerLichaam.technisch).includes("tabel-y"), JSON.stringify(beheerLichaam));
   }
 

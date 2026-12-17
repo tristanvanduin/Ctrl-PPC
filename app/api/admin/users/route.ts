@@ -91,7 +91,7 @@ export async function GET() {
   if (!admin) return adminUnavailable();
 
   const { users: alle, error } = await alleAuthGebruikers(admin);
-  if (error) return Response.json({ error }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/users (auth-gebruikers)", error, 500, { isPlatform: auth.isPlatform });
 
   const [{ data: roleRows }, { data: clientRows }, { data: agencyRows }] = await Promise.all([
     admin.from("user_roles").select("user_id, role"),

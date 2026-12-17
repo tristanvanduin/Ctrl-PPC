@@ -29,9 +29,10 @@ import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import {
-  alleRijen, dataFoutNaarResponse,
+  alleRijen,
   laatsteAfgeslotenMaandStart, afgeslotenMaandenTerugStart, maandSleutel,
 } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import {
   buildVideoDepthSignals, buildPlacementWasteSignals, buildPmaxNetworkSignals,
 } from "@/lib/signals/google-video";
@@ -216,7 +217,7 @@ export async function POST(request: NextRequest) {
     },
   });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

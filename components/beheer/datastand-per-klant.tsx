@@ -85,7 +85,7 @@ export function DatastandPerKlant() {
       </p>
       {(() => {
         const budget = aiBudgetMelding(aiBudget);
-        return budget ? <p data-ai-budget className="mb-3 text-body font-semibold text-red-700">{budget.message}</p> : null;
+        return budget ? <p data-ai-budget className="mb-3 text-body font-semibold text-destructive">{budget.message}</p> : null;
       })()}
       {fout ? <p className="text-body text-red-700">Niet te lezen: {fout}</p>
         : regels === null ? <p className="text-body text-muted-foreground">Laden...</p>

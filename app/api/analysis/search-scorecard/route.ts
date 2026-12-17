@@ -22,9 +22,10 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { computeSearchScorecard, type SearchImpressionShareRow } from "@/lib/search-scorecard";
 import type { KeywordQsRow } from "@/lib/analysis/metric-cross-checks";
 import {
-  alleRijen, eis, dataFoutNaarResponse,
+  alleRijen, eis,
   laatsteAfgeslotenMaandStart, afgeslotenMaandenTerugStart, maandSleutel,
 } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Zelfde venster als de andere scorecards: twaalf (afgesloten) maanden voor de trend-factoren.
 const VENSTER_MAANDEN = 12;
@@ -113,7 +114,7 @@ export async function GET(request: NextRequest) {
   const health = computeSearchScorecard(rows, keywords, keywordMaand ? maandSleutel(keywordMaand) : null);
   return Response.json({ health, campaignCount: searchCampagneIds.length });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

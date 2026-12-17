@@ -14,7 +14,8 @@ import { saveProposalsReplacingPending, type SprintHypothesisRow } from "@/lib/s
 import { today, addDays } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
-import { eis, alleRijen, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { eis, alleRijen } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "linkedin_icp_v1";
 const SOP_TYPE = "linkedin_icp";
@@ -167,7 +168,7 @@ export async function POST(request: NextRequest) {
     dekking: { rijenAfgekapt: demoFetch.afgekapt, dagen: { van: datums[0], tot: datums[datums.length - 1] } },
   });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

@@ -17,7 +17,7 @@
 import { getAuthUser } from "@/lib/auth/server";
 import { canAccessClient } from "@/lib/auth/roles";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import {
   bevestig, bevestigAlle, koppelHandmatig, leesActie, leesMatrix, magVernieuwen, ongedaan, toegangKoppelscherm,
   vernieuwCatalogus, wijsVoorstelAf,
@@ -32,8 +32,8 @@ const VERNIEUW_DEADLINE_MS = 240_000;
 /** Ook een poging die niets schreef (alle platforms faalden) remt: per serverproces, per bureau. */
 const LAATSTE_POGING = new Map<string, number>();
 
-function fout(e: unknown): Response {
-  return dataFoutNaarResponse(e) ?? Response.json({ error: "Er ging iets mis bij het lezen of schrijven van de koppelingen." }, { status: 500 });
+async function fout(e: unknown): Promise<Response> {
+  return (await dataFoutAntwoord(e)) ?? Response.json({ error: "Er ging iets mis bij het lezen of schrijven van de koppelingen." }, { status: 500 });
 }
 
 export async function GET() {

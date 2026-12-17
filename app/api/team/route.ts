@@ -37,7 +37,7 @@ export async function GET() {
   }
 
   const { users: alle, error } = await alleAuthGebruikers(admin);
-  if (error) return Response.json({ error }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/team (auth-gebruikers)", error, 500, { isPlatform: auth.isPlatform });
   const filter = await zichtbaarInLijst(admin, auth);
   if (filter.error !== null) return rustigFoutAntwoord("api/team", filter.error);
 

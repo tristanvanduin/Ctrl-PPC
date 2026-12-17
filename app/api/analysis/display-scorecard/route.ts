@@ -7,8 +7,8 @@
 import { NextRequest } from "next/server";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { computeDisplayScorecard, type DisplayCampaignMonthlyRow, type DisplayAudienceRow } from "@/lib/display-scorecard";
-import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
-import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { eis } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Zelfde venster als de andere scorecards: twaalf maanden voor de trend-factoren.
 function vensterStart(): string {
@@ -73,7 +73,7 @@ export async function GET(request: NextRequest) {
   const health = computeDisplayScorecard(campMonthlyRows, audienceRows);
   return Response.json({ health, campaignCount: displayCampaigns.length });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }
