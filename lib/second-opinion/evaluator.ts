@@ -107,7 +107,7 @@ import { websitePuntOordeel, websiteRunContext } from "./website-punten";
 import { verseMetadata } from "@/lib/sync/campagne-metadata-stand";
 import {
   FEEDCODE_UITLEG, MERK_PMAX_KLEIN_AANDEEL, compact, MERK_PMAX_MAX_AANDEEL, OVERLAP_MAX_AANDEEL, eigenMerken, eindadressen, feedProblemenPerType, isHomepage,
-  merkAandeelPmax, nergensPerMerk, productOverlap, rommelSoort, spellingVarianten, zwaksteQsComponent, type MerkPerCampagne,
+  merkAandeelPmax, beschrijvendeMerken, nergensPerMerk, plaatsingDomein, productOverlap, rommelSoort, spellingVarianten, zwaksteQsComponent, type MerkPerCampagne,
 } from "./kansen";
 
 const getal = (n: number) => new Intl.NumberFormat("nl-NL").format(Math.round(n));
@@ -1925,15 +1925,27 @@ function doelVan(ctx: AccountContext, c: AccountContext["campaigns"][number]): s
  * #23: het merkverkeer in Performance Max uit de PMax-zoektermen van de venstermaand. Per campagne het deel van de
  * zoektermkosten op de eigen merknaam, met de ROAS met en zonder merk. null zonder zoektermen of zonder bekende merknaam.
  */
-function merkInPmax(ctx: AccountContext): { per: MerkPerCampagne[]; merken: string[]; kosten: number; merkKosten: number; waarde: number; merkWaarde: number } | null {
+function merkInPmax(ctx: AccountContext): { per: MerkPerCampagne[]; merken: string[]; beschrijvend: string[]; kosten: number; merkKosten: number; waarde: number; merkWaarde: number } | null {
   const merken = merkenVan(ctx);
   const rijen = ctx.pmaxZoektermen ?? [];
   if (merken.length === 0 || rijen.length === 0) return null;
-  const actievePmax = new Set(actief(ctx).filter((c) => c.campaign_type === "PERFORMANCE_MAX").map((c) => c.campaign_name));
-  const per = merkAandeelPmax(rijen, merken).filter((p) => p.kosten > 0 && (actievePmax.size === 0 || actievePmax.has(p.campagne) || gestoptNamen(ctx).has(p.campagne)));
+  // Of een merk ook een gewone omschrijving is, uit alle zoektermen van het venster (PMax en Search samen): meer termen
+  // geven een vaster beeld (review 17 december 2026: een domein dat zelf een zoekwoord is).
+  const beschrijvend = beschrijvendeMerken([...rijen, ...ctx.searchTerms.map((t) => ({ search_term: t.search_term, cost: t.cost }))], merken);
+  // Elke PMax-campagne met zoektermkosten in het venster, ook een die nu niet meer aan staat: de zoektermen zijn die van
+  // het venster, en de dekking hieronder deelt door alle PMax-kosten (review 17 december 2026: een gestopte PMax viel uit
+  // de teller maar niet uit de noemer).
+  const per = merkAandeelPmax(rijen, merken, beschrijvend).filter((p) => p.kosten > 0);
   if (per.length === 0) return null;
   const som = (f: (p: MerkPerCampagne) => number) => per.reduce((s, p) => s + f(p), 0);
-  return { per, merken, kosten: som((p) => p.kosten), merkKosten: som((p) => p.merkKosten), waarde: som((p) => p.waarde), merkWaarde: som((p) => p.merkWaarde) };
+  return { per, merken, beschrijvend: [...beschrijvend], kosten: som((p) => p.kosten), merkKosten: som((p) => p.merkKosten), waarde: som((p) => p.waarde), merkWaarde: som((p) => p.merkWaarde) };
+}
+
+/** Noemt deze tekst precies deze campagne (niet een langere naam die ermee begint, zoals "X max" in "X maxx")? */
+export function noemtCampagne(tekst: string, naam: string): boolean {
+  if (!naam) return false;
+  const esc = naam.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}\\p{N}_])${esc}(?![\\p{L}\\p{N}_])`, "u").test(tekst);
 }
 
 const roasOf = (waarde: number, kosten: number) => (kosten > 0 ? formatRoas(waarde / kosten) : "n.v.t.");
@@ -1976,7 +1988,7 @@ const GROEP_MAX_KOSTENAANDEEL = 0.25;
 
 /**
  * #14: de advertentiegroepen met meer dan GROEP_MAX_ZOEKWOORDEN zoekwoorden met verkeer EN meer dan GROEP_MAX_KOSTENAANDEEL van
- * de Search-kosten in het venster (jury 17 december 2026: één groep met 46 zoekwoorden droeg het grootste deel van de
+ * de Search-kosten in het venster (jury 17 december 2026: één groep met tientallen zoekwoorden droeg het grootste deel van de
  * Search-kosten, en #14 zei "Goede segmentatie" op het gemiddelde).
  */
 function bredeGroepen(ctx: AccountContext): Array<{ campagne: string; groep: string; zoekwoorden: number; aandeel: number }> {
@@ -1991,10 +2003,24 @@ function bredeGroepen(ctx: AccountContext): Array<{ campagne: string; groep: str
     t.kosten += Number(k.cost) || 0;
     per.set(sleutel, t);
   }
+  // Dezelfde noemer als de homepage-zin: de kosten van de Search-campagnes in het venster (review 17 december 2026: met de
+  // zoekwoordkosten als noemer kreeg een groep 72% "van de Search-kosten" en zijn eigen campagne in dezelfde tekst 63%).
+  // Een groep kost hoogstens wat zijn campagne kost. Zonder campagnecijfers de zoekwoordkosten.
+  const search = searchKostenVenster(ctx);
+  const noemer = search > 0 ? search : totaal;
   return [...per.values()]
-    .map((t) => ({ campagne: t.campagne, groep: t.groep, zoekwoorden: t.zoekwoorden, aandeel: t.kosten / totaal }))
+    .map((t) => {
+      const campagne = search > 0 ? campagneCijfers(ctx, t.campagne)?.kosten : undefined;
+      const kosten = campagne != null ? Math.min(t.kosten, campagne) : t.kosten;
+      return { campagne: t.campagne, groep: t.groep, zoekwoorden: t.zoekwoorden, aandeel: kosten / noemer };
+    })
     .filter((t) => t.zoekwoorden > GROEP_MAX_ZOEKWOORDEN && t.aandeel > GROEP_MAX_KOSTENAANDEEL)
     .sort((a, b) => b.aandeel - a.aandeel);
+}
+
+/** De kosten van de Search-campagnes in het venster: de noemer van elk "% van de Search-kosten" bij #14. */
+function searchKostenVenster(ctx: AccountContext): number {
+  return ctx.campaignMonthly.filter((r) => r.campaign_type === "SEARCH").reduce((s, r) => s + (Number(r.cost) || 0), 0);
 }
 
 /**
@@ -2014,7 +2040,7 @@ function homepageLanding(ctx: AccountContext): Array<{ campagne: string; aandeel
     if (urls.length > 0 && urls.every(isHomepage)) t.home += k;
     per.set(a.campaign_name, t);
   }
-  const searchKosten = ctx.campaignMonthly.filter((r) => r.campaign_type === "SEARCH").reduce((s, r) => s + (Number(r.cost) || 0), 0);
+  const searchKosten = searchKostenVenster(ctx);
   return [...per.entries()]
     .filter(([, t]) => t.home >= t.kosten * 0.5)
     .map(([campagne, t]) => ({ campagne, aandeel: searchKosten > 0 ? (campagneCijfers(ctx, campagne)?.kosten ?? t.kosten) / searchKosten : 0 }))
@@ -2027,7 +2053,7 @@ function homepageLanding(ctx: AccountContext): Array<{ campagne: string; aandeel
  * campagnes, en zonder bewijs van verspilling in de zoektermen (#18)? Dan is broad match zoals Google het bedoelt (jury
  * 17 december 2026: "altijd Onvoldoende bij meer dan 80% broad", wat de strategie of de uitsluitingen ook waren).
  */
-function breedOnderControle(ctx: AccountContext): { slim: boolean; uitsluitingen: boolean; verspilling: boolean; campagnes: string[] } {
+function breedOnderControle(ctx: AccountContext): { slim: boolean; uitsluitingen: boolean; verspilling: boolean; verspillingGemeten: boolean; campagnes: string[] } {
   const inv: ReadonlyArray<{ match_type: string; campaign_name: string }> = ctx.zoekwoordInventaris && ctx.zoekwoordInventaris.length > 0 ? ctx.zoekwoordInventaris : ctx.keywords;
   const breed = inv.filter((k) => String(k.match_type).toUpperCase() === "BROAD");
   const campagnes = [...new Set(breed.map((k) => k.campaign_name))];
@@ -2037,7 +2063,13 @@ function breedOnderControle(ctx: AccountContext): { slim: boolean; uitsluitingen
   const u = ctx.uitsluitingen;
   const uitsluitingen = !!u && campagnes.length > 0 && campagnes.every((c) => (u.perCampagne[c] ?? 0) > 0);
   const verspilling = zoektermOordeel(ctx, "SEARCH").score === "Onvoldoende";
-  return { slim, uitsluitingen, verspilling, campagnes };
+  // Niet gelezen is niet "geen verspilling" (review 17 december 2026): alleen met een bruikbare zoektermbron en zoektermen
+  // met kosten op deze campagnes is de afwezigheid van verspilling gemeten.
+  const bron = ctx.bronnen.zoektermen;
+  const bronOk = !bron || (bron.status !== "mislukt" && bron.status !== "niet_opgehaald");
+  const metBreed = new Set(campagnes);
+  const verspillingGemeten = bronOk && ctx.searchTerms.some((t) => metBreed.has(t.campaign_name) && (Number(t.cost) || 0) > 0);
+  return { slim, uitsluitingen, verspilling, verspillingGemeten, campagnes };
 }
 
 /**
@@ -2047,7 +2079,7 @@ function breedOnderControle(ctx: AccountContext): { slim: boolean; uitsluitingen
  */
 function metMerkVoorbehoud(ctx: AccountContext, o: Oordeel): Oordeel {
   if (o.score === "Niet van toepassing" || o.score === "Niet beoordeeld") return o;
-  const zwaar = merkzwarePmax(ctx).filter((p) => o.comments.includes(p.campagne));
+  const zwaar = merkzwarePmax(ctx).filter((p) => noemtCampagne(o.comments, p.campagne));
   if (zwaar.length === 0) return o;
   return { ...o, comments: `${o.comments} Voorbehoud merkverkeer (#23): ${zwaar.map((p) => `${p.campagne} haalt ${Math.round(p.aandeel * 100)}% van zijn zoektermkosten uit de eigen merknaam (ROAS ${roasOf(p.merkWaarde, p.merkKosten)} op merk, ${roasOf(p.waarde - p.merkWaarde, p.kosten - p.merkKosten)} zonder)`).join("; ")}. Toets meer budget op de ROAS zonder merk: het merkverkeer groeit niet mee met het budget.` };
 }
@@ -2133,6 +2165,9 @@ const evaluators: Record<number, Evaluator> = {
       // Broad onder slim bieden, met uitsluitingen en zonder bewijs van verspilling, is broad zoals bedoeld (jury 17 december
       // 2026: hier stond altijd "Onvoldoende ... zonder controle", wat de biedstrategie of de uitsluitingen ook waren).
       const b = breedOnderControle(ctx);
+      if (b.slim && b.uitsluitingen && !b.verspilling && !b.verspillingGemeten) {
+        return { score: "Niet beoordeeld", comments: `${comments} De brede zoekwoorden staan onder slim bieden, met uitsluitingen in ${b.campagnes.length === 1 ? "die campagne" : `alle ${b.campagnes.length} campagnes`}, maar de zoektermen van ${ctx.venster.kort} zijn niet gelezen of hebben geen kosten op die campagnes: of broad hier verspilt, is niet te toetsen. Kijk het zoektermrapport na.`, confidence: "low" };
+      }
       if (b.slim && b.uitsluitingen && !b.verspilling) {
         return { score: "Voldoende", comments: `${comments} De brede zoekwoorden staan onder slim bieden (een strategie op conversies of waarde), met uitsluitingen in ${b.campagnes.length === 1 ? "die campagne" : `alle ${b.campagnes.length} campagnes`} en zonder bewijs van verspilling in de zoektermen (#18): zo is broad match bedoeld. Houd het zoektermrapport bij.`, confidence: "medium" };
       }
@@ -2265,9 +2300,12 @@ const evaluators: Record<number, Evaluator> = {
       const pmaxKosten = ctx.campaignMonthly.filter((r) => r.campaign_type === "PERFORMANCE_MAX").reduce((s2, r) => s2 + (Number(r.cost) || 0), 0);
       return pmaxKosten > 0 ? ` De zoektermen dekken ${bedrag(ctx, m.kosten)} van de ${bedrag(ctx, pmaxKosten)} PMax-kosten (${Math.round(Math.min(1, m.kosten / pmaxKosten) * 100)}%; de rest is Shopping, Display en video zonder zoekterm).` : "";
     })();
-    const zwaar = m.per.filter((p) => p.aandeel >= MERK_PMAX_MAX_AANDEEL);
+    // Het advies alleen voor PMax-campagnes die nu nog aan staan: een campagne die er niet meer is, telt in de totalen
+    // (het venster) maar krijgt geen merkuitsluiting meer (review 17 december 2026).
+    const nuAan = new Set(actief(ctx).filter((c) => c.campaign_type === "PERFORMANCE_MAX").map((c) => c.campaign_name));
+    const zwaar = m.per.filter((p) => p.aandeel >= MERK_PMAX_MAX_AANDEEL && (nuAan.size === 0 || nuAan.has(p.campagne)));
     const perCampagne = m.per.slice(0, 4).map((p) => `${p.campagne}: ${Math.round(p.aandeel * 100)}% merk (ROAS ${roasOf(p.merkWaarde, p.merkKosten)} met merk, ${roasOf(p.waarde - p.merkWaarde, p.kosten - p.merkKosten)} zonder)`).join("; ");
-    const kop = `PMax-zoektermen in ${ctx.venster.kort}: ${bedrag(ctx, m.merkKosten)} van ${bedrag(ctx, m.kosten)} (${Math.round(aandeel * 100)}%) op de eigen merknaam (${m.merken.map((x) => `'${x}'`).join(", ")}), ROAS ${roasOf(m.merkWaarde, m.merkKosten)} op merk tegen ${roasOf(m.waarde - m.merkWaarde, m.kosten - m.merkKosten)} zonder merk. Per campagne: ${perCampagne}.${dekking}`;
+    const kop = `PMax-zoektermen in ${ctx.venster.kort}: ${bedrag(ctx, m.merkKosten)} van ${bedrag(ctx, m.kosten)} (${Math.round(aandeel * 100)}%) op de eigen merknaam (${m.merken.map((x) => `'${x}'`).join(", ")}), ROAS ${roasOf(m.merkWaarde, m.merkKosten)} op merk tegen ${roasOf(m.waarde - m.merkWaarde, m.kosten - m.merkKosten)} zonder merk. Per campagne: ${perCampagne}.${dekking}${m.beschrijvend.length > 0 ? ` ${m.beschrijvend.map((x) => `'${x}'`).join(", ")} is ook een gewone omschrijving (in de zoektermen staat het vooral achter andere woorden, zoals een categorie): alleen de zoektermen die het domein noemen, tellen als merk.` : ""}`;
     if (zwaar.length > 0) {
       return { score: "Onvoldoende", comments: `${kop} In ${namenLijst(zwaar.map((p) => p.campagne), 3)} gaat ${zwaar.length === 1 ? "minstens" : "telkens minstens"} ${Math.round(MERK_PMAX_MAX_AANDEEL * 100)}% van de zoektermkosten naar de eigen merknaam: dan rekent PMax zich rijk met klanten die het merk al kennen, en is de ROAS zonder merk de echte maat voor opschalen. Sluit de merknaam uit in PMax (merkuitsluiting via een merkenlijst in de campagne-instellingen) en vang het merkverkeer met een eigen merkcampagne in Search.${zoekZin}`, confidence: "high" };
     }
@@ -2314,7 +2352,7 @@ const evaluators: Record<number, Evaluator> = {
   33: (ctx) => {
     if (!typeInVenster(ctx, "SHOPPING")) return geenTypeOordeel(ctx, "SHOPPING");
     const o = evaluateProductPerformance(ctx, "SHOPPING");
-    // Een te laag handmatig bod houdt producten uit de veiling (jury 17 december 2026: 201 producten met low_manual_bids).
+    // Een te laag handmatig bod houdt producten uit de veiling (jury 17 december 2026: honderden producten met low_manual_bids).
     const laag = feedProblemenPerType(ctx.shoppingProducten ?? []).find((p) => p.code === "low_manual_bids");
     if (!laag || o.score === "Niet beoordeeld") return o;
     return { ...o, score: o.score === "Goed" ? "Voldoende" : o.score, comments: `${o.comments} Merchant Center meldt bij ${getal(laag.aantal)} producten dat het handmatige bod te laag is om te vertonen (low_manual_bids): verhoog die biedingen of zet ze in een campagne op slim bieden.` };
@@ -2356,7 +2394,15 @@ const evaluators: Record<number, Evaluator> = {
       const eerder = tijd ? ` Eerder in de afgelopen twaalf maanden wel: ${tijd.tekst.replace(/^Over twaalf maanden: /, "")}` : "";
       const pmax = actief(ctx).filter((c) => c.campaign_type === "PERFORMANCE_MAX");
       if (pmax.length > 0) {
-        return { score: "Voldoende", comments: `Geen aparte remarketingcampagne (Display, Discovery, YouTube, Demand Gen) actief. ${pmax.length} actieve PMax-campagne(s) bereiken ook eerdere bezoekers: PMax biedt zelf op websitebezoekers en klantlijsten (welke doelgroepsignalen per assetgroep staan, wordt niet gesynchroniseerd, zie #24). Een aparte remarketingcampagne is daarnaast alleen zinvol met een eigen boodschap of aanbod.${eerder}`, confidence: "medium" };
+        // Voldoende alleen met remarketinglijsten op die PMax in de doelgroepcijfers (review 17 december 2026: elke actieve
+        // PMax gaf hier Voldoende, ook zonder één lijst in de data). Zonder die cijfers is het niet gemeten.
+        const lijsten = doelgroepLijsten(ctx, pmax.map((c) => c.campaign_name));
+        const pmaxZin = `Geen aparte remarketingcampagne (Display, Discovery, YouTube, Demand Gen) actief. ${pmax.length} actieve PMax-campagne(s) kunnen ook eerdere bezoekers bereiken: PMax biedt zelf op websitebezoekers en klantlijsten.`;
+        const slot = ` Een aparte remarketingcampagne is daarnaast alleen zinvol met een eigen boodschap of aanbod.${eerder}`;
+        if (lijsten) {
+          return { score: "Voldoende", comments: `${pmaxZin} In ${lijsten.bereik} stonden ${getal(lijsten.lijsten.length)} doelgroeplijst(en) met kosten op die PMax-campagne(s): ${namenLijst(lijsten.lijsten.map((l) => `${l.naam} (${bedrag(ctx, l.kosten)})`), 3)}.${slot}`, confidence: "medium" };
+        }
+        return { score: "Niet beoordeeld", comments: `${pmaxZin} Of er remarketinglijsten als doelgroepsignaal op staan, is niet te zien: er zijn geen doelgroepcijfers voor die campagnes, en de signalen per assetgroep worden niet gesynchroniseerd (zie #24). Kijk het na per assetgroep.${slot}`, confidence: "low" };
       }
       return { score: "Onvoldoende", comments: `Geen remarketing campagnes actief (Display, Discovery, YouTube, Demand Gen). Overweeg remarketing op te zetten${tijd ? ", en leer van de vorige" : ""}.${eerder}`, confidence: "high" };
     }
@@ -2469,6 +2515,13 @@ const evaluators: Record<number, Evaluator> = {
     // Ook met alleen PMax (jury 17 december 2026): ook daar sluiten de productgroepen producten uit.
     const shopping = ctx.campaigns.filter((c) => c.campaign_type === "SHOPPING" || c.campaign_type === "PERFORMANCE_MAX");
     if (shopping.length === 0) return { score: "Niet van toepassing", comments: "Geen Shopping- of PMax-campagnes in dit account.", confidence: "high" };
+    // PMax zonder Merchant Center (leadgen): geen producten, dus geen productfilters (review 17 december 2026: zo'n account
+    // kreeg "Niet beoordeeld: geen productdata", en bij een mislukte feedlezing "bron mislukt", over iets dat er niet is).
+    // Alleen als geen enkele campagne een merchant-id heeft, er geen Shopping-campagne is en er geen productcijfers zijn.
+    const metMerchant = shopping.some((c) => !!c.shopping_merchant_id && c.shopping_merchant_id !== "0");
+    if (!shopping.some((c) => c.campaign_type === "SHOPPING") && !metMerchant && ctx.products.length === 0 && (ctx.shoppingProducten?.length ?? 0) === 0) {
+      return { score: "Niet van toepassing", comments: `${shopping.length} PMax-campagne(s) zonder Merchant Center-koppeling (geen merchant-id) en zonder productcijfers: geen productfeed, dus geen productfilters.`, confidence: "high" };
+    }
     // De productgroepen zelf worden niet gesynchroniseerd, maar hun gevolg wel: Merchant Center meldt per product
     // 'not_eligible_in_any_campaign' als geen enkele campagne het product meeneemt (review 12 december 2026: ruim de helft
     // van de producten, terwijl hier "Niet beoordeeld (productgroepen niet gesynchroniseerd)" stond).
@@ -2638,14 +2691,14 @@ const evaluators: Record<number, Evaluator> = {
     // mailportalen, weer-apps, spelletjes en wegwerpdomeinen stonden in de data, en #42 was vast "Niet beoordeeld").
     const r = rommelPlaatsingen(ctx);
     if (!r) return { score: "Niet beoordeeld", comments: handmatig, confidence: "low" };
-    if (r.rommel.length === 0) return { score: "Voldoende", comments: `${handmatig} In de ${getal(r.plaatsingen)} plaatsingen met kosten in ${r.bereik} op Video/Demand Gen staat geen plaatsing met een bekend rommelpatroon (app, mailportaal, weer, spel, wegwerpdomein, doorstuurpagina).`, confidence: "medium" };
+    if (r.rommel.length === 0) return { score: "Voldoende", comments: `${handmatig} In de ${getal(r.plaatsingen)} domeinen en apps met kosten in ${r.bereik} op Video/Demand Gen staat geen plaatsing met een bekend rommelpatroon (app, mailportaal, weer, spel, wegwerpdomein, doorstuurpagina).`, confidence: "medium" };
     const kosten = r.rommel.reduce((s2, x) => s2 + x.kosten, 0);
     const conv = r.rommel.reduce((s2, x) => s2 + x.conversies, 0);
     const soorten = [...new Set(r.rommel.map((x) => x.soort))];
     const acc = vensterAccount(ctx);
     const accCpa = safeDiv(acc.kosten, acc.conversies);
     const score: AuditScore = conv === 0 && accCpa != null && kosten >= accCpa ? "Onvoldoende" : "Voldoende";
-    return { score, comments: `${display.length} campagne(s) met plaatsingen (${campagnesMetType(display)}). ${getal(r.rommel.length)} van de ${getal(r.plaatsingen)} plaatsingen met kosten in ${r.bereik} lijken op rommel (${soorten.join(", ")}): samen ${bedrag(ctx, kosten)} en ${eenDecimaal(conv)} conversies, waaronder ${r.rommel.slice(0, 5).map((x) => `${x.naam} (${bedrag(ctx, x.kosten)})`).join(", ")}. Zet deze patronen op een uitsluitingslijst op accountniveau (apps via de categorie mobiele apps, de domeinen los) en kijk in Accountinstellingen > Contentgeschiktheid welke categorieën uit staan; die instelling zelf wordt niet gesynchroniseerd.`, confidence: "medium" };
+    return { score, comments: `${display.length} campagne(s) met plaatsingen (${campagnesMetType(display)}). ${getal(r.rommel.length)} van de ${getal(r.plaatsingen)} domeinen en apps met kosten in ${r.bereik} lijken op rommel (${soorten.join(", ")}): samen ${bedrag(ctx, kosten)} en ${eenDecimaal(conv)} conversies, waaronder ${r.rommel.slice(0, 5).map((x) => `${x.naam} (${bedrag(ctx, x.kosten)})`).join(", ")}. Zet deze patronen op een uitsluitingslijst op accountniveau (apps via de categorie mobiele apps, de domeinen los) en kijk in Accountinstellingen > Contentgeschiktheid welke categorieën uit staan; die instelling zelf wordt niet gesynchroniseerd.`, confidence: "medium" };
   },
 
   // #43: Locatie targeting correct? Met de regio's zonder conversie erbij (jury 17 december 2026).
@@ -2980,7 +3033,7 @@ function plaatsingVerspilling(ctx: AccountContext, campagnes: readonly string[])
 
 /**
  * #42: de plaatsingen (Video en Demand Gen, drie maanden tot en met het venster) met een bekend rommelpatroon (kansen.ts,
- * rommelSoort), gesorteerd op kosten. null zonder plaatsingscijfers.
+ * rommelSoort), per domein (een app als app), gesorteerd op kosten. null zonder plaatsingscijfers.
  */
 function rommelPlaatsingen(ctx: AccountContext): { plaatsingen: number; bereik: string; rommel: Array<{ naam: string; soort: string; kosten: number; conversies: number }> } | null {
   const maand = ctx.venster.maand;
@@ -2990,9 +3043,12 @@ function rommelPlaatsingen(ctx: AccountContext): { plaatsingen: number; bereik: 
   for (const r of ctx.videoPlaatsingen ?? []) {
     const m = String(r.month).slice(0, 10);
     const k = Number(r.cost) || 0;
-    const naam = String(r.display_name || r.placement || "").trim();
+    const adres = String(r.placement || r.display_name || "").trim();
+    // Per domein (review 17 december 2026: de getelde "plaatsingen" waren pagina-adressen, en een uitsluitingslijst werkt per domein).
+    const naam = plaatsingDomein(adres);
     if (!naam || m < van || m > maand || !(k > 0)) continue;
-    const t = per.get(naam) ?? { soort: rommelSoort(String(r.placement ?? "")) ?? rommelSoort(naam), kosten: 0, conversies: 0 };
+    const t = per.get(naam) ?? { soort: null, kosten: 0, conversies: 0 };
+    t.soort = t.soort ?? rommelSoort(adres) ?? rommelSoort(String(r.display_name ?? ""));
     t.kosten += k;
     t.conversies += Number(r.conversions) || 0;
     per.set(naam, t);
@@ -3099,7 +3155,14 @@ function locatieOptie(ctx: AccountContext): Oordeel | null {
     if (b && b.aandeel >= LOCATIE_BUITEN_MAX_AANDEEL) {
       return { score: "Onvoldoende", comments: `${kop} Van hun kosten in ${ctx.venster.kort} viel ${Math.round(b.aandeel * 100)}% (${bedrag(ctx, b.buiten)}) buiten ${b.hoofdland}, het land met de meeste kosten: ${namenLijst(b.landen.map(([l, k]) => `${l} ${bedrag(ctx, k)}`), 4)}. Zet ze op aanwezigheid (PRESENCE), tenzij die landen bewust getarget zijn.${lijst}`, confidence: "high" };
     }
-    const toets = b ? ` Van hun kosten in ${ctx.venster.kort} viel ${b.buiten > 0 ? `maar ${Math.round(b.aandeel * 100)}%` : "niets"} buiten ${b.hoofdland}: nu geen lek.` : " Of er kosten buiten het doelgebied vallen, is niet te zien (geen landcijfers per campagne).";
+    // Zonder landcijfers per campagne is het lek niet gemeten: dan blijft het oordeel van vóór de landtoets staan (review
+    // 17 december 2026: niet gemeten telde als in orde).
+    if (!b) {
+      return { score: "Onvoldoende", comments: `${kop} Of er kosten buiten het doelgebied vallen, is niet te zien (geen landcijfers per campagne). Dan kunnen er klikken van buiten het gebied komen; zet ze op aanwezigheid (PRESENCE), tenzij interesse bewust is.${waar}${lijst}`, confidence: "medium" };
+    }
+    // De landcijfers zijn per land (geographic_view, aanwezigheid): een campagne op een regio binnen één land kan hier nooit
+    // een lek tonen. Dus "op landniveau", met dat voorbehoud (review 17 december 2026).
+    const toets = ` Van hun kosten in ${ctx.venster.kort} viel ${b.buiten > 0 ? `maar ${Math.round(b.aandeel * 100)}%` : "niets"} buiten ${b.hoofdland}: op landniveau geen lek. Richt een campagne op een regio binnen ${b.hoofdland}, dan is een lek binnen het land met deze cijfers niet te zien.`;
     return { score: "Voldoende", comments: `${kop}${toets} Aanwezigheid (PRESENCE) blijft de veiligste instelling; lage prioriteit.${waar}${lijst}`, confidence: "medium" };
   }
   return { score: "Goed", comments: `Alle ${lopend.length} actieve campagnes richten zich alleen op mensen in de locatie (PRESENCE).${waar}${lijst}`, confidence: "medium" };
@@ -3189,7 +3252,7 @@ const EXTRA_BRONNEN: Record<number, readonly BronSleutel[]> = {
   18: ["campagneMaand"],
   30: ["campagneMaand"],
   33: ["campagneMaand"],
-  34: ["campagneHistorie"],
+  34: ["campagneHistorie", "doelgroepen"],
   35: ["doelgroepen", "campagneMaand"],
   40: ["campagneHistorie"],
   43: ["locatietargeting", "geo"],

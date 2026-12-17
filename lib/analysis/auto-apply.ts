@@ -173,6 +173,18 @@ export function autoApplyTypeTekst(type: string): string {
 export const AUTO_APPLY_ONBENOEMD = "een type dat Google in de API niet benoemt (kijk het na in Google Ads, Aanbevelingen, Automatisch toepassen)";
 
 /**
+ * De typen die de sync in de log zet om na te kijken (review K2: hoe heet "conflicterende uitsluitingen verwijderen" echt):
+ * elk type zonder eigen tekst, OOK UNKNOWN/UNSPECIFIED. Dat die de klant een nette zin tonen, mag de log niet stil maken
+ * (review 17 december 2026). Uniek, in volgorde van voorkomen.
+ */
+export function autoApplyNakijkTypen(typen: readonly string[]): string[] {
+  return [...new Set(typen.filter((t) => {
+    const tekst = autoApplyTypeTekst(t);
+    return tekst === t || tekst === AUTO_APPLY_ONBENOEMD;
+  }))];
+}
+
+/**
  * De stand uit de rij van ads_auto_apply_abonnementen, of null als hij niet gemeten is: geen rij, geen tijd, een
  * tijd ouder dan AUTO_APPLY_STAND_MAX_DAGEN voor `nu`, of een abonnementenlijst die geen lijst is. Puur.
  */

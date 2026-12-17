@@ -12,17 +12,22 @@
  * boven het account die midden in het venster gepauzeerd werd.
  */
 
-/** Een merknaam als één aaneengesloten reeks letters en cijfers: "All Backyard Fun" en "AllBackyardFun" zijn "allbackyardfun". */
+/** Een merknaam als één aaneengesloten reeks letters en cijfers: "Tuin Vuur" en "TuinVuur" zijn "tuinvuur". */
 export function compact(tekst: string): string {
   return tekst.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
 }
 
 /** Een merkterm moet minstens zo lang zijn: "fun" of "ads" in een zoekterm is geen merk. */
 const MERK_MIN_LENGTE = 4;
+/**
+ * Vanaf deze lengte mag een merk het BEGIN van een woord zijn ("zonnebekerfles"); een korter merk telt alleen als heel
+ * woord (review 17 december 2026: een merk van vier tekens matchte als deeltekst in langere woorden).
+ */
+const MERK_PREFIX_MIN_LENGTE = 6;
 
 /**
- * De eigen merktermen (compact) uit de accountnaam en eventuele extra namen (een domein): "LeatherFurniture.com" ->
- * "leatherfurniture", "AllBackyardFun" -> "allbackyardfun". Een domeinextensie valt weg. Leeg als niets bruikbaars.
+ * De eigen merktermen (compact) uit de accountnaam en eventuele extra namen (een domein): "Tuinvuur.com" -> "tuinvuur",
+ * "Zonne Beker" -> "zonnebeker". Een domeinextensie valt weg. Leeg als niets bruikbaars.
  */
 export function eigenMerken(namen: ReadonlyArray<string | null | undefined>): string[] {
   const uit = new Set<string>();
@@ -36,10 +41,74 @@ export function eigenMerken(namen: ReadonlyArray<string | null | undefined>): st
   return [...uit];
 }
 
-/** Bevat de zoekterm een eigen merk? Op de compacte vorm: "cheeki bottle", "cheekibottles" en "cheeki.com.au" tellen. */
-export function isMerkterm(term: string, merken: readonly string[]): boolean {
-  const c = compact(term);
-  return merken.some((m) => c.includes(m));
+/** De woorden van een zoekterm, compact per woord: "www.zonne-beker.nl kopen" -> ["www", "zonne", "beker", "nl", "kopen"]. */
+function woorden(term: string): string[] {
+  return term.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** Woorden die vóór een merk mogen staan zonder dat het merk "midden in een omschrijving" staat. */
+const VOOR_MERK_NEUTRAAL = new Set(["www", "http", "https"]);
+/** Woorden na een merk die zeggen dat het om het domein gaat ("tuin vuur com"). */
+const DOMEIN_WOORDEN = new Set(["com", "net", "org", "shop", "store", "co", "nl", "be", "de", "eu", "au", "uk", "us", "ca", "nz"]);
+
+/**
+ * Waar een merk in een zoekterm staat, op woordgrenzen: als één woord ("tuinvuur", ook "tuinvuurshop" bij een merk van
+ * minstens MERK_PREFIX_MIN_LENGTE tekens), of verspreid over meer woorden ("tuin vuur"). `vooraan`: er staat geen gewoon
+ * woord vóór het merk. `domein`: er volgt een domeinextensie ("tuin vuur com") of er staat "www" voor. null als het merk
+ * er niet in staat.
+ */
+export function merkPositie(term: string, merk: string): { woorden: number; vooraan: boolean; domein: boolean } | null {
+  const w = woorden(term);
+  for (let i = 0; i < w.length; i++) {
+    let samen = "";
+    for (let j = i; j < w.length; j++) {
+      samen += w[j];
+      const raak = samen === merk || (samen.startsWith(merk) && merk.length >= MERK_PREFIX_MIN_LENGTE && samen.length - w[j].length < merk.length);
+      if (raak) {
+        return { woorden: j - i + 1, vooraan: w.slice(0, i).every((x) => VOOR_MERK_NEUTRAAL.has(x)), domein: DOMEIN_WOORDEN.has(w[j + 1] ?? "") || w[i - 1] === "www" };
+      }
+      if (samen.length >= merk.length) break;
+    }
+  }
+  return null;
+}
+
+/**
+ * Merken die ook een gewone omschrijving zijn: een domein als "tuinmeubelen.example" geeft het merk "tuinmeubelen", en
+ * "teak tuinmeubelen" is dan geen merkzoekterm maar de categorie (review 17 december 2026: een domein dat zelf een
+ * zoekwoord is, liet #23 de kerncategorie als merk tellen en adviseerde die uit te sluiten). Een merk is beschrijvend als
+ * het in meer dan de helft van zijn kosten (zonder kosten: van zijn termen) ACHTER een ander woord staat ("teak tuin
+ * meubelen", "teak tuinmeubelen"): dan omschrijft het iets. Een echt merk zoeken mensen vooraan ("tuin vuur reviews").
+ */
+export function beschrijvendeMerken(rijen: ReadonlyArray<{ search_term: string; cost?: number | string | null }>, merken: readonly string[]): Set<string> {
+  const uit = new Set<string>();
+  for (const merk of merken) {
+    let los = 0, losAchter = 0, n = 0, nAchter = 0;
+    for (const r of rijen) {
+      const p = merkPositie(String(r.search_term ?? ""), merk);
+      if (!p) continue;
+      const k = Number(r.cost) || 0;
+      los += k; n++;
+      if (!p.vooraan) { losAchter += k; nAchter++; }
+    }
+    const beschrijvend = los > 0 ? losAchter > los / 2 : n > 0 && nAchter > n / 2;
+    if (beschrijvend) uit.add(merk);
+  }
+  return uit;
+}
+
+/**
+ * Bevat de zoekterm een eigen merk? Op woordgrenzen: "zonnebeker", "zonne beker fles" en "zonnebeker.nl" tellen, "beker" niet.
+ * Bij een beschrijvend merk (beschrijvendeMerken) telt alleen een zoekterm die het domein noemt ("tuinmeubelen com",
+ * "www tuinmeubelen"): de rest is de categorie, niet het merk. Dat telt het merk eerder te laag dan te hoog.
+ */
+export function isMerkterm(term: string, merken: readonly string[], beschrijvend: ReadonlySet<string> = new Set()): boolean {
+  return merken.some((m) => {
+    const p = merkPositie(term, m);
+    if (!p) return false;
+    if (!beschrijvend.has(m)) return true;
+    return p.domein;
+  });
 }
 
 export interface MerkPerCampagne {
@@ -61,6 +130,7 @@ export const MERK_PMAX_KLEIN_AANDEEL = 0.15;
 export function merkAandeelPmax(
   rijen: ReadonlyArray<{ campaign_name: string; search_term: string; cost: number | string | null; conversions_value: number | string | null }>,
   merken: readonly string[],
+  beschrijvend: ReadonlySet<string> = beschrijvendeMerken(rijen, merken),
 ): MerkPerCampagne[] {
   const per = new Map<string, MerkPerCampagne>();
   for (const r of rijen) {
@@ -69,7 +139,7 @@ export function merkAandeelPmax(
     const t = per.get(r.campaign_name) ?? { campagne: r.campaign_name, kosten: 0, waarde: 0, merkKosten: 0, merkWaarde: 0, aandeel: 0 };
     t.kosten += k;
     t.waarde += w;
-    if (isMerkterm(String(r.search_term ?? ""), merken)) { t.merkKosten += k; t.merkWaarde += w; }
+    if (isMerkterm(String(r.search_term ?? ""), merken, beschrijvend)) { t.merkKosten += k; t.merkWaarde += w; }
     per.set(r.campaign_name, t);
   }
   return [...per.values()]
@@ -180,7 +250,7 @@ export function nergensPerMerk(producten: readonly FeedProduct[]): { merken: Mer
 
 /**
  * Merknamen die vermoedelijk hetzelfde merk zijn in twee spellingen: gelijk na weghalen van spaties en tekens, of de een
- * is het begin van de ander op een woordgrens ("omnia" en "omnia leather", "bernhardt" en "bernhardt motion"). Uit alle
+ * is het begin van de ander op een woordgrens ("omnio" en "omnio leder", "kampeer" en "kampeer outdoor"). Uit alle
  * merken in de feed.
  */
 export function spellingVarianten(producten: readonly FeedProduct[]): Array<{ kort: string; lang: string; aantalKort: number; aantalLang: number }> {
@@ -237,18 +307,35 @@ export const FEEDCODE_UITLEG: Record<string, string> = {
 };
 
 /**
+ * Het domein van een plaatsing (zonder schema, pad en "www."), want een uitsluitingslijst werkt per domein: "nieuws.example/a"
+ * en "nieuws.example/b" zijn één plaatsing om uit te sluiten. Een app ("mobileapp::...") blijft zoals hij is.
+ */
+export function plaatsingDomein(plaatsing: string): string {
+  const p = plaatsing.trim().toLowerCase();
+  if (/^mobileapp::/.test(p)) return p;
+  return p.replace(/^[a-z]+:\/\//, "").split(/[/?#]/)[0].replace(/^www\./, "");
+}
+
+/** Spelwoorden: een domeinlabel dat ermee begint of eindigt ("game130", "gratisgames"), niet een woord dat ze toevallig bevat. */
+const SPEL_WOORDEN = ["games", "game", "puzzles", "puzzle", "solitaire", "casino", "slots", "arcade"];
+
+/**
  * Een plaatsing die op een bekend rommelpatroon lijkt, met de soort; null als niet. Apps, mailportalen, weer-apps,
- * spelletjes, wegwerpdomeinen (.xyz, .top, ...), doorstuurpagina's en nieuwsaggregatoren met videopagina's. Op de naam
- * of het adres van de plaatsing; geen oordeel over een losse plaatsing, alleen een patroon voor een uitsluitingslijst.
+ * spelletjessites, wegwerpdomeinen (.xyz, .top, ...) en doorstuurpagina's. Alleen het DOMEIN telt (review 17 december 2026:
+ * op het hele adres viel een nieuwssite met "/games/" in het pad, of een domein waarin "game" toevallig midden in een
+ * woord staat, onder "spel", en een weersite onder "weer"); alleen de doorstuurpagina herken je aan het pad. Geen oordeel
+ * over een losse plaatsing, alleen een patroon voor een uitsluitingslijst.
  */
 export function rommelSoort(plaatsing: string): string | null {
   const p = plaatsing.trim().toLowerCase();
   if (!p) return null;
   if (/^mobileapp::|play\.google\.com|apps\.apple\.com|itunes\.apple\.com/.test(p)) return "app";
-  if (/(^|\.)mail\.|webmail|outlook\.live/.test(p)) return "mailportaal";
-  if (/weather|weer|forecast/.test(p)) return "weer";
-  if (/game|games|puzzle|solitaire|casino|slots|arcade/.test(p)) return "spel";
-  if (/\.(xyz|top|click|buzz|icu|online|site|monster|quest|cfd|sbs)(\/|$)/.test(p)) return "wegwerpdomein";
+  const host = plaatsingDomein(p);
+  const labels = host.split(/[.-]/).filter(Boolean);
+  if (/(^|\.)mail\.|webmail|outlook\.live/.test(`.${host}`)) return "mailportaal";
+  if (/(weather|weer)app/.test(host.replace(/-/g, ""))) return "weer";
+  if (labels.some((l) => SPEL_WOORDEN.some((w) => l.startsWith(w) || l.endsWith(w)))) return "spel";
+  if (/\.(xyz|top|click|buzz|icu|online|site|monster|quest|cfd|sbs)$/.test(host)) return "wegwerpdomein";
   if (/redirect|\/landing_pages?\//.test(p)) return "doorstuurpagina";
   return null;
 }
