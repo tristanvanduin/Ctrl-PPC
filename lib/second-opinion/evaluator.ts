@@ -82,6 +82,7 @@ import {
   type ActieInfo,
   type ActieMaandRij,
   type ConversieSoort,
+  type Mix,
   SOORT_LABEL,
   accountSoort,
   isImport,
@@ -94,6 +95,7 @@ import {
   soortVanActie,
   waardeSignalen,
   dubbeleAankooptags,
+  buitenKolomTekst,
 } from "./conversiemix";
 import { bewijsZonderOpbrengst } from "@/lib/signals/toeval";
 import { beoordeelZoektermen, type Uitsluitingen } from "./zoektermen";
@@ -1045,7 +1047,7 @@ function meetcontroleVan(ctx: AccountContext) {
   const eind = ctx.venster.soort === "volle_maand" ? ctx.venster.maand : null;
   const perActie = ctx.actieMaand && ctx.actieMaand.length > 0 && ctx.conversieDetail && ctx.conversieDetail.length > 0
     ? { acties: ctx.conversieDetail, rijen: ctx.actieMaand } : null;
-  return meetcontrole(ctx.accountMaand, eind, isEcommerce(ctx), (n) => bedrag(ctx, n), perActie);
+  return meetcontrole(ctx.accountMaand, eind, isEcommerce(ctx), (n) => bedrag(ctx, n), perActie, { vandaag: ctx.vandaag });
 }
 
 /**
@@ -1274,10 +1276,12 @@ function namenLijst(namen: readonly string[], max = 4): string {
 function conversieInrichting(ctx: AccountContext, detail: readonly ActieInfo[]): Oordeel {
   // "In de kolom" in het venster: wat er in het venster conversies telde (alleen acties in de kolom tellen conversions),
   // plus wat er nu in staat. De vlag van vandaag alleen gaf een actie die in het venster meetelde en daarna op secundair
-  // ging niet (jury 17 december 2026: 455 paginabezoeken in november, nu secundair, en #9 zag ze niet).
+  // ging niet (jury 17 december 2026: honderden paginabezoeken in de laatste maand, nu secundair, en #9 zag ze niet).
   const telling = actieTelling(ctx, inVenster(ctx));
   const teldeInVenster = (a: ActieInfo) => (telling.get(String(a.id))?.telling ?? 0) > 0;
-  const nuSecundair = detail.filter((a) => !(a.includeInConversionsMetric && a.status === "ENABLED") && teldeInVenster(a));
+  // Ook een actie die nu verwijderd is (de aanroeper laat die weg): telde hij in het venster, dan stuurde hij toen mee.
+  const verwijderd = (ctx.conversieDetail ?? []).filter((a) => a.status === "REMOVED" && !detail.includes(a) && teldeInVenster(a));
+  const nuSecundair = [...detail, ...verwijderd].filter((a) => !(a.includeInConversionsMetric && a.status === "ENABLED") && teldeInVenster(a));
   const inKolom = [...detail.filter((a) => a.includeInConversionsMetric && a.status === "ENABLED"), ...nuSecundair];
   const observatie = detail.filter((a) => !a.includeInConversionsMetric && a.status === "ENABLED" && !teldeInVenster(a));
   if (inKolom.length === 0) {
@@ -1294,11 +1298,13 @@ function conversieInrichting(ctx: AccountContext, detail: readonly ActieInfo[]):
   const volgorde: ConversieSoort[] = ["aankoop", "lead", "micro", "overig"];
   const kolomTekst = volgorde.filter((s) => perSoort.has(s)).map((s) => `${SOORT_LABEL[s]}: ${namenLijst(perSoort.get(s)!.map((a) => a.name))}`).join("; ");
   const delen = [`In de conversiekolom (primair: telt als conversie en stuurt de campagnes die op conversies bieden) tellen ${inKolom.length} actie(s): ${kolomTekst}.`];
-  if (nuSecundair.length > 0) delen.push(`Telden in ${ctx.venster.kort} in de kolom en staan nu op secundair: ${namenLijst(nuSecundair.map((a) => `${a.name} (${eenDecimaal(telling.get(String(a.id))!.telling)})`))}; de cijfers van ${ctx.venster.kort} en eerder tellen ze mee, de maanden erna niet (zie #50).`);
+  // Wat er met zo'n actie gebeurde: op secundair, gepauzeerd of verwijderd (review 17 december 2026: een verwijderde actie
+  // heette "nu op secundair").
+  if (nuSecundair.length > 0) delen.push(`Telden in ${ctx.venster.kort} in de kolom en tellen er nu niet meer in: ${namenLijst(nuSecundair.map((a) => `${a.name} (${eenDecimaal(telling.get(String(a.id))!.telling)}, ${buitenKolomTekst(a.status)})`))}; de cijfers van ${ctx.venster.kort} en eerder tellen ze mee, de maanden erna niet (zie #50).`);
   if (observatie.length > 0) delen.push(`${observatie.length} actie(s) alleen ter observatie (secundair).`);
   const vm = mixIn(ctx, { maanden: inVenster(ctx) });
   if (vm) delen.push(`In ${ctx.venster.kort}: ${eenDecimaal(vm.totaalTelling)} conversies, waarvan ${mixTekst(vm)}.`);
-  // De kosten per AANKOOP naast die per conversie als micro-acties meetellen (jury 17 december 2026: "CPA AU$5" was een kost
+  // De kosten per AANKOOP naast die per conversie als micro-acties meetellen (jury 17 december 2026: de CPA in de kopregel was een kost
   // per paginabezoek; per aankoop was het ruim het dubbele).
   const kostenVenster = vensterAccount(ctx).kosten;
   if (vm && vm.telling.micro > 0 && vm.telling.aankoop > 0 && kostenVenster > 0) {
@@ -1312,11 +1318,11 @@ function conversieInrichting(ctx: AccountContext, detail: readonly ActieInfo[]):
 
   const micro = perSoort.get("micro") ?? [];
   const microMetTelling = micro.filter((a) => (telling.get(String(a.id))?.telling ?? 0) > 0);
+  const tMicro = microMetTelling.reduce((s2, a) => s2 + telling.get(String(a.id))!.telling, 0);
   if (microMetTelling.length > 0) {
     const nogNu = microMetTelling.filter((a) => !nuSecundair.includes(a));
-    const tMicro = microMetTelling.reduce((s2, a) => s2 + telling.get(String(a.id))!.telling, 0);
     const deel = vm && vm.totaalTelling > 0 ? ` (${eenDecimaal(tMicro)} van de ${eenDecimaal(vm.totaalTelling)} conversies, ${Math.round((tMicro / vm.totaalTelling) * 100)}%)` : "";
-    delen.push(`Micro-acties ${nogNu.length > 0 ? "sturen" : "stuurden in " + ctx.venster.kort} de biedingen mee${deel}: ${namenLijst(microMetTelling.map((a) => `${a.name} (${eenDecimaal(telling.get(String(a.id))!.telling)})`))}. ${nogNu.length > 0 ? `Zet ${nogNu.length === microMetTelling.length ? "die" : namenLijst(nogNu.map((a) => a.name))} op secundair.` : "Ze staan inmiddels op secundair; de CPA en de conversies van dit venster zijn er wel door vertekend."}`);
+    delen.push(`Micro-acties ${nogNu.length > 0 ? "sturen" : "stuurden in " + ctx.venster.kort} de biedingen mee${deel}: ${namenLijst(microMetTelling.map((a) => `${a.name} (${eenDecimaal(telling.get(String(a.id))!.telling)})`))}. ${nogNu.length > 0 ? `Zet ${nogNu.length === microMetTelling.length ? "die" : namenLijst(nogNu.map((a) => a.name))} op secundair.` : "Ze tellen inmiddels niet meer in de kolom; de CPA en de conversies van dit venster zijn er wel door vertekend."}`);
     scores.push("Onvoldoende");
   } else if (micro.length > 0) {
     // Een primaire micro-actie die in het venster niets telde, stuurt mee zodra hij telt: geen "Goed" (review 11 december).
@@ -1341,8 +1347,11 @@ function conversieInrichting(ctx: AccountContext, detail: readonly ActieInfo[]):
   if (importAankoop.length > 0 && importLead.length > 0) {
     delen.push(`Vraag aan de klant: komen ${namenLijst(importLead.map((a) => `'${a.name}'`), 2)} (lead) en ${namenLijst(importAankoop.map((a) => `'${a.name}'`), 2)} (verkoop) uit dezelfde import? Dan telt één klant in de conversiekolom als lead én als verkoop. Dat is uit de data niet te zien.`);
   }
-  if (soortAccount(ctx) === "gemengd" && vm && vm.totaalTelling > 0 && vm.telling.aankoop / vm.totaalTelling < 0.5) {
-    const welke = nietAankoopTekst(vm);
+  // De micro-acties die hierboven al gemeld zijn, tellen hier niet nog eens (review 17 december 2026: na "ze staan inmiddels
+  // op secundair" volgde "de kolom telt vooral micro-acties ... stuur op de aankoopactie").
+  const vmRest = vm && tMicro > 0 ? zonderMicroTelling(vm, tMicro) : vm;
+  if (soortAccount(ctx) === "gemengd" && vmRest && vmRest.totaalTelling > 0 && vmRest.telling.aankoop / vmRest.totaalTelling < 0.5) {
+    const welke = nietAankoopTekst(vmRest);
     const isLead = /^leads\/calls/.test(welke);
     const wie = bied ? `de campagnes die op conversies bieden (${Math.round(bied.aandeel * 100)}% van de kosten)` : "de campagnes die op conversies bieden";
     delen.push(`Het account verkoopt (er zijn aankoopacties met waarde), maar de kolom telt vooral ${isLead ? "leads en calls" : welke}: ${wie} sturen op ${isLead ? "leads" : "die acties"}, niet op verkopen. ${isLead ? "Bij telefonische verkoop kan dat bewust zijn; geef de leads dan een waarde die bij hun verkoopkans past, of stuur op de aankoopactie." : "Stuur op de aankoopactie, of geef die acties een waarde die bij hun verkoopkans past."}`);
@@ -1351,6 +1360,57 @@ function conversieInrichting(ctx: AccountContext, detail: readonly ActieInfo[]):
   if (scores.includes("Onvoldoende")) return { score: "Onvoldoende", comments: delen.join(" "), confidence: "high" };
   if (scores.includes("Voldoende")) return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
   return { score: "Goed", comments: delen.join(" "), confidence: vm ? "high" : "medium" };
+}
+
+/** De mix zonder de micro-telling die al gemeld is (hoogstens de micro-telling van de mix zelf). */
+function zonderMicroTelling(mix: Mix, gemeld: number): Mix {
+  const weg = Math.min(gemeld, mix.telling.micro);
+  return { ...mix, telling: { ...mix.telling, micro: mix.telling.micro - weg }, totaalTelling: mix.totaalTelling - weg };
+}
+
+/**
+ * #44: GA4-acties die alleen als secundaire actie tellen (als verhouding tegen de hoofdaankoopactie), en twee aankooptags op
+ * hetzelfde moment (last_request_at, waarschijnlijk dubbel). Jury 17 december 2026, planpunt 7.
+ */
+function aankoopTagsBlok(ctx: AccountContext, detail: readonly ActieInfo[], ga4: readonly ActieInfo[]): { ga4SecTekst: string | null; dubbelTekst: string | null; dubbelInKolom: boolean; dubbelAantal: number } {
+  // Een GA4-aankoopactie die alleen secundair telt: als verhouding tegen de hoofdaankoopactie in de kolom.
+  const tv = actieTelling(ctx, inVenster(ctx));
+  const signaal44 = waardeSignalen(detail, ctx.actieMaand ?? []);
+  const isAankoop = (a: ActieInfo) => soortVanActie(a, signaal44.get(String(a.id)) ?? { perConversie: null, referentie: null }) === "aankoop";
+  const hoofd = detail.filter((a) => a.includeInConversionsMetric && a.status === "ENABLED" && isAankoop(a) && (tv.get(String(a.id))?.telling ?? 0) > 0)
+    .sort((a, b) => (tv.get(String(b.id))?.telling ?? 0) - (tv.get(String(a.id))?.telling ?? 0))[0] ?? null;
+  const ga4Secundair = ga4.filter((a) => a.status === "ENABLED" && (tv.get(String(a.id))?.telling ?? 0) <= 0 && (tv.get(String(a.id))?.alle ?? 0) > 0);
+  const ga4SecTekst = ga4Secundair.length > 0
+    ? `GA4-acties die alleen als secundaire actie tellen (buiten de kolom) in ${ctx.venster.kort}: ${namenLijst(ga4Secundair.map((a) => {
+      const alle = tv.get(String(a.id))!.alle!;
+      const verhouding = hoofd && isAankoop(a) ? `, tegen ${eenDecimaal(tv.get(String(hoofd.id))!.telling)} van de hoofdaankoopactie '${hoofd.name}' (${Math.round((alle / tv.get(String(hoofd.id))!.telling) * 100)}%)` : "";
+      return `${a.name}: ${eenDecimaal(alle)}${verhouding}`;
+    }), 3)}`
+    : null;
+  // Twee aankooptags op hetzelfde moment (last_request_at): waarschijnlijk dubbel.
+  const dubbel = dubbeleAankooptags(detail);
+  const dubbelInKolom = dubbel.some(([a, b]) => a.includeInConversionsMetric && b.includeInConversionsMetric);
+  // De tellingen erbij: alle conversies (ook buiten de kolom), anders de kolom. Een secundaire tweede tag die veel meer telt,
+  // meet niet alleen dezelfde aankopen (review 17 december 2026: "telt dezelfde aankoop nog eens" bij bijna twee keer zoveel).
+  const tel = (a: ActieInfo) => tv.get(String(a.id))?.alle ?? tv.get(String(a.id))?.telling ?? null;
+  const paarTekst = ([a, b]: [ActieInfo, ActieInfo]) => {
+    const kop = `'${a.name}' en '${b.name}' kregen hun laatste conversie op hetzelfde moment (${String(a.laatsteVerzoekOp).slice(0, 19)})`;
+    const ta = tel(a), tb = tel(b);
+    const tellingen = ta != null || tb != null ? ` (in ${ctx.venster.kort}: ${eenDecimaal(ta ?? 0)} en ${eenDecimaal(tb ?? 0)})` : "";
+    if (a.includeInConversionsMetric && b.includeInConversionsMetric) return `${kop}; beide tellen in de conversiekolom, dus één aankoop telt er twee keer${tellingen}`;
+    const [kolom, ander] = a.includeInConversionsMetric ? [a, b] : b.includeInConversionsMetric ? [b, a] : [null, b];
+    const tk = kolom ? tel(kolom) : null, to = tel(ander);
+    const factor = tk && to && tk > 0 ? to / tk : null;
+    const wie = kolom ? `alleen '${kolom.name}' telt in de kolom (de biedingen tellen de aankoop één keer); '${ander.name}' telt erbuiten, bij alle conversies` : "geen van beide telt in de kolom";
+    const verschil = factor != null && (factor > 1.25 || factor < 0.8)
+      ? `: '${ander.name}' telt ${eenDecimaal(factor)} keer zoveel, dus hij meet niet alleen dezelfde aankopen (bijvoorbeeld ook een herladen bedankpagina)`
+      : kolom ? ", en telt dezelfde aankopen nog eens" : "";
+    return `${kop}; ${wie}${tellingen}${verschil}`;
+  };
+  const dubbelTekst = dubbel.length > 0
+    ? `Mogelijk dubbele aankooptags: ${dubbel.map(paarTekst).join("; ")}. Controleer in Tag Assistant of het dezelfde aankoop is, en houd één tag.`
+    : null;
+  return { ga4SecTekst, dubbelTekst, dubbelInKolom, dubbelAantal: dubbel.length };
 }
 
 /** Vanaf dit deel van de conversies in het venster is een begin-signaal in de kolom Onvoldoende (#9). */
@@ -1431,7 +1491,8 @@ function conversieWerking(ctx: AccountContext, detail: readonly ActieInfo[]): Oo
   const imports = inKolom.filter((a) => isImport(a.type));
   if (imports.length > 0) delen.push(`Offline import in de kolom: ${namenLijst(imports.map((a) => a.name))}.`);
   if (beginnen.length > 0) delen.push(`Erbij gekomen en daarna geteld (geen fout, wel een voorbehoud bij vergelijkingen): ${beginnen.map((b) => b.tekst).join("; ")}.`);
-  if (uitKolom.length > 0) delen.push(`Uit de conversiekolom gehaald (geen meetfout: de actie telt door als secundaire conversie; wel een voorbehoud bij vergelijkingen over de kolom): ${uitKolom.map((b) => b.tekst).join("; ")}.`);
+  // Nergens "geen meetfout" (planpunt 3, jury 17 december 2026): de actie werkt, maar de kolom telt hem niet meer.
+  if (uitKolom.length > 0) delen.push(`Uit de conversiekolom gehaald (de actie werkt en telt door als secundaire conversie, maar de kolom telt hem niet meer: een meetbreuk in de conversies, vergelijk geen maanden over die grens): ${uitKolom.map((b) => b.tekst).join("; ")}.`);
   if (stoppen.length > 0) {
     delen.push(`Werkt niet naar behoren: ${stoppen.map((b) => b.tekst).join("; ")}.`);
     if (dood.length > 0) delen.push(`In de kolom zonder enige conversie in 12 maanden: ${namenLijst(dood.map((a) => a.name))}.`);
@@ -1443,7 +1504,14 @@ function conversieWerking(ctx: AccountContext, detail: readonly ActieInfo[]): Oo
     if (nooitZin) delen.push(nooitZin);
     return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
   }
-  delen.push(beginnen.length > 0 || uitKolom.length > 0 ? "Geen actie die stopt." : "Geen meetbreuk: elke actie in de kolom telde over de laatste 12 maanden zonder te beginnen of te stoppen.");
+  // Wat de kolom zelf deed (micro-acties, een actie die na het venster uit de kolom ging, een niveausprong) staat in #50;
+  // dan hier geen "geen meetbreuk" (review 17 december 2026).
+  const kolomSignaal = (meet.microInKolom?.length ?? 0) + (meet.kolomUit?.length ?? 0) + (meet.niveausprongen?.length ?? 0) > 0;
+  delen.push(beginnen.length > 0 || uitKolom.length > 0
+    ? "Geen actie die stopt."
+    : kolomSignaal
+      ? "Elke actie in de kolom telde over de laatste 12 maanden zonder te beginnen of te stoppen; wat de conversiekolom zelf veranderde (acties erin of eruit), staat bij #50."
+      : "Geen meetbreuk: elke actie in de kolom telde over de laatste 12 maanden zonder te beginnen of te stoppen.");
   return { score: "Goed", comments: delen.join(" "), confidence: "medium" };
 }
 
@@ -1702,26 +1770,8 @@ function koppelingenOordeel(ctx: AccountContext): Oordeel {
   const ga4 = detail.filter((a) => /^GOOGLE_ANALYTICS_4/.test(String(a.type).toUpperCase()));
   // Stil alleen als hij ook als secundaire actie niets telde (all_conversions; jury 17 december 2026).
   const ga4Stil = ga4.filter((a) => a.status === "ENABLED" && (t12.get(String(a.id))?.telling ?? 0) <= 0 && (t12.get(String(a.id))?.alle ?? 0) <= 0);
-  // Een GA4-aankoopactie die alleen secundair telt: als verhouding tegen de hoofdaankoopactie in de kolom.
-  const tv = actieTelling(ctx, inVenster(ctx));
-  const signaal44 = waardeSignalen(detail, ctx.actieMaand ?? []);
-  const isAankoop = (a: ActieInfo) => soortVanActie(a, signaal44.get(String(a.id)) ?? { perConversie: null, referentie: null }) === "aankoop";
-  const hoofd = detail.filter((a) => a.includeInConversionsMetric && a.status === "ENABLED" && isAankoop(a) && (tv.get(String(a.id))?.telling ?? 0) > 0)
-    .sort((a, b) => (tv.get(String(b.id))?.telling ?? 0) - (tv.get(String(a.id))?.telling ?? 0))[0] ?? null;
-  const ga4Secundair = ga4.filter((a) => a.status === "ENABLED" && (tv.get(String(a.id))?.telling ?? 0) <= 0 && (tv.get(String(a.id))?.alle ?? 0) > 0);
-  const ga4SecTekst = ga4Secundair.length > 0
-    ? `GA4-acties die alleen als secundaire actie tellen (buiten de kolom) in ${ctx.venster.kort}: ${namenLijst(ga4Secundair.map((a) => {
-      const alle = tv.get(String(a.id))!.alle!;
-      const verhouding = hoofd && isAankoop(a) ? `, tegen ${eenDecimaal(tv.get(String(hoofd.id))!.telling)} van de hoofdaankoopactie '${hoofd.name}' (${Math.round((alle / tv.get(String(hoofd.id))!.telling) * 100)}%)` : "";
-      return `${a.name}: ${eenDecimaal(alle)}${verhouding}`;
-    }), 3)}`
-    : null;
-  // Twee aankooptags op hetzelfde moment (last_request_at): waarschijnlijk dubbel.
-  const dubbel = dubbeleAankooptags(detail);
-  const dubbelInKolom = dubbel.some(([a, b]) => a.includeInConversionsMetric && b.includeInConversionsMetric);
-  const dubbelTekst = dubbel.length > 0
-    ? `Mogelijk dubbele aankooptags: ${dubbel.map(([a, b]) => `'${a.name}' en '${b.name}' kregen hun laatste conversie op hetzelfde moment (${String(a.laatsteVerzoekOp).slice(0, 19)})${a.includeInConversionsMetric && b.includeInConversionsMetric ? "; beide tellen in de conversiekolom, dus één aankoop telt er twee keer" : `; alleen '${a.includeInConversionsMetric ? a.name : b.includeInConversionsMetric ? b.name : "geen van beide"}' telt in de kolom, de andere telt dezelfde aankoop nog eens bij alle conversies`}${tv.has(String(a.id)) || tv.has(String(b.id)) ? ` (in ${ctx.venster.kort}: ${eenDecimaal(tv.get(String(a.id))?.alle ?? tv.get(String(a.id))?.telling ?? 0)} en ${eenDecimaal(tv.get(String(b.id))?.alle ?? tv.get(String(b.id))?.telling ?? 0)})` : ""}`).join("; ")}. Controleer in Tag Assistant of het dezelfde aankoop is, en houd één tag.`
-    : null;
+  // GA4 alleen secundair en dubbele aankooptags: buiten deze functie (minder tekst in een functie die meer punten raken).
+  const { ga4SecTekst, dubbelTekst, dubbelInKolom, dubbelAantal } = aankoopTagsBlok(ctx, detail, ga4);
   const lokaal = detail.filter((a) => String(a.origin ?? "").toUpperCase() === "GOOGLE_HOSTED" && a.status === "ENABLED");
   const delen: string[] = [];
   const mist: string[] = [];
@@ -1749,7 +1799,7 @@ function koppelingenOordeel(ctx: AccountContext): Oordeel {
   if (dubbelTekst) delen.push(dubbelTekst.replace(/\.$/, ""));
   const comments = `${delen.join(". ")}.${mist.length > 0 ? ` Niet gevonden in de data: ${mist.join("; ")}. Controleer dat handmatig.` : ""}`;
   if (dubbelInKolom) return { score: "Onvoldoende", comments, confidence: "medium" };
-  if (dubbel.length > 0) return { score: "Voldoende", comments, confidence: "medium" };
+  if (dubbelAantal > 0) return { score: "Voldoende", comments, confidence: "medium" };
   if (mist.length > 0) return { score: "Voldoende", comments, confidence: "medium" };
   if (ga4Stil.length > 0 || feedProbleem) return { score: "Voldoende", comments, confidence: "medium" };
   return { score: "Goed", comments, confidence: "medium" };

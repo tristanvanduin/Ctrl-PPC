@@ -53,8 +53,8 @@ export function soortVanCategorie(categorie: string | null | undefined): Convers
 }
 
 /**
- * Wat de waarde per conversie van een actie zegt (jury 17 december 2026: een GA4-paginabezoek met AU$0,07 per conversie
- * werd een "aankoop", en 554 van de 825 aankopen in november waren paginabezoeken). `perConversie`: de geregistreerde waarde
+ * Wat de waarde per conversie van een actie zegt (jury 17 december 2026: een GA4-paginabezoek met een paar cent per conversie
+ * werd een "aankoop", en twee derde van de "aankopen" in een maand waren paginabezoeken). `perConversie`: de geregistreerde waarde
  * gedeeld door de conversies van de actie (null zonder conversies); `referentie`: hetzelfde over de acties die zeker een
  * aankoop zijn (categorie, type of GA4-gebeurtenis), null als er geen zijn.
  */
@@ -76,7 +76,7 @@ export function waardeIsBetekenisvol(w: WaardeSignaal): boolean {
   return w.referentie == null || w.perConversie >= w.referentie * AANKOOP_MIN_WAARDE_AANDEEL;
 }
 
-/** De naam en de GA4-gebeurtenis als woorden met _ ertussen: "Cheeki (web) cart_page" -> "cheeki_web_cart_page". */
+/** De naam en de GA4-gebeurtenis als woorden met _ ertussen: "Winkel (web) cart_page" -> "_winkel_web_cart_page_". */
 function woorden(a: Pick<ActieInfo, "name" | "ga4EventName">): string {
   return `_${[a.ga4EventName, a.name].map((t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_")).join("_")}_`;
 }
@@ -85,7 +85,10 @@ function woorden(a: Pick<ActieInfo, "name" | "ga4EventName">): string {
 // begin_checkout, add_payment_info, ...). Niet "checkout" alleen: completed_checkout is een aankoop.
 const MICRO_WOORD = /_(cart|basket|winkelwagen|winkelmand|page|pages|pageview|view|views|viewed|view_item|scroll|click|clicks|search|session_start|first_visit|engagement|user_engagement|read|reviews|add_to|add_payment|add_payment_info|add_shipping_info|begin_checkout|checkout_start|start_checkout|initiate_checkout|video|download|file_download)_/;
 const AANKOOP_WOORD = /_(purchase|purchases|order|orders|transaction|transactions|sale|sales|bestelling|aankoop|verkoop|thank_you|thankyou|bedankt)_|_complete[d]?_checkout_|_checkout_complete[d]?_/;
-const LEAD_WOORD = /_(lead|leads|form|formulier|contact|call|calls|phone|bel|quote|offerte|signup|sign_up|subscribe|submit|afspraak|appointment|booking|demo|chat)_/;
+// Een woord voor contact gaat vóór een woord voor gedrag (review 17 december 2026: "Contact Page Form", "Quote page",
+// "Click to call", "phone_click" en GA4 click_tel of whatsapp werden micro, en #9 en #50 adviseerden dan een echte
+// leadconversie op secundair te zetten).
+const LEAD_WOORD = /_(lead|leads|form|forms|formulier|contact|contactformulier|call|calls|phone|tel|telefoon|bel|bellen|mailto|email|e_mail|mail|whatsapp|quote|offerte|signup|sign_up|subscribe|submit|afspraak|appointment|booking|reservering|demo|chat)_/;
 
 /** Een GA4-gebeurtenis (de koppeling met Google Analytics), niet de aankoopgebeurtenis zelf. */
 function isGa4Gebeurtenis(a: Pick<ActieInfo, "type">): boolean {
@@ -96,7 +99,8 @@ function isGa4Gebeurtenis(a: Pick<ActieInfo, "type">): boolean {
  * De soort van een actie: de categorie, en bij een categorie die niets zegt (DEFAULT, onbekend):
  *   - het type (`*_PURCHASE`) of de GA4-gebeurtenis purchase: aankoop;
  *   - een naam of gebeurtenis voor gedrag op de site (cart_page, page_view, view_item, add_payment_info): micro, ook met
- *     een waarde (jury 17 december 2026);
+ *     een waarde (jury 17 december 2026), behalve met een woord voor een aankoop of een contact (form, call, phone, tel,
+ *     quote, whatsapp, ...): "Contact Page Form" of "Click to call" is geen gedrag maar een lead (review 17 december 2026);
  *   - een BETEKENISVOLLE waarde per conversie (waardeIsBetekenisvol): aankoop. Met alleen `true` (een waarde, onbekend
  *     hoeveel) geldt dat niet voor een GA4-gebeurtenis zonder aankoopwoord;
  *   - een andere GA4-gebeurtenis zonder woord voor een aankoop of een lead (bijvoorbeeld een categorienaam): micro;
@@ -109,11 +113,12 @@ export function soortVanActie(a: Pick<ActieInfo, "category" | "type" | "ga4Event
   if (String(a.ga4EventName ?? "").toLowerCase() === "purchase") return "aankoop";
   const w = woorden({ name: a.name ?? "", ga4EventName: a.ga4EventName ?? null });
   const aankoopWoord = AANKOOP_WOORD.test(w);
-  if (!aankoopWoord && MICRO_WOORD.test(w)) return "micro";
+  const leadWoord = LEAD_WOORD.test(w);
+  if (!aankoopWoord && !leadWoord && MICRO_WOORD.test(w)) return "micro";
   const ga4 = isGa4Gebeurtenis(a);
   const betekenisvol = typeof waarde === "boolean" ? waarde && (!ga4 || aankoopWoord) : waardeIsBetekenisvol(waarde);
   if (betekenisvol) return "aankoop";
-  if (ga4 && !aankoopWoord && !LEAD_WOORD.test(w)) return "micro";
+  if (ga4 && !aankoopWoord && !leadWoord) return "micro";
   return "overig";
 }
 
@@ -605,7 +610,7 @@ export function microInKolom(pa: PerActie, acties: readonly ActieInfo[]): MicroI
  * staat (includeInConversionsMetric false). Vanaf de maand na het venster telt hij niet meer mee: een meetbreuk, ook al ligt
  * hij na het venster (jury 17 december 2026: een paginabezoek ging begin december op secundair en het aantal conversies zakte
  * met twee derde, terwijl #50 "geen meetbreuk" zei). Alleen acties met minstens BREUK_MIN_AANDEEL van de telling van die
- * maand, en micro-acties altijd.
+ * maand, en micro-acties altijd. Ook een actie die nu verwijderd of gepauzeerd is (`status`).
  */
 export interface KolomUit {
   actieId: string;
@@ -616,6 +621,20 @@ export interface KolomUit {
   telling: number;
   /** Zijn deel van de telling van die maand. */
   aandeel: number;
+  /** De status van vandaag: ENABLED (dan op secundair), REMOVED, PAUSED, ... */
+  status: string;
+}
+
+/**
+ * Waarom een actie die in de kolom telde, er nu niet meer in telt: op secundair, verwijderd of gepauzeerd (review 17 december
+ * 2026: een verwijderde actie heette "nu op secundair").
+ */
+export function buitenKolomTekst(status: string | null | undefined): string {
+  const st = String(status ?? "").toUpperCase();
+  if (st === "REMOVED") return "nu verwijderd";
+  if (st === "HIDDEN") return "nu verborgen";
+  if (st !== "ENABLED") return "nu uitgeschakeld";
+  return "nu op secundair";
 }
 
 export function kolomUitNaVenster(pa: PerActie, acties: readonly ActieInfo[]): KolomUit[] {
@@ -627,10 +646,11 @@ export function kolomUitNaVenster(pa: PerActie, acties: readonly ActieInfo[]): K
   for (const r of pa.reeksen) {
     const t = r.perMaand.get(eind)?.telling ?? 0;
     const a = info.get(r.id);
-    if (!(t > 0) || !a || a.includeInConversionsMetric) continue;
+    // Uit de kolom: secundair, maar ook verwijderd of gepauzeerd (die tellen niet meer, wat de vlag ook zegt).
+    if (!(t > 0) || !a || (a.includeInConversionsMetric && a.status === "ENABLED")) continue;
     const aandeel = t / totaal;
     if (aandeel < BREUK_MIN_AANDEEL && r.soort !== "micro") continue;
-    uit.push({ actieId: r.id, naam: r.naam, soort: r.soort, maand: eind, telling: t, aandeel });
+    uit.push({ actieId: r.id, naam: r.naam, soort: r.soort, maand: eind, telling: t, aandeel, status: a.status });
   }
   return uit.sort((a, b) => b.telling - a.telling);
 }

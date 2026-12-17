@@ -28,6 +28,7 @@ import {
   type AccountSoort,
   SOORT_LABEL,
   type KolomUit,
+  buitenKolomTekst,
   type MicroInKolom,
   type NiveauStap,
   accountSoort,
@@ -72,6 +73,20 @@ export const ROAS_DALING_FACTOR = 0.8;
 export const MICRO_KOP_AANDEEL = 0.1;
 /** Vanaf dit deel micro-waarde in de waarde van het venster noemt de kopregel de ROAS zonder die waarde. */
 export const MICRO_KOP_WAARDE_AANDEEL = 0.01;
+/**
+ * Een micro-actie die nog in de kolom staat, is pas een meetFOUT (Onvoldoende) vanaf dit deel van de telling in de kolom in de
+ * laatste maand; daaronder een signaal met hetzelfde advies (review 17 december 2026: 0,3 conversie maakte #50 Onvoldoende).
+ */
+export const MICRO_FOUT_MIN_AANDEEL = 0.02;
+
+/** Wat meetcontrole verder nog kan weten. */
+export interface MeetcontroleOpties {
+  /**
+   * De datum van de run ("2026-12-17"). Ligt die niet in de maand na het venster (een terugtest, een ouder venster), dan is
+   * uit de vlag van vandaag niet te zien in welke maand een actie uit de kolom ging (review 17 december 2026).
+   */
+  vandaag?: string | null;
+}
 
 export interface Meetcontrole {
   score: AuditScore;
@@ -101,7 +116,7 @@ export interface Meetcontrole {
     waardeDeels: { naam: string; aandeel: number; maanden: string[]; bereik: string; kosten: number; waarde: number; roas: number | null; uitKolom?: boolean } | null;
     /**
      * De CPA over de conversies ZONDER micro-acties (paginabezoek, winkelwagen) als die minstens MICRO_KOP_AANDEEL van de telling
-     * in het venster zijn; null anders (jury 17 december 2026: 554 van 825 "aankopen" waren paginabezoeken, de CPA was drie keer te laag).
+     * in het venster zijn; null anders (jury 17 december 2026: twee derde van de "aankopen" waren paginabezoeken, de CPA was drie keer te laag).
      */
     cpaZonderMicro?: number | null;
   };
@@ -157,8 +172,9 @@ export const MARGE_VRAAG = "Vraag aan de klant: welke brutomarge geldt? Een ROAS
  * @param eindMaand  de laatste volle maand van het venster ("2026-11-01"); de lopende maand telt nooit mee
  * @param ecommerce  verkoopt het account online (Shopping/PMax of geregistreerde waarde)? Dan tellen ROAS en waarde per conversie.
  * @param perActie   de cijfers per conversieactie; zonder: alleen de accountcijfers, zoals vóór 11 december 2026.
+ * @param opties     zie MeetcontroleOpties.
  */
-export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | null, ecommerce: boolean, geld: Geld, perActie?: PerActieInvoer | null): Meetcontrole {
+export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | null, ecommerce: boolean, geld: Geld, perActie?: PerActieInvoer | null, opties: MeetcontroleOpties = {}): Meetcontrole {
   const leeg: Meetcontrole["cijfers"] = {
     maanden12: 0, kosten12: 0, waarde12: 0, conversies12: 0, roas12: null, cpa12: null,
     maandenVorigJaar: 0, roasVorigJaar: null, cpaVorigJaar: null, cpaEerste3: null, cpaLaatste3: null, waardePerConversie: null, waardeDeels: null,
@@ -318,7 +334,28 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   // "geen meetbreuk".
   const meetSignalen: string[] = [];
   const eindMaandKort = eindMaand.slice(0, 10);
-  const microNu = micro.filter((m) => m.nogInKolom && m.perMaand.some((x) => x.maand === eindMaandKort));
+  // De telling in de kolom in de laatste maand: een micro-actie onder MICRO_FOUT_MIN_AANDEEL daarvan is een signaal, geen fout.
+  const kolomEind = pa ? pa.reeksen.reduce((s2, r) => s2 + (r.perMaand.get(eindMaandKort)?.telling ?? 0), 0) : 0;
+  const microEind = (m: MicroInKolom) => m.perMaand.find((x) => x.maand === eindMaandKort)?.telling ?? 0;
+  const microNuAlle = micro.filter((m) => m.nogInKolom && microEind(m) > 0);
+  const microNu = microNuAlle.filter((m) => kolomEind > 0 && microEind(m) / kolomEind >= MICRO_FOUT_MIN_AANDEEL);
+  const microNuKlein = microNuAlle.filter((m) => !microNu.includes(m));
+  // Wanneer een actie uit de kolom ging: de vlag is die van vandaag. Alleen als vandaag in de maand na het venster ligt, is
+  // dat die maand; anders ergens tussen die maand en nu (review 17 december 2026: een terugtest noemde de verkeerde maand).
+  const volgendeMaand = plusMaanden(eindMaandKort, 1);
+  const vandaagMaand = opties.vandaag ? `${opties.vandaag.slice(0, 7)}-01` : null;
+  const vanafTekst = !vandaagMaand || vandaagMaand <= volgendeMaand
+    ? maandNaam(volgendeMaand)
+    : `een maand tussen ${maandNaam(volgendeMaand)} en nu (welke, is uit de cijfers tot en met ${maandNaam(eindMaandKort)} niet te zien)`;
+  // Een micro-actie die na het venster uit de kolom ging, staat één keer in het rapport: in de zin over de micro-acties.
+  const kolomUitMicro = kolomUit.filter((k) => micro.some((m) => m.actieId === k.actieId));
+  const kolomUitRest = kolomUit.filter((k) => !kolomUitMicro.includes(k));
+  const breukNaVenster = (ks: readonly KolomUit[], namen: boolean) => {
+    const aandeel = ks.reduce((s2, k) => s2 + k.aandeel, 0);
+    const een = ks.length === 1;
+    const wie = namen ? `${ks.map((k) => `'${k.naam}' (${SOORT_LABEL[k.soort]}, ${eenDecimaal(k.telling)}, ${buitenKolomTekst(k.status)})`).join(", ")} ${een ? "telde" : "telden"}` : `${een ? "hij telde" : "ze telden"}`;
+    return `Meetbreuk na ${maandNaam(eindMaandKort)}: ${wie} in ${maandNaam(eindMaandKort)} nog ${Math.round(aandeel * 100)}% van de conversies in de kolom. Vanaf ${vanafTekst} telt de kolom ${een ? "hem" : "ze"} niet meer: het aantal conversies zakt daardoor met ongeveer ${Math.round(aandeel * 100)}% zonder dat de vraag verandert. Vergelijk geen maanden over die grens.`;
+  };
   const microTekst = (ms: readonly MicroInKolom[]) => ms.map((m) => {
     const wanneer = m.perMaand.length <= 4
       ? m.perMaand.map((x) => `${maandNaam(x.maand)}: ${eenDecimaal(x.telling)}${x.waarde > 0 ? `, ${geld(x.waarde)} waarde` : ""}`).join("; ")
@@ -328,14 +365,18 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   if (micro.length > 0) {
     const zonder = microWaardeTekst && roasZonderMicro != null && ecommerce ? ` Zonder die waarde was de ROAS over ${bereik12} ${formatRoas(roasZonderMicro)} in plaats van ${roas12 == null ? "onbekend" : formatRoas(roas12)}.` : "";
     const tekst = `Micro-acties (paginabezoek, winkelwagen, begin van de checkout) telden in de conversiekolom als conversie: ${microTekst(micro)}. Zo'n actie is gedrag, geen verkoop: hij drukt de CPA en stuurt de biedingen mee.${zonder}`;
-    if (microNu.length > 0) meetFouten.push(`${tekst} ${microNu.map((m) => `'${m.naam}'`).join(", ")} ${microNu.length === 1 ? "staat" : "staan"} nog in de kolom: zet ${microNu.length === 1 ? "hem" : "ze"} op secundair.`);
-    else meetSignalen.push(`${tekst} ${micro.some((m) => m.nogInKolom) ? "Ze telden in de laatste maand niet meer." : "Ze staan inmiddels op secundair; de maanden waarin ze telden, zijn niet te vergelijken met de maanden erna."}`);
+    const klein = microNuKlein.length > 0
+      ? ` ${microNuKlein.map((m) => `'${m.naam}'`).join(", ")} ${microNuKlein.length === 1 ? "staat" : "staan"} nog in de kolom en ${microNuKlein.length === 1 ? "telde" : "telden"} in ${maandNaam(eindMaandKort)} bijna niets (${microNuKlein.map((m) => eenDecimaal(microEind(m))).join(", ")}): zet ${microNuKlein.length === 1 ? "hem" : "ze"} op secundair voordat ${microNuKlein.length === 1 ? "hij meetelt" : "ze meetellen"}.`
+      : "";
+    const uit = micro.filter((m) => !m.nogInKolom);
+    const naVenster = kolomUitMicro.length > 0
+      ? ` ${breukNaVenster(kolomUitMicro, kolomUitMicro.length !== uit.length || uit.length !== micro.length)}`
+      : uit.length > 0 ? ` ${uit.length === micro.length ? "Ze tellen" : `${uit.map((m) => `'${m.naam}'`).join(", ")} ${uit.length === 1 ? "telt" : "tellen"}`} inmiddels niet meer in de kolom; de maanden waarin ze telden, zijn niet te vergelijken met de maanden erna.` : "";
+    const nietMeer = micro.some((m) => m.nogInKolom && microEind(m) <= 0) && microNuAlle.length === 0 && uit.length === 0 ? " Ze telden in de laatste maand niet meer." : "";
+    if (microNu.length > 0) meetFouten.push(`${tekst} ${microNu.map((m) => `'${m.naam}'`).join(", ")} ${microNu.length === 1 ? "staat" : "staan"} nog in de kolom: zet ${microNu.length === 1 ? "hem" : "ze"} op secundair.${klein}${naVenster}`);
+    else meetSignalen.push(`${tekst}${klein}${naVenster}${nietMeer}`);
   }
-  if (kolomUit.length > 0) {
-    const aandeel = kolomUit.reduce((s2, k) => s2 + k.aandeel, 0);
-    const volgende = maandNaam(plusMaanden(eindMaandKort, 1));
-    meetSignalen.push(`Meetbreuk na ${maandNaam(eindMaandKort)}: ${kolomUit.map((k) => `'${k.naam}' (${SOORT_LABEL[k.soort]}, ${eenDecimaal(k.telling)})`).join(", ")} ${kolomUit.length === 1 ? "telde" : "telden"} in ${maandNaam(eindMaandKort)} nog ${Math.round(aandeel * 100)}% van de conversies in de kolom en ${kolomUit.length === 1 ? "staat" : "staan"} nu op secundair. Vanaf ${volgende} telt de kolom ${kolomUit.length === 1 ? "hem" : "ze"} niet meer: het aantal conversies zakt daardoor met ongeveer ${Math.round(aandeel * 100)}% zonder dat de vraag verandert. Vergelijk geen maanden over die grens.`);
-  }
+  if (kolomUitRest.length > 0) meetSignalen.push(breukNaVenster(kolomUitRest, true));
   for (const st of stappen) {
     const alle = st.alleVoor != null && st.alleNa != null ? `; alle conversies van die actie, ook buiten de kolom: ${eenDecimaal(st.alleVoor)} naar ${eenDecimaal(st.alleNa)}` : "";
     meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag), in de maand waarin ${st.oorzaak.map((x) => `'${x}'`).join(" en ")} van de conversiekolom ${st.oorzaak.length === 1 ? "wisselde" : "wisselden"}${alle}: die sprong is deels door de meting, niet alleen door de vraag.`);
@@ -349,7 +390,12 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   if ((soort === "gemengd" || soort === "lead") && mix12) {
     const aankoop = Math.round((mix12.telling.aankoop / mix12.totaalTelling) * 100);
     const kostPer = /^leads/.test(nietAankoop) ? "lead" : "conversie, niet per verkoop";
-    notities.push(`De conversiekolom telt over ${bereik12} voor ${100 - aankoop}% ${nietAankoop} en voor ${aankoop}% aankopen: een conversie is hier geen verkoop, en de CPA is een kost per ${kostPer}.`);
+    // Rekent de kopregel de CPA al zonder micro-acties, dan zegt de notitie dat, niet "per conversie" (review 17 december
+    // 2026: de kopregel gaf een CPA per aankoop en de slotzin "een kost per conversie, niet per verkoop").
+    const cpaZin = cpaZonderMicro != null
+      ? `de CPA bovenaan is daarom ${alleenAankoop ? "alleen over de aankopen" : "zonder de micro-acties"} gerekend`
+      : `de CPA is een kost per ${kostPer}`;
+    notities.push(`De conversiekolom telt over ${bereik12} voor ${100 - aankoop}% ${nietAankoop} en voor ${aankoop}% aankopen: een conversie is hier geen verkoop, en ${cpaZin}.`);
   }
 
   // Een actie die de waarde levert en pas in het venster begon (en daarna telt): ROAS en waarde per conversie over
