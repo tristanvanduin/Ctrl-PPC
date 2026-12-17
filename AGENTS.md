@@ -756,6 +756,19 @@ niet, de proef met twee mensen, het eerste bezoek aan een echte klant met meer k
 "Voor de schakelaar standaard aan kan". Terug: de constante, en de tests van de standaard mee
 (`docs/overzicht-nieuwe-weergave.md`, "Terugdraaien").
 
+## Website-analyse (Second Opinion #1-8)
+
+Besluit eigenaar (17 december 2026): de browser draait in Vercel zelf (`@sparticuz/chromium` 152.0.0, alleen in de functie van
+`/api/analysis/website-audit` via `outputFileTracingIncludes`), geen externe renderdienst; het beeldoordeel staat achter
+`WEBSITE_BEELDOORDEEL=aan` en heeft nog geen model (`BEELD_REGISTRATIE` is `null`, eerst de proefbank met akkoord). Alles in
+`lib/website/`; de Second Opinion meet zonder verse meting (30 dagen) eerst de website via een interne aanroep. Regels:
+Chromium alleen in `lib/website/renderer-playwright.ts`; elk verzoek langs `veiligAdres`, elke navigatie langs robots.txt
+(`magOphalen`), doorverwijzingen haalt de route zelf op (de browser stuurt ze niet langs `context.route`); trackers
+tegengehouden; nooit klikken of invullen; geen schermafbeelding of volledige paginatekst opgeslagen (G17 in de juridische
+test). "Goed" alleen met bewijs voor elk vereist signaal. Browsercontrole (niet in de poorten):
+`tsx --tsconfig ./tsconfig.json scripts/check-website-extractie.ts --zelftest`. Migratie 144 (website en concurrenten als
+klantfeit) is KLAARGEZET, niet gedraaid. Uitleg, drempels en open punten: `docs/website-analyse.md`.
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en

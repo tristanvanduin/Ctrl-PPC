@@ -235,6 +235,10 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   gedeelde uitsluitingslijst één keer op (ads_negative_keywords_opslag) in plaats van per campagne, met de koppelingen in
   ads_negative_list_links; een view onder de oude naam ads_negative_keywords vouwt het uit tot precies de oude rijen.
   Gedraaid: 496.235 rijen voor en na in de view, opslag 252.782 rijen (72 MB, was 255 MB). Terugweg in de kop.
+- 144 klantfeiten_website_concurrent: KLAARGEZET op 17 december 2026, NIET gedraaid (akkoord eigenaar nodig). Voegt de
+  klantfeiten `website` en `concurrent` toe (alleen voor de website-analyse, Second Opinion #7; niet op het feitenblad of
+  in een prompt). Zonder 144 werkt alles, en is #7 "Niet beoordeeld: geen concurrenten opgegeven". Terugweg in de kop.
+  Uitleg: docs/website-analyse.md.
 
 ## De volgorde bij de O1-deploy
 

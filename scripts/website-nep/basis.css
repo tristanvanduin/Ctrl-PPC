@@ -1,0 +1,14 @@
+body { font-family: sans-serif; margin: 0; }
+header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; }
+.usp-balk { display: flex; gap: 24px; list-style: none; margin: 0; padding: 6px 16px; background: #eee; }
+.usp-balk li { font-size: 13px; }
+nav.hoofd ul { display: flex; gap: 12px; list-style: none; padding: 0; }
+.menu-toggle { display: none; width: 44px; height: 44px; }
+.knop { display: inline-block; background: #0a7a3b; color: #fff; padding: 14px 28px; border-radius: 4px; text-decoration: none; border: 0; font-size: 16px; }
+.tegels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; list-style: none; padding: 0; }
+.tegel img { width: 100%; height: 120px; }
+@media (max-width: 600px) {
+  nav.hoofd { display: none; }
+  .menu-toggle { display: block; }
+  .tegels { grid-template-columns: repeat(2, 1fr); }
+}

@@ -101,6 +101,8 @@ import { metValutateken } from "@/lib/format/bedrag";
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { laadUitsluitingenInventaris, telUitsluitingen } from "@/lib/analysis/uitsluitingen-telling";
+import { leesLaatsteWebsiteAudit, type WebsiteStand } from "@/lib/website/opslag";
+import { websitePuntOordeel, websiteRunContext } from "./website-punten";
 
 const getal = (n: number) => new Intl.NumberFormat("nl-NL").format(Math.round(n));
 
@@ -116,6 +118,8 @@ function bedrag(ctx: Pick<AccountContext, "valuta">, waarde: number): string {
 // ── Account data context (loaded once per audit) ───────────────────────────
 
 interface AccountContext {
+  /** De laatste website-analyse (lib/website/opslag.ts) voor #1-8; ontbreekt: niet gelezen. */
+  website?: WebsiteStand | null;
   /**
    * Auto-Apply voor #41 (lib/analysis/auto-apply.ts): de abonnementen uit de sync (migratie 141) en de Auto-Apply-
    * wijzigingen uit ads_change_history. null of ontbrekend: niet gemeten, dan "Niet beoordeeld".
@@ -398,6 +402,8 @@ export interface AuditOpties {
   live?: Partial<AuditLiveBronnen>;
   /** De Google-koppeling; standaard die van het bureau van de klant. null: geen koppeling. */
   koppeling?: { credentials: GoogleAdsCredentials; customerId: string } | null;
+  /** De website-analyse; standaard de laatste opgeslagen (lib/website/opslag.ts). Voor tests. */
+  website?: WebsiteStand | null;
 }
 
 /**
@@ -835,6 +841,8 @@ interface Oordeel {
   comments: string;
   confidence: "high" | "medium" | "low";
   geld?: { bedrag: number; actie: string };
+  /** Geen meting (zoals de website-analyse): een handmatig punt, method "manual", in de checklist van de PDF. */
+  handmatig?: boolean;
 }
 
 const eenDecimaal = (n: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(n);
@@ -1545,7 +1553,20 @@ const toepasbaarheid: Record<number, (ctx: AccountContext) => string | null> = {
 
 type Evaluator = (ctx: AccountContext) => Oordeel;
 
+/** #1-8 uit de website-analyse; #6 Niet van toepassing als het account geen webshop is. */
+function websiteEvaluator(punt: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8): Evaluator {
+  return (ctx) => websitePuntOordeel(ctx.website, punt, { webshop: isEcommerce(ctx) || (ctx.shoppingProducten?.length ?? 0) > 0 });
+}
+
 const evaluators: Record<number, Evaluator> = {
+  1: websiteEvaluator(1),
+  2: websiteEvaluator(2),
+  3: websiteEvaluator(3),
+  4: websiteEvaluator(4),
+  5: websiteEvaluator(5),
+  6: websiteEvaluator(6),
+  7: websiteEvaluator(7),
+  8: websiteEvaluator(8),
   // #9: Tracking — conversie-acties primair/secundair correct? Met ads_conversion_actions per soort (aankoop,
   // lead/call, micro) en wat ze in het venster telden; zonder die tabel de klantinstellingen, zoals voorheen.
   9: (ctx) => {
@@ -2395,7 +2416,7 @@ function evaluateRow(row: TemplateRow, ctx: AccountContext): AuditRowResult {
       supportStatus: row.supportStatus,
       evidenceSources: bewijsBronnen(row, ctx),
       confidence: result.confidence,
-      method: "deterministic",
+      method: result.handmatig && !bronFout ? "manual" : "deterministic",
       ...(bronFout ? { bronFout } : {}),
       ...(!bronFout && result.geld && result.geld.bedrag > 0 && (result.score === "Onvoldoende" || result.score === "Voldoende")
         ? { geldwaarde: Math.round(result.geld.bedrag), actie: result.geld.actie } : {}),
@@ -2434,6 +2455,7 @@ function runContext(ctx: AccountContext): AuditRunContext {
       : null,
     kopregel: meetcontroleVan(ctx).kopregel,
     ...(ctx.liveInstellingen ? { liveInstellingen: ctx.liveInstellingen } : {}),
+    ...(websiteRunContext(ctx.website) ? { website: websiteRunContext(ctx.website) } : {}),
   };
 }
 
@@ -2448,9 +2470,12 @@ export async function runSecondOpinionAudit(
 ): Promise<Omit<SecondOpinionRun, "id" | "createdAt" | "pdfStoragePath" | "fileId">> {
   const template = getTemplateForMode(mode);
   await onPhase?.("fetch_account_context", "Auditcontext, benchmarks en accountdata ophalen...");
+  const basisCtx = await loadAccountContext(supabase, clientId, opts);
   const ctx: AccountContext = {
-    ...(await loadAccountContext(supabase, clientId, opts)),
+    ...basisCtx,
     valuta: await leesKlantValuta(supabase, clientId),
+    // De website-analyse (alleen lezen; een fout of een tabel zonder rij geeft "nog niet gemeten").
+    website: opts.website !== undefined ? opts.website : await leesLaatsteWebsiteAudit(supabase, clientId, basisCtx.vandaag).catch(() => null),
   };
 
   await onPhase?.("evaluate_checks", `Auditchecks uitvoeren (${template.length} controlepunten)...`);

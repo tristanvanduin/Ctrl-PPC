@@ -78,6 +78,10 @@ export function auditFindingsToHypotheses(
     // Een punt dat op een mislukte of niet opgehaalde bron rust, is geen bevinding (bronnen.ts).
     // Alleen een mens die het punt zelf heeft beoordeeld (override), maakt er alsnog een van.
     if (f.bronFout && !f.isOverridden) continue;
+    // Website en Aanbod (#1-8, de website-analyse) zijn websiteacties, geen Google Ads-acties: tot de eigenaar een
+    // categorie in de wachtrij kiest, worden ze geen voorstel (docs/website-analyse.md, open punt). Een mens die het
+    // punt zelf beoordeelde (override), maakt er wel een van.
+    if ((f.section === "Website" || f.section === "Aanbod") && !f.isOverridden) continue;
 
     const rationale = (f.overrideComments ?? f.comments ?? "").trim();
     const impact = impactToScore(f.impact);

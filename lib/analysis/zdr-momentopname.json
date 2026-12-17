@@ -173,5 +173,7 @@
     "safety_retention": false
    }
   ]
- }
+ },
+ "beeld_bron": "GET https://openrouter.ai/api/v1/models (architecture.input_modalities bevat image)",
+ "beeld": {}
 }

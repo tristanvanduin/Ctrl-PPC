@@ -1,0 +1,36 @@
+// De Second Opinion start de website-analyse zelf als er geen verse meting is (hoogstens 30 dagen oud), via een
+// interne aanroep op de eigen origin: zo komt Chromium niet in de bundel van de SO-route (next.config.ts). Mislukt de
+// meting of duurt hij te lang, dan gaat de audit door en staan #1-8 op "Niet beoordeeld" met de reden.
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { interneAanroep, type InternAntwoord } from "@/lib/scheduler/interne-aanroep";
+import { interneHeaders } from "@/lib/scheduler/sop-cron-stappen";
+import { leesLaatsteWebsiteAudit } from "./opslag";
+
+/** De deadline van de interne aanroep: het budget van de meting (240 s) plus marge. */
+export const WEBSITE_START_TIMEOUT_MS = 255_000;
+
+export type MetingStart = "al_vers" | "gemeten" | "mislukt";
+
+export async function zorgVoorVerseWebsiteMeting(
+  supabase: SupabaseClient,
+  clientId: string,
+  vandaag: string,
+  origin: string,
+  roep: (url: string, o: { method: "POST"; headers: Record<string, string>; body: string; timeoutMs: number }) => Promise<InternAntwoord> = interneAanroep,
+): Promise<{ uitkomst: MetingStart; detail: string | null }> {
+  const stand = await leesLaatsteWebsiteAudit(supabase, clientId, vandaag).catch(() => null);
+  if (stand?.soort === "vers") return { uitkomst: "al_vers", detail: null };
+  try {
+    const res = await roep(`${origin}/api/analysis/website-audit`, {
+      method: "POST",
+      headers: interneHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ client_id: clientId }),
+      timeoutMs: WEBSITE_START_TIMEOUT_MS,
+    });
+    if (res.ok) return { uitkomst: "gemeten", detail: null };
+    return { uitkomst: "mislukt", detail: typeof res.data.error === "string" ? res.data.error.slice(0, 160) : `status ${res.status}` };
+  } catch (e) {
+    return { uitkomst: "mislukt", detail: e instanceof Error ? e.message.slice(0, 160) : String(e).slice(0, 160) };
+  }
+}

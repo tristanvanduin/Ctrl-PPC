@@ -28,6 +28,8 @@ import {
 } from "./openrouter-client";
 import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import {
+  beeldInstelling,
+  beeldKeten,
   beslisInstelling,
   leesDatabeleid,
   leesExtractieLaag,
@@ -37,6 +39,7 @@ import {
   stapKeten,
   DATABELEID_ENV,
   EXTRACTIE_LAAG_ENV,
+  type BeeldInstelling,
   type Databeleid,
   type ModelKeuze,
   type Niveau,
@@ -318,4 +321,39 @@ export async function callBeslissen(
   const { hoofd } = beslisInstelling(beleid);
   const r = await callFn({ ...verzoek, model: hoofd.model, ...(hoofd.negeer && hoofd.negeer.length > 0 ? { negeerAanbieders: hoofd.negeer } : {}) });
   return { ...r, niveau: "beslissen", databeleid: beleid };
+}
+
+/** Wat callBeeld teruggeeft: een respons, of waarom er geen aanroep was of die mislukte (met het verbruik). */
+export type BeeldUitkomst =
+  | { ok: true; response: OpenRouterResponse }
+  | { ok: false; reden: string; aangeroepen: boolean; fout?: unknown };
+
+/**
+ * Eén aanroep met afbeeldingen, op het beeldmodel uit BEELD_REGISTRATIE (model-registratie.ts). Geen beeldmodel
+ * geregistreerd: geen aanroep. Een keten waarin één model geen `beeldinvoer` heeft: geen aanroep, zodat een beeld
+ * nooit op een tekstmodel landt. Een fout van de keten komt als `ok: false` terug, met de fout (en zijn verbruik)
+ * erbij voor llm_usage.
+ */
+export async function callBeeld(
+  opts: NiveauVerzoek & { afbeeldingen: ReadonlyArray<{ base64: string; mediaType: string }> },
+  callFn: CallFn = callOpenRouter,
+  instelling: BeeldInstelling | null = beeldInstelling(actiefDatabeleid())
+): Promise<BeeldUitkomst> {
+  if (!instelling) return { ok: false, reden: "geen beeldmodel geregistreerd", aangeroepen: false };
+  const keten = beeldKeten(instelling);
+  const zonder = keten.filter((k) => k.beeldinvoer !== true);
+  if (zonder.length > 0) return { ok: false, reden: "de beeldketen bevat een model zonder beeldinvoer", aangeroepen: false };
+  const label = opts.label ?? "beeld";
+  try {
+    const response = await loopKeten(
+      keten,
+      `beeld/${label}`,
+      (keuze) => callFn(verzoekVoorKeuze(keuze, opts, instelling.maxTokens)),
+      "callBeeld: geen beeldmodel"
+    );
+    return { ok: true, response: { ...response, databeleid: actiefDatabeleid() } };
+  } catch (e) {
+    if (e instanceof LLMConfigFout) throw e;
+    return { ok: false, reden: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200), aangeroepen: true, fout: e };
+  }
 }

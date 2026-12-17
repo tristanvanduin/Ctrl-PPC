@@ -1,0 +1,219 @@
+// De echte renderer: Chromium via playwright-core. Dit is het ENIGE bestand dat een browser start (de juridische
+// test G17 houdt dat vast).
+//
+// Op Vercel (process.env.VERCEL) komt Chromium uit @sparticuz/chromium (uitgepakt in /tmp, één keer per instantie);
+// next.config.ts neemt de .br-bestanden alleen mee in de functie van /api/analysis/website-audit. Lokaal:
+// CHROMIUM, anders /opt/pw-browsers/chromium (zoals scripts/rookproef.mjs).
+//
+// Wat de browser doet en laat (privacybeleid 2.2):
+//   - eigen herkenbare User-Agent (SITE_AUDIT_UA), geen downloads, geen service workers;
+//   - elk verzoek eerst langs veiligAdres (geen intern adres), trackers tegengehouden (GEBLOKKEERDE_TRACKERS), zodat
+//     de meting geen bezoek of event in de analytics van de klant zet;
+//   - een documentnavigatie alleen binnen het toegestane domein en alleen als robots.txt het toestaat; een verzoek
+//     anders dan GET of HEAD alleen naar dat domein en nooit als navigatie (geen formulier verstuurd);
+//   - niet klikken, ook de cookiebanner niet, niets invullen, niet inloggen, niets in een winkelwagen;
+//   - de schermafbeelding (alleen als het beeldoordeel erom vraagt) blijft in het geheugen.
+
+import { geregistreerdDomein } from "@/lib/kanaal-koppelen/domein";
+import { extractieConfig, extractieExpressie, alsPaginaFeiten, type ExtractieConfig } from "./extractie-dom";
+import { magOphalen, SITE_AUDIT_UA } from "./robots";
+import { GEBLOKKEERDE_TRACKERS } from "./signalen";
+import { VIEWPORTS } from "./types";
+import { veiligAdres, type AdresOordeel } from "./veilig-adres";
+import type { Renderer, RenderUitkomst, RenderVerzoek } from "./renderer";
+
+const NAVIGATIE_MAX_MS = 20_000;
+const NETWERKRUST_MAX_MS = 3_000;
+const MIN_TEKST = 200;
+
+export interface PlaywrightOpties {
+  executablePath?: string;
+  /** Voor de browsercontrole met nep-pagina's: vervangt de DNS-toets. Productie gebruikt veiligAdres. */
+  adresControle?: (url: string) => Promise<AdresOordeel>;
+  /** Voor de browsercontrole: een antwoord in plaats van het netwerk (page.route op een nep-domein). */
+  onderschep?: (url: string) => { status: number; contentType?: string; body: string; headers?: Record<string, string> } | null;
+  /** Alleen voor de zelftest van de browsercontrole: een detector bewust kapot maken. */
+  configAanpassen?: (cfg: ExtractieConfig) => ExtractieConfig;
+}
+
+export function isTracker(url: string): boolean {
+  let host = "";
+  let pad = "";
+  try {
+    const u = new URL(url);
+    host = u.hostname.toLowerCase();
+    pad = `${host}${u.pathname}`;
+  } catch {
+    return false;
+  }
+  return GEBLOKKEERDE_TRACKERS.some((t) => (t.includes("/") ? pad.startsWith(t) || pad.includes(`.${t}`) : host === t || host.endsWith(`.${t}`)));
+}
+
+function zelfdeDomein(url: string, domein: string): boolean {
+  return geregistreerdDomein(url) === domein;
+}
+
+async function chromiumPad(opties: PlaywrightOpties): Promise<{ executablePath: string; args: string[] }> {
+  if (opties.executablePath) return { executablePath: opties.executablePath, args: [] };
+  if (process.env.VERCEL) {
+    const mod = await import("@sparticuz/chromium");
+    const Sparticuz = mod.default;
+    return { executablePath: await Sparticuz.executablePath(), args: Sparticuz.args };
+  }
+  return { executablePath: process.env.CHROMIUM ?? "/opt/pw-browsers/chromium", args: [] };
+}
+
+/** Herkent een uitdagings- of captchapagina (Cloudflare, hCaptcha, reCAPTCHA) aan titel of tekst. */
+export function lijktBotBlokkade(titel: string, tekst: string, html: string): boolean {
+  return /just a moment|attention required|access denied|checking your browser|are you a robot|ben je een robot/i.test(titel)
+    || /cf-challenge|cf_chl_|challenge-platform|g-recaptcha|h-captcha|hcaptcha\.com|captcha-delivery|perimeterx|px-captcha/i.test(html.slice(0, 200_000))
+    || (/captcha/i.test(tekst) && tekst.length < 2000);
+}
+
+export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Promise<Renderer> {
+  const { chromium } = await import("playwright-core");
+  const { executablePath, args } = await chromiumPad(opties);
+  const browser = await chromium.launch({ executablePath, args, headless: true });
+  const adresCache = new Map<string, Promise<AdresOordeel>>();
+  const adresToets = (url: string): Promise<AdresOordeel> => {
+    if (url.startsWith("data:") || url.startsWith("blob:")) return Promise.resolve({ ok: true });
+    let sleutel = url;
+    try { sleutel = new URL(url).origin; } catch { /* onleesbaar: per adres */ }
+    let p = adresCache.get(sleutel);
+    if (!p) {
+      p = (opties.adresControle ?? ((u: string) => veiligAdres(u)))(url);
+      adresCache.set(sleutel, p);
+    }
+    return p;
+  };
+
+  async function render(v: RenderVerzoek): Promise<RenderUitkomst> {
+    const begin = Date.now();
+    const niet = (reden: Extract<RenderUitkomst, { status: "niet_leesbaar" }>["reden"], detail: string): RenderUitkomst =>
+      ({ status: "niet_leesbaar", url: v.url, viewport: v.viewport, reden, detail });
+    const vooraf = await adresToets(v.url);
+    if (!vooraf.ok) return niet("onveilig_adres", vooraf.reden);
+    if (!zelfdeDomein(v.url, v.toegestaanDomein)) return niet("buiten_domein", `niet op ${v.toegestaanDomein}`);
+
+    const vp = VIEWPORTS[v.viewport];
+    const context = await browser.newContext({
+      viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch, deviceScaleFactor: 1,
+      userAgent: SITE_AUDIT_UA, acceptDownloads: false, serviceWorkers: "block", locale: "nl-NL", javaScriptEnabled: true,
+    });
+    let buitenDomein: string | null = null;
+    let robotsGeweigerd: string | null = null;
+    let onveilig: string | null = null;
+    let doorverwijzing: string | null = null;
+    try {
+      const page = await context.newPage();
+      // Elk verzoek gaat hierlangs. Doorverwijzingen volgt NIET de browser (die zou een tweede stap niet meer langs deze
+      // route sturen, en dus niet langs veiligAdres): het platform haalt elke stap zelf op (route.fetch, maxRedirects 0)
+      // en toetst het volgende adres. Een doorverwijzing van de hoofdpagina wordt een nieuwe navigatie (de lus hieronder),
+      // met domein, veiligAdres en robots.txt opnieuw.
+      await context.route("**/*", async (route) => {
+        const req = route.request();
+        const url = req.url();
+        if (url.startsWith("data:") || url.startsWith("blob:")) return route.continue();
+        if (isTracker(url)) return route.abort("blockedbyclient");
+        const soort = req.resourceType();
+        if (soort === "media" || soort === "font" || soort === "websocket" || soort === "eventsource") return route.abort("blockedbyclient");
+        let hoofdNavigatie = false;
+        try { hoofdNavigatie = req.isNavigationRequest() && req.frame() === page.mainFrame(); } catch { hoofdNavigatie = false; }
+        const toets = await adresToets(url);
+        if (!toets.ok) {
+          if (hoofdNavigatie) onveilig = toets.reden;
+          return route.abort("blockedbyclient");
+        }
+        const methode = req.method();
+        if (methode !== "GET" && methode !== "HEAD" && (req.isNavigationRequest() || !zelfdeDomein(url, v.toegestaanDomein))) {
+          return route.abort("blockedbyclient");
+        }
+        if (hoofdNavigatie) {
+          if (!zelfdeDomein(url, v.toegestaanDomein)) { buitenDomein = url; return route.abort("blockedbyclient"); }
+          if (!magOphalen(v.robots, url)) { robotsGeweigerd = url; return route.abort("blockedbyclient"); }
+        }
+        try {
+          let huidig = url;
+          for (let stap = 0; stap < 5; stap += 1) {
+            const nep = opties.onderschep?.(huidig);
+            const echt = nep ? null : await route.fetch({ url: huidig, maxRedirects: 0 });
+            const status = nep ? nep.status : echt!.status();
+            const kop = nep ? (nep.headers ?? {}) : echt!.headers();
+            const naar = kop.location ?? kop.Location;
+            if (status >= 300 && status < 400 && naar) {
+              const volgende = new URL(naar, huidig).toString();
+              if (hoofdNavigatie) { doorverwijzing = volgende; return route.abort("blockedbyclient"); }
+              if (isTracker(volgende) || !(await adresToets(volgende)).ok) return route.abort("blockedbyclient");
+              huidig = volgende;
+              continue;
+            }
+            if (nep) return route.fulfill({ status: nep.status, contentType: nep.contentType ?? "text/html; charset=utf-8", body: nep.body, headers: nep.headers });
+            return route.fulfill({ response: echt! });
+          }
+          return route.abort("blockedbyclient");
+        } catch {
+          return route.abort("failed");
+        }
+      });
+
+      const resterend = () => v.deadlineMs - (Date.now() - begin);
+      let doel = v.url;
+      let status: number | null = null;
+      for (let stap = 0; ; stap += 1) {
+        if (stap >= 5) return niet("http_fout", "te veel doorverwijzingen");
+        if (resterend() < 2000) return niet("time_out", "geen tijd meer in het budget");
+        const toets = await adresToets(doel);
+        if (!toets.ok) return niet("onveilig_adres", toets.reden);
+        if (!zelfdeDomein(doel, v.toegestaanDomein)) return niet("buiten_domein", doel);
+        // robots.txt vóór elke navigatie (ook in de route hierboven).
+        if (!magOphalen(v.robots, doel)) return niet("robots", doel);
+        doorverwijzing = null;
+        try {
+          const antwoord = await page.goto(doel, { waitUntil: "load", timeout: Math.min(NAVIGATIE_MAX_MS, resterend()) });
+          status = antwoord?.status() ?? null;
+        } catch (e) {
+          if (doorverwijzing) { doel = doorverwijzing; continue; }
+          if (onveilig) return niet("onveilig_adres", onveilig);
+          if (buitenDomein) return niet("buiten_domein", buitenDomein);
+          if (robotsGeweigerd) return niet("robots", robotsGeweigerd);
+          const msg = e instanceof Error ? e.message : String(e);
+          return niet(/timeout/i.test(msg) ? "time_out" : "http_fout", msg.slice(0, 160));
+        }
+        break;
+      }
+      if (onveilig) return niet("onveilig_adres", onveilig);
+      if (buitenDomein) return niet("buiten_domein", buitenDomein);
+      if (robotsGeweigerd) return niet("robots", robotsGeweigerd);
+      const eind = page.url();
+      if (!zelfdeDomein(eind, v.toegestaanDomein)) return niet("buiten_domein", eind);
+      if (!magOphalen(v.robots, eind)) return niet("robots", eind);
+      await page.waitForLoadState("networkidle", { timeout: Math.max(0, Math.min(NETWERKRUST_MAX_MS, resterend() - 1000)) }).catch(() => undefined);
+
+      const titel = await page.title().catch(() => "");
+      const html = await page.content().catch(() => "");
+      const zichtbareTekst = await page.evaluate("document.body ? document.body.innerText : ''").catch(() => "") as string;
+      if (status === 403 || status === 429 || lijktBotBlokkade(titel, zichtbareTekst, html)) return niet("bot_blokkade", `status ${status ?? "?"}, titel "${titel.slice(0, 60)}"`);
+      if (status !== null && status >= 400) return niet("http_fout", `status ${status}`);
+      if (zichtbareTekst.replace(/\s+/g, " ").trim().length < MIN_TEKST) return niet("geen_inhoud", `${zichtbareTekst.trim().length} tekens zichtbare tekst`);
+
+      const cfg = extractieConfig(v.viewport, v.url);
+      const ruw = await page.evaluate(extractieExpressie(opties.configAanpassen ? opties.configAanpassen(cfg) : cfg));
+      const feiten = alsPaginaFeiten(ruw);
+      if (!feiten) return niet("geen_inhoud", "extractie gaf geen bruikbaar resultaat");
+      const schermafbeelding = v.schermafbeelding ? await page.screenshot({ type: "jpeg", quality: 70 }).catch(() => undefined) : undefined;
+      return { status: "gerenderd", url: v.url, eindUrl: eind, viewport: v.viewport, feiten, ...(schermafbeelding ? { schermafbeelding } : {}), duurMs: Date.now() - begin };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return niet(/timeout/i.test(msg) ? "time_out" : "http_fout", msg.slice(0, 160));
+    } finally {
+      await context.close().catch(() => undefined);
+    }
+  }
+
+  return {
+    render,
+    async sluit() {
+      await browser.close().catch(() => undefined);
+    },
+  };
+}

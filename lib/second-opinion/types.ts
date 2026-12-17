@@ -100,6 +100,12 @@ export interface AuditRunContext {
   /** De live gelezen audit-instellingen van deze run (lib/google-db/live-uitzondering.ts): de stand voor een tweede
    *  audit van dezelfde quotumdag, zodat die Google niet opnieuw vraagt. */
   liveInstellingen?: import("@/lib/google-db/live-uitzondering").AuditLiveInstellingen;
+  /** De website-analyse waarop #1-8 rusten (lib/second-opinion/website-punten.ts): datum en gemeten pagina's. */
+  website?: {
+    datum: string;
+    verouderd: boolean;
+    paginas: Array<{ url: string; type: string; viewport: string; status: string; reden: string | null }>;
+  };
 }
 
 // ── Section summary ────────────────────────────────────────────────────────
@@ -195,7 +201,8 @@ export function calculateEnhancedSummary(section: AuditSection, rows: AuditRowRe
   const scored = sectionRows.filter((r) => isScored(getFinalScore(r)));
   const nvt = sectionRows.filter((r) => getFinalScore(r) === "Niet van toepassing");
   const unscored = sectionRows.filter((r) => getFinalScore(r) === "Niet beoordeeld");
-  const manualReview = sectionRows.filter((r) => r.supportStatus === "unsupported" || r.method === "unsupported");
+  // Ook een punt dat op een meting wacht (de website-analyse: method "manual" bij "Niet beoordeeld") telt als handmatig.
+  const manualReview = sectionRows.filter((r) => r.supportStatus === "unsupported" || r.method === "unsupported" || isHandmatig(r));
 
   let confidenceNote = "";
   if (nvt.length === sectionRows.length) {

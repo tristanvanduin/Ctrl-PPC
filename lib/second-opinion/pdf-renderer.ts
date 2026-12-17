@@ -14,6 +14,7 @@
  * Helvetica kent geen Unicode-symbolen buiten Latin-1: geen pijlen of vinkjes in de tekst.
  */
 
+import { websitePdfRegel } from "./website-punten";
 import React from "react";
 import { BRAND_LOGO_FILE, BRAND_NAME, BRAND_TAGLINE } from "@/lib/branding/brand";
 import { Document, Page, Text, View, Image, StyleSheet, renderToBuffer } from "@react-pdf/renderer";
@@ -274,6 +275,8 @@ function runContextBlok(context: AuditRunContext | null | undefined) {
   return React.createElement(View, { style: { marginBottom: 12 } },
     T({ style: { fontSize: 8, color: dark, lineHeight: 1.35 } }, `Venster: ${context.venster.label}.`),
     context.kopregel ? T({ style: { fontSize: 8, color: dark, marginTop: 2, lineHeight: 1.35 } }, context.kopregel) : null,
+    // De website-analyse waarop Website en Aanbod (#1-8) rusten: welke pagina's, wanneer, en wat niet leesbaar was.
+    websitePdfRegel(context.website) ? T({ style: { fontSize: 8, color: dark, marginTop: 2, lineHeight: 1.35 } }, websitePdfRegel(context.website)!) : null,
     context.onvolledig
       ? React.createElement(View, { style: { marginTop: 6, padding: 8, borderRadius: 4, borderWidth: 1, borderColor: redBorder, backgroundColor: redLight } },
           T({ style: { fontSize: 9, fontWeight: "bold", color: red } }, "Onvolledige run"),

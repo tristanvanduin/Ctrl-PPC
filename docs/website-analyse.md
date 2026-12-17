@@ -1,0 +1,152 @@
+# Website- en aanbodanalyse (Second Opinion #1-8)
+
+Besluit eigenaar (17 december 2026), op het advies:
+
+- De headless browser draait in Vercel zelf (`@sparticuz/chromium` 152.0.0 met `playwright-core` 1.62.1), geen externe
+  renderdienst en dus geen nieuwe subverwerker. Werkt dat te slecht, dan later een renderdienst (dan eerst privacy en
+  `docs/subverwerkers.md`).
+- Het beeldoordeel door een model met beeldinvoer staat achter de vlag `WEBSITE_BEELDOORDEEL=aan`, standaard uit, en
+  heeft nog geen model (`BEELD_REGISTRATIE` in `lib/analysis/model-registratie.ts` is voor beide beleiden `null`). Het
+  model gaat pas aan na de proefbank, met apart akkoord (kost geld).
+- De lat: 10-15 sites van eigen klanten, door de eigenaar of Jesse per punt met de hand beoordeeld.
+
+## Wat er gebouwd is
+
+| Onderdeel | Bestand |
+|---|---|
+| Renderer (interface, nep-renderer, terugval) | `lib/website/renderer.ts` |
+| Chromium starten en een pagina meten (het enige bestand met een browser) | `lib/website/renderer-playwright.ts` |
+| SSRF-wacht (geen intern adres) | `lib/website/veilig-adres.ts` |
+| robots.txt, User-Agent | `lib/website/robots.ts` |
+| Paginakeuze (homepage, 2 duurste LP's, PLP, PDP) | `lib/website/paginakeuze.ts` |
+| Extractie in de browser (bron-tekst voor `page.evaluate`) | `lib/website/extractie-dom.ts` |
+| Woordenlijsten en patronen NL/EN | `lib/website/signalen.ts` |
+| Vaste controles #1-6 en #8 | `lib/website/controles.ts` |
+| #7 tegenover concurrenten | `lib/website/usp-vergelijk.ts` |
+| Hele meting (volgorde, budget, crawl-delay) | `lib/website/audit.ts` |
+| Invoer uit de synctabellen (0 Google-operaties) | `lib/website/invoer.ts` |
+| Opslag en lezer (sop_analysis_output, geen migratie) | `lib/website/opslag.ts` |
+| Beeldoordeel (achter de vlag) | `lib/website/beeldoordeel.ts`, `callBeeld` in `lib/analysis/llm-router.ts` |
+| Route | `app/api/analysis/website-audit/route.ts` (kern: `lib/website/route-kern.ts`) |
+| Start vanuit de Second Opinion | `lib/website/so-start.ts`, `app/api/second-opinion/route.ts` |
+| Second Opinion #1-8 | `lib/second-opinion/website-punten.ts`, `template.ts`, `evaluator.ts`, PDF-regel in `pdf-renderer.ts` |
+| Lat | `lib/website/lat.ts`, `scripts/score-website-lat.ts` |
+| Browsercontrole (niet in de poorten) | `scripts/check-website-extractie.ts`, nep-pagina's in `scripts/website-nep/` |
+
+De landingsaudit (`app/api/analysis/landing-audit/route.ts`) gebruikt nu dezelfde `veiligAdres`, `haalRobots`/`magOphalen`
+en User-Agent (`CtrlPPC-SiteAudit/1.0 (+https://www.ctrlppc.com/privacy)`); de oude bureaunaam in de User-Agent is weg.
+
+## Hoe het loopt
+
+1. De Second Opinion (`POST /api/second-opinion`) kijkt of er een meting van hoogstens 30 dagen is. Zo niet, dan roept hij
+   `/api/analysis/website-audit` intern aan (`interneAanroep`, deadline 255 s; CRON_SECRET als doorgang), zodat Chromium
+   niet in de bundel van de SO-route komt. `website_meten: false` in de body slaat dit over. Mislukt de meting, dan gaat de
+   audit door. De SO-route heeft nu `maxDuration` 600.
+2. De website-route (`maxDuration` 300, eigen budget 240 s) kiest de pagina's, haalt robots.txt, en meet elke pagina op
+   1366x768 en 390x844. Eén verzoek tegelijk per site, minstens 1 s (of de Crawl-delay tot 5 s) tussen pagina's; bij een
+   Crawl-delay boven 5 s alleen de homepage.
+3. De vaste controles geven per punt Goed, Voldoende, Onvoldoende, Niet beoordeeld of Niet van toepassing, met bewijs
+   (url, viewport, element-id, citaat). "Goed" alleen met een bewijs voor elk vereist signaal (`vereist`); een pagina die
+   niet gerenderd is, geeft "Niet beoordeeld: de website kon niet worden geladen (reden)". Nooit een oordeel op alleen tekst.
+4. Opslag in `sop_analysis_output` (sop_type `website_audit`): `website_feiten_v1` (JSON) en `website_audit_v1`
+   (markdown). Geen schermafbeelding, geen volledige paginatekst.
+5. De Second Opinion leest de laatste meting (`leesLaatsteWebsiteAudit`) en zet hem per punt om. Zonder meting, of ouder
+   dan 30 dagen: "Niet beoordeeld" als handmatig punt (checklist van de PDF). #6 is NvT als het account geen webshop is.
+   De run-context (`second_opinion_runs.context.website`) en de PDF noemen de gemeten pagina's, de datum en de redenen.
+6. Website- en Aanbod-bevindingen worden (nog) geen voorstel in de wachtrij (`findings-to-hypotheses.ts`), behalve met een
+   handmatige override.
+
+## De browser in de functie
+
+- Op Vercel: `@sparticuz/chromium` (uitgepakt in /tmp). `next.config.ts` neemt `node_modules/@sparticuz/chromium/bin/**`
+  alleen mee in de functie van `/api/analysis/website-audit` (`outputFileTracingIncludes`); het pakket staat in Next's
+  lijst van automatisch externe pakketten. Lokaal: `CHROMIUM` of `/opt/pw-browsers/chromium`.
+- Per pagina een eigen context: eigen User-Agent, geen downloads, geen service workers.
+- Elk verzoek: trackers (`GEBLOKKEERDE_TRACKERS`) tegengehouden, media en fonts tegengehouden, `veiligAdres` (per origin
+  gecachet), niet-GET alleen naar het eigen domein en nooit als navigatie.
+- **Doorverwijzingen volgt de browser niet zelf.** Playwright stuurt een doorverwijzing niet opnieuw langs de route, dus
+  ook niet langs `veiligAdres`: de browsercontrole liet dat zien (een 302 naar een ander domein ging langs de route heen het
+  netwerk op). Daarom haalt de route elke stap zelf op (`route.fetch`, `maxRedirects: 0`) en toetst hij het volgende
+  adres; een doorverwijzing van de hoofdpagina wordt een nieuwe navigatie, met domein, `veiligAdres` en robots.txt opnieuw.
+  Een doorverwijzing van een onderdeel naar een ander protocol (http naar https) kan `route.fetch` niet: dat onderdeel
+  wordt tegengehouden.
+- Niet klikken (ook de cookiebanner niet), niets invullen, niet inloggen, niets in een winkelwagen.
+
+## Wat de controles eisen
+
+De drempels per punt staan bovenaan elke functie in `lib/website/controles.ts` en volgen het ontwerp van 17 december:
+#1 navigatie (3-12 items, mobiele menuknop bovenaan, zoekveld bij een webshop, broodkruimels, PLP in de navigatie), #2
+vertrouwen (review- of keurmerksignaal boven de vouw plus contact en https; een cookiebanner zonder reviewsignaal is
+"Niet beoordeeld"), #3 frictie (CTA boven de vouw op beide, lagen hoogstens 30% (de cookiebanner telt niet mee maar staat
+als opmerking), geen zijwaartse scroll, formulier hoogstens 5 velden), #4 primaire CTA (dominant met verhouding 1,5,
+werkwoord past bij het conversietype), #5 PDP (8 signalen, prijs, 3 afbeeldingen, winkelwagenknop; prijs tegen de feed)
+of LP (kop tegen de advertenties, CTA, voordelen, social proof, contact, kort formulier), #6 PLP (tegels met prijs en
+afbeelding, filters, sorteren, eerste product boven de vouw op mobiel; NvT zonder webshop), #8 USP's (3 boven de vouw op
+home en PDP/LP, één concreet), #7 (alleen met 2-3 concurrenten: een concrete categorie die niemand heeft of een betere
+waarde). Een drempel wijzigen: eerst hier, dan in de code, en meten tegen de lat.
+
+## Concurrenten en website-adres (migratie 144, KLAARGEZET, niet gedraaid)
+
+`scripts/migrations/144_klantfeiten_website_concurrent.sql` voegt de klantfeiten `website` (sleutel "1") en `concurrent`
+(sleutel "1"-"3"), waarde `{ "url": ... }`, toe. `lib/website/invoer.ts` leest ze; de maandanalyse slaat ze over
+(`lib/memory/klantfeiten.ts`), ze komen dus niet op het feitenblad of in een prompt. Zonder 144: de homepage komt uit de
+eindadressen en #7 is "Niet beoordeeld: geen concurrenten opgegeven". Schrijven kan na 144 alleen met `klantfeiten_zet`
+(service-rol); een invoerveld in Instellingen is nog niet gebouwd.
+
+## Het beeldoordeel (achter de vlag)
+
+`WEBSITE_BEELDOORDEEL=aan` en een regel in `BEELD_REGISTRATIE` zijn allebei nodig. Dan: één aanroep per pagina met de
+desktop- en mobiele schermafbeelding (JPEG, hoogstens 1024 px breed, kwaliteit 70, alleen in het geheugen), de
+elementinventaris en het vaste oordeel, voor #1, #3, #4 en #6, met een strikt JSON-schema. Citeerplicht
+(`valideerBeeldOordeel`): elk element-id moet in de inventaris van die viewport staan en elk citaat in de tekst; anders
+vervalt de claim. Het model kan alleen bevestigen of verlagen. Elke aanroep in `llm_usage` (sop_type `website_audit`,
+call_label `website-beeld`, niveau leeg). `callBeeld` weigert een keten met een model zonder `beeldinvoer`.
+
+Wat er nog nodig is om hem aan te zetten:
+
+1. Een kandidaat met beeldinvoer kiezen per beleid en nakijken: endpoint onder het beleid
+   (`GET https://openrouter.ai/api/v1/endpoints/zdr`) en beeldinvoer (`GET https://openrouter.ai/api/v1/models`,
+   `architecture.input_modalities`); beide in `lib/analysis/zdr-momentopname.json` (`modellen` en `beeld`).
+2. De proefbank voor het beeldoordeel bouwen (`scripts/proefbank.ts --website-beeld`, nog NIET gebouwd): vastgelegde
+   inventarissen en schermafbeeldingen van de lat, alleen lokaal of in het geheugen, gescoord tegen de handscores. Kost
+   geld: apart akkoord.
+3. Eén regel per beleid in `BEELD_REGISTRATIE`, met `beeldinvoer: true` op hoofd en terugval.
+
+Bestaand risico, niet in deze bouw opgelost: `app/api/analysis/meta-creatives/route.ts` stuurt een afbeelding via
+`callNiveau("licht")`, en van de terugval van dat niveau is niet nagekeken of hij beelden accepteert.
+
+## De lat
+
+10-15 sites van eigen klanten, per punt met de hand beoordeeld (goed, voldoende, onvoldoende, niet te beoordelen), in
+`eval_fixtures` (fixture_set `website_lat`, payload `{ client_id, punten: { "1": "goed", ... } }`), NIET in de repo.
+`tsx --tsconfig ./tsconfig.json scripts/score-website-lat.ts` legt de laatste meting ernaast (alleen lezen). Drempel
+(voorstel): per punt minstens 80% exact, en 0 keer "Goed" waar de hand "Onvoldoende" zegt (`lib/website/lat.ts`).
+
+## Controleren
+
+- Poorten (unit): `lib/website/__*_test.ts`, `lib/second-opinion/__website_punten_test.ts`, G17 in
+  `lib/juridisch/__juridisch_test.ts`, deel 7 van `lib/analysis/__model_registratie_test.ts`.
+- Browser (niet in de poorten): `tsx --tsconfig ./tsconfig.json scripts/check-website-extractie.ts [--zelftest]`. Exit 0,
+  1 of 3 (geen Chromium).
+- Op een Vercel-preview (nog niet gedaan): één keer de route met een nep- of demo-klant, voor de functiegrootte, de koude
+  start, het geheugen (2 GB of 4 GB) en het samenspel van playwright-core 1.62.1 met Chromium 152.
+
+## Open punten
+
+1. Vercel-preview: functiegrootte, koude start, geheugen en playwright-core 1.62.1 met Chromium 152 (niet nagekeken).
+2. Migratie 144 draaien (akkoord) en een invoerveld voor website en concurrenten in Instellingen (route met `client:write`
+   die `klantfeiten_zet` aanroept). Tot dan is #7 altijd "Niet beoordeeld".
+3. Cookiebanner: niet wegklikken (zo gebouwd). Gevolg: vaker "Niet beoordeeld" bij #2 als de banner de reviewwidget
+   tegenhoudt.
+4. Privacy 1.7 (NL en EN) noemt de website-analyse en dicht het gat van de landingsaudit; niet door een jurist gecontroleerd,
+   ook niet het ophalen van concurrentsites (gerechtvaardigd belang, gebruiksvoorwaarden van die sites, incidentele
+   persoonsgegevens op pagina's).
+5. Welke categorie website-bevindingen in de wachtrij krijgen (nu: geen voorstel).
+6. Het beeldoordeel: kandidaat, proefbank (nog te bouwen) en akkoord.
+7. De PLP uit de sitemap (robots `Sitemap:`) als laatste terugval is niet gebouwd; nu alleen uit de LP's en de navigatie.
+8. `landing_page_view` / `expanded_landing_page_view` als betere bron voor de LP's (nieuwe GAQL-resource: eerst privacy 4
+   en de G-lijst).
+9. De maandanalyse leest de meting nog niet (fase 2: feiten W1.. op het feitenblad en een berekende sectie).
+10. DNS-rebinding: `veiligAdres` toetst de naam bij de lookup; Chromium lost hem daarna zelf op. Volledig dicht kan alleen
+    met een vaste resolver (`--host-resolver-rules`) of een netwerkgrens rond de functie.
+11. De Vercel-regio en botbescherming of geoblokkering bij klantsites: vooraf niet te meten, wel eerlijk "bot_blokkade".

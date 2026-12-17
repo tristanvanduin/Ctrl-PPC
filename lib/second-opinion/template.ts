@@ -44,17 +44,17 @@ export interface TemplateRow {
 // ── Template definition ────────────────────────────────────────────────────
 
 export const AUDIT_TEMPLATE: TemplateRow[] = [
-  // ── Website (6 items) — all unsupported (no crawl data) ──
-  { id: 1,  section: "Website", controlPoint: "Heeft de website een goede navigatie?", impact: "Hoog", complexity: "Complex", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
-  { id: 2,  section: "Website", controlPoint: "Heeft de website zichtbare vertrouwenselementen?", impact: "Hoog", complexity: "Simpel", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
-  { id: 3,  section: "Website", controlPoint: "Is het proces naar de primaire CTA frictieloos?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
-  { id: 4,  section: "Website", controlPoint: "Zijn CTA's duidelijk gedefinieerd en is er een primaire CTA?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
-  { id: 5,  section: "Website", controlPoint: "Bevat de PDP / LP voldoende informatie? Is deze conversiegericht en gebruiksvriendelijk?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
-  { id: 6,  section: "Website", controlPoint: "Is de PLP overzichtelijk, conversiegericht en gebruiksvriendelijk?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
+  // ── Website (6 items): de website-analyse (lib/website/, app/api/analysis/website-audit), vaste controles per punt ──
+  { id: 1,  section: "Website", controlPoint: "Heeft de website een goede navigatie?", impact: "Hoog", complexity: "Complex", isShortlist: false, supportStatus: "partial", dataSources: ["website_audit"] },
+  { id: 2,  section: "Website", controlPoint: "Heeft de website zichtbare vertrouwenselementen?", impact: "Hoog", complexity: "Simpel", isShortlist: false, supportStatus: "partial", dataSources: ["website_audit"] },
+  { id: 3,  section: "Website", controlPoint: "Is het proces naar de primaire CTA frictieloos?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "partial", dataSources: ["website_audit"] },
+  { id: 4,  section: "Website", controlPoint: "Zijn CTA's duidelijk gedefinieerd en is er een primaire CTA?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "partial", dataSources: ["website_audit"] },
+  { id: 5,  section: "Website", controlPoint: "Bevat de PDP / LP voldoende informatie? Is deze conversiegericht en gebruiksvriendelijk?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "partial", dataSources: ["website_audit"] },
+  { id: 6,  section: "Website", controlPoint: "Is de PLP overzichtelijk, conversiegericht en gebruiksvriendelijk?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "partial", dataSources: ["website_audit"] },
 
-  // ── Aanbod (2 items) — unsupported (no competitor data) ──
-  { id: 7,  section: "Aanbod", controlPoint: "Zijn de USP's differentiërend t.o.v. concurrenten?", impact: "Hoog", complexity: "Complex", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
-  { id: 8,  section: "Aanbod", controlPoint: "Zijn er USP's gedefinieerd?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "unsupported", dataSources: [] },
+  // ── Aanbod (2 items): #8 uit de website-analyse, #7 alleen met concurrenten van het bureau (klantfeit concurrent) ──
+  { id: 7,  section: "Aanbod", controlPoint: "Zijn de USP's differentiërend t.o.v. concurrenten?", impact: "Hoog", complexity: "Complex", isShortlist: false, supportStatus: "partial", dataSources: ["website_audit", "klantfeiten.concurrent"] },
+  { id: 8,  section: "Aanbod", controlPoint: "Zijn er USP's gedefinieerd?", impact: "Hoog", complexity: "Midden", isShortlist: false, supportStatus: "partial", dataSources: ["website_audit"] },
 
   // ── Tracking (2 items) ──
   { id: 9,  section: "Tracking", controlPoint: "Worden de belangrijkste conversies gebruikt voor bodoptimalisatie en rapportage (primair) en minder belangrijke conversieacties voor observatie (secundair)?", impact: "Hoog", complexity: "Midden", isShortlist: true, supportStatus: "supported", dataSources: ["client_settings.conversion_actions"] },

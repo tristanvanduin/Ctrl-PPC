@@ -212,6 +212,9 @@ export async function leesKlantfeiten(supabase: SupabaseClient, clientId: string
   const feiten: Klantfeit[] = [];
   let ongeldig = 0;
   for (const r of (data ?? []) as Rij[]) {
+    // De website en de concurrenten (migratie 144) leest alleen de website-analyse (lib/website/invoer.ts,
+    // WEBSITE_KLANTFEIT_SOORTEN); ze horen niet op het feitenblad of in een prompt, en zijn hier dus geen ongeldig feit.
+    if (r.soort === "website" || r.soort === "concurrent") continue;
     const f = klantfeitUitRij(r);
     if ("fout" in f) { ongeldig += 1; logger.warn("[klantfeiten] ongeldig feit overgeslagen", { clientId, fout: f.fout }); continue; }
     if (geldtOp(f, dag)) feiten.push(f);

@@ -9,7 +9,7 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { alleModellen, BESLIS_REGISTRATIE, DATABELEIDEN, MODEL_REGISTRATIE, NIVEAUS, PROEF_KANDIDATEN, niveauKeten, type Databeleid } from "./model-registratie";
+import { alleModellen, BEELD_REGISTRATIE, beeldKeten, BESLIS_REGISTRATIE, DATABELEIDEN, MODEL_REGISTRATIE, NIVEAUS, PROEF_KANDIDATEN, niveauKeten, type Databeleid } from "./model-registratie";
 
 let passed = 0, failed = 0;
 const check = (name: string, cond: boolean, detail = "") => {
@@ -155,6 +155,27 @@ console.log("\n6. Het beslisniveau");
     check(`${beleid}: uitvoer gratis in de schatting`, b.hoofd.schattingUsdPer1M.uit === 0);
   }
   check("het beslismodel staat in alleModellen", alleModellen().includes(BESLIS_REGISTRATIE.strikt.hoofd.model));
+}
+
+console.log("\n7. Het beeldmodel (website-analyse, achter WEBSITE_BEELDOORDEEL)");
+{
+  // Elk model in BEELD_REGISTRATIE draagt beeldinvoer, heeft een endpoint onder zijn beleid en staat in de momentopname
+  // als model met beeldinvoer (`beeld`, uit GET /api/v1/models, architecture.input_modalities). Nu voor beide beleiden
+  // null: dan toetst dit niets, en dat staat erbij.
+  const moment = JSON.parse(readFileSync("lib/analysis/zdr-momentopname.json", "utf8")) as {
+    modellen: Record<string, Array<{ aanbieder: string; safety_retention: boolean }>>; beeld?: Record<string, boolean>;
+  };
+  check("de momentopname heeft een lijst met beeldinvoer", !!moment.beeld && typeof moment.beeld === "object");
+  for (const beleid of DATABELEIDEN) {
+    const keten = beeldKeten(BEELD_REGISTRATIE[beleid]);
+    if (keten.length === 0) { console.log(`  INFO  ${beleid}: geen beeldmodel geregistreerd (het beeldoordeel doet dan geen aanroep)`); continue; }
+    for (const k of keten) {
+      check(`${beleid}: ${k.model} draagt beeldinvoer`, k.beeldinvoer === true);
+      check(`${beleid}: ${k.model} accepteert beelden volgens de momentopname`, moment.beeld?.[k.model] === true);
+      check(`${beleid}: ${k.model} heeft een endpoint onder het beleid`, (moment.modellen[k.model] ?? []).some((e) => !(k.negeer ?? []).includes(e.aanbieder) && (beleid === "safety_retention" || e.safety_retention === false)));
+      check(`${beleid}: ${k.model} staat in alleModellen`, alleModellen().includes(k.model));
+    }
+  }
 }
 
 console.log(`\nRESULTAAT: ${passed} geslaagd, ${failed} gefaald\n`);

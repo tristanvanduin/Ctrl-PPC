@@ -103,6 +103,11 @@ export interface ModelKeuze {
   negeer?: readonly string[];
   /** Schatting vooraf, dollar per miljoen tokens (in, uit). Niet de afrekening. */
   schattingUsdPer1M: { in: number; uit: number };
+  /**
+   * Het model accepteert afbeeldingen (OpenRouter `architecture.input_modalities` bevat "image"). Alleen een keuze met
+   * deze vlag mag in BEELD_REGISTRATIE; de router weigert een beeldketen met een model zonder.
+   */
+  beeldinvoer?: true;
 }
 
 export interface NiveauInstelling {
@@ -350,6 +355,34 @@ export function beslisInstelling(beleid: Databeleid): BeslisInstelling {
   return BESLIS_REGISTRATIE[beleid];
 }
 
+// ── Het beeldmodel (website-analyse, beeldoordeel) ─────────────────────────
+//
+// Besluit eigenaar (17 december 2026): het beeldoordeel van de website-analyse (lib/website/beeldoordeel.ts) staat
+// achter de vlag WEBSITE_BEELDOORDEEL en gaat pas aan na de proefbank, met apart akkoord (kost geld). Bewust GEEN
+// nieuw Niveau: dat type en de check llm_usage_niveau_check (migratie 113) kennen alleen licht, midden en zwaar.
+// De niveauketens hierboven mengen modellen, en van de terugvallen is niet nagekeken of ze afbeeldingen accepteren;
+// daarom een eigen keten waarin ELK model `beeldinvoer: true` draagt (de router weigert anders).
+//
+// Nu voor beide beleiden null: er draait geen beeldaanroep. Aanzetten = per beleid één regel hier
+// ({ hoofd, terugval }), na de proefbank, de ZDR-endpointcontrole en de momentopname (veld `beeld` per model in
+// zdr-momentopname.json, uit GET https://openrouter.ai/api/v1/models, architecture.input_modalities).
+
+export interface BeeldInstelling {
+  hoofd: ModelKeuze;
+  terugval: ModelKeuze | null;
+  /** Standaard voor het zichtbare antwoord. */
+  maxTokens: number;
+}
+
+export const BEELD_REGISTRATIE: Readonly<Record<Databeleid, BeeldInstelling | null>> = Object.freeze({
+  strikt: null,
+  safety_retention: null,
+});
+
+export function beeldInstelling(beleid: Databeleid): BeeldInstelling | null {
+  return BEELD_REGISTRATIE[beleid];
+}
+
 // ── De kandidaten voor de proefbank ─────────────────────────────────────────
 //
 // Wat scripts/proefbank.ts standaard per niveau tegen het huidige hoofdmodel legt, in de
@@ -424,12 +457,18 @@ export function redeneerruimte(keuze: Pick<ModelKeuze, "redeneren">): number {
   return keuze.redeneren.soort === "budget" ? keuze.redeneren.tokens + (keuze.redeneren.marge ?? 0) : keuze.redeneren.reserve;
 }
 
+/** Hoofd en terugval van een beeldinstelling, in volgorde; leeg zonder instelling. */
+export function beeldKeten(i: BeeldInstelling | null): ModelKeuze[] {
+  return i ? [i.hoofd, ...(i.terugval ? [i.terugval] : [])] : [];
+}
+
 /** Alle model-id's in de registratie, zonder dubbelen. */
 export function alleModellen(): string[] {
   const s = new Set<string>();
   for (const beleid of DATABELEIDEN) for (const n of NIVEAUS) for (const k of [...niveauKeten(n, beleid), ...PROEF_KANDIDATEN[beleid][n]]) s.add(k.model);
   for (const beleid of DATABELEIDEN) s.add(BESLIS_REGISTRATIE[beleid].hoofd.model);
   for (const beleid of DATABELEIDEN) for (const o of Object.values(STAP_OVERRIDES[beleid])) if (o) s.add(o.hoofd.model);
+  for (const beleid of DATABELEIDEN) for (const k of beeldKeten(BEELD_REGISTRATIE[beleid])) s.add(k.model);
   return [...s];
 }
 
@@ -439,6 +478,7 @@ export function schattingsprijzenUsd(): Record<string, { in: number; uit: number
   for (const beleid of DATABELEIDEN) for (const n of NIVEAUS) for (const k of [...niveauKeten(n, beleid), ...PROEF_KANDIDATEN[beleid][n]]) uitkomst[k.model] = k.schattingUsdPer1M;
   for (const beleid of DATABELEIDEN) uitkomst[BESLIS_REGISTRATIE[beleid].hoofd.model] = BESLIS_REGISTRATIE[beleid].hoofd.schattingUsdPer1M;
   for (const beleid of DATABELEIDEN) for (const o of Object.values(STAP_OVERRIDES[beleid])) if (o) uitkomst[o.hoofd.model] = o.hoofd.schattingUsdPer1M;
+  for (const beleid of DATABELEIDEN) for (const k of beeldKeten(BEELD_REGISTRATIE[beleid])) uitkomst[k.model] = k.schattingUsdPer1M;
   return uitkomst;
 }
 
