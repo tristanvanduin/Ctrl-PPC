@@ -17,6 +17,8 @@ import { metValutateken } from "@/lib/format/bedrag";
 import { naamKern } from "./actieregels";
 import type { Diagnose } from "./diagnose-types";
 import { maandTekst, type FeitenBlad } from "./feitenblad";
+import { DREMPELS } from "./drempels";
+import { schrijfGetal } from "./feit-render";
 
 type Concept = Omit<Diagnose, "id">;
 
@@ -83,7 +85,17 @@ export interface CatchMechanisme {
   bod: { bedrag: number; groepen: number; datum: string } | null;
   /** Geschikte producten met de Google-issue "low_manual_bids" (ads_shopping_products); null: niet gemeten. */
   lageBiedingen: number | null;
+  /** Het verlies door rang van de nieuwe campagne in de focusmaand (feit op het blad); null: niet gebruikt of niet gemeten. */
+  rang: { id: string; waarde: number } | null;
 }
+
+/**
+ * Jury maandrun 17 december 2026, verbeterpunt 5: een hogere Shopping-prioriteit PLUS een groot verlies door rang van de
+ * nieuwe campagne is al een vastgesteld mechanisme, ook als het lage bod niet in de (30 dagen korte) geschiedenis staat:
+ * het rangverlies is gemeten PER CAMPAGNE (anders dan de accountbrede "low_manual_bids", review ronde 2). Dezelfde grens
+ * als "doet niet mee" (A-14).
+ */
+export const CATCH_RANG_GROOT = DREMPELS.nietMeedoenMinRangverlies;
 
 const num = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
@@ -93,7 +105,7 @@ const num = (v: unknown): number | null => (v === null || v === undefined || v =
  * "low_manual_bids" in de catalogus (accountbreed, zonder campagne) staan er alleen als context bij.
  * Null als een van beide niet vast te stellen is: dan blijft het een vraag.
  */
-export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly CampagneStrategie[] | null; wijzigingen?: readonly Rij[] | null; catalogus?: readonly Rij[] | null }): CatchMechanisme | null {
+export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly CampagneStrategie[] | null; wijzigingen?: readonly Rij[] | null; catalogus?: readonly Rij[] | null; rangVerlies?: (naam: string) => { id: string; waarde: number } | null }): CatchMechanisme | null {
   const prio = (naam: string) => opts.strategieen?.find((c) => c.naam.toLowerCase() === naam.toLowerCase())?.shoppingPrioriteit ?? null;
   const pn = prio(paar.nieuw), ph = prio(paar.hoofd);
   if (pn === null || pn === undefined || ph === null || ph === undefined || !(pn > ph)) return null;
@@ -113,17 +125,23 @@ export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly 
   // Alleen een laag bod VAN DEZE CAMPAGNE maakt het stellig (review ronde 2): de catalogus heeft geen campagne, dus een
   // telling van "low_manual_bids" over het hele account zegt niets over de Catch-campagne. Die telling staat er alleen
   // als context bij een bod uit de geschiedenis; zonder zo'n bod blijft het een vraag.
-  if (!bod) return null;
-  return { paar, prioriteitNieuw: pn, prioriteitHoofd: ph, bod, lageBiedingen };
+  const rangFeit = opts.rangVerlies?.(paar.nieuw) ?? null;
+  const rang = rangFeit && rangFeit.waarde >= CATCH_RANG_GROOT ? rangFeit : null;
+  if (!bod && !rang) return null;
+  return { paar, prioriteitNieuw: pn, prioriteitHoofd: ph, bod, lageBiedingen, rang };
 }
 
 const nl = (v: number, dec = 2) => new Intl.NumberFormat("nl-NL", { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
 
 /** De vaststelling in gewone taal. */
-export function catchVaststelling(m: CatchMechanisme, valuta: string | null): string {
+export function catchVaststelling(m: CatchMechanisme, valuta: string | null, verwijzing = true): string {
+  // In de toelichting een verwijzing (de code vult het getal in); in de velden van een actie, die niet worden ingevuld,
+  // het getal zelf in de schrijfwijze van het blad ("<10%", ">90%").
+  const rangTekst = m.rang ? (verwijzing ? `{${m.rang.id}:waarde}` : schrijfGetal({ soort: "percentage", metriek: "is_rang", relatie: "waarde", waarde: m.rang.waarde }, valuta)) : "";
   return [
     `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}" (${m.prioriteitNieuw} tegen ${m.prioriteitHoofd}): bij overlap wint de campagne met de hoogste prioriteit, wat het bod ook is`,
     m.bod ? `en haar productgroepen bieden ${metValutateken(nl(m.bod.bedrag), valuta)} (${m.bod.groepen} groepen, aangemaakt op ${m.bod.datum})` : "",
+    m.rang ? `en ze verliest ${rangTekst} van haar vertoningen op rang (bod of kwaliteit, niet budget): wat ze van de hoofdcampagne overneemt, wordt nauwelijks vertoond` : "",
     m.lageBiedingen && m.lageBiedingen > 0 ? `daarnaast meldt Google in het hele account bij ${m.lageBiedingen} geschikte producten "low_manual_bids" (bod te laag om te vertonen)` : "",
   ].filter(Boolean).join("; ");
 }
@@ -141,28 +159,36 @@ export function koppelCatchAanAanbod(aanbod: readonly Concept[], budget: readonl
     if (paren.length === 0) return d;
     // Stellig als de data het mechanisme laat zien (prioriteit plus een laag bod): een vastgesteld feit, een actie die
     // het bod of de prioriteit terugzet als het niet bewust is, en een harde vraag vooraan.
-    const mech = paren.map((p) => catchMechanisme(p, mechanismeOpts)).filter((x): x is CatchMechanisme => !!x);
+    const rangVerlies = mechanismeOpts.rangVerlies ?? ((naam: string) => {
+      const f = blad.feiten.find((x) => x.niveau === "campagne" && x.naam === naam && x.metriek === "is_rang" && x.relatie === "waarde" && !x.basis && x.periode === blad.focusMaand);
+      return f ? { id: f.id, waarde: f.waarde } : null;
+    });
+    const mech = paren.map((p) => catchMechanisme(p, { ...mechanismeOpts, rangVerlies })).filter((x): x is CatchMechanisme => !!x);
     if (mech.length > 0) {
       const vast = mech.slice(0, 3).map((m) => catchVaststelling(m, blad.valuta)).join(". ");
-      const hard = `${mech.slice(0, 3).map((m) => `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}"`).join("; ")}, met een bod dat niets wint. Is dat bewust? Zo niet, dan zetten wij het bod of de prioriteit terug, want de hoofdcampagnes krijgen dat verkeer nu niet.`;
+      const hard = `${mech.slice(0, 3).map((m) => `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}"`).join("; ")}, ${mech.some((m) => m.bod) ? "met een bod dat niets wint" : "en verliest bijna al haar vertoningen op rang"}. Is dat bewust? Zo niet, dan zetten wij het bod naar een realistische ondergrens of de prioriteit gelijk, want de hoofdcampagnes krijgen dat verkeer nu niet.`;
       return {
         ...d,
-        label: `Shopping wordt afgeknepen door de Catch-opzet: de nieuwe campagnes staan op een hogere prioriteit met een bod dat niet meedoet (${mech.slice(0, 3).map((m) => m.paar.hoofd).join(", ")})`,
+        label: `Shopping wordt afgeknepen door de Catch-opzet: de nieuwe campagnes staan op een hogere prioriteit ${mech.some((m) => m.bod) ? "met een bod dat niet meedoet" : "en verliezen bijna alles op rang"} (${mech.slice(0, 3).map((m) => m.paar.hoofd).join(", ")})`,
         toelichting: `${d.toelichting}. Vastgesteld: ${vast}.`,
         zekerheid: "hoog",
         campagnes: [...new Set([...(d.campagnes ?? []), ...mech.map((m) => m.paar.nieuw)])],
+        catchOpzet: { hoofd: [...new Set(mech.map((m) => m.paar.hoofd))], nieuw: [...new Set(mech.map((m) => m.paar.nieuw))] },
         gevolgen: {
           ...d.gevolgen,
           vragen: [hard, ...d.gevolgen.vragen],
           kandidaatActies: [{
             object: mech[0].paar.nieuw,
-            ingreep: `Bevestigen of de Catch-opzet bewust is; zo niet, het bod van de productgroepen in ${mech.slice(0, 3).map((m) => `"${m.paar.nieuw}"`).join(", ")} naar het niveau van de hoofdcampagne, of de prioriteit terug naar die van ${mech.slice(0, 3).map((m) => `"${m.paar.hoofd}"`).join(", ")}`,
-            waarom: "De nieuwe campagnes staan op een hogere Shopping-prioriteit dan de hoofdcampagnes en bieden te laag om te vertonen: het verkeer dat ze vangen, verliest het account",
+            ingreep: `Bevestigen of de Catch-opzet bewust is; zo niet, het bod van de productgroepen in ${mech.slice(0, 3).map((m) => `"${m.paar.nieuw}"`).join(", ")} naar een realistische ondergrens (het niveau van de hoofdcampagne), of de prioriteit gelijk aan die van ${mech.slice(0, 3).map((m) => `"${m.paar.hoofd}"`).join(", ")}`,
+            waarom: "De nieuwe campagnes staan op een hogere Shopping-prioriteit dan de hoofdcampagnes en worden zelf nauwelijks vertoond: het verkeer dat ze vangen, verliest het account",
             verwachtEffect: "De hoofdcampagnes krijgen hun veilingen terug; geen bedrag te noemen",
             risico: "Laag: een bod of prioriteit terugzetten is met één wijziging terug te draaien",
             wanneer: "nu, na de bevestiging",
-            laag: "structuur",
-            waaromNuZo: `Gemeten: ${vast}`,
+            // Jury maandrun 17 december 2026, verbeterpunt 5: een bod of een prioriteit is bijsturing, geen herbouw; en
+            // een vastgesteld mechanisme staat in de top drie (voorrang), niet als aanvulling achteraan.
+            laag: "bijsturing",
+            voorrang: true,
+            waaromNuZo: `Gemeten: ${mech.slice(0, 3).map((m) => catchVaststelling(m, blad.valuta, false)).join(". ")}`,
             conflicten: [],
             bijSucces: "De geschikte vertoningen van de hoofdcampagnes herstellen",
             bijMislukking: "De vorige prioriteit en het vorige bod terugzetten",

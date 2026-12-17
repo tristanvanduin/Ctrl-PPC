@@ -335,6 +335,18 @@ export function kiesActies(opts: {
     rijen.unshift(rij);
     lot.push(`${d.id} "${k.object}": toegevoegd bovenaan (laag meting)`);
   }
+  // Jury maandrun 17 december 2026, verbeterpunt 5: een vastgesteld mechanisme (de Catch-opzet) staat altijd in de tabel,
+  // direct na de meting: in de top drie, niet als aanvulling achteraan of in de overloop.
+  const voorrang = new Set<Actierij>();
+  for (const { d, k } of kandidaten.filter((x) => x.k.voorrang)) {
+    if (gedekt(k)) { for (const r of rijen) if (gelijk(r.campagne, k.object)) { voorrang.add(r); beschermd.add(r); } continue; }
+    if (!maakRuimte(`een vastgesteld mechanisme (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
+    const rij = naarRij(d, k);
+    beschermd.add(rij);
+    voorrang.add(rij);
+    rijen.push(rij);
+    lot.push(`${d.id} "${k.object}": toegevoegd met voorrang (vastgesteld mechanisme)`);
+  }
   // C3 (R13, T05): pauzeren of afschalen is nooit de enige remarketingactie. Staat er een afbouw van een
   // remarketingcampagne in de tabel, dan komt de opbouw erbij, ook boven het minimum en bij vijf in plaats
   // van een rij buiten de keten (maakRuimte); de afbouw zelf blijft staan, want juist het paar telt.
@@ -371,11 +383,14 @@ export function kiesActies(opts: {
   for (let i = 0; i < rijen.length; i++) {
     const r = legLangsEigenRegels(rijen[i], { verboden, naPiek, diagnoses: opts.diagnoses });
     if (beschermd.has(rijen[i])) beschermd.add(r.rij);
+    if (voorrang.has(rijen[i])) voorrang.add(r.rij);
     rijen[i] = r.rij;
     lot.push(...r.notities);
   }
   // C2: in de volgorde van de lagen; wat na de vijfde valt, is de latere laag.
-  const gesorteerd = sorteerOpLaag(rijen);
+  const opLaag = sorteerOpLaag(rijen);
+  // Voorrang direct na de meting (verbeterpunt 5).
+  const gesorteerd = [...opLaag.filter((r) => r.laag === "meting"), ...opLaag.filter((r) => r.laag !== "meting" && voorrang.has(r)), ...opLaag.filter((r) => r.laag !== "meting" && !voorrang.has(r))];
   for (const r of gesorteerd.slice(MAX_ACTIES)) lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): niet opgenomen, al ${MAX_ACTIES} acties (laag ${LAAG_NAAM[r.laag]})`);
   const gekozen = gesorteerd.slice(0, MAX_ACTIES);
   const wijzigingen = opts.diagnoses.filter((d) => d.detector === "wijzigingen" && d.uitkomst === "oranje");
@@ -393,9 +408,31 @@ export function kiesActies(opts: {
     if (metingIndex >= 0 && metingIndex !== i && (r.laag === "bijsturing" || r.laag === "structuur")) {
       conflicten.push(`Stuurt op de kolom Conversies, die actie ${metingIndex + 1} (meting) verandert: lees het effect niet over die overgang heen`);
     }
-    return { ...r, wanneer: na && !/\bna actie\b/i.test(r.wanneer) ? `${na}; ${r.wanneer}` : r.wanneer, conflicten: [...new Set(conflicten)] };
+    // Verbeterpunt 5: samenvoegen van campagnes die de Catch-opzet afknijpt, wacht op die opzet; hun cijfers zijn nu die
+    // van een campagne zonder haar verkeer.
+    const catchWacht = samenvoegenWachtOpCatch(r, opts.diagnoses);
+    if (catchWacht) conflicten.push(catchWacht.conflict);
+    const wanneer = na && !/\bna actie\b/i.test(r.wanneer) ? `${na}; ${r.wanneer}` : r.wanneer;
+    return { ...r, wanneer: catchWacht ? `${catchWacht.wanneer}; ${wanneer}` : wanneer, conflicten: [...new Set(conflicten)] };
   });
   return { rijen: uit, lot, geweigerd, vragen: [...new Set(biedVragen)] };
+}
+
+const SAMENVOEGEN = /\b(?:samenvoeg\w*|voeg\w*\s+(?:\w+\s+){0,6}samen|bundel\w*|portfoliostrategie|consolid\w*)\b/i;
+
+/**
+ * Een samenvoeging die een hoofdcampagne van een vastgestelde Catch-opzet raakt (diagnose met catchOpzet): wacht tot die
+ * opzet is rechtgezet. Null als de rij geen samenvoeging is of geen van die campagnes raakt. Zuiver.
+ */
+export function samenvoegenWachtOpCatch(r: Pick<Actierij, "campagne" | "ingreep">, diagnoses: readonly Diagnose[]): { wanneer: string; conflict: string } | null {
+  if (!SAMENVOEGEN.test(r.ingreep)) return null;
+  const tekst = `${r.campagne} ${r.ingreep}`.toLowerCase();
+  const hoofd = diagnoses.flatMap((d) => d.catchOpzet?.hoofd ?? []).filter((h) => tekst.includes(h.toLowerCase()));
+  if (hoofd.length === 0) return null;
+  return {
+    wanneer: "pas nadat de Catch-opzet is rechtgezet of als bewust bevestigd",
+    conflict: `Hangt af van de Catch-opzet: ${hoofd.map((h) => `"${h}"`).join(", ")} verliest nu verkeer aan een campagne op een hogere prioriteit; eerst die vraag, dan pas samenvoegen`,
+  };
 }
 
 /**
