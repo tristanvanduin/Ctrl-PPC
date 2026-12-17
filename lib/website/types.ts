@@ -170,3 +170,7 @@ export interface WebsiteAuditResultaat {
   /** Waarom er minder gemeten is dan bedoeld (tijdbudget, crawl-delay), of null. */
   beperking: string | null;
 }
+
+/** De redenen van #7 zonder (genoeg) concurrenten; de app verwijst dan naar het invoerveld (vraagtOmConcurrenten). */
+export const GEEN_CONCURRENTEN = "geen concurrenten opgegeven";
+export const EEN_CONCURRENT = "maar één concurrent opgegeven";

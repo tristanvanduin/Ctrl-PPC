@@ -23,7 +23,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve, isAbsolute } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { KLANTFEITEN_TABEL, klantfeitTekst, klantfeitUitRij, planKlantfeiten, rijenUitInvoer, type Klantfeit } from "../../lib/memory/klantfeiten";
+import { KLANTFEITEN_TABEL, KLANTFEITEN_ZET_FUNCTIE, klantfeitTekst, klantfeitUitRij, planKlantfeiten, rijenUitInvoer, type Klantfeit } from "../../lib/memory/klantfeiten";
 import { ontbreektTabel } from "../../lib/util/ontbrekende-tabel";
 import { functieOntbreekt } from "../../lib/analysis/uitsluitingen-telling";
 
@@ -98,6 +98,6 @@ async function main(): Promise<void> {
 }
 
 /** De schrijffunctie van migratie 129: afsluiten, vervangen en invoegen in één transactie. */
-export const ZET_FUNCTIE = "klantfeiten_zet";
+export const ZET_FUNCTIE = KLANTFEITEN_ZET_FUNCTIE;
 
 if (require.main === module) main().catch((e: unknown) => stop(e instanceof Error ? e.message : String(e)));

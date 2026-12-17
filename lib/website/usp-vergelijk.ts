@@ -7,7 +7,7 @@
 
 import { uspsOp } from "./controles";
 import { USP_CATEGORIEEN, type UspCategorie } from "./signalen";
-import { NIET_LEESBAAR_TEKST, type Bewijs, type NietLeesbaarReden, type PaginaFeiten, type WebsiteOordeel } from "./types";
+import { EEN_CONCURRENT, GEEN_CONCURRENTEN, NIET_LEESBAAR_TEKST, type Bewijs, type NietLeesbaarReden, type PaginaFeiten, type WebsiteOordeel } from "./types";
 
 export const MIN_CONCURRENTEN = 2;
 export const MAX_CONCURRENTEN = 3;
@@ -73,7 +73,7 @@ export function vergelijkUsps(invoer: {
 }): WebsiteOordeel {
   const nb = (t: string): WebsiteOordeel => ({ punt: 7, score: "niet_beoordeeld", toelichting: t, bewijs: [] });
   if (invoer.concurrenten.length < MIN_CONCURRENTEN) {
-    return nb(`Niet beoordeeld: ${invoer.concurrenten.length === 0 ? "geen concurrenten opgegeven" : "maar één concurrent opgegeven"}; vul 2-3 concurrent-URL's in bij de klant.`);
+    return nb(`Niet beoordeeld: ${invoer.concurrenten.length === 0 ? GEEN_CONCURRENTEN : EEN_CONCURRENT}; vul 2-3 concurrent-URL's in bij de klant.`);
   }
   if (invoer.usps.score === "niet_beoordeeld") return nb("Niet beoordeeld: de USP's van de klant zelf konden niet worden gemeten (zie #8).");
   const gemeten = invoer.concurrenten.filter((c) => c.feiten);

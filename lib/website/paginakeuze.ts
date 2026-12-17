@@ -79,7 +79,8 @@ export interface Startkeuze {
   reden: string | null;
 }
 
-function urlsUit(waarde: unknown): string[] {
+/** De adressen uit final_urls: een lijst, of een JSON-string met een lijst (zo staan ze in ads_creative_performance). */
+export function urlsUit(waarde: unknown): string[] {
   if (Array.isArray(waarde)) return waarde.filter((x): x is string => typeof x === "string");
   if (typeof waarde === "string") {
     const s = waarde.trim();
