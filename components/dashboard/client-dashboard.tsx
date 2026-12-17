@@ -1032,9 +1032,11 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
         // Eén blok met kleine tussenruimtes, zodat het eerste kerncijfer hoog staat: de merkregel met
         // de periodekiezer ernaast (was: een hero van 94 px en een eigen rij voor de kiezer), de
         // tabbladen, en dan de kaarten, de tegels en de grafiek. De bronrij (live of demo,
-        // conversielag, sync) staat eronder in plaats van erboven: de datastand staat al per kanaal
-        // op de kaarten, en de rij kostte vierenvijftig pixels boven het eerste cijfer. Hij is er
-        // nog, met dezelfde knop.
+        // conversielag, datastand, sync) staat direct onder de merkregel, zoals in de vertrouwde
+        // weergave: hij stond eerst onder de kaarten, de tegels en de grafiek, en daar zag de
+        // platformbeheerder de Sync-knop niet meer ("ik zag deze alleen toen ik het knopje omzette",
+        // 17 december 2026). Alleen hij ziet de rij (statusrijZichtbaar), dus de pixels boven het
+        // eerste cijfer kosten een gebruiker niets.
         <div className="space-y-2">
           {/* relative: op een telefoon hangt de eenmalige hint van de knop onder deze rij (pagina-aanpassen.tsx). */}
           <div data-kopregel className="relative flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -1045,6 +1047,7 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
             <div className="order-3 flex flex-wrap items-center justify-end gap-2 max-sm:w-full sm:order-2">{periodeKiezer}</div>
             {aanpasKnop}
           </div>
+          {bronrij}
           {geenDataMelding}
           {/* Een schuifbaar vak: de tabbalk mag breder zijn dan een telefoon zonder dat de pagina
               zelf opzij schuift. B20 (visuele ronde, #55): met een vervaging aan de kant waar nog
@@ -1083,7 +1086,6 @@ export function ClientDashboard({ client: clientVanPagina, bewaardeWeergave = nu
           {activeTab === "dashboard" && voorstelbalk}
           {/* Dezelfde regel als in de vertrouwde weergave: de tegels lezen het account, niet de beurs. */}
           {!clientData.error && <GeenBeursfilter geo={geoClone} tekst={beursmelding?.tekst ?? null} />}
-          {bronrij}
         </div>
       ) : (
         // ── De vertrouwde weergave: precies zoals hij was, met alleen de schakelaar erbij ──

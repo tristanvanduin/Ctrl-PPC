@@ -4,7 +4,8 @@
 //   R  POST /api/sync weigert een niet-platformbeheerder met 403, server-side (lib/sync/sync-recht.ts);
 //      het CRON_SECRET blijft een doorgang en een 401/403 van de toegangscheck gaat ongewijzigd terug.
 //   S  De statusrij (bron, conversielag, datastand, sync) rendert niet voor een gewone gebruiker en
-//      wel voor de platformbeheerder; ook niet zolang de rol nog laadt. De syncbadge zelf ook niet.
+//      wel voor de platformbeheerder; ook niet zolang de rol nog laadt. De syncbadge zelf ook niet. In beide
+//      weergaven staat de rij in de kop, direct onder de merkregel (S6).
 //   K  Instellingen: het accountkaartje heeft zonder onSync geen knop "Nu synchroniseren".
 //   L  De conversielag staat als zin in de uitleg bij de kerncijfers, niet meer als chip.
 //   P  De platformbeheerder: de regels en meldingen uit de syncstatus (bel en Beheer).
@@ -91,6 +92,31 @@ async function main() {
     const dash = zonderCommentaar(lees("components/dashboard/client-dashboard.tsx"));
     check("S5 het dashboard gebruikt StatusRij met statusrijZichtbaar(toegang), in beide weergaven (één bronrij)", /zichtbaar=\{statusrijZichtbaar\(toegang\)\}/.test(dash) && (dash.match(/\{bronrij\}/g) ?? []).length === 2);
     check("S5 ... en heeft geen eigen chips meer", !dash.includes("Conversielag:") && !dash.includes("Live data uit") && !dash.includes("<SyncStatusBadge"));
+
+    // S6 (17 december 2026): "Ik mis de sync knop in de nieuwe weergave, ik zag deze alleen toen ik het knopje
+    // omzette." In de nieuwe weergave (sinds 16 december de standaard) stond de rij onder de kaarten, de tegels en
+    // de grafiek. Nu in BEIDE weergaven in de kop, direct onder de merkregel en vóór de tabbladen, onvoorwaardelijk
+    // (de enige regel is statusrijZichtbaar(toegang) binnen StatusRij, uit useAccess).
+    const begin = dash.indexOf("{nieuweWeergave ? (");
+    const midden = dash.indexOf(") : (", begin);
+    const eind = dash.indexOf("</>\n      )}", midden);
+    check("S6 de kop kiest tussen twee takken", begin > 0 && midden > begin && eind > midden, `${begin} / ${midden} / ${eind}`);
+    const nieuw = dash.slice(begin, midden);
+    const oud = dash.slice(midden, eind);
+    for (const [naam, tak] of [["nieuwe", nieuw], ["vertrouwde", oud]] as const) {
+      const plek = tak.indexOf("{bronrij}");
+      const kopregel = tak.indexOf("data-kopregel");
+      const tussen = tak.slice(kopregel, plek);
+      check(`S6 ${naam} weergave: de bronrij precies één keer, los (geen eigen voorwaarde)`, (tak.match(/\{bronrij\}/g) ?? []).length === 1 && /\n\s*\{bronrij\}\n/.test(tak));
+      check(`S6 ${naam} weergave: direct onder de merkregel (de kopregel sluit, dan de rij), vóór de tabbladen`, kopregel > 0 && plek > kopregel && plek < tak.indexOf("{tabnav}")
+        && /\{aanpasKnop\}\s*<\/div>\s*$/.test(tussen) && !/\{geenDataMelding\}|\{tabnav\}|<OverzichtBovenkant|voorstelbalk/.test(tussen), `kopregel ${kopregel}, bronrij ${plek}`);
+    }
+    const nieuwPlek = nieuw.indexOf("{bronrij}");
+    check("S6 nieuwe weergave: boven de kaarten, de tegels en de grafiek (OverzichtBovenkant) en de voorstelbalk",
+      nieuwPlek >= 0 && nieuwPlek < nieuw.indexOf("<OverzichtBovenkant") && nieuwPlek < nieuw.indexOf("&& voorstelbalk}"));
+    check("S6 de bronrij hangt niet af van de weergave of het tabblad: alleen statusrijZichtbaar(toegang) uit useAccess",
+      /const toegang = useAccess\(\);/.test(dash)
+      && /const bronrij = clientData\.source === "api" && \(\s*<StatusRij\s+zichtbaar=\{statusrijZichtbaar\(toegang\)\}/.test(dash));
   }
 
   // ── K: Instellingen ──────────────────────────────────────────────────────────

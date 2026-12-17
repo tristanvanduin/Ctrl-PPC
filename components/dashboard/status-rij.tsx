@@ -1,6 +1,6 @@
 "use client";
 
-// De statusrij boven (vertrouwde weergave) of onder (nieuwe weergave) de tabbladen van een klant: bron
+// De statusrij boven de tabbladen van een klant, in beide weergaven direct onder de merkregel: bron
 // (live of demo), conversielag, de datastand en de syncbadge met de knop.
 //
 // ALLEEN VOOR EEN PLATFORMBEHEERDER (besluit eigenaar 10 december 2026). "Live data uit Google Ads",
