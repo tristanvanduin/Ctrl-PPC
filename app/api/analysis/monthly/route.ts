@@ -160,7 +160,7 @@ import { poortVoorAnalyse, bewaakUitvoer, metExtraOordeel } from "@/lib/sync/vol
 import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
 import { zoektermenJaarOpJaar } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
 import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
-import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen } from "@/lib/analysis/maandrapport";
+import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen, haalBreuktaalWeg, breuktaalWegMelding, geblokkeerdeTekst } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
 import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
@@ -4164,8 +4164,15 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Is de kern na de cijferpoort weg (de synthese of alle acties), dan wordt er niet geleverd: AC-21
     // blokkeert, en de platformbeheerder krijgt een melding (hieronder, bij de blokkade).
     const kernOordeel = beoordeelKern({ synthese: synthesePoort, stappen: cijferpoortRapporten.filter((r) => r.stap !== 13) });
+    // K9: een onterechte breukzin in de modeltekst gaat eruit (zoals de cijferpoort en de tekstpoort dat doen) en het rapport
+    // wordt geleverd; alleen als er daarna geen modeltekst meer over is, blokkeert K9. Wat de code tussen de merktekens
+    // schrijft (de jaarregel met de kanttekening over een meetbreuk), telt nooit (hertest 17 december 2026).
+    const breukWeg = haalBreuktaalWeg(structured.deliverable_markdown, { maandreeks, breukBevestigd: breukBevestigd(diagnoses) });
+    structured.deliverable_markdown = breukWeg.tekst;
+    const rapportHersteld = breukWeg.weg.length > 0 && !breukWeg.kernWeg ? [breuktaalWegMelding(breukWeg.weg, false)] : [];
     const rapportFouten = [
       ...(kernOordeel.teRedden ? [] : [`Cijferpoort: de kern is niet te redden (${kernOordeel.redenen.join("; ")})`]),
+      ...(breukWeg.kernWeg ? [breuktaalWegMelding(breukWeg.weg, true)] : []),
       ...keurMaandrapport(structured.deliverable_markdown, {
         stappenZonderData: legeStappen,
         stapStatussen: parsedSteps.map((step) => ({ stap: step.stepNumber, status: step.status })),
@@ -4185,6 +4192,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       expectedCheckpointCount: adapter.expectedCheckpointCount,
       deliverableMarkdown: structured.deliverable_markdown,
       rapportFouten,
+      rapportHersteld,
       narrativeSteps: googleNarrativeSteps,
       recommendations: structured.recommendations,
       tasks: structured.tasks,
@@ -4225,6 +4233,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       analysis_date: analysisDate,
       // Per stap wat de cijferpoort herstelde en weggooide, met de regel-ids (blok B1).
       cijferpoort: cijferpoortSamenvatting(cijferpoortRapporten, kernOordeel),
+      // K9: de breukzinnen die uit de modeltekst zijn gehaald (blok hierboven), met het woord.
+      breuktaal_weg: breukWeg.weg.slice(0, 12).map((w) => ({ woord: w.woord, zin: w.zin.slice(0, 240) })),
       // De diagnoses (blok B2) met hun bewijs, wat de diagnosepoort weghaalde, en de keuze van de acties.
       diagnoses: diagnoses.map((d) => ({ id: d.id, regel: d.regel, detector: d.detector, uitkomst: d.uitkomst, label: d.label, bewijs: d.bewijs, campagnes: d.campagnes ?? [], aanname: d.aanname ?? null })),
       diagnosepoort: diagnosepoortRapporten.map((r) => ({
@@ -4296,6 +4306,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
           sop_type: adapter.sopTypeKey,
           quality_gate: qualityGate,
           structured_saved: false,
+          // De tekst die niet geleverd werd, met de redenen: op 17 december was niet te zien welke zin K9 tegenhield.
+          geblokkeerde_tekst: geblokkeerdeTekst(structured.deliverable_markdown, qualityGate.blocking_reasons),
         },
         partialOutputExists: true,
       });

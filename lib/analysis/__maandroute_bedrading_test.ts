@@ -93,7 +93,7 @@ check("en de stapvalidatie keurt hem goed", validatie.valid, validatie.errors.jo
 
 console.log("\nAanbevelingen, keuring en telling");
 check("de eindaanbevelingen komen uit de stapacties", /stapacties: \{\s*stappenZonderData: steps\.filter\(\(step\) => step\.model === "runtime-fallback"\)/.test(src));
-check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = \[[\s\S]{0,200}\.\.\.keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*narrativeSteps: googleNarrativeSteps/.test(src));
+check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = \[[\s\S]{0,400}\.\.\.keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*(?:rapportHersteld,\s*\n\s*)?narrativeSteps: googleNarrativeSteps/.test(src));
 // Ronde 3: het klantdocument is het berekende deel plus per stap één alinea; de stappenbijlage is het technische deel.
 check("de samenvatting staat bovenaan, tussen de berekend-merktekens, de stappen kort eronder", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), stapAlineas\(/.test(src));
 check("de stappenbijlage gaat naar het technische deel, vóór full opgeslagen", /technischMarkdown = nabewerkMaandrapport\(\[STAPPEN_KOP, structured\.deliverable_markdown\]/.test(src) && src.indexOf('section: "technisch"') > 0 && src.indexOf('section: "technisch"') < src.indexOf('section: "full"'));

@@ -30,7 +30,7 @@
 // Meubelvoorbeeld.com, "€28.758" bij een euroklant, en zonder teken als de valuta onbekend is.
 
 import type { MaandreeksAnalyse, TypeYoy } from "@/lib/analysis/maandreeks";
-import { vindOnterechteBreuktaal } from "@/lib/analysis/maandreeks";
+import { breukClaims, breuktaalToegestaan, vindOnterechteBreuktaal } from "@/lib/analysis/maandreeks";
 import { bevatWeekclaim, zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
 import { metValutateken, normaliseerValuta } from "@/lib/format/bedrag";
 import { corrigeerMomClaims, type CampagneMom } from "@/lib/analysis/maand-logtoets";
@@ -269,9 +269,10 @@ export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[
   }
 
   // K9
-  // Bevestigt de breukdetector (lib/analysis/maand-v3/diagnose.ts, A-02) een breuk, dan mag het woord.
-  const breuk = ctx.breukBevestigd === true ? [] : vindOnterechteBreuktaal(markdown, ctx.maandreeks ?? null);
-  if (breuk.length > 0) fouten.push(`K9 breuktaal binnen de spreiding (${breuk.length} zin(nen)), bv. "${breuk[0].slice(0, 90)}".`);
+  // Bevestigt de breukdetector (lib/analysis/maand-v3/diagnose.ts, A-02) een breuk, dan mag het woord. Alleen
+  // modeltekst: wat de code tussen de merktekens berekent, telt niet (zie onterechteBreukzinnen).
+  const breuk = onterechteBreukzinnen(markdown, ctx);
+  if (breuk.length > 0) fouten.push(`K9 breuktaal binnen de spreiding (${breuk.length} zin(nen)), bv. "${zinRondWoord(breuk[0].zin, breuk[0].woord)}" (woord: "${breuk[0].woord}").`);
 
   // K10
   if (ctx.weekdataPerEntiteit === false) {
@@ -295,6 +296,124 @@ export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[
   }
 
   return fouten;
+}
+
+// ── K9: breuktaal alleen in modeltekst, en weghalen in plaats van blokkeren ─────────────────────
+//
+// De hertest van 17 december 2026 leverde niets op: K9 blokkeerde op drie zinnen die de CODE schreef. Bij een
+// conversieactie die uit de kolom Conversies is gehaald, zet renderKlantFormat achter de jaarregel "(kanttekening: de
+// vergelijking loopt over een meetbreuk ...)", en de breuk- en mixdiagnose noemen in de bijlage dezelfde meetbreuk.
+// "meetbreuk" staat in BREUKTAAL; het woord stond voorbij teken 90, dus de melding toonde alleen het begin van de
+// jaarregel. Nu: (a) wat tussen de merktekens <!-- berekend:... --> staat, telt niet; (b) de melding toont de zin
+// rond het woord en noemt het woord; (c) de route haalt een onterechte breukzin uit de modeltekst (haalBreuktaalWeg)
+// en levert het rapport, en blokkeert alleen als er daarna geen modeltekst meer over is.
+// Toets: lib/analysis/__k9_maandkeuring_test.ts.
+
+const BEREKEND_BLOK = /<!-- berekend:([a-z0-9_-]+) -->[\s\S]*?<!-- \/berekend:\1 -->/g;
+
+/** De markdown in stukken: berekend (tussen de merktekens, door de code geschreven) of modeltekst. */
+function stukken(markdown: string): Array<{ tekst: string; berekend: boolean }> {
+  const uit: Array<{ tekst: string; berekend: boolean }> = [];
+  let vanaf = 0;
+  for (const m of markdown.matchAll(BEREKEND_BLOK)) {
+    const i = m.index ?? 0;
+    if (i > vanaf) uit.push({ tekst: markdown.slice(vanaf, i), berekend: false });
+    uit.push({ tekst: m[0], berekend: true });
+    vanaf = i + m[0].length;
+  }
+  if (vanaf < markdown.length) uit.push({ tekst: markdown.slice(vanaf), berekend: false });
+  return uit;
+}
+
+export interface BreukZin { zin: string; woord: string }
+
+type BreukContext = Pick<KeuringContext, "maandreeks" | "breukBevestigd">;
+
+function breukToegestaan(ctx: BreukContext): boolean {
+  return ctx.breukBevestigd === true || breuktaalToegestaan(ctx.maandreeks ?? null);
+}
+
+/** De zinnen in de MODELTEKST die een breuk claimen terwijl dat hier niet mag, met het eerste breukwoord. */
+export function onterechteBreukzinnen(markdown: string, ctx: BreukContext): BreukZin[] {
+  if (breukToegestaan(ctx)) return [];
+  const model = stukken(markdown).filter((s) => !s.berekend).map((s) => s.tekst).join("\n");
+  return vindOnterechteBreuktaal(model, ctx.maandreeks ?? null).map((zin) => ({ zin, woord: breukClaims(zin)[0] ?? "" }));
+}
+
+/** Hooguit `max` tekens van de zin, rond het woord (de oude melding knipte op 90 en liet het woord weg). */
+export function zinRondWoord(zin: string, woord: string, max = 90): string {
+  if (zin.length <= max) return zin;
+  const i = Math.max(0, zin.toLowerCase().indexOf(woord.toLowerCase()));
+  const start = Math.max(0, Math.min(i - Math.floor((max - woord.length) / 2), zin.length - max));
+  const eind = Math.min(zin.length, start + max);
+  return `${start > 0 ? "…" : ""}${zin.slice(start, eind).trim()}${eind < zin.length ? "…" : ""}`;
+}
+
+const ZINGRENS = /(?<=[.!?])\s+/;
+// Een opsommingsteken en een vetgedrukte kop ("**Stap 1, Account.**") horen bij de regel, niet bij de zin.
+const REGELKOP = /^(\s*(?:[-*]|\d+\.)\s+)?(\*\*[^*]+\*\*\s*)?/;
+const isInhoud = (regel: string): boolean => {
+  const t = regel.trim();
+  return t !== "" && !t.startsWith("#") && !t.startsWith("<!--") && t.replace(REGELKOP, "").trim() !== "";
+};
+
+/**
+ * Haalt de onterechte breukzinnen uit de modeltekst; het berekende deel blijft ongewijzigd. Een regel waarvan niets
+ * overblijft, gaat weg. Een zin in een tabelrij (met "|") blijft staan: die rij is niet zonder schade te knippen, en
+ * K9 houdt hem dan tegen. `kernWeg`: er was modeltekst en er is er na het weghalen geen meer over; dan blokkeert de
+ * route (K9), anders wordt het rapport geleverd met de weggehaalde zinnen in de keuring.
+ */
+export function haalBreuktaalWeg(markdown: string, ctx: BreukContext): { tekst: string; weg: BreukZin[]; kernWeg: boolean } {
+  if (breukToegestaan(ctx)) return { tekst: markdown, weg: [], kernWeg: false };
+  const weg: BreukZin[] = [];
+  let inhoudVoor = 0, inhoudNa = 0;
+  const delen = stukken(markdown).map((s) => {
+    if (s.berekend) return s.tekst;
+    const regels: string[] = [];
+    for (const regel of s.tekst.split("\n")) {
+      if (isInhoud(regel)) inhoudVoor++;
+      const kop = regel.match(REGELKOP)?.[0] ?? "";
+      const zinnen = regel.slice(kop.length).split(ZINGRENS);
+      const blijft = zinnen.filter((zin) => {
+        const woord = zin.includes("|") ? undefined : breukClaims(zin)[0];
+        if (woord) weg.push({ zin: zin.trim(), woord });
+        return !woord;
+      });
+      if (blijft.length === zinnen.length) regels.push(regel);
+      else if (blijft.some((z) => z.trim() !== "")) regels.push(`${kop}${blijft.join(" ")}`);
+      // Anders: niets over van de regel, ook de kop niet.
+    }
+    const tekst = regels.join("\n").replace(/\n{3,}/g, "\n\n");
+    inhoudNa += tekst.split("\n").filter(isInhoud).length;
+    return tekst;
+  });
+  return { tekst: delen.join(""), weg, kernWeg: weg.length > 0 && inhoudVoor > 0 && inhoudNa === 0 };
+}
+
+/** De melding voor de keuring: wat er uit de modeltekst is gehaald (of, met kernWeg, waarom er niet geleverd wordt). */
+export function breuktaalWegMelding(weg: readonly BreukZin[], kernWeg: boolean): string {
+  const voorbeeld = weg[0] ? ` bv. "${zinRondWoord(weg[0].zin, weg[0].woord)}" (woord: "${weg[0].woord}")` : "";
+  return kernWeg
+    ? `K9 breuktaal binnen de spreiding: na het weghalen van ${weg.length} zin(nen) blijft er geen modeltekst over,${voorbeeld}.`
+    : `K9 breuktaal binnen de spreiding: ${weg.length} zin(nen) uit de modeltekst gehaald,${voorbeeld}.`;
+}
+
+// ── Geblokkeerde tekst bewaren ──────────────────────────────────────────────
+
+/** Hoeveel tekens van een geblokkeerde eindtekst in generation_jobs.metadata gaan. */
+export const MAX_GEBLOKKEERDE_TEKENS = 200_000;
+
+/**
+ * De eindtekst van een geblokkeerde maandrun met de redenen, voor generation_jobs.metadata (jsonb, geen migratie). Op
+ * 17 december was de geblokkeerde tekst nergens bewaard en was niet te zien welke zin K9 tegenhield.
+ */
+export function geblokkeerdeTekst(markdown: string, redenen: readonly string[]): { deliverable_markdown: string; redenen: string[]; afgekapt: boolean; tekens: number } {
+  return {
+    deliverable_markdown: markdown.slice(0, MAX_GEBLOKKEERDE_TEKENS),
+    redenen: [...redenen],
+    afgekapt: markdown.length > MAX_GEBLOKKEERDE_TEKENS,
+    tekens: markdown.length,
+  };
 }
 
 // ── Totalen van een run ─────────────────────────────────────────────────────

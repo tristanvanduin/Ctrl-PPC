@@ -91,6 +91,11 @@ export function validateMonthlyAcceptance(opts: {
    * bron onder elke aanbeveling gewoon doorheen.
    */
   rapportFouten?: string[];
+  /**
+   * Wat de keuring uit de eindtekst haalde in plaats van te blokkeren (K9: breukzinnen in de modeltekst). Staat in de
+   * detail van AC-21, ook als die slaagt.
+   */
+  rapportHersteld?: string[];
 }): AcceptanceReport {
   const { narrativeSteps, recommendations, tasks, coverage, findings, checkpointsRun, stepValidations = [], finalSop, stepCount = 13, expectedStepNumbers, expectedCheckpointCount = 3, deliverableMarkdown } = opts;
   const criteria: AcceptanceCriterionResult[] = [];
@@ -261,9 +266,10 @@ export function validateMonthlyAcceptance(opts: {
       id: "AC-21",
       label: "Eindtekst zonder sjabloon, herhaling, zelfscore of onterechte claims",
       passed: opts.rapportFouten.length === 0,
-      detail: opts.rapportFouten.length === 0
-        ? "De eindtekst doorstaat de keuring."
-        : opts.rapportFouten.slice(0, 6).join(" | "),
+      detail: [
+        opts.rapportFouten.length === 0 ? "De eindtekst doorstaat de keuring." : opts.rapportFouten.slice(0, 6).join(" | "),
+        ...(opts.rapportHersteld ?? []).slice(0, 3).map((h) => `Hersteld: ${h}`),
+      ].join(" | "),
     });
   }
 
