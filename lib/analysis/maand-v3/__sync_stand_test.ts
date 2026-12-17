@@ -25,7 +25,8 @@
 // catalogusDeel null, al_uitgesloten weg, isAutoApply zonder client_type, het feit van het aanbevolen budget weg).
 
 import { bouwFeitenblad, BASIS_AANBEVOLEN_BUDGET, BASIS_BIEDSTRATEGIE, type FeitenInvoer } from "./feitenblad";
-import { markeerVerouderdeMeta, META_NIET_MEER_ACTIEF } from "@/lib/analysis/actiepoort";
+import { markeerVerouderdeMeta } from "@/lib/analysis/actiepoort";
+import { NIET_INGESCHAKELD } from "@/lib/sync/campagne-metadata-stand";
 import { versteRijen, metGevuldeKolom, STAND_MAX_DAGEN } from "./sync-stand";
 import { BASIS_ADV_AFGEKEURD, BASIS_ASSET_AFGEKEURD, BASIS_ZW_QS_CTR, BASIS_LIJST_TE_KLEIN_GETARGET, BASIS_PMAX_ZT_OVERLAP, BASIS_PMAX_ZT_KOSTEN, markeerGetargeteLijsten, pmaxKostenOverlap } from "./diagnose-feiten";
 import { detectPmaxKannibalisatie } from "@/lib/signals/google-auction-competition";
@@ -294,7 +295,7 @@ console.log("R5 verouderde campagne-instellingen");
     .map((m): R => ({ updated_at: "2026-12-09T08:20:00Z", ...m }));
   const gemarkeerd = markeerVerouderdeMeta(meta);
   const kappa = gemarkeerd.find((m) => m.campaign_name === SHOP_KAPPA)!;
-  check("R5 een rij die de laatste sync niet meer opleverde: niet actief, biedstatus niet gemeten", kappa.serving_status === META_NIET_MEER_ACTIEF && kappa.bidding_strategy_system_status === null);
+  check("R5 een rij die de laatste sync niet meer opleverde: niet actief, biedstatus niet gemeten", kappa.serving_status === NIET_INGESCHAKELD && kappa.bidding_strategy_system_status === null);
   const strategieen = campagneStrategieen(gemarkeerd, [], "2026-11");
   check("R5 de meetdiagnose wordt niet rood op de oude MISCONFIGURED van een gepauzeerde campagne", meetSignalen({ instellingen: null, acties: [], strategieen, vandaag: "2026-12-10" }).rood.length === 0
     && meetSignalen({ instellingen: null, acties: [], strategieen: campagneStrategieen(meta, [], "2026-11"), vandaag: "2026-12-10" }).rood.length === 1);

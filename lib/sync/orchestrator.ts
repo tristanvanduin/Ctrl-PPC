@@ -151,6 +151,7 @@ import {
   bestaandeTabellen, heeftProductcampagne, opgeslagenPrijzen, prijzenUitProducten, productVenster, syncPakket1, PRODUCTEN_TABEL,
 } from "./pakket1";
 import { schrijfMetTerugval, zonderKolommen } from "./kolom-terugval";
+import { markeerNietTeruggekomen } from "./campagne-metadata-stand";
 // De zoekterm-query splitst rijen per match-type (segments.search_term_match_type); de
 // dedup verderop kent dat segment niet en zou een van de rijen weggooien MET zijn metrics.
 // Eerst optellen, dan pas dedupliceren.
@@ -1319,10 +1320,18 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
     // Elke nacht (niet in de wekelijkse laag, kop van lib/sync/wekelijkse-laag.ts).
     // Pakket 1 (migratie 135): biedstatus, primaire status, experiment, looptijd, locatie-instelling, Shopping-instellingen
     // en het budget (gedeeld, periode, aanbevolen); zonder 135 eerst zonder die kolommen, zonder 134 ook zonder die van 134.
-    syncDataset("ads_campaign_metadata", () => schrijfMetTerugval("ads_campaign_metadata", "migratie 134/135",
-      metaRaw.map((cm) => campagneMetaRij(cm, clientId)),
-      (rijen) => upsertBatch(supabase, "ads_campaign_metadata", rijen, "client_id,campaign_id"),
-      [(r) => zonderKolommen(r, CAMPAGNE_META_KOLOMMEN_135), (r) => zonderKolommen(r, [...CAMPAGNE_META_KOLOMMEN_135, "bidding_target_bron", "bidding_strategy_resource"])])),
+    // Daarna de rijen die NIET terugkwamen markeren (gepauzeerd of verwijderd; lib/sync/campagne-metadata-stand.ts): de
+    // vraag kent alleen ENABLED, en een upsert liet een gepauzeerde campagne als SERVING staan (jury 17 december 2026).
+    // Alleen na een geslaagde schrijfactie: dan is metaRaw de volledige lijst (een mislukte vraag gooit de hele run).
+    syncDataset("ads_campaign_metadata", async () => {
+      const n = await schrijfMetTerugval("ads_campaign_metadata", "migratie 134/135",
+        metaRaw.map((cm) => campagneMetaRij(cm, clientId)),
+        (rijen) => upsertBatch(supabase, "ads_campaign_metadata", rijen, "client_id,campaign_id"),
+        [(r) => zonderKolommen(r, CAMPAGNE_META_KOLOMMEN_135), (r) => zonderKolommen(r, [...CAMPAGNE_META_KOLOMMEN_135, "bidding_target_bron", "bidding_strategy_resource"])]);
+      const m = await markeerNietTeruggekomen(supabase as never, clientId, metaRaw.map((cm) => cm.campaignId));
+      if (m.fout) logger.warn(`[sync] campagnes van ${clientId} die niet meer ingeschakeld zijn, niet gemarkeerd: ${m.fout}`);
+      return n;
+    }),
   ]);
 
   // Dimensional tables
@@ -1718,8 +1727,8 @@ async function syncClientRun(opts: SyncOptions): Promise<SyncResult> {
 
   // De campagnes voor het uitvouwen van de accountlijst (hieronder): alleen nodig als de uitsluitingen deze run
   // opgehaald worden, er een accountlijst is, en het maandvenster kort is (de maandlaag): dan mist campaignsRaw de
-  // gepauzeerde campagnes zonder cijfers in de laatste maanden. NIET uit ads_campaign_metadata: die tabel wordt alleen
-  // ge-upsert en nooit opgeschoond, dus daar staan ook verwijderde campagnes (review stap "Weeklaag", punt 5); de
+  // gepauzeerde campagnes zonder cijfers in de laatste maanden. NIET uit ads_campaign_metadata: daar staan ook verwijderde
+  // campagnes (sinds 17 december 2026 gemarkeerd als NIET_INGESCHAKELD, niet weggehaald; review stap "Weeklaag", punt 5); de
   // actieve komen elke nacht vers uit metaRaw. Zie opgeslagenGepauzeerd.
   // De campagnemaanden over 14 maanden (startDate), ook op een historienacht (24 maanden, planHistorie): de lijst
   // geldt voor de campagnes uit het venster, en dat venster hoort niet van het soort nacht af te hangen (review
