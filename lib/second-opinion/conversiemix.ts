@@ -136,6 +136,10 @@ export interface ActieInfo {
   ga4EventName?: string | null;
   /** Wanneer de actie zijn laatste conversie(verzoek) kreeg (last_request_at); null of afwezig als onbekend. */
   laatsteVerzoekOp?: string | null;
+  /** De ingestelde standaardwaarde per conversie (ads_conversion_actions.default_value); null of afwezig als onbekend. */
+  standaardWaarde?: number | null;
+  /** Gebruikt de actie altijd de standaardwaarde (always_use_default_value)? */
+  altijdStandaard?: boolean;
 }
 
 export interface ActieMaandRij {

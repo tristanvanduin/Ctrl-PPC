@@ -232,9 +232,16 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
     const soort = (t: ZoektermRij) => soortZoekterm(t.search_term, t.campaign_name, merk);
     const nul = vanType.filter((t) => (Number(t.conversions) || 0) === 0 && (Number(t.cost) || 0) > 0);
     const boven = nul.filter(metBewijs);
-    const kandidaten = boven.filter((t) => soort(t) === "overig").sort((a, b) => b.cost - a.cost);
+    // Uitsluiten, het bedrag, het aandeel en het oordeel alleen over de campagnes die nu aan staan (review 17 december
+    // 2026: de termen van een gepauzeerde campagne kwamen met de dekking ook in het uitsluitingsadvies; een uitsluiting op
+    // een campagne die uit staat, bespaart niets). De dekking blijft over alle campagnes met kosten in het venster.
+    const weg = new Set(inv.nietMeerAan ?? []);
+    const nuAan = (t: ZoektermRij) => !weg.has(t.campaign_name);
+    const kandidaten = boven.filter((t) => soort(t) === "overig" && nuAan(t)).sort((a, b) => b.cost - a.cost);
     const kandKosten = kandidaten.reduce((s, t) => s + t.cost, 0);
-    aandeel = kandKosten / typeKosten;
+    const aanKosten = weg.size > 0 ? vanType.filter(nuAan).reduce((s, t) => s + (Number(t.cost) || 0), 0) : typeKosten;
+    aandeel = aanKosten > 0 ? kandKosten / aanKosten : 0;
+    const wegKandidaten = boven.filter((t) => soort(t) === "overig" && !nuAan(t));
     // De drempel als bedrag: bij nul conversies is er bewijs vanaf kosten van -ln(maxKans) x de CPA (~3x).
     const drempel = cpa != null ? cpa * -Math.log(DREMPELS.bewijsMaxKans) : null;
     // Alleen generieke termen kunnen een uitsluitingskandidaat worden; de drempel gaat dus over die.
@@ -245,9 +252,12 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
     delen.push(
       `Zoektermen ${inv.vensterKort} (${typeLabel}, ${getal(vanType.length)} termen, ${inv.geld(typeKosten)} kosten): ` +
       `${kandidaten.length} term(en) zonder geregistreerde conversie met bewijs (${drempelTekst}), ` +
-      `samen ${inv.geld(kandKosten)} (${Math.round(aandeel * 100)}% van de ${typeLabel}-kosten).` +
+      `samen ${inv.geld(kandKosten)} (${Math.round(aandeel * 100)}% van de ${typeLabel}-kosten${weg.size > 0 ? " van de campagnes die nu aan staan" : ""}).` +
       (kandidaten.length > 0 ? ` Grootste: ${kandidaten.slice(0, 3).map((t) => `"${t.search_term}" (${inv.geld(t.cost)})`).join(", ")}.` : ""),
     );
+    if (wegKandidaten.length > 0) {
+      delen.push(`Daarnaast ${wegKandidaten.length} term(en) met bewijs in campagnes die nu niet meer aan staan (${inv.geld(wegKandidaten.reduce((s, t) => s + t.cost, 0))}): geen uitsluiting nodig zolang die uit staan; neem ze mee als de campagne weer aan gaat.`);
+    }
     if (drempel != null && duurste && duurste.cost < drempel) {
       delen.push(`Geen enkele generieke term zonder conversie haalt de drempel (de duurste kost ${inv.geld(duurste.cost)}): met dit volume is per term niets te bewijzen.`);
     }
@@ -280,7 +290,7 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
     campagnewoordAandeel = cwBewijs ? cwBoven / typeKosten : 0;
     const nietGeteld: string[] = [];
     if (eigenMerk.length > 0 && Math.round(eigenMerkKosten) >= 1) nietGeteld.push(`${eigenMerk.length} eigen-merkterm(en) zonder conversie (${inv.geld(eigenMerkKosten)}; dat is een landingsvraag, geen uitsluiting)`);
-    const onder = nul.filter((t) => !metBewijs(t) && soort(t) === "overig").sort((a, b) => b.cost - a.cost);
+    const onder = nul.filter((t) => !metBewijs(t) && soort(t) === "overig" && nuAan(t)).sort((a, b) => b.cost - a.cost);
     if (onder.length > 0) nietGeteld.push(`${getal(onder.length)} term(en) onder de drempel van het bewijs, te volgen (grootste: ${onder.slice(0, 3).map((t) => `"${t.search_term}" (${inv.geld(t.cost)})`).join(", ")})`);
     if (nietGeteld.length > 0) delen.push(`Niet meegeteld: ${nietGeteld.join(" en ")}.`);
     if (campagnewoord.length > 0 && cwKosten > 0) {

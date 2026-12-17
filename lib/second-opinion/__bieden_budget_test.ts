@@ -226,7 +226,10 @@ async function main() {
   const b12 = b.rij(12).comments;
   check("Kookwinkel #12: boven het eigen doel en budget weegt zwaarder: kandidaat", /Rendabel genoeg voor meer budget: Pannen PMax 2\./.test(b12), b12);
   // Sinds de derde ronde van 17 december 2026 met de hendel erbij: een doel-ROAS die gehaald wordt bij 57% verlies op ranking.
-  check("Kookwinkel #12: ranking weegt zwaarder dan budget: geen meer budget", b12.includes(`De rem is ranking of het eigen doel, niet het budget; meer budget helpt daar weinig: ${VERKOOP} (budget 35%, ranking 57%): de doel-ROAS van nu (560%) remt`) && !/Rendabel genoeg voor meer budget: [^.]*Verkoop PMax/.test(b12), b12);
+  // Sinds de review van 17 december 2026: een PMax waarvan Google nu budgetbeperking meldt (en de benutting onbekend is),
+  // krijgt GEEN "verlaag het doel": het verlies op ranking dekt alleen het zoekdeel, en met het budget als rem geeft een
+  // lager doel hetzelfde budget uit tegen een lagere ROAS.
+  check("Kookwinkel #12: ranking weegt zwaarder dan budget: geen meer budget", b12.includes(`De rem is ranking of het eigen doel, niet het budget; meer budget helpt daar weinig: ${VERKOOP} (budget 35%, ranking 57%)`) && !b12.includes("de doel-ROAS van nu (560%) remt") && !/Rendabel genoeg voor meer budget: [^.]*Verkoop PMax/.test(b12), b12);
   const l = await run(fauteuilhal);
   const l12 = l.rij(12).comments;
   check("Fauteuilhal #12: handmatige CPC onder het account: 'verlaag eerst de max. CPC'", l12.includes(`${MERK_TOF}: verlaag eerst de max. CPC`), l12);

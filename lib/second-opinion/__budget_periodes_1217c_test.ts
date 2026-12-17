@@ -230,10 +230,11 @@ async function blokBudget() {
   check("de kop van een campagne noemt ook het verlies door ranking", t.includes(`${SCHAAL} (24% verlies door budget, 67% door ranking`), t);
   check("het budget van nu heet zo, met de wijziging uit de geschiedenis", t.includes("budget nu US$100 per dag (gewijzigd: 13 dec US$75 naar US$100)"), t);
 
-  // Zonder rankingprobleem, maar met een budget dat deze maand maar voor 46% opgaat: geen advies om te verhogen.
+  // Zonder rankingprobleem, maar met een budget dat deze maand maar voor 46% opgaat: geen advies om te verhogen. (Sinds de
+  // review van 17 december 2026 tegen het budget dat op elke dag gold: 75 tot de 13e, daarna 100, dus 56%.)
   const onder: Account = { ...haardhuis, klant: "gads-9990005011", campagnes: [{ ...haardhuis.campagnes[0], doel: undefined, rankVerlies: 0.05, budgetVerlies: 0.3 }, haardhuis.campagnes[1]] };
   const o = (await run(onder)).rij(12).comments;
-  check("een budget dat nu niet opgaat (46%) krijgt geen 'meer budget'", !/(stapsgewijs richting het aanbevolen budget|Rendabel genoeg voor meer budget)[^.]*Zoek \| Merk/.test(o) && o.includes("Het budget van nu wordt niet opgemaakt") && o.includes("benutting 46%"), o);
+  check("een budget dat nu niet opgaat (46%) krijgt geen 'meer budget'", !/(stapsgewijs richting het aanbevolen budget|Rendabel genoeg voor meer budget)[^.]*Zoek \| Merk/.test(o) && o.includes("Het budget van nu wordt niet opgemaakt") && o.includes("benutting 56%"), o);
 }
 
 async function blokPeriodes() {
