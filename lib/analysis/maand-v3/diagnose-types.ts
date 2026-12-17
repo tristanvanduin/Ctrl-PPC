@@ -205,4 +205,6 @@ export interface Wijzigingsfeit {
   campagne: string | null;
   soort: string;
   tekst: string;
+  /** Een statuswijziging: de nieuwe status (ENABLED, PAUSED, REMOVED); anders afwezig (wijziging-waarden.ts). */
+  statusNaar?: string | null;
 }

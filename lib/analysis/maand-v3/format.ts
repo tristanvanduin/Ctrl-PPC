@@ -577,7 +577,7 @@ export function actiesUitgewerkt(rijen: readonly Actierij[], vragen: readonly st
  * budget, wijzigingen, de orderwaarde naast de CPA (C7), de opbouw van remarketing (C3), naam tegen
  * inhoud (C13), wat ontbreekt (PMax) en als laatste de uitsluitingen (C4: opruimwerk, een bijzaak).
  */
-const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "bieden", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "orderwaarde", "productdata", "remarketing", "overlap", "pmax", "uitsluitingen"];
+const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "bieden", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "afspraken", "orderwaarde", "productdata", "remarketing", "overlap", "pmax", "uitsluitingen"];
 
 /**
  * C14: welke detectoren een hoofddiagnose mogen geven, in volgorde (de meting eerst, dan de

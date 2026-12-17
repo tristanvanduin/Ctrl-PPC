@@ -162,7 +162,12 @@ check("+ twee campagnes genoemd: beide, en de strengste band", genoemdeCampagnes
   const u = stelDiagnoses(bouwFeitenblad(lfInvoer()), ctx({ vandaag: "2026-12-09" }));
   const w = u.diagnoses.find((d) => d.detector === "wijzigingen");
   const k = w?.gevolgen.kandidaatActies[0];
-  check("+ na de budgetstap van 1 december: de volgende stap van hooguit 20% mag na 1,5 tot 2 weken, eindoordeel later", !!k && /volgende stap van hooguit 20% mag na 1,5 tot 2 weken/.test(k.ingreep) && /eindoordeel op conversies/.test(k.ingreep), k?.ingreep);
+  // Jury maandrun 17 december 2026, verbeterpunt 6: de stap van 1 december is een VERLAGING (425 naar 65); "de volgende
+  // stap van hooguit 20%" hoort bij een stap omhoog. Na een verlaging alleen evalueren.
+  check("- na de budgetVERLAGING van 1 december: geen volgende stap van hooguit 20%, alleen evalueren", !!k && !/hooguit 20%/.test(k.ingreep) && /evalueren/.test(k.ingreep), k?.ingreep);
+  const omhoog = stelDiagnoses(bouwFeitenblad(lfInvoer()), ctx({ vandaag: "2026-12-09", wijzigingen: [{ change_datetime: "2026-12-01T07:50:00", resource_type: "CAMPAIGN_BUDGET", change_type: "UPDATE", campaign_name: "Campagne Alfa [TOF]", old_value: "65", new_value: "75", user_email: "x@bureau" }] }));
+  const ko = omhoog.diagnoses.find((d) => d.detector === "wijzigingen")?.gevolgen.kandidaatActies[0];
+  check("+ na een budgetstap OMHOOG: de volgende stap van hooguit 20% mag na 1,5 tot 2 weken, eindoordeel later", !!ko && /volgende stap van hooguit 20% mag na 1,5 tot 2 weken/.test(ko.ingreep) && /eindoordeel op conversies/.test(ko.ingreep), ko?.ingreep);
   const zonderBudget = stelDiagnoses(bouwFeitenblad(lfInvoer()), ctx({ vandaag: "2026-12-09", wijzigingen: [{ change_datetime: "2026-12-01T07:45:00", resource_type: "CAMPAIGN", change_type: "UPDATE", campaign_name: "Search Beta", old_value: "", new_value: "", user_email: "x@bureau" }] }));
   const k2 = zonderBudget.diagnoses.find((d) => d.detector === "wijzigingen")?.gevolgen.kandidaatActies[0];
   check("- een gewone instelling: 'evalueren voordat er opnieuw iets verandert' (zoals voorheen)", !!k2 && /evalueren voordat er opnieuw iets verandert/.test(k2.ingreep), k2?.ingreep);

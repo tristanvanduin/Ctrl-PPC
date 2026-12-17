@@ -221,7 +221,8 @@ check("zonder vertoningsaandeel: budget niet beoordeeld", stelDiagnoses(bouwFeit
 
 const wijz = van("wijzigingen")[0];
 check("de herstructurering van 1 december: evalueren, niet opnieuw adviseren", wijz.uitkomst === "oranje" && wijz.gevolgen.verboden.includes("evalueer_niet_opnieuw_adviseren"));
-check("budget 425 naar 65 is een W-feit (meer dan 20%), een nieuw criterium niet", (blad.wijzigingen ?? []).some((w) => /budget verlaagd/.test(w.tekst) && w.campagne === ALFA) && (blad.wijzigingen ?? []).length === 2 && !(blad.wijzigingen ?? []).some((w) => /zoekwoorden of targeting/.test(w.tekst)), (blad.wijzigingen ?? []).map((w) => w.tekst).join(" | "));
+// Jury maandrun 17 december 2026, verbeterpunt 6: met de oude en de nieuwe waarde en het percentage.
+check("budget 425 naar 65 is een W-feit met van/naar en %, een nieuw criterium niet", (blad.wijzigingen ?? []).some((w) => /budget van US\$\s425 naar US\$\s65 per dag \(-85%\)/.test(w.tekst) && w.campagne === ALFA) && (blad.wijzigingen ?? []).length === 2 && !(blad.wijzigingen ?? []).some((w) => /zoekwoorden of targeting/.test(w.tekst)), (blad.wijzigingen ?? []).map((w) => w.tekst).join(" | "));
 check("evaluatie: verkeer vanaf 15 december, conversies vanaf 14 januari 2027", /15 december 2026/.test(wijz.gevolgen.kandidaatActies[0]?.wanneer ?? "") && /14 januari 2027/.test(wijz.gevolgen.kandidaatActies[0]?.wanneer ?? ""), wijz.gevolgen.kandidaatActies[0]?.wanneer);
 check("Auto-Apply wordt herkend", /Auto-Apply/.test(wijzigingsfeiten([{ change_datetime: "2026-12-07T10:00:00", resource_type: "CAMPAIGN_CRITERION", change_type: "REMOVE", campaign_name: "X", user_email: "Recommendations Auto-Apply" }])[0]?.tekst ?? ""));
 // A-07 (review B2): Auto-Apply na de focusmaand, op een zoekwoord (AD_GROUP_CRITERION). De route laadt die
