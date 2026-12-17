@@ -220,12 +220,16 @@ async function main() {
   check("Tuinvuur #12: geen 'bewezen verlies' bij een ROAS van ongeveer 3", !t12.includes("bewezen verlies"), t12);
   check("Tuinvuur #12: de campagne ver onder het account heet 'onder het accountrendement'", /onder het accountrendement[^:]*\): [^.]*Vuurtafels/.test(t12), t12);
   check("Tuinvuur #12: de campagne met het verlaagde budget krijgt geen meer-budget-advies", !/Rendabel genoeg voor meer budget: [^.]*Betonnen/.test(t12) && t12.includes(`Budget al verlaagd, geen advies om te verhogen: ${BETON} (nu US$120 per dag`), t12);
-  check("Tuinvuur #12: de budgetbeperkte PMax staat erin met het aanbevolen budget", t12.includes(`${NOORDKAAP} (Google meldt nu budgetbeperking; budget US$20 per dag, aanbevolen US$32`), t12);
+  check("Tuinvuur #12: de budgetbeperkte PMax staat erin met het aanbevolen budget", t12.includes(`${NOORDKAAP} (Google meldt nu budgetbeperking; in november 2026 0% verlies door budget`) && t12.includes("budget nu US$20 per dag, aanbevolen US$32"), t12);
   check("Tuinvuur #12: en wordt niet 'nog niet te beoordelen' genoemd maar stapsgewijs richting het aanbevolen budget", /stapsgewijs richting het aanbevolen budget[^:]*: [^.]*Poolster/.test(t12), t12);
   check("Tuinvuur #12: de campagne onder haar doel krijgt het doel als oorzaak, niet meer budget", t12.includes("haalt zijn doel-ROAS (480%) niet"), t12);
   const b12 = b.rij(12).comments;
   check("Kookwinkel #12: boven het eigen doel en budget weegt zwaarder: kandidaat", /Rendabel genoeg voor meer budget: Pannen PMax 2\./.test(b12), b12);
-  check("Kookwinkel #12: ranking weegt zwaarder dan budget: geen meer budget", b12.includes(`Verliest meer door ranking dan door budget: ${VERKOOP} (budget 35%, ranking 57%)`) && !/Rendabel genoeg voor meer budget: [^.]*Verkoop PMax/.test(b12), b12);
+  // Sinds de derde ronde van 17 december 2026 met de hendel erbij: een doel-ROAS die gehaald wordt bij 57% verlies op ranking.
+  // Sinds de review van 17 december 2026: een PMax waarvan Google nu budgetbeperking meldt (en de benutting onbekend is),
+  // krijgt GEEN "verlaag het doel": het verlies op ranking dekt alleen het zoekdeel, en met het budget als rem geeft een
+  // lager doel hetzelfde budget uit tegen een lagere ROAS.
+  check("Kookwinkel #12: ranking weegt zwaarder dan budget: geen meer budget", b12.includes(`De rem is ranking of het eigen doel, niet het budget; meer budget helpt daar weinig: ${VERKOOP} (budget 35%, ranking 57%)`) && !b12.includes("de doel-ROAS van nu (560%) remt") && !/Rendabel genoeg voor meer budget: [^.]*Verkoop PMax/.test(b12), b12);
   const l = await run(fauteuilhal);
   const l12 = l.rij(12).comments;
   check("Fauteuilhal #12: handmatige CPC onder het account: 'verlaag eerst de max. CPC'", l12.includes(`${MERK_TOF}: verlaag eerst de max. CPC`), l12);

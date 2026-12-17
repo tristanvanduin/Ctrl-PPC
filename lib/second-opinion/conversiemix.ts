@@ -136,6 +136,10 @@ export interface ActieInfo {
   ga4EventName?: string | null;
   /** Wanneer de actie zijn laatste conversie(verzoek) kreeg (last_request_at); null of afwezig als onbekend. */
   laatsteVerzoekOp?: string | null;
+  /** De ingestelde standaardwaarde per conversie (ads_conversion_actions.default_value); null of afwezig als onbekend. */
+  standaardWaarde?: number | null;
+  /** Gebruikt de actie altijd de standaardwaarde (always_use_default_value)? */
+  altijdStandaard?: boolean;
 }
 
 export interface ActieMaandRij {
@@ -774,4 +778,75 @@ export function dubbeleAankooptags(acties: readonly ActieInfo[]): Array<[ActieIn
     }
   }
   return paren;
+}
+
+// ── Conversiedoelen op campagneniveau ──────────────────────────────────────
+
+/** In een campagnemaand telt een actie "niet" als conversie onder dit deel van al haar conversies (all_conversions). */
+export const DOEL_CAMPAGNE_MAX_AANDEEL = 0.5;
+/** ... en alleen als dezelfde actie in diezelfde maand in een andere campagne wel minstens zo'n deel telt. */
+export const DOEL_CAMPAGNE_ELDERS_AANDEEL = 0.8;
+/** Een campagne telt mee vanaf zoveel all_conversions over de maanden met dat patroon. */
+export const DOEL_CAMPAGNE_MIN_ALLE = 10;
+
+export interface CampagneDoelBreuk {
+  actieId: string;
+  naam: string;
+  /** De eerste maand (binnen de gelezen maanden) met het patroon, en de laatste. */
+  van: string;
+  tot: string;
+  campagnes: Array<{ campagne: string; maanden: string[]; conversies: number; alle: number }>;
+  conversies: number;
+  alle: number;
+}
+
+/**
+ * Een actie in de conversiekolom die in sommige campagnes (bijna) niet als conversie telt terwijl ze daar wel doortelt in
+ * all_conversions, en in dezelfde maand in een andere campagne wel volledig telt: dan heeft die campagne eigen
+ * conversiedoelen (doelen op campagneniveau), en meet de kolom daar die actie niet. Geen kolomwissel op accountniveau: die
+ * raakt elke campagne tegelijk (jury 17 december 2026, derde ronde: een belactie telde van februari tot en met augustus 0
+ * conversies in drie campagnes bij 18 tot 58 alle conversies, en #50 schreef de sprong toe aan een andere actie die in
+ * februari van de kolom wisselde). Micro-acties tellen niet mee. Puur.
+ */
+export function campagneDoelBreuken(rijen: readonly ActieMaandRij[], acties: readonly ActieInfo[], binnen: (maand: string) => boolean): CampagneDoelBreuk[] {
+  const inKolom = new Map(acties.filter((a) => a.includeInConversionsMetric).map((a) => [String(a.id), a]));
+  const soort = soortKaart(acties, rijen);
+  // Per actie en maand: de campagnerijen met all_conversions.
+  const per = new Map<string, Map<string, Array<{ campagne: string; conv: number; alle: number }>>>();
+  for (const r of rijen) {
+    const id = String(r.conversion_action_id);
+    const m = String(r.month).slice(0, 10);
+    if (!inKolom.has(id) || soort.get(id) === "micro" || !binnen(m) || !r.campaign_name) continue;
+    if (r.all_conversions === undefined || r.all_conversions === null) continue;
+    const alle = n(r.all_conversions);
+    if (!(alle > 0)) continue;
+    const maanden = per.get(id) ?? new Map();
+    maanden.set(m, [...(maanden.get(m) ?? []), { campagne: r.campaign_name, conv: n(r.conversions), alle }]);
+    per.set(id, maanden);
+  }
+  const uit: CampagneDoelBreuk[] = [];
+  for (const [id, maanden] of per) {
+    const perCampagne = new Map<string, { maanden: string[]; conversies: number; alle: number }>();
+    for (const [m, cs] of maanden) {
+      const elders = cs.some((c) => c.conv >= c.alle * DOEL_CAMPAGNE_ELDERS_AANDEEL && c.alle >= 1);
+      if (!elders) continue;
+      for (const c of cs) {
+        if (!(c.conv < c.alle * DOEL_CAMPAGNE_MAX_AANDEEL)) continue;
+        const t = perCampagne.get(c.campagne) ?? { maanden: [], conversies: 0, alle: 0 };
+        t.maanden.push(m); t.conversies += c.conv; t.alle += c.alle;
+        perCampagne.set(c.campagne, t);
+      }
+    }
+    const campagnes = [...perCampagne]
+      .filter(([, t]) => t.alle >= DOEL_CAMPAGNE_MIN_ALLE && t.maanden.length >= 2)
+      .map(([campagne, t]) => ({ campagne, maanden: [...t.maanden].sort(), conversies: t.conversies, alle: t.alle }))
+      .sort((a, b) => b.alle - a.alle);
+    if (campagnes.length === 0) continue;
+    const alleMaanden = campagnes.flatMap((c) => c.maanden).sort();
+    uit.push({
+      actieId: id, naam: inKolom.get(id)?.name ?? id, van: alleMaanden[0], tot: alleMaanden[alleMaanden.length - 1], campagnes,
+      conversies: campagnes.reduce((s, c) => s + c.conversies, 0), alle: campagnes.reduce((s, c) => s + c.alle, 0),
+    });
+  }
+  return uit.sort((a, b) => b.alle - a.alle);
 }

@@ -99,7 +99,9 @@ function blok2Niveausprong() {
     rijen.push(rij(m, "vk", 6, 30000));
   }
   const mc = meetcontrole(accountUit(rijen, () => 20000), NOV, true, geld, { acties, rijen });
-  check("#50 noemt de belactie die mee versprong, met 'deels door de meting'", mc.comments.includes("'Belimport' telde rond februari 2026") && mc.comments.includes("deels door de meting") && mc.comments.includes("'Bellen GA4'"), mc.comments);
+  // Alle conversies van de belactie bleven vlak (70,4 naar 70,1): de sprong in de kolom is dan VOLLEDIG door de meting (jury 17
+  // december 2026, derde ronde; hier stond "deels").
+  check("#50 noemt de belactie die mee versprong, met 'volledig door de meting' (alle conversies bleven vlak)", mc.comments.includes("'Belimport' telde rond februari 2026") && mc.comments.includes("volledig door de meting") && mc.comments.includes("'Bellen GA4'"), mc.comments);
   check("#50 zegt nergens 'geen meetfout'", !mc.comments.includes("geen meetfout"), mc.comments);
   check("#50 noemt de alle conversies van de belactie (die bleven gelijk)", mc.comments.includes("alle conversies van die actie, ook buiten de kolom: 70,4 naar 70,1"), mc.comments);
   check("#50 is niet Goed", mc.score !== "Goed", mc.score);

@@ -205,7 +205,9 @@ async function main() {
   check("audit: #35, #36 en #37 oordelen ook over hem (geen Niet beoordeeld/N.v.t. op 'bestond niet')", [35, 36, 37].every((id) => !verouderd.rij(id).comments.includes("die in november 2026 al bestond")) && verouderd.rij(37).score === "Voldoende" && verouderd.rij(35).comments.includes("op 1 remarketingcampagne(s)") && verouderd.rij(36).score !== "Niet van toepassing",
     [35, 36, 37].map((id) => `${id} ${verouderd.rij(id).score}: ${verouderd.rij(id).comments}`).join(" || "));
   check("audit: #40 telt hem niet als ingeschakeld en zegt dat", verouderd.rij(40).comments.includes("1 campagne(s) uit eerdere syncs zijn niet meer ingeschakeld") && verouderd.rij(40).comments.includes("bij de laatste sync (vandaag)"), verouderd.rij(40).comments);
-  check("audit: #42 (contentuitsluitingen, de stand van nu) telt hem niet", !verouderd.rij(42).comments.includes(RMA), verouderd.rij(42).comments);
+  // Sinds de derde ronde van 17 december 2026 noemt #42 de campagne waarop de plaatsingen in het venster liepen, met de stand
+  // van nu erbij: hij telt dus niet als actief.
+  check("audit: #42 (contentuitsluitingen, de stand van nu) telt hem niet als actief", !verouderd.rij(42).comments.includes(RMA) || verouderd.rij(42).comments.includes(`${RMA} (staat nu niet meer aan)`), verouderd.rij(42).comments);
   // Boven de bewijsdrempel: #34 en #37 blijven Onvoldoende over november, maar zonder bedrag in de top 5 en zonder advies.
   const verouderdDuur = await run({ rmVerouderd: true, rmKosten: 3000 });
   check("audit: gepauzeerd en boven de drempel: #34 Onvoldoende over het venster, geen bedrag, geen advies om te stoppen", verouderdDuur.rij(34).score === "Onvoldoende" && verouderdDuur.rij(34).geldwaarde == null && verouderdDuur.rij(34).comments.includes("Ze staan inmiddels niet meer aan"), `${verouderdDuur.rij(34).score} ${verouderdDuur.rij(34).geldwaarde}: ${verouderdDuur.rij(34).comments}`);

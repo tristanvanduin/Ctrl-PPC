@@ -226,7 +226,8 @@ async function main() {
 
   console.log("9. Apparaten: ruis onder 2% van de kosten zonder ROAS");
   check("tv en overig staan niet met een ROAS in de lijst", !/tv US\$0/.test(l11) && !/overig US\$[0-9]+ \(ROAS/.test(l11) && /overige \((tv en overig|overig en tv)\) samen US\$100/.test(l11), l11);
-  check("mobiel en desktop wel", /mobiel US\$9\.000 \(ROAS/.test(l11) && /desktop US\$8\.900 \(ROAS/.test(l11), l11);
+  // Kosten heten kosten en waarde heet waarde (jury 17 december 2026, derde ronde).
+  check("mobiel en desktop wel", /mobiel US\$9\.000 kosten, US\$[\d.]+ waarde \(ROAS/.test(l11) && /desktop US\$8\.900 kosten, US\$[\d.]+ waarde \(ROAS/.test(l11), l11);
 
   console.log("7. Assetdekking: een asset in twee groepen telt in elke groep (ook zonder groep-id, de dashboardkaart)");
   {
