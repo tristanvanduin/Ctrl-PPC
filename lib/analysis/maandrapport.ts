@@ -30,7 +30,7 @@
 // Meubelvoorbeeld.com, "€28.758" bij een euroklant, en zonder teken als de valuta onbekend is.
 
 import type { MaandreeksAnalyse, TypeYoy } from "@/lib/analysis/maandreeks";
-import { breukClaims, breuktaalToegestaan, vindOnterechteBreuktaal } from "@/lib/analysis/maandreeks";
+import { breukClaims, breuktaalToegestaan } from "@/lib/analysis/maandreeks";
 import { bevatWeekclaim, zonderWeekclaim } from "@/lib/analysis/maand-segmenten";
 import { metValutateken, normaliseerValuta } from "@/lib/format/bedrag";
 import { corrigeerMomClaims, type CampagneMom } from "@/lib/analysis/maand-logtoets";
@@ -148,6 +148,12 @@ export interface KeuringContext {
   maandreeks?: MaandreeksAnalyse | null;
   /** De breukdetector van de diagnoselaag bevestigt een breuk (K9 houdt dan niets tegen). */
   breukBevestigd?: boolean;
+  /**
+   * K9 en de diagnosepoort gelijk: draagt de diagnosepoort elk breukwoord in deze zin (breukZinGedragen in
+   * maand-v3/diagnosepoort.ts: een meetbreuk als vermoeden bij een rode meting, een ingestort aanbod bij een rode
+   * aanboddiagnose), dan is de zin niet onterecht. Als functie, zodat dit bestand de diagnosepoort niet importeert.
+   */
+  breukGedragen?: (zin: string) => boolean;
   weekdataPerEntiteit?: boolean;
   /** Zie NabewerkingOpties.accountWeken. */
   accountWeken?: ReadonlySet<string>;
@@ -309,13 +315,22 @@ export function keurMaandrapport(markdown: string, ctx: KeuringContext): string[
 // en levert het rapport, en blokkeert alleen als er daarna geen modeltekst meer over is.
 // Toets: lib/analysis/__k9_maandkeuring_test.ts.
 
-const BEREKEND_BLOK = /<!-- berekend:([a-z0-9_-]+) -->[\s\S]*?<!-- \/berekend:\1 -->/g;
+// Review 17 december 2026 (na de eerste versie): alleen het blok dat de code bovenaan zet (berekend:samenvatting) is
+// vrij, niet elk paar merktekens: de merktekens van de beursedities staan in de invoer van de synthese, en een model
+// dat ze overneemt, zette zijn eigen tekst anders buiten K9. De modeltekst BINNEN dat blok (de ingrepen, de
+// geweigerde en de voorgestelde acties) toetst de route apart (modelveldenKlantFormat in maand-v3/format.ts,
+// breukInModelvelden hieronder). En wat de diagnosepoort draagt (breukGedragen), is ook hier niet onterecht.
 
-/** De markdown in stukken: berekend (tussen de merktekens, door de code geschreven) of modeltekst. */
-function stukken(markdown: string): Array<{ tekst: string; berekend: boolean }> {
+const BEREKEND_BLOK = /<!-- berekend:([a-z0-9_-]+) -->[\s\S]*?<!-- \/berekend:\1 -->/g;
+/** De berekende blokken die K9 overslaat in het klantdocument. */
+export const K9_VRIJE_BLOKKEN: readonly string[] = ["samenvatting"];
+
+/** De markdown in stukken: berekend (een vrij blok, door de code geschreven) of modeltekst. */
+function stukken(markdown: string, vrij: readonly string[]): Array<{ tekst: string; berekend: boolean }> {
   const uit: Array<{ tekst: string; berekend: boolean }> = [];
   let vanaf = 0;
   for (const m of markdown.matchAll(BEREKEND_BLOK)) {
+    if (!vrij.includes(m[1])) continue;
     const i = m.index ?? 0;
     if (i > vanaf) uit.push({ tekst: markdown.slice(vanaf, i), berekend: false });
     uit.push({ tekst: m[0], berekend: true });
@@ -327,17 +342,82 @@ function stukken(markdown: string): Array<{ tekst: string; berekend: boolean }> 
 
 export interface BreukZin { zin: string; woord: string }
 
-type BreukContext = Pick<KeuringContext, "maandreeks" | "breukBevestigd">;
+type BreukContext = Pick<KeuringContext, "maandreeks" | "breukBevestigd" | "breukGedragen"> & {
+  /** Welke berekende blokken vrij zijn; standaard K9_VRIJE_BLOKKEN. */
+  vrijeBlokken?: readonly string[];
+};
 
 function breukToegestaan(ctx: BreukContext): boolean {
   return ctx.breukBevestigd === true || breuktaalToegestaan(ctx.maandreeks ?? null);
 }
 
+/** Het eerste breukwoord waarmee deze zin onterecht een breuk claimt, of null (ontkend, of door de diagnosepoort gedragen). */
+function onterechtWoord(zin: string, ctx: BreukContext): string | null {
+  const woorden = breukClaims(zin);
+  if (woorden.length === 0) return null;
+  if (ctx.breukGedragen?.(zin)) return null;
+  return woorden[0];
+}
+
+// Een zin eindigt op . ! of ? met daarna een hoofdletter, cijfer, aanhalingsteken of haakje: "o.a. door" is geen grens.
+const ZINGRENS = /(?<=[.!?])\s+(?=[A-Z0-9"'(\u00C0-\u00DD*])/;
+// Een opsommingsteken en een vetgedrukte kop ("**Stap 1, Account.**") horen bij de regel, niet bij de zin.
+const REGELKOP = /^(\s*(?:[-*]|\d+\.)\s+)?(\*\*[^*]+\*\*\s*)?/;
+const STAPKOP = /^\s*\*\*Stap \d+,[^*]*\*\*/;
+const isTabelrij = (r: string): boolean => r.trim().startsWith("|");
+const isScheiding = (r: string | undefined): boolean => r != null && /^\s*\|?\s*:?-{3,}/.test(r);
+const isApart = (r: string): boolean => { const t = r.trim(); return t === "" || t.startsWith("#") || t.startsWith("<!--") || isTabelrij(r); };
+const isNieuwBlok = (r: string): boolean => /^\s*(?:[-*]|\d+\.)\s+/.test(r) || /^\s*\*\*/.test(r);
+
+type Eenheid =
+  | { soort: "los"; regel: string }
+  | { soort: "tabel"; regel: string; kopregel: boolean }
+  | { soort: "blok"; regels: string[]; kop: string; zinnen: string[] };
+
+/**
+ * De modeltekst in eenheden: een kop, merkteken of lege regel (los), een tabelrij, of een blok (een alinea of een
+ * opsommingspunt met de regels die erbij horen) met zijn zinnen. Een zin over twee regels is zo één zin.
+ */
+function eenheden(tekst: string): Eenheid[] {
+  const regels = tekst.split("\n");
+  const uit: Eenheid[] = [];
+  for (let i = 0; i < regels.length; i++) {
+    const r = regels[i];
+    if (isTabelrij(r)) { uit.push({ soort: "tabel", regel: r, kopregel: isScheiding(regels[i + 1]) }); continue; }
+    if (isApart(r)) { uit.push({ soort: "los", regel: r }); continue; }
+    const blok = [r];
+    while (i + 1 < regels.length && !isApart(regels[i + 1]) && !isNieuwBlok(regels[i + 1])) blok.push(regels[++i]);
+    const kop = r.match(REGELKOP)?.[0] ?? "";
+    const rest = [r.slice(kop.length), ...blok.slice(1)].map((x) => x.trim()).join(" ").trim();
+    uit.push({ soort: "blok", regels: blok, kop, zinnen: rest === "" ? [] : rest.split(ZINGRENS) });
+  }
+  return uit;
+}
+
 /** De zinnen in de MODELTEKST die een breuk claimen terwijl dat hier niet mag, met het eerste breukwoord. */
 export function onterechteBreukzinnen(markdown: string, ctx: BreukContext): BreukZin[] {
   if (breukToegestaan(ctx)) return [];
-  const model = stukken(markdown).filter((s) => !s.berekend).map((s) => s.tekst).join("\n");
-  return vindOnterechteBreuktaal(model, ctx.maandreeks ?? null).map((zin) => ({ zin, woord: breukClaims(zin)[0] ?? "" }));
+  const uit: BreukZin[] = [];
+  const toets = (zin: string) => { const w = onterechtWoord(zin, ctx); if (w) uit.push({ zin: zin.trim(), woord: w }); };
+  for (const s of stukken(markdown, ctx.vrijeBlokken ?? K9_VRIJE_BLOKKEN)) {
+    if (s.berekend) continue;
+    for (const e of eenheden(s.tekst)) {
+      if (e.soort === "los") { if (!e.regel.trim().startsWith("<!--")) toets(e.regel); }
+      else if (e.soort === "tabel") toets(e.regel);
+      else { if (e.kop.trim()) toets(e.kop); e.zinnen.forEach(toets); }
+    }
+  }
+  return uit;
+}
+
+/**
+ * K9 op losse velden van het model die de code in het berekende blok zet (de ingreep, het effect, de geweigerde en de
+ * voorgestelde acties; modelveldenKlantFormat): die zijn niet weg te halen zonder de tabel te breken, dus blokkeert
+ * een onterechte breukzin daar (review 17 december 2026, punt 3).
+ */
+export function breukInModelvelden(velden: readonly string[], ctx: BreukContext): BreukZin[] {
+  if (breukToegestaan(ctx)) return [];
+  return velden.flatMap((v) => onterechteBreukzinnen(v.replace(/<!--[\s\S]*?-->/g, " "), { ...ctx, vrijeBlokken: [] }));
 }
 
 /** Hooguit `max` tekens van de zin, rond het woord (de oude melding knipte op 90 en liet het woord weg). */
@@ -349,43 +429,49 @@ export function zinRondWoord(zin: string, woord: string, max = 90): string {
   return `${start > 0 ? "…" : ""}${zin.slice(start, eind).trim()}${eind < zin.length ? "…" : ""}`;
 }
 
-const ZINGRENS = /(?<=[.!?])\s+/;
-// Een opsommingsteken en een vetgedrukte kop ("**Stap 1, Account.**") horen bij de regel, niet bij de zin.
-const REGELKOP = /^(\s*(?:[-*]|\d+\.)\s+)?(\*\*[^*]+\*\*\s*)?/;
-const isInhoud = (regel: string): boolean => {
-  const t = regel.trim();
-  return t !== "" && !t.startsWith("#") && !t.startsWith("<!--") && t.replace(REGELKOP, "").trim() !== "";
-};
+/** De tekst van een stapalinea waarvan alle zinnen weg zijn (ook stapAlineas in maand-v3/format.ts gebruikt hem). */
+export const STAP_ZONDER_VASTSTELLING = "Geen vaststelling buiten de acties en kansen hierboven.";
 
 /**
- * Haalt de onterechte breukzinnen uit de modeltekst; het berekende deel blijft ongewijzigd. Een regel waarvan niets
- * overblijft, gaat weg. Een zin in een tabelrij (met "|") blijft staan: die rij is niet zonder schade te knippen, en
- * K9 houdt hem dan tegen. `kernWeg`: er was modeltekst en er is er na het weghalen geen meer over; dan blokkeert de
- * route (K9), anders wordt het rapport geleverd met de weggehaalde zinnen in de keuring.
+ * Haalt de onterechte breukzinnen uit de modeltekst; een vrij berekend blok blijft ongewijzigd, koppen en merktekens
+ * ook (K9 houdt een kop met breuktaal tegen). Een blok waarvan niets overblijft, gaat weg; een stapalinea ("**Stap 2,
+ * ...**") houdt dan zijn kop met STAP_ZONDER_VASTSTELLING, zodat de stap niet spoorloos verdwijnt. Wat er van een
+ * stapalinea overblijft zonder enig getal, gaat weg (de regel van stapAlineas: geen indruk zonder bron). Een kop met
+ * breuktaal neemt zijn blok mee. Een tabelrij met breuktaal gaat weg; de kopregel van een tabel niet (K9 houdt hem
+ * tegen). `kernWeg`: er was modeltekst en er is er na het weghalen geen meer over (de vaste stapzin telt niet); dan
+ * blokkeert de route (K9), anders wordt het rapport geleverd met de weggehaalde zinnen in de keuring.
  */
 export function haalBreuktaalWeg(markdown: string, ctx: BreukContext): { tekst: string; weg: BreukZin[]; kernWeg: boolean } {
   if (breukToegestaan(ctx)) return { tekst: markdown, weg: [], kernWeg: false };
   const weg: BreukZin[] = [];
   let inhoudVoor = 0, inhoudNa = 0;
-  const delen = stukken(markdown).map((s) => {
+  const delen = stukken(markdown, ctx.vrijeBlokken ?? K9_VRIJE_BLOKKEN).map((s) => {
     if (s.berekend) return s.tekst;
     const regels: string[] = [];
-    for (const regel of s.tekst.split("\n")) {
-      if (isInhoud(regel)) inhoudVoor++;
-      const kop = regel.match(REGELKOP)?.[0] ?? "";
-      const zinnen = regel.slice(kop.length).split(ZINGRENS);
-      const blijft = zinnen.filter((zin) => {
-        const woord = zin.includes("|") ? undefined : breukClaims(zin)[0];
+    for (const e of eenheden(s.tekst)) {
+      if (e.soort === "los") { regels.push(e.regel); continue; }
+      if (e.soort === "tabel") {
+        const woord = e.kopregel ? null : onterechtWoord(e.regel, ctx);
+        if (woord) weg.push({ zin: e.regel.trim(), woord }); else regels.push(e.regel);
+        continue;
+      }
+      if (e.zinnen.length > 0) inhoudVoor++;
+      const kopWoord = e.kop.trim() ? onterechtWoord(e.kop, ctx) : null;
+      if (kopWoord) { weg.push({ zin: e.regels.join(" ").trim(), woord: kopWoord }); continue; }
+      const blijft = e.zinnen.filter((zin) => {
+        const woord = onterechtWoord(zin, ctx);
         if (woord) weg.push({ zin: zin.trim(), woord });
         return !woord;
       });
-      if (blijft.length === zinnen.length) regels.push(regel);
-      else if (blijft.some((z) => z.trim() !== "")) regels.push(`${kop}${blijft.join(" ")}`);
-      // Anders: niets over van de regel, ook de kop niet.
+      if (blijft.length === e.zinnen.length) { regels.push(...e.regels); if (blijft.length > 0) inhoudNa++; continue; }
+      const rest = blijft.join(" ").trim();
+      const stap = STAPKOP.test(e.kop);
+      if (rest === "") { if (stap) regels.push(`${e.kop.trimEnd()} ${STAP_ZONDER_VASTSTELLING}`); continue; }
+      if (stap && !/\d/.test(rest)) continue;
+      regels.push(`${e.kop}${rest}`);
+      inhoudNa++;
     }
-    const tekst = regels.join("\n").replace(/\n{3,}/g, "\n\n");
-    inhoudNa += tekst.split("\n").filter(isInhoud).length;
-    return tekst;
+    return regels.join("\n").replace(/\n{3,}/g, "\n\n");
   });
   return { tekst: delen.join(""), weg, kernWeg: weg.length > 0 && inhoudVoor > 0 && inhoudNa === 0 };
 }
@@ -398,6 +484,12 @@ export function breuktaalWegMelding(weg: readonly BreukZin[], kernWeg: boolean):
     : `K9 breuktaal binnen de spreiding: ${weg.length} zin(nen) uit de modeltekst gehaald,${voorbeeld}.`;
 }
 
+/** De melding als een modelveld in het berekende blok breuktaal draagt (breukInModelvelden): dat blokkeert. */
+export function breukModelveldenMelding(zinnen: readonly BreukZin[]): string {
+  const voorbeeld = zinnen[0] ? ` bv. "${zinRondWoord(zinnen[0].zin, zinnen[0].woord)}" (woord: "${zinnen[0].woord}")` : "";
+  return `K9 breuktaal binnen de spreiding in een actie van het model (berekend deel, niet weg te halen): ${zinnen.length} zin(nen),${voorbeeld}.`;
+}
+
 // ── Geblokkeerde tekst bewaren ──────────────────────────────────────────────
 
 /** Hoeveel tekens van een geblokkeerde eindtekst in generation_jobs.metadata gaan. */
@@ -405,14 +497,17 @@ export const MAX_GEBLOKKEERDE_TEKENS = 200_000;
 
 /**
  * De eindtekst van een geblokkeerde maandrun met de redenen, voor generation_jobs.metadata (jsonb, geen migratie). Op
- * 17 december was de geblokkeerde tekst nergens bewaard en was niet te zien welke zin K9 tegenhield.
+ * 17 december was de geblokkeerde tekst nergens bewaard en was niet te zien welke zin K9 tegenhield. De route geeft de
+ * tekst van VÓÓR het weghalen van de breukzinnen, en de weggehaalde zinnen er volledig bij (review 17 december 2026,
+ * punt 2a: anders ontbraken juist de zinnen die blokkeerden).
  */
-export function geblokkeerdeTekst(markdown: string, redenen: readonly string[]): { deliverable_markdown: string; redenen: string[]; afgekapt: boolean; tekens: number } {
+export function geblokkeerdeTekst(markdown: string, redenen: readonly string[], weg: readonly BreukZin[] = []): { deliverable_markdown: string; redenen: string[]; afgekapt: boolean; tekens: number; breuktaal_weg: BreukZin[] } {
   return {
     deliverable_markdown: markdown.slice(0, MAX_GEBLOKKEERDE_TEKENS),
     redenen: [...redenen],
     afgekapt: markdown.length > MAX_GEBLOKKEERDE_TEKENS,
     tekens: markdown.length,
+    breuktaal_weg: weg.map((w) => ({ zin: w.zin, woord: w.woord })),
   };
 }
 

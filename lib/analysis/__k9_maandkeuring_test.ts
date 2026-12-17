@@ -97,7 +97,8 @@ if (haalWeg) {
   const uit = haalWeg(metBreuk, { maandreeks: MAANDREEKS, breukBevestigd: false });
   check("de zin is weg", !/breuklijn/.test(uit.tekst) && uit.weg.length === 1 && uit.weg[0].woord === "acute", JSON.stringify(uit.weg));
   check("de andere stap blijft staan", uit.tekst.includes("Shopping Voorbeeld ging van 70 naar 30 conversies"));
-  check("de kop van de stap blijft, met de rest van zijn tekst weg", /\*\*Stap 1, [^*]+\*\*/.test(uit.tekst) || !/\*\*Stap 1,/.test(uit.tekst));
+  // Review 17 december 2026, punt 7: deze controle was "A || !B" en slaagde altijd. Nu: de kop blijft, met de vaste stapzin.
+  check("de kop van de stap blijft, met de vaste stapzin in plaats van de weggehaalde tekst", uit.tekst.includes("**Stap 1, Account en campagnes.** Geen vaststelling buiten de acties en kansen hierboven."), uit.tekst.slice(-400));
   check("het berekende deel blijft ongewijzigd (ook de 'meetbreuk' van de code)", uit.tekst.includes(jaarregel));
   check("de kern is er nog", uit.kernWeg === false);
   check("daarna geen K9 meer", !keurMaandrapport(uit.tekst, CTX).some((f) => f.startsWith("K9")));

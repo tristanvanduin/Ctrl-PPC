@@ -42,7 +42,7 @@
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__format_test.ts en __blok_c_regels_test.ts.
 
-import { MAX_SAMENVATTING_REGELS } from "@/lib/analysis/maandrapport";
+import { MAX_SAMENVATTING_REGELS, STAP_ZONDER_VASTSTELLING } from "@/lib/analysis/maandrapport";
 import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
 import { uitgesteldeAfspraak, verbodenActie, zodraAfspraak } from "@/lib/analysis/actiepoort";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
@@ -545,7 +545,7 @@ export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepNam
     // rode meting, apparaat- en ROAS-oordelen gaan eruit (stapAlineaTekst, review ronde 3, K4).
     const conclusie = stapAlineaTekst(String(s.step_conclusion ?? "").replace(/^\s*conclusie\s*:\s*/i, ""), opties);
     const verhaal = stapAlineaTekst(String(s.narrative ?? "").split("\n").filter((r) => r.trim() && !/^\s*[-*#]/.test(r)).join(" "), opties).split(/(?<=[.!?])\s+(?=[A-Z])/).slice(0, 2).join(" ");
-    const tekst = s.zonderData ? "Niet bekeken: geen data voor deze stap." : conclusie || verhaal || "Geen vaststelling buiten de acties en kansen hierboven.";
+    const tekst = s.zonderData ? "Niet bekeken: geen data voor deze stap." : conclusie || verhaal || STAP_ZONDER_VASTSTELLING;
     // Jury maandrun 12 december 2026, punt 10: een stapsamenvatting zonder enig getal is een indruk zonder bron ("kampt
     // met slijtage", "lekt door"): die gaat eruit; de stap zelf staat in het technische deel.
     if (!s.zonderData && (conclusie || verhaal) && !/\d/.test(tekst)) return null;
@@ -814,6 +814,23 @@ export interface KlantFormatInvoer {
    * tabel maar als evaluatiepunt met datum (recente-wijzigingen.ts). Leeg of weggelaten: geen sectie.
    */
   evaluatiepunten?: ReadonlyArray<{ evaluatie: string; evaluatieOp: string; voorgesteld?: string; wijziging: { routering: string | null } }>;
+}
+
+/**
+ * De tekst van het MODEL die renderKlantFormat in het berekende blok zet: de ingreep, het effect, het risico en de
+ * beslisregels van de acties uit de aanbevelingen (niet die van een detector), de regels van de bijlage die een
+ * ingreep citeren, de geweigerde acties en wat er voorgesteld was bij een evaluatiepunt. K9 slaat het berekende blok
+ * over; de route toetst deze velden apart (breukInModelvelden in maandrapport.ts; review 17 december 2026, punt 3).
+ * De vragen (acties.vragen) en de kansen schrijft de code, de diagnoses ook.
+ */
+export function modelveldenKlantFormat(invoer: Pick<KlantFormatInvoer, "acties" | "geweigerdeActies" | "evaluatiepunten">): string[] {
+  return [
+    ...invoer.acties.rijen.filter((r) => !r.bron.startsWith("diagnose")).flatMap((r) => [r.ingreep, r.verwachtEffect, r.risico, r.bijSucces, r.bijMislukking]),
+    ...invoer.acties.lot.filter((l) => l.startsWith("\"")),
+    ...invoer.acties.geweigerd.map((g) => g.actie),
+    ...(invoer.geweigerdeActies ?? []).map((g) => g.actie),
+    ...(invoer.evaluatiepunten ?? []).flatMap((p) => (p.voorgesteld ? [p.voorgesteld] : [])),
+  ].filter((t) => t.trim() !== "");
 }
 
 export const EVALUEREN_KOP = "## Eerst evalueren (recente eigen wijzigingen)";

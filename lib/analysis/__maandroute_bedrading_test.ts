@@ -96,7 +96,7 @@ check("de eindaanbevelingen komen uit de stapacties", /stapacties: \{\s*stappenZ
 check("de eindtekst wordt gekeurd en de uitkomst gaat naar de poort (AC-21)", /const rapportFouten = \[[\s\S]{0,400}\.\.\.keurMaandrapport\(structured\.deliverable_markdown/.test(src) && /rapportFouten,\s*\n\s*(?:rapportHersteld,\s*\n\s*)?narrativeSteps: googleNarrativeSteps/.test(src));
 // Ronde 3: het klantdocument is het berekende deel plus per stap één alinea; de stappenbijlage is het technische deel.
 check("de samenvatting staat bovenaan, tussen de berekend-merktekens, de stappen kort eronder", /\[berekendBovenaan\(\[googleDekking, samenvatting\]\), stapAlineas\(/.test(src));
-check("de stappenbijlage gaat naar het technische deel, vóór full opgeslagen", /technischMarkdown = nabewerkMaandrapport\(\[STAPPEN_KOP, structured\.deliverable_markdown\]/.test(src) && src.indexOf('section: "technisch"') > 0 && src.indexOf('section: "technisch"') < src.indexOf('section: "full"'));
+check("de stappenbijlage gaat naar het technische deel, vóór full opgeslagen", /technischBreuk = haalBreuktaalWeg\(nabewerkMaandrapport\(\[STAPPEN_KOP, structured\.deliverable_markdown\]/.test(src) && /technischMarkdown = technischBreuk\.tekst/.test(src) && src.indexOf('section: "technisch"') > 0 && src.indexOf('section: "technisch"') < src.indexOf('section: "full"'));
 check("7A en 7B tellen niet dubbel", !/\[\.\.\.steps, \.\.\.machineSteps\]\.reduce/.test(src) && (src.match(/runTotalen\(steps, machineSteps\)/g) ?? []).length >= 3);
 
 console.log("\nFeitenblad en cijferpoort (blok B1)");
