@@ -98,7 +98,7 @@ function zaai(sb: FakeSupabase, o: Opties) {
     client_id: KLANT, month, campaign_id: campaign_name, campaign_name, conversion_action_id: id, conversion_action_name: ACTIES.find((a) => a.conversion_action_id === id)!.name, conversions, conversions_value, all_conversions: conversions,
   }))));
   const camp = (campaign_name: string, campaign_type: string, bidding_strategy: string, extra: Record<string, unknown> = {}) => ({
-    client_id: KLANT, campaign_id: campaign_name, campaign_name, campaign_type, bidding_strategy, bidding_strategy_target: 0, bidding_target_bron: "geen", budget_amount: 100,
+    client_id: KLANT, campaign_id: campaign_name, campaign_name, campaign_type, bidding_strategy, bidding_strategy_target: 0, bidding_target_bron: "geen", budget_amount: 500,
     serving_status: "SERVING", primary_status: "ELIGIBLE", primary_status_reasons: null, geo_target_positive: "PRESENCE", geo_target_negative: "PRESENCE",
     start_date_time: "2025-01-01 00:00:00", experiment_type: "BASE", updated_at: o.stand ?? VERS, ...extra,
   });
