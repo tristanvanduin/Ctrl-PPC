@@ -97,6 +97,23 @@ check("november binnen de spreiding: schommeling, geen breuk", breuk.uitkomst ==
 check("schommeling: het woord breuk is verboden", breuk.gevolgen.verboden.includes("geen_woord_breuk") && !breukBevestigd(D));
 const sprong = van("breuk").find((d) => /niveausprong/.test(d.label));
 check("niveausprong in de waarde per conversie vanaf juli 2026, als vraag", !!sprong && /juli 2026/.test(sprong.label) && sprong.gevolgen.vragen.length === 1, sprong?.label);
+// Jury maandrun 17 december 2026, fout c: de oorzaak van de niveausprong staat in de data. Een nieuwe actie (geen
+// conversies of waarde in de zes maanden ervoor) draagt vanaf juli meer dan de helft van de waarde: een meetbreuk met die
+// actie bij naam, geen vraag "wat veranderde er rond juli?". Verzonnen namen en bedragen.
+{
+  const maandenNs = ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"];
+  const actieRijen = maandenNs.flatMap((m) => [
+    { month: `${m}-01`, campaign_name: ALFA, conversion_action_name: "Aanvraag", conversions: 30, conversions_value: 600 },
+    ...(m >= "2026-07" ? [{ month: `${m}-01`, campaign_name: ALFA, conversion_action_name: "Verkoop uit kassa", conversions: 4, conversions_value: 20000 }] : []),
+  ]);
+  const blad2 = bouwFeitenblad({ ...lfDiagnoseInvoer(), conversieactieMaanden: actieRijen });
+  const sprong2 = stelDiagnoses(blad2, ctx({ conversieactieMaanden: actieRijen })).diagnoses.find((d) => d.detector === "breuk" && /niveausprong/.test(d.label));
+  check("17-c: de niveausprong met een nieuwe waardedrager is een meetbreuk bij naam, geen vraag", !!sprong2 && /meetbreuk/.test(sprong2.label) && /"Verkoop uit kassa"/.test(sprong2.label) && sprong2.gevolgen.vragen.length === 0 && !/een vraag, geen oorzaak/.test(sprong2.label), `${sprong2?.label} | ${sprong2?.gevolgen.vragen.join(" ")}`);
+  // Tegenvoorbeeld: dezelfde actie bestond al (waarde in de maanden ervoor): dan blijft het een vraag.
+  const bestond = actieRijen.map((r) => (r.conversion_action_name === "Aanvraag" ? r : r)).concat([{ month: "2026-03-01", campaign_name: ALFA, conversion_action_name: "Verkoop uit kassa", conversions: 1, conversions_value: 5000 }]);
+  const sprong3 = stelDiagnoses(bouwFeitenblad({ ...lfDiagnoseInvoer(), conversieactieMaanden: bestond }), ctx({ conversieactieMaanden: bestond })).diagnoses.find((d) => d.detector === "breuk" && /niveausprong/.test(d.label));
+  check("17-c tegenvoorbeeld: een actie die al eerder waarde had, geen meetbreuk maar een vraag", !!sprong3 && /een vraag, geen oorzaak/.test(sprong3.label) && sprong3.gevolgen.vragen.length === 1, sprong3?.label);
+}
 // Een echte breuk: de focusmaand de laagste van twaalf, en tegen vorig jaar ver eronder.
 const breukAccount = (lfInvoer().account as R[]).map((r) => (String(r.month).startsWith("2026-11") ? { ...r, conversions: 20, conversions_value: 1000 } : r));
 const breukBlad = bouwFeitenblad({ ...lfInvoer(), account: breukAccount, campagnes: (lfInvoer().campagnes as R[]).filter((r) => !String(r.month).startsWith("2026-11")).concat([{ month: "2026-11-01", campaign_name: "Campagne Overig", campaign_type: "SEARCH", cost: 28758.10, conversions: 20, conversions_value: 1000, clicks: 9915, impressions: 506094 }]) });

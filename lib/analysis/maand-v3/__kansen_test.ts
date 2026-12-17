@@ -8,7 +8,7 @@
 // kansen.ts; een rode telling gaf geen kans). Namen verzonnen en neutraal (review ronde 3, K7: geen merken of
 // campagnestructuur van een klant), aantallen in de vorm van de klant van de jury.
 
-import { bouwKansen, kansenSectie, rendementOpVerkopen, verkoopTeller, type KansenInvoer } from "./kansen";
+import { bouwKansen, kansenSectie, rendementOpVerkopen, verkoopTeller, waardeUitVerkopen, type KansenInvoer } from "./kansen";
 import { campagnesMetDoelgroepUit } from "./bronnen-laden";
 import { bouwFeitenblad } from "./feitenblad";
 import { diagnoseBudget, stelDiagnoses } from "./diagnose";
@@ -58,7 +58,8 @@ const basis = (over: Partial<KansenInvoer> = {}): KansenInvoer => ({
 
 // ── Rendement op verkopen ───────────────────────────────────────────────────
 const r = rendementOpVerkopen(basis());
-check("het venster eindigt op de laatste maand met verkopen (oktober), niet op het gat van november", r.venster?.tot === "2026-10" && r.venster?.van === "2026-05", JSON.stringify(r.venster));
+// Jury 17 december, fout a: de verkopen beginnen in juli; het venster begint daar (niet bij mei, het vaste blok van zes).
+check("het venster eindigt op de laatste maand met verkopen (oktober), niet op het gat van november, en begint bij de eerste verkoopmaand (juli)", r.venster?.tot === "2026-10" && r.venster?.van === "2026-07" && r.ingekort, JSON.stringify(r.venster));
 check("leads (waarde per conversie onder 500) tellen niet als verkoop", r.totaalVerkopen === 19, String(r.totaalVerkopen));
 check("de rangorde over juni t/m oktober: Alfa (30.000 op 10.000), Beta, Shopping, GAMMA_MERK", r.rijen.filter((x) => x.verkopen > 0).map((x) => x.campagne).join(" > ") === [ALFA, BETA_C, SHOP, GAMMA_MERK].join(" > "), r.rijen.map((x) => `${x.campagne} ${x.roas}`).join(" | "));
 
@@ -134,8 +135,8 @@ check("geen kansen: geen sectie", kansenSectie([]) === "");
 {
   const winst = bouwKansen(basis({ marge: { fractie: 0.3, opgegeven: false } }));
   const w = winst.find((x) => x.soort === "winstgevendheid");
-  check("5: winstgevendheid bovenaan, met kosten per verkoop en break-even uit de marge", winst[0]?.soort === "winstgevendheid" && !!w && /ROAS op verkopen 1,59, kosten per verkoop US\$\s4\.474, ONDER break-even \(ROAS 3,33 bij 30% marge\)/.test(w.onderbouwing) && /De marge is een aanname/.test(w.onderbouwing), w?.onderbouwing);
-  check("5: elke rendementskans staat tegen break-even", winst.filter((x) => x.soort === "rendement_verkopen").every((x) => /break-even \(ROAS 3,33/.test(x.onderbouwing)), winst.filter((x) => x.soort === "rendement_verkopen").map((x) => x.onderbouwing).join(" || "));
+  check("5: winstgevendheid bovenaan, met kosten per verkoop en break-even uit de marge", winst[0]?.soort === "winstgevendheid" && !!w && /ROAS op verkopen 1,99, kosten per verkoop US\$\s3\.579, ONDER break-even bij elke marge in de band \(ROAS 3,33 tot 2,00 bij 30 tot 50% marge\)/.test(w.onderbouwing) && /De marge is niet opgegeven: break-even staat als band/.test(w.onderbouwing), w?.onderbouwing);
+  check("5: elke rendementskans staat tegen break-even", winst.filter((x) => x.soort === "rendement_verkopen").every((x) => /\(ROAS 3,33 tot 2,00 bij 30 tot 50% marge\)/.test(x.onderbouwing)), winst.filter((x) => x.soort === "rendement_verkopen").map((x) => x.onderbouwing).join(" || "));
   check("5: zonder marge geen oordeel over winst", /Zonder marge is er geen break-even/.test(bouwKansen(basis()).find((x) => x.soort === "winstgevendheid")?.onderbouwing ?? ""));
   const budgetKans = k.find((x) => x.soort === "budgetverlies");
   check("6: de bovenste helft noemt de plaats (1 van 4)", !!budgetKans && /plaats 1 van 4/.test(budgetKans.onderbouwing), budgetKans?.onderbouwing);
@@ -185,6 +186,64 @@ check("K1: campagnesMetDoelgroepUit: rijen geven de namen", campagnesMetDoelgroe
 // Klein 3: geen vaste "na de piek", en geen budgetkans naast een budgetactie op dezelfde campagne.
 check("klein 3: de budgetvraag zegt niet 'na de piek'", !!budget && !/na de piek/.test(budget.vraag), budget?.vraag);
 check("klein 3: een budgetactie in de tabel verdringt de budgetkans", !bouwKansen(basis({ budgetActieCampagnes: new Set([ALFA.toLowerCase()]) })).some((x) => x.soort === "budgetverlies"));
+
+// ── Jury maandrun 17 december 2026, verbeterpunt 1 (fout a) ──────────────────
+// Een verkoopactie die pas in juli begint: juni had kosten maar geen verkoopmeting. Het vaste blok van zes maanden nam juni
+// mee, de ROAS zakte onder break-even en de twee beste campagnes heetten "verlies". Op de oude code faalt elk blok: het
+// venster begon in juni, het oordeel was één drempel en "verlies", en een oordeel dat bij een maand minder omdraait, bleef.
+{
+  const zes = ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"];
+  const kosten = zes.flatMap((m) => [
+    { month: `${m}-01`, campaign_name: "Search Een", campaign_type: "SEARCH", cost: 1000 },
+    { month: `${m}-01`, campaign_name: "Search Twee", campaign_type: "SEARCH", cost: 1000 },
+  ]);
+  const verkoopRij = (m: string, c: string, w: number) => ({ month: `${m}-01`, campaign_name: c, conversion_action_name: "Verkoop import", conversions: 1, conversions_value: w });
+  const lead = zes.map((m) => ({ month: `${m}-01`, campaign_name: "Search Een", conversion_action_name: "Belverzoek", conversions: 10, conversions_value: 0 }));
+  const vanafJuli = (waardeEen: (m: string) => number) => [...lead, ...zes.slice(1).flatMap((m) => [verkoopRij(m, "Search Een", waardeEen(m)), verkoopRij(m, "Search Twee", 1500)])];
+  const invoer = (actieMaanden: KansenInvoer["actieMaanden"], marge: KansenInvoer["marge"]): KansenInvoer => ({
+    focusMaand: "2026-11", valuta: "USD", campagnes: kosten, actieMaanden, metingRood: true, vandaag: "2026-12-17", marge,
+  });
+  const a = rendementOpVerkopen(invoer(vanafJuli(() => 3700), null));
+  check("17-1a: het venster begint bij de eerste maand met verkopen (juli), niet bij juni", a.venster?.van === "2026-07" && a.ingekort, JSON.stringify(a.venster));
+  const ka = bouwKansen(invoer(vanafJuli(() => 3700), { fractie: 0.3, opgegeven: true }));
+  const een = ka.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Een");
+  check("17-1a: de beste campagne (ROAS 3,70 over juli t/m november) staat boven break-even, niet 'verlies'", !!een && /ROAS op verkopen 3,70/.test(een.onderbouwing) && /boven break-even/.test(een.onderbouwing) && !/verlies/.test(een.onderbouwing), een?.onderbouwing);
+  const acc = ka.find((x) => x.soort === "winstgevendheid");
+  check("17-1a: het label zegt wat het venster is (vanaf de eerste maand met gemeten verkopen van de actie)", !!acc && /Over juli 2026 t\/m november 2026 \(vanaf de eerste maand met gemeten verkopen van "Verkoop import", dat 100% van de verkoopwaarde draagt\)/.test(acc.onderbouwing), acc?.onderbouwing);
+
+  // Review 17 december 2026: de echte situatie heeft naast de verkoopimport een KLEINE tweede verkoopactie die al eerder
+  // een paar verkopen had (en in juni niets). De eerste verkoop over alle acties samen viel vóór het blok en juni bleef
+  // in het venster. Het venster volgt de actie die in het blok de verkoopwaarde draagt.
+  const webshop = (m: string, w: number) => ({ month: `${m}-01`, campaign_name: "Search Twee", conversion_action_name: "Webwinkel aankoop", conversions: 1, conversions_value: w });
+  const metKleine = [webshop("2026-01", 900), webshop("2026-03", 700), webshop("2026-05", 800), webshop("2026-09", 600), ...vanafJuli(() => 3700)];
+  const b = rendementOpVerkopen(invoer(metKleine, null));
+  check("17-1b: een kleine tweede verkoopactie met eerdere verkopen houdt juni niet in het venster", b.venster?.van === "2026-07" && b.ingekort && b.drager?.actie === "Verkoop import", JSON.stringify({ v: b.venster, d: b.drager }));
+  const wv = waardeUitVerkopen({ focusMaand: "2026-11", actieMaanden: metKleine });
+  check("17-1b: de waarde komt 'sinds juli' uit verkopen, niet sinds juni (een maand zonder de verkoopactie)", wv?.sinds === "2026-07", JSON.stringify(wv));
+
+  // Tegenvoorbeeld: had de actie die de waarde draagt zelf al vóór het blok verkopen, dan bestaat ze al en blijft het blok.
+  const eerder = [verkoopRij("2026-01", "Search Een", 3000), ...vanafJuli(() => 3700)];
+  const bb0 = rendementOpVerkopen(invoer(eerder, null));
+  check("17-1b tegenvoorbeeld: een dragende verkoopactie die al voor het blok bestond, houdt het blok van zes maanden", bb0.venster?.van === "2026-06" && !bb0.ingekort, JSON.stringify(bb0.venster));
+
+  // Gevoeligheid: over juli t/m november 3,40 (boven 3,33), zonder juli 3,33- (onder): geen oordeel.
+  const gevoelig = bouwKansen(invoer(vanafJuli((m) => (m === "2026-11" ? 2200 : 3700)), { fractie: 0.3, opgegeven: true }));
+  const g = gevoelig.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Een");
+  check("17-1c: een oordeel dat bij een maand minder omdraait, is 'rond break-even', geen winst of verlies", !!g && /rond break-even/.test(g.onderbouwing) && !/ONDER|boven break-even|verlies,/.test(g.onderbouwing), g?.onderbouwing);
+
+  // Review 17 december 2026: alleen boven <-> onder is omdraaien. Over juli t/m november 3,40 (boven de hele band, 3,33);
+  // zonder juli 3,25 (in de band), zonder november 4,00: nergens onder, dus het oordeel blijft "boven".
+  const inBand = bouwKansen(invoer(vanafJuli((m) => (m === "2026-11" ? 1000 : 4000)), { fractie: 0.3, opgegeven: false }));
+  const ib = inBand.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Een");
+  check("17-1c: een variant die in de band valt, maakt van 'boven' geen 'rond break-even'", !!ib && /ROAS op verkopen 3,40/.test(ib.onderbouwing) && /, boven break-even \(ROAS 3,33 tot 2,00/.test(ib.onderbouwing) && !/rond break-even/.test(ib.onderbouwing), ib?.onderbouwing);
+
+  // Bandbreedte bij een onbekende marge: ROAS 2,50 ligt tussen 2,00 (50%) en 3,33 (30%): geen vonnis.
+  const band = bouwKansen(invoer(vanafJuli(() => 2500), { fractie: 0.3, opgegeven: false }));
+  const bb = band.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Een");
+  check("17-1d: bij een aangenomen marge een band (30 tot 50%), en ertussen geen 'verlies'", !!bb && /\(ROAS 3,33 tot 2,00 bij 30 tot 50% marge\)/.test(bb.onderbouwing) && /break-even bij een marge van 40%/.test(bb.onderbouwing) && !/verlies/.test(bb.onderbouwing), bb?.onderbouwing);
+  const twee = band.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Twee");
+  check("17-1d: onder de hele band (ROAS 1,50) wel onder break-even, met de grens erbij", !!twee && /ONDER break-even bij elke marge in de band/.test(twee.onderbouwing) && /tenzij de marge hoger is dan 50%/.test(twee.onderbouwing), twee?.onderbouwing);
+}
 
 console.log(`kansen: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

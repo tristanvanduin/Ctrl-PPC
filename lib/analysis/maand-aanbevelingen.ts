@@ -320,6 +320,12 @@ export interface StapAanbevelingOpties {
   stapactieLijst?: readonly StapactieMetId[];
   /** De actiepoort per biedstrategie (lib/analysis/actiepoort.ts). */
   keurActie?: (actie: { handeling: string; campagne: string | null; impact: string }) => PoortUitkomst;
+  /**
+   * De concrete meetactie van de meetdiagnose (diagnose.ts, de eerste kandidaatactie van "meting"), als die er is: dan is
+   * de meetcontrole bovenaan die actie, niet de vaste "controleer welke conversieacties primair tellen" (jury maandrun 17
+   * december 2026, fout e: de diagnose somde de primaire acties al op, en de actie herhaalde de vraag).
+   */
+  meetcontrole?: { handeling: string; doel?: string } | null;
 }
 
 export interface StapAanbeveling extends FinalSopRecommendation {
@@ -403,9 +409,9 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
     uit.push({
       bronstap: stap13 ? 13 : 1,
       route: "validation",
-      handeling: "Controleer welke conversieacties primair tellen, of hun waarde vast of dynamisch is en wat er in de conversiewaarde veranderde, voordat er op ROAS wordt gestuurd",
+      handeling: opties.meetcontrole?.handeling || "Controleer welke conversieacties primair tellen, of hun waarde vast of dynamisch is en wat er in de conversiewaarde veranderde, voordat er op ROAS wordt gestuurd",
       object: MEETOBJECT,
-      doel: "Een conversiewaarde waarop het bureau kan sturen, zodat bied- en budgetkeuzes niet op meetruis rusten.",
+      doel: opties.meetcontrole?.doel || "Een conversiewaarde waarop het bureau kan sturen, zodat bied- en budgetkeuzes niet op meetruis rusten.",
       meet_via: "Conversies en conversiewaarde per conversieactie",
       voorwaarde: "Vergelijk de conversieacties in Google Ads met de orders en leads van de klant over dezelfde maand.",
       beslisregel: beslisregelVoor("validation", "de conversiemeting", "ROAS"),

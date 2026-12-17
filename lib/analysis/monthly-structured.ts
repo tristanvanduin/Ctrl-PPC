@@ -5258,7 +5258,7 @@ export function buildStructuredMonthlyOutput(opts: {
    * operationele laag verwijst naar aanbeveling- en taaknummers in plaats van te herhalen.
    * Afwezig: de oude opbouw, byte voor byte.
    */
-  stapacties?: Pick<StapAanbevelingOpties, "segmentAdvies" | "kostenFocusmaand" | "productKosten" | "focusMaand" | "stapactieLijst" | "keurActie"> & { stappenZonderData: number[]; campagnes: string[] };
+  stapacties?: Pick<StapAanbevelingOpties, "segmentAdvies" | "kostenFocusmaand" | "productKosten" | "focusMaand" | "stapactieLijst" | "keurActie" | "meetcontrole"> & { stappenZonderData: number[]; campagnes: string[] };
   /** false: geen weekdata per entiteit, dus het weekdeel van de SOP-logregels gaat eruit. */
   weekdataPerEntiteit?: boolean;
   /** De piek en een offline import, voor het evaluatievenster van de hypotheses (evaluatieVenster). Weggelaten: uit de tekst alleen. */

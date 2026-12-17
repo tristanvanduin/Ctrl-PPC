@@ -89,6 +89,12 @@ const groen: PoortOordeel = { breukToegestaan: false, marktToegestaan: false };
 check("+ 'de CPA steeg' valt weg bij T rood", toetsZin("De CPA steeg in november.", rood) === "conversieoordeel_bij_kapotte_telling");
 check("- dezelfde zin blijft bij T groen", toetsZin("De CPA steeg in november.", groen) === null);
 check("- een vraag of een zin over de meting blijft bij T rood", !conversieoordeel("Is de daling van de conversies een meetprobleem?") && !conversieoordeel("De meting telt de conversies nu niet goed."));
+// Jury maandrun 17 december 2026, fout f: lof is ook een oordeel. Op de oude code ging deze zin door (OORDEEL kende alleen
+// afkeuring), terwijl de kolom vrijwel alleen leads telde. Verzonnen bedragen.
+check("+ CPA-lof valt weg bij T rood", toetsZin("De campagne converteerde zeer efficiënt op een CPA van € 88,10 (21,5 conversies).", rood) === "conversieoordeel_bij_kapotte_telling");
+check("+ 'een lage CPA' valt weg bij T rood", toetsZin("Search Alfa haalde een lage CPA in november.", rood) === "conversieoordeel_bij_kapotte_telling");
+check("- dezelfde lof blijft bij T groen", toetsZin("De campagne converteerde zeer efficiënt op een CPA van € 88,10.", groen) === null);
+check("- een kostenzin zonder conversiemetriek blijft", !conversieoordeel("De kosten bleven efficiënt verdeeld over de week."));
 const weg: Array<{ regel: string; zin: string }> = [];
 check("bij T rood valt alleen het conversieoordeel weg", filterTekst("De kosten bleven gelijk. De conversies daalden fors.", rood, weg as never) === "De kosten bleven gelijk." && weg.length === 1);
 

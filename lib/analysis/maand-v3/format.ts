@@ -47,7 +47,7 @@ import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
 import { uitgesteldeAfspraak, verbodenActie, zodraAfspraak } from "@/lib/analysis/actiepoort";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
 import { vulVerwijzingenIn } from "./feit-render";
-import type { FeitenBlad } from "./feitenblad";
+import { maandTekst, type FeitenBlad } from "./feitenblad";
 import type { Diagnose, KandidaatActie, MeetLichten, PoortRegelId } from "./diagnose-types";
 import { meetLichtenUit } from "./meting-lichten";
 import { VRAAG_VERDWENEN_KERN } from "./detectoren-blok-c-data";
@@ -877,11 +877,14 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const kanttekening = [lichtenNu?.telling === "rood" ? "het aantal is nu niet betrouwbaar, lees het als richting" : "", metingDiag?.kanttekeningTelling ?? ""].filter(Boolean).join("; ");
   // Jury 12 december, verbeterpunt 3: jaar op jaar over een meetbreuk krijgt het getal op gelijke definitie erbij.
   const gelijk = invoer.blad.feiten.find((f) => f.niveau === "account" && f.metriek === "conversies" && f.relatie === "yoy" && f.basis === BASIS_YOY_GELIJKE_DEFINITIE && f.periode === invoer.blad.focusMaand);
-  const jaarKanttekening = gelijk ? `de vergelijking loopt over een meetbreuk (een conversieactie is sindsdien uit de kolom Conversies gehaald); op gelijke definitie conversies ${vulVerwijzingenIn(`{${gelijk.id}}`, invoer.blad).tekst}` : "";
+  const jaarKanttekening = gelijk ? `de vergelijking loopt over een meetbreuk (de conversieacties in de kolom Conversies zijn sindsdien veranderd); op gelijke definitie conversies ${vulVerwijzingenIn(`{${gelijk.id}}`, invoer.blad).tekst}` : "";
   const metJaar = (regels: string[]) => regels.map((r) => (jaarKanttekening && /^-\s*Tegen\b/.test(r) ? `${r.replace(/[.\s]+$/, "")} (kanttekening: ${jaarKanttekening}).` : r));
   const hoofd = hoofddiagnoses(invoer.diagnoses);
   // Jury 12 december, punt 10: de reden staat al in de hoofddiagnose; niet twee keer achter elkaar dezelfde zin.
-  const waardeKort = waardeRegel && hoofd[0] === "meting" ? "- Conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (zie de hoofddiagnose)." : waardeRegel;
+  const waardeKort = waardeRegel && metingDiag?.waardeUitVerkopenSinds
+    // Jury 17 december, fout e: de waarde zelf is bruikbaar (vrijwel helemaal verkopen); alleen per conversie niet.
+    ? `- Conversiewaarde en ROAS per conversie staan hier bewust niet: de kolom Conversies mengt leads en verkopen. De waarde zelf komt sinds ${maandTekst(metingDiag.waardeUitVerkopenSinds)} vrijwel helemaal uit verkopen: de ROAS op verkopen staat bij de kansen.`
+    : waardeRegel && hoofd[0] === "meting" ? "- Conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (zie de hoofddiagnose)." : waardeRegel;
   const cijfers = [...kiesCijferregels(metJaar(metTelKanttekening(cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu), kanttekening)), 2), ...(waardeKort ? [waardeKort] : [])];
   // De klantversie (jury 12 december, punt 10): hoogstens MAX_KLANT_SAMENVATTING regels, met hoogstens één aanname; de
   // rest van de aannames staat onder "Wat we niet konden zien", de rest van wat speelt in de bijlage (de diagnoses).

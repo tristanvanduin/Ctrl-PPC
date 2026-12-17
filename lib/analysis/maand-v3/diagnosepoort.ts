@@ -38,7 +38,8 @@
 //                               conversies per campagne heeft voor slim bieden (verbod geen_handmatig_verouderd).
 //   conversieoordeel_bij_kapotte_telling
 //                               Eigenaar, vraag 1 (10 dec 2026): is de TELLING kapot (licht T rood), dan geen enkel
-//                               oordeel over conversies, CPA of ROAS ("de CPA steeg", "de conversies daalden"). Een vraag,
+//                               oordeel over conversies, CPA of ROAS ("de CPA steeg", "de conversies daalden"), ook geen
+//                               lof ("converteerde zeer efficiënt op een CPA van ...", jury 17 december 2026). Een vraag,
 //                               een vermoeden of een zin over de meting zelf blijft staan.
 //   roas_per_maand              Vraag 1: is de WAARDE kapot en de telling niet, dan mag een ROAS-oordeel alleen als richting
 //                               over minstens drie maanden. Zonder som over drie maanden op het blad valt de zin weg; met
@@ -401,13 +402,16 @@ export function orderwaardeAanvulling(blad: FeitenBlad | undefined, oordeel: Poo
 const CONVERSIEMETRIEK = /\bCPA\b|\bCPL\b|\bROAS\b|\bconversies\b|\bconversieratio\b|\bconversiepercentage\b|\bconversiewaarde\b|\bkosten\s+per\s+(?:conversie|lead|order|verkoop|aankoop)\b|\brendement\b/i;
 const BEWEGING = /\b(?:steeg|stegen|stijgt|stijgen|gestegen|daalde|daalden|daalt|dalen|gedaald|zakte|zakten|gezakt|verbeterde|verbeterden|verbeterd|verslechterde|verslechterden|verslechterd|halveerde|verdubbelde|groeide|groeiden|gegroeid|nam(?:en)?\s+(?:\w+\s+)?(?:toe|af)|liep(?:en)?\s+(?:\w+\s+)?(?:op|terug))\b/i;
 const OVER_DE_METING = /\bmeting\b|\bmeetfix\b|\btracking\b|\btag\b|\bconversieacties?\b|\btelling\b|\bgemeten\b/i;
+// Jury maandrun 17 december 2026, fout f: ook LOF is een oordeel. "Converteerde zeer efficiënt op een CPA van ..." ging
+// door bij een rode telling (de kolom telde vrijwel alleen leads), want OORDEEL kende alleen afkeuring.
+const LOF = /\b(?:efficiënt|efficient|efficiënte|kostenefficiënt\w*|goedkoop|goedkope|uitstekende?|sterke?|gunstige?|scherpe?|prima|winstgevende?|rendabele?)\b|\b(?:lage|hoge)\s+(?:CPA|CPL|kosten\s+per\s+(?:conversie|lead|order|verkoop)|ROAS)\b/i;
 
 /** Een oordeel of beweging over conversies, CPA of ROAS (vraag 1)? Geen vraag, vermoeden, tabel of zin over de meting zelf. */
 export function conversieoordeel(zin: string): boolean {
   if (/^\s*[|#]/.test(zin) || VERMOEDEN.test(zin) || OVER_DE_METING.test(zin)) return false;
   const m = CONVERSIEMETRIEK.exec(zin);
   if (!m) return false;
-  const o = OORDEEL.exec(zin) ?? BEWEGING.exec(zin);
+  const o = OORDEEL.exec(zin) ?? BEWEGING.exec(zin) ?? LOF.exec(zin);
   return !!o && !isOntkend(zin.slice(0, Math.min(m.index, o.index)), { zonder: false });
 }
 

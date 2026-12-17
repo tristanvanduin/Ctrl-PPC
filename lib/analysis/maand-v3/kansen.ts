@@ -8,7 +8,8 @@
 //
 // Vier soorten, elk uit data die de route al leest:
 //   1. rendement op verkopen per campagne: de verkopen en hun waarde tegen de kosten, over de zes maanden tot en met de
-//      laatste maand met verkopen, met het AANTAL verkopen erbij. Een verkoop is een conversie van een actie met de
+//      laatste maand met verkopen (of vanaf de eerste maand met verkopen, als de verkoopactie later begon: jury 17
+//      december 2026, fout a), met het AANTAL verkopen erbij. Een verkoop is een conversie van een actie met de
 //      categorie PURCHASE (of een andere verkoopcategorie, VERKOOP_CATEGORIEEN) en echte waarde; alleen als de categorie
 //      onbekend is (geen catalogus, of DEFAULT) de oude grens van DREMPELS.orderMinWaardePerConversie per conversie
 //      (review ronde 3, klein 1: bij 13 van de 20 klanten met acties lag elke aankoop onder 500, en was er geen kans);
@@ -27,6 +28,8 @@
 //   - Een kans op een campagne die in de laatste DREMPELS.kansWijzigingDagen dagen gewijzigd is, draait die wijziging
 //     niet terug: hij wordt "aangehouden" met de datum van de wijziging en de eerste dag waarop hij weer kan.
 //   - Elke kans eindigt op een vraag aan de klant; geen kans is een opdracht.
+//   - Break-even (1 / marge) is een BAND van 30 tot 50% marge zolang de klant geen marge opgaf, en een oordeel dat omdraait
+//     bij een maand meer of minder in het venster is "rond break-even", geen winst of verlies (jury 17 december 2026).
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__kansen_test.ts.
 
@@ -144,21 +147,58 @@ export function verkoopTeller(acties: readonly Rij[] | null | undefined): (r: Ri
 }
 
 /**
- * Per campagne de verkopen (conversies van acties met meer dan DREMPELS.orderMinWaardePerConversie waarde per conversie in
- * die maand en campagne), hun waarde en de kosten, over het venster. Het venster eindigt op de laatste maand t/m de
- * focusmaand met verkopen in het account: bij een import die in de focusmaand ontbreekt, telt die maand niet als
- * "kosten zonder verkopen" (anders zakt elke campagne met dezelfde fout).
+ * De bovenkant van de margeband als de klant geen marge opgaf (jury maandrun 17 december 2026, verbeterpunt 1: break-even
+ * als bandbreedte bij een onbekende marge, niet als vonnis). De onderkant is DREMPELS.margeAanname (30%); herkomst van de
+ * band: specialist 8b en drempels.ts (margeAanname: "de onderkant van 30-50% in retail"), de 40% ertussen als midden.
  */
-export function rendementOpVerkopen(invoer: Pick<KansenInvoer, "focusMaand" | "campagnes" | "actieMaanden" | "acties">): { venster: { van: string; tot: string } | null; rijen: VerkoopRendement[]; totaalVerkopen: number } {
-  const verkoopMaanden = new Set<string>();
+export const MARGE_BAND_BOVEN = 0.5;
+export const MARGE_BAND_MIDDEN = 0.4;
+
+/** De sleutel van een verkoopactie: de naam, anders het id. */
+const actieSleutel = (r: Rij): string => s(r.conversion_action_name) || s(r.conversion_action_id);
+
+/**
+ * De eerste maand met verkopen (over alle geladen maanden t/m de focusmaand, ook vóór het venster), van één actie of van
+ * alle verkoopacties samen. Een actie "bestaat" vanaf haar eerste verkoop: een maand zonder rijen van die actie vóór die
+ * maand is geen maand zonder verkopen, maar een maand zonder verkoopmeting.
+ */
+function eersteVerkoopmaand(invoer: Pick<KansenInvoer, "focusMaand" | "actieMaanden" | "acties">, actie: string | null = null): string | null {
   const isVerkoop = verkoopTeller(invoer.acties);
+  let eerste: string | null = null;
   for (const r of invoer.actieMaanden ?? []) {
     const m = maandVan(r.month);
-    if (m <= invoer.focusMaand && isVerkoop(r)) verkoopMaanden.add(m);
+    if (!/^\d{4}-\d{2}$/.test(m) || m > invoer.focusMaand || !isVerkoop(r)) continue;
+    if (actie !== null && actieSleutel(r) !== actie) continue;
+    if (eerste === null || m < eerste) eerste = m;
   }
-  const tot = [...verkoopMaanden].sort().at(-1);
-  if (!tot) return { venster: null, rijen: [], totaalVerkopen: 0 };
-  const van = maandPlus(tot, -(KANS_VENSTER_MAANDEN - 1));
+  return eerste;
+}
+
+/**
+ * De verkoopactie die over [van, tot] meer dan de helft van de verkoopwaarde draagt, met dat aandeel (0..100); null als
+ * geen enkele actie dat doet. Review 17 december 2026 (op de echte rijen van de jury): de eerste verkoopmaand over ALLE
+ * verkoopacties samen viel vóór het blok, omdat een kleine tweede verkoopactie al eerder een paar verkopen had; zo bleef
+ * een maand zonder de verkoopactie die de meting draagt in het venster.
+ */
+export function verkoopDrager(invoer: Pick<KansenInvoer, "actieMaanden" | "acties">, van: string, tot: string): { actie: string; aandeel: number } | null {
+  const isVerkoop = verkoopTeller(invoer.acties);
+  const per = new Map<string, number>();
+  let totaal = 0;
+  for (const r of invoer.actieMaanden ?? []) {
+    const m = maandVan(r.month), a = actieSleutel(r);
+    if (!a || m < van || m > tot || !isVerkoop(r)) continue;
+    const w = n(r.conversions_value);
+    per.set(a, (per.get(a) ?? 0) + w);
+    totaal += w;
+  }
+  if (!(totaal > 0)) return null;
+  const [actie, w] = [...per.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+  return w / totaal > 0.5 ? { actie, aandeel: (w / totaal) * 100 } : null;
+}
+
+/** Per campagne de kosten, verkopen en verkoopwaarde over [van, tot]; alleen campagnes met kosten, op ROAS gesorteerd. */
+function rendementOver(invoer: Pick<KansenInvoer, "campagnes" | "actieMaanden" | "acties">, van: string, tot: string): { rijen: VerkoopRendement[]; totaalVerkopen: number } {
+  const isVerkoop = verkoopTeller(invoer.acties);
   const per = new Map<string, VerkoopRendement>();
   const rij = (c: string) => per.get(c) ?? { campagne: c, kosten: 0, verkopen: 0, waarde: 0, roas: null };
   for (const r of invoer.campagnes) {
@@ -176,7 +216,110 @@ export function rendementOpVerkopen(invoer: Pick<KansenInvoer, "focusMaand" | "c
   const rijen = [...per.values()].map((x) => ({ ...x, roas: x.kosten > 0 ? x.waarde / x.kosten : null }))
     .filter((x) => x.kosten > 0)
     .sort((a, b) => (b.roas ?? -1) - (a.roas ?? -1) || b.verkopen - a.verkopen || a.campagne.localeCompare(b.campagne));
-  return { venster: { van, tot }, rijen, totaalVerkopen: totaal };
+  return { rijen, totaalVerkopen: totaal };
+}
+
+/**
+ * Per campagne de verkopen (conversies van acties met meer dan DREMPELS.orderMinWaardePerConversie waarde per conversie in
+ * die maand en campagne), hun waarde en de kosten, over het venster. Het venster eindigt op de laatste maand t/m de
+ * focusmaand met verkopen in het account: bij een import die in de focusmaand ontbreekt, telt die maand niet als
+ * "kosten zonder verkopen" (anders zakt elke campagne met dezelfde fout).
+ *
+ * Het venster BEGINT bij de eerste maand met verkopen, als die binnen de KANS_VENSTER_MAANDEN valt (jury maandrun 17
+ * december 2026, fout a): een verkoopactie die pas in juli begint, maakte juni tot een maand met kosten en zonder verkopen,
+ * en het label "de maanden met gemeten verkopen" was onwaar. Welke actie: de verkoopactie die in het blok meer dan de
+ * helft van de verkoopwaarde draagt (verkoopDrager; review 17 december 2026: een kleine tweede verkoopactie met een paar
+ * eerdere verkopen hield anders het hele blok vast). Had die actie al vóór het blok verkopen, dan "bestaat" ze al en blijft
+ * het vaste blok (een maand zonder verkopen is dan echt een maand zonder verkopen).
+ */
+export function rendementOpVerkopen(invoer: Pick<KansenInvoer, "focusMaand" | "campagnes" | "actieMaanden" | "acties">): { venster: { van: string; tot: string } | null; rijen: VerkoopRendement[]; totaalVerkopen: number; ingekort: boolean; drager: { actie: string; aandeel: number } | null } {
+  const verkoopMaanden = new Set<string>();
+  const isVerkoop = verkoopTeller(invoer.acties);
+  for (const r of invoer.actieMaanden ?? []) {
+    const m = maandVan(r.month);
+    if (m <= invoer.focusMaand && isVerkoop(r)) verkoopMaanden.add(m);
+  }
+  const tot = [...verkoopMaanden].sort().at(-1);
+  if (!tot) return { venster: null, rijen: [], totaalVerkopen: 0, ingekort: false, drager: null };
+  const blok = maandPlus(tot, -(KANS_VENSTER_MAANDEN - 1));
+  // De verkoopactie die in het blok de meting draagt, bepaalt waar de meting begint (review 17 december 2026); zonder
+  // zo'n actie de eerste verkoop van alle verkoopacties samen.
+  const drager = verkoopDrager(invoer, blok, tot);
+  const eerste = eersteVerkoopmaand(invoer, drager?.actie ?? null);
+  const van = eerste && eerste > blok ? eerste : blok;
+  const { rijen, totaalVerkopen } = rendementOver(invoer, van, tot);
+  return { venster: { van, tot }, rijen, totaalVerkopen, ingekort: van !== blok, drager: van !== blok ? drager : null };
+}
+
+/**
+ * Vanaf dit aandeel (procent) van de conversiewaarde uit verkopen is de waarde bruikbaar als ROAS op verkopen, ook als de
+ * kolom Conversies leads en verkopen mengt (jury maandrun 17 december 2026, fout e: de waarde kwam sinds de start van een verkoopimport
+ * vrijwel helemaal uit geïmporteerde verkopen, en de analyse noemde de waardemeting "onbruikbaar"). Herkomst: eigen afleiding: vier vijfde laat
+ * hoogstens een vijfde leadwaarde over, minder dan de spreiding tussen twee maanden met een paar verkopen.
+ */
+export const WAARDE_UIT_VERKOPEN_MIN = 80;
+
+export interface WaardeVerdeling {
+  /** De eerste maand van het venster (de eerste maand met verkopen binnen KANS_VENSTER_MAANDEN, zoals rendementOpVerkopen). */
+  sinds: string;
+  tot: string;
+  /** Het aandeel van de conversiewaarde uit verkopen (0..100). */
+  aandeelVerkoop: number;
+  /** De acties met verkopen, op waarde. */
+  verkoopActies: string[];
+  /** De acties met conversies maar zonder verkoop (leads), op conversies. */
+  leadActies: string[];
+}
+
+/**
+ * Waar de conversiewaarde vandaan komt over het verkoopvenster (rendementOpVerkopen): uit verkopen (verkoopTeller) of uit
+ * leads. Null zonder verkopen of zonder waarde. Puur.
+ */
+export function waardeUitVerkopen(invoer: Pick<KansenInvoer, "focusMaand" | "actieMaanden" | "acties">): WaardeVerdeling | null {
+  const venster = rendementOpVerkopen({ ...invoer, campagnes: [] }).venster;
+  if (!venster) return null;
+  const isVerkoop = verkoopTeller(invoer.acties);
+  const verkoop = new Map<string, number>(), lead = new Map<string, number>();
+  let totaal = 0, uitVerkoop = 0;
+  for (const r of invoer.actieMaanden ?? []) {
+    const m = maandVan(r.month), naam = s(r.conversion_action_name);
+    if (!naam || m < venster.van || m > invoer.focusMaand) continue;
+    const w = n(r.conversions_value);
+    totaal += w;
+    if (isVerkoop(r)) { uitVerkoop += w; verkoop.set(naam, (verkoop.get(naam) ?? 0) + w); }
+    else if (n(r.conversions) > 0) lead.set(naam, (lead.get(naam) ?? 0) + n(r.conversions));
+  }
+  if (!(totaal > 0)) return null;
+  const op = (m: Map<string, number>) => [...m.entries()].filter(([naam]) => !verkoop.has(naam) || m === verkoop).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([naam]) => naam);
+  return { sinds: venster.van, tot: invoer.focusMaand, aandeelVerkoop: (uitVerkoop / totaal) * 100, verkoopActies: op(verkoop), leadActies: op(lead) };
+}
+
+/**
+ * De vensters voor de gevoeligheidstoets van het break-even-oordeel (jury 17 december, verbeterpunt 1): een maand eerder
+ * beginnen, een maand later beginnen en een maand eerder eindigen. Alleen vensters van minstens twee maanden.
+ */
+export function gevoeligheidsVensters(venster: { van: string; tot: string }): Array<{ van: string; tot: string }> {
+  const uit: Array<{ van: string; tot: string }> = [{ van: maandPlus(venster.van, -1), tot: venster.tot }];
+  if (maandPlus(venster.van, 1) < venster.tot) uit.push({ van: maandPlus(venster.van, 1), tot: venster.tot });
+  if (venster.van < maandPlus(venster.tot, -1)) uit.push({ van: venster.van, tot: maandPlus(venster.tot, -1) });
+  return uit;
+}
+
+/** Het oordeel tegen break-even: boven of onder bij elke marge in de band, of ertussen (hangt aan de marge). */
+export type BreakEvenOordeel = "boven" | "onder" | "tussen";
+
+/** De marges om tegen te toetsen: de opgegeven marge, of de band van DREMPELS.margeAanname tot MARGE_BAND_BOVEN. */
+export function margeBand(marge: { fractie: number; opgegeven: boolean }): number[] {
+  if (marge.opgegeven) return [marge.fractie];
+  return [...new Set([Math.min(marge.fractie, DREMPELS.margeAanname), MARGE_BAND_MIDDEN, MARGE_BAND_BOVEN])].filter((x) => x > 0).sort((a, b) => a - b);
+}
+
+export function breakEvenOordeel(roas: number, band: readonly number[]): BreakEvenOordeel {
+  const hoogsteDrempel = 1 / band[0];
+  const laagsteDrempel = 1 / band[band.length - 1];
+  if (roas >= hoogsteDrempel) return "boven";
+  if (roas < laagsteDrempel) return "onder";
+  return "tussen";
 }
 
 /** Een maand als "juni 2026". */
@@ -198,9 +341,36 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
 
   // 0. Winstgevendheid op gemeten verkopen (jury 12 december, verbeterpunt 5): het hele account over het venster met
   //    verkopen, de kosten per verkoop, en break-even op ROAS uit de marge (1 / marge). Elke kans hieronder staat ertegen.
-  const breakEven = invoer.marge && invoer.marge.fractie > 0 ? 1 / invoer.marge.fractie : null;
-  const tegenBreakEven = (roas: number | null) => (breakEven === null || roas === null ? ""
-    : roas >= breakEven ? `, boven break-even (ROAS ${nl(breakEven, 2)} bij ${nl(invoer.marge!.fractie * 100)}% marge)` : `, ONDER break-even (ROAS ${nl(breakEven, 2)} bij ${nl(invoer.marge!.fractie * 100)}% marge): op deze marge verlies`);
+  // Break-even als bandbreedte bij een onbekende marge, en getoetst op gevoeligheid (jury 17 december, verbeterpunt 1): een
+  // oordeel dat omdraait bij een maand meer of minder in het venster, is geen oordeel.
+  const band = invoer.marge && invoer.marge.fractie > 0 ? margeBand(invoer.marge) : null;
+  const varianten = r.venster ? gevoeligheidsVensters(r.venster)
+    // Een maand eerder beginnen dan de eerste verkoopmaand voegt een maand zonder verkoopmeting toe: dat is geen toets.
+    .filter((x) => !(r.ingekort && x.van < r.venster!.van))
+    .map((x) => rendementOver(invoer, x.van, x.tot)) : [];
+  const roasIn = (rr: { rijen: VerkoopRendement[] }, campagne: string | null): number | null => {
+    if (campagne !== null) return rr.rijen.find((x) => x.campagne === campagne)?.roas ?? null;
+    const k = rr.rijen.reduce((a, x) => a + x.kosten, 0), w = rr.rijen.reduce((a, x) => a + x.waarde, 0);
+    return k > 0 ? w / k : null;
+  };
+  const pctM = (f: number) => nl(f * 100);
+  const tegenBreakEven = (roas: number | null, campagne: string | null) => {
+    if (!band || roas === null) return "";
+    const oordeel = breakEvenOordeel(roas, band);
+    // Alleen een omslag tussen "boven" en "onder" is omdraaien (review 17 december 2026): een variant die in de band valt,
+    // maakt van een oordeel dat bij elke marge geldt geen "geen oordeel".
+    const tegenover = oordeel === "boven" ? "onder" : oordeel === "onder" ? "boven" : null;
+    const draait = tegenover !== null && varianten.some((v) => { const x = roasIn(v, campagne); return x !== null && breakEvenOordeel(x, band) === tegenover; });
+    const drempels = band.length === 1 ? `ROAS ${nl(1 / band[0], 2)} bij ${pctM(band[0])}% marge`
+      : `ROAS ${nl(1 / band[0], 2)} tot ${nl(1 / band[band.length - 1], 2)} bij ${pctM(band[0])} tot ${pctM(band[band.length - 1])}% marge`;
+    if (draait) return `, rond break-even (${drempels}): het oordeel draait om bij een maand meer of minder in het venster, dus geen oordeel over winst of verlies`;
+    if (oordeel === "boven") return `, boven break-even (${drempels})`;
+    if (oordeel === "onder") return band.length === 1 ? `, ONDER break-even (${drempels}): op deze marge verlies` : `, ONDER break-even bij elke marge in de band (${drempels}): verlies, tenzij de marge hoger is dan ${pctM(band[band.length - 1])}%`;
+    return `, binnen de band (${drempels}): break-even bij een marge van ${pctM(1 / roas)}%, het oordeel hangt aan de echte marge`;
+  };
+  const vensterLabel = r.ingekort
+    ? `vanaf de eerste maand met gemeten verkopen${r.drager ? ` van "${r.drager.actie}", dat ${nl(r.drager.aandeel, 0)}% van de verkoopwaarde draagt` : ""}`
+    : `de ${KANS_VENSTER_MAANDEN} maanden t/m de laatste maand met gemeten verkopen`;
   if (r.venster && r.totaalVerkopen > 0) {
     const kosten = r.rijen.reduce((x, y) => x + y.kosten, 0);
     const waarde = r.rijen.reduce((x, y) => x + y.waarde, 0);
@@ -208,7 +378,7 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     const perVerkoop = r.totaalVerkopen > 0 ? kosten / r.totaalVerkopen : null;
     uit.push({
       soort: "winstgevendheid", object: "het account", titel: "Winstgevendheid op gemeten verkopen",
-      onderbouwing: `Over ${venster} (de maanden met gemeten verkopen): ${verkopenTekst(r.totaalVerkopen)}, verkoopwaarde ${formatBedrag(waarde, invoer.valuta, { decimalen: 0 })} op ${formatBedrag(kosten, invoer.valuta, { decimalen: 0 })} kosten: ROAS op verkopen ${roas === null ? "n.v.t." : nl(roas, 2)}${perVerkoop !== null ? `, kosten per verkoop ${formatBedrag(perVerkoop, invoer.valuta, { decimalen: 0 })}` : ""}${tegenBreakEven(roas)}.${breakEven === null ? " Zonder marge is er geen break-even: geen oordeel over winst." : invoer.marge!.opgegeven ? "" : " De marge is een aanname, geen opgave van de klant."}`,
+      onderbouwing: `Over ${venster} (${vensterLabel}): ${verkopenTekst(r.totaalVerkopen)}, verkoopwaarde ${formatBedrag(waarde, invoer.valuta, { decimalen: 0 })} op ${formatBedrag(kosten, invoer.valuta, { decimalen: 0 })} kosten: ROAS op verkopen ${roas === null ? "n.v.t." : nl(roas, 2)}${perVerkoop !== null ? `, kosten per verkoop ${formatBedrag(perVerkoop, invoer.valuta, { decimalen: 0 })}` : ""}${tegenBreakEven(roas, null)}.${band === null ? " Zonder marge is er geen break-even: geen oordeel over winst." : invoer.marge!.opgegeven ? "" : " De marge is niet opgegeven: break-even staat als band, geen vonnis."}`,
       vraag: "Bevat de gemeten verkoopwaarde alle verkopen die uit de advertenties komen (ook telefonisch en offline), en welke brutomarge geldt echt?",
       zekerheid, verkopen: r.totaalVerkopen,
     });
@@ -219,7 +389,7 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     for (const [i, x] of metVerkopen.slice(0, 3).entries()) {
       uit.push({
         soort: "rendement_verkopen", object: x.campagne, titel: "Rendement op verkopen",
-        onderbouwing: `Plaats ${i + 1} van ${metVerkopen.length} campagnes met minstens ${MIN_VERKOPEN_RANGORDE} verkopen op rendement (${venster}): ROAS op verkopen ${nl(x.roas ?? 0, 2)} op ${verkopenTekst(x.verkopen)}${bedrag(x)}${tegenBreakEven(x.roas)}. Een rangorde, geen omzetbelofte${x.verkopen < DREMPELS.kansMinVerkopen ? `: onder ${DREMPELS.kansMinVerkopen} verkopen kan een enkele order de volgorde omdraaien` : ""}.`,
+        onderbouwing: `Plaats ${i + 1} van ${metVerkopen.length} campagnes met minstens ${MIN_VERKOPEN_RANGORDE} verkopen op rendement (${venster}): ROAS op verkopen ${nl(x.roas ?? 0, 2)} op ${verkopenTekst(x.verkopen)}${bedrag(x)}${tegenBreakEven(x.roas, x.campagne)}. Een rangorde, geen omzetbelofte${x.verkopen < DREMPELS.kansMinVerkopen ? `: onder ${DREMPELS.kansMinVerkopen} verkopen kan een enkele order de volgorde omdraaien` : ""}.`,
         vraag: `Klopt het dat de verkopen van ${x.campagne} echte orders zijn (geen dubbele of geïmporteerde telling), en is daar marge op?`,
         zekerheid, verkopen: x.verkopen,
       });
@@ -242,7 +412,7 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     const x = metVerkopen.find((y) => y.campagne === c)!;
     uit.push({
       soort: "budgetverlies", object: c, titel: "Budget volgen op verkopen",
-      onderbouwing: `Verliest in ${maandTekst(invoer.focusMaand)} ${nl(verlies)}% van de vertoningen op budget, en staat in de bovenste helft op rendement op verkopen (plaats ${metVerkopen.indexOf(x) + 1} van ${metVerkopen.length}, ${verkopenTekst(x.verkopen)}, ${venster}${tegenBreakEven(x.roas)}).${naMeetfix}`,
+      onderbouwing: `Verliest in ${maandTekst(invoer.focusMaand)} ${nl(verlies)}% van de vertoningen op budget, en staat in de bovenste helft op rendement op verkopen (plaats ${metVerkopen.indexOf(x) + 1} van ${metVerkopen.length}, ${verkopenTekst(x.verkopen)}, ${venster}${tegenBreakEven(x.roas, x.campagne)}).${naMeetfix}`,
       vraag: `Mag ${c} een stap van hooguit ${DREMPELS.budgetWijzigingMin}% meer budget krijgen, en waar mag dat geld vandaan komen?`,
       zekerheid, verkopen: x.verkopen,
     });
