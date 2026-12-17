@@ -194,17 +194,17 @@ async function main() {
     const { rij, exec } = await audit(a);
     const t = rij(12).comments;
     check("#12: de rendabele campagne krijgt meer budget (Onvoldoende: gemiste kans)", rij(12).score === "Onvoldoende" && /Rendabel genoeg voor meer budget: Goed/.test(t), `${rij(12).score}: ${t}`);
-    // Jury 17 december 2026 (plan punt 5): in een webshop is de ROAS de maat, niet de CPA, en zonder bekende marge is een
-    // lage ROAS "onder het accountrendement", geen "bewezen verlies". 'Duur' (ROAS 0,67 tegen 3) en 'Lage ROAS' (1 tegen 3)
-    // staan daar nu; er komt geen bedrag in de top 5 (dat was de kosten boven de CPA-lat).
-    check("#12: 'Duur' is onder het accountrendement, geen bewezen verlies", /onder het accountrendement[^:]*\): [^.]*Duur/.test(t) && !t.includes("bewezen verlies"), t);
+    // Jury 17 december 2026 (plan punt 5): in een webshop is de ROAS de maat, niet de CPA. Een ROAS van minstens 1 onder
+    // het account is "onder het accountrendement" (of dat verlies is, hangt van de marge af); een ROAS ONDER 1 is verlies
+    // bij elke marge (review 17 december 2026: 'Duur' met ROAS 0,67 kreeg "hangt van de marge af" en geen bedrag).
+    check("#12: 'Duur' (ROAS 0,67) is bewezen verlies op de ROAS, niet 'onder het accountrendement'", /bewezen verlies \(ROAS onder 1[^:]*\): [^.]*Duur/.test(t) && !/onder het accountrendement[^:]*\): [^.]*Duur/.test(t), t);
     check("een micro-actie die stopt, zet de ROAS per campagne niet uit", rij(50).comments.includes("'Winkelwagen' (micro) telt niets meer") && !t.includes("ROAS per campagne telt hier niet mee"), `${rij(50).comments} || ${t}`);
-    check("#12: 'Lage ROAS' is onder het accountrendement (relatief aan de account-ROAS)", /onder het accountrendement[^:]*\): [^.]*Lage ROAS/.test(t) && t.includes("0,5x de account-ROAS"), t);
+    check("#12: 'Lage ROAS' (ROAS 1,00) is onder het accountrendement (relatief aan de account-ROAS), geen verlies", /onder het accountrendement[^:]*\): [^.]*Lage ROAS/.test(t) && t.includes("0,5x de account-ROAS") && !/bewezen verlies[^:]*\): [^.]*Lage ROAS/.test(t), t);
     check("#12: 'Klein' (23 euro, 0 conversies) is geen verlies, maar 'nog niet te beoordelen'", /Nog niet te beoordelen[^:]*: [^;]*Klein/.test(t) && !/bewezen verlies[^:]*\): [^.]*Klein,/.test(t), t);
     check("#12: 'Lage ROAS klein' (100 euro) krijgt geen ROAS-oordeel", !/bewezen verlies[^:]*\): [^.]*Lage ROAS klein/.test(t), t);
-    // Het bedrag is de kosten BOVEN de CPA-lat: Duur 3000 - 5x100 = 2500; Lage ROAS 1000 - 10x100 = 0.
-    check("#12: geen bedrag op een ROAS zonder bekende marge", rij(12).geldwaarde == null, `${rij(12).geldwaarde} ${rij(12).actie}`);
-    check("de top 5 heeft een uitleg van het bedrag", TOP_ACTIES_UITLEG.includes("kosten zonder bewezen opbrengst") && Array.isArray(exec.topActies));
+    // Het bedrag op het ROAS-pad is wat de waarde niet terugverdiende: Duur 3000 - 2000 = 1000; Lage ROAS (ROAS 1) telt niet.
+    check("#12: het bedrag is de kosten die de waarde niet terugverdiende (1.000)", rij(12).geldwaarde === 1000 && (rij(12).actie ?? "").includes("niet terugverdiende"), `${rij(12).geldwaarde} ${rij(12).actie}`);
+    check("de top 5 heeft een uitleg van het bedrag", TOP_ACTIES_UITLEG.includes("kosten zonder bewezen opbrengst") && exec.topActies.length > 0);
   }
   {
     // Een leadaccount met een Shopping-campagne: geen ROAS in #50 en #12.

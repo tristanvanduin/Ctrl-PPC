@@ -1457,10 +1457,13 @@ const ROAS_MIN_KOSTEN_FACTOR = BEWIJS_FACTOR_NUL;
  *     account-CPA (bij nul conversies vanaf ~3x de CPA aan kosten). Een campagne met AU$23 en 0 conversies is
  *     daarmee "te weinig volume", geen verlies.
  *   - ROAS: alleen in een webshop (niet gemengd of lead: de waarde is daar vooral chats van US$20), alleen als de
- *     waardemeting in de venstermaand compleet is (geen actie die stopt, #50), relatief aan de account-ROAS
- *     (DREMPELS.verliesRoasFactor) en vanaf ROAS_MIN_KOSTEN_FACTOR x de account-CPA aan kosten.
- * Het bedrag voor de top 5 is de som van de kosten BOVEN de CPA-lat (kosten min conversies x de account-CPA), niet
- * de totale kosten.
+ *     waardemeting in de venstermaand compleet is (geen actie die stopt, #50), en vanaf ROAS_MIN_KOSTEN_FACTOR x de
+ *     account-CPA aan kosten. Verlies is een ROAS onder 1 (of nul conversies met bewijs): dan dekt de waarde de
+ *     advertentiekosten niet, bij elke marge. Een ROAS van minstens 1 onder DREMPELS.verliesRoasFactor x de account-ROAS
+ *     is "onder het accountrendement" (verlies hangt dan van de marge af; jury 17 december 2026), daarboven en onder het
+ *     account "onder het account, niet ver" (review 17 december 2026).
+ * Het bedrag voor de top 5: op het CPA-pad de kosten BOVEN de CPA-lat (kosten min conversies x de account-CPA), op het
+ * ROAS-pad de kosten min de conversiewaarde; nooit de totale kosten.
  *
  * Review 12 december 2026: in een account dat verkoopt, met een verkoopwaarde die in de venstermaand niet compleet is
  * (een aankoopactie die stopte, #50), zegt de CPA per lead niets over winst of verlies. Twee campagnes kregen "bewezen
@@ -1523,20 +1526,28 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
       // inkoop en marge zitten er niet in (review 17 december 2026, punt 2); de tekst vraagt naar de marge.
       const rendabel = genoeg && v!.roas >= acc && v!.roas >= 1 && !geblokt;
       const onder = genoeg && v!.roas < acc * DREMPELS.verliesRoasFactor;
-      const bod = v && v.roas < acc ? bodAdvies(k.meta, v.roas) : null;
+      // Alleen met genoeg verkopen: een campagne met "nog geen oordeel" krijgt geen bodadvies op datzelfde rendement (review
+      // 17 december 2026: twee verkopen stonden tegelijk onder "nog geen oordeel" en "eerst het bod"). En het bod stuurt hier
+      // op de verkopen, niet op een CPA per lead.
+      const bod = genoeg && v!.roas < acc ? bodAdvies(k.meta, v!.roas, { opVerkoop: true }) : null;
       const rendement = v ? `verkoop-ROAS ${formatRoas(v.roas)} uit ${eenDecimaal(v.verkopen)} verkopen${cpa != null ? `; CPA per lead ${bedrag(ctx, cpa)}` : ""}` : "geen verkoopcijfers";
-      return { naam: c.campaign_name, pct, cijfers, verlies: false, onderRendement: false, rendabel, belovend: false, onder, genoeg, boven: 0, stand, bod, tekst: `${kop}; ${rendement})` };
+      return { naam: c.campaign_name, pct, cijfers, verlies: false, onderRendement: false, tussen: false, rendabel, belovend: false, onder, genoeg, boven: 0, stand, bod, tekst: `${kop}; ${rendement})` };
     }
     const bewijs = !!cijfers && accCpa != null && bewijsZonderOpbrengst({ kosten: cijfers.kosten, conversies: cijfers.conversies, referentieCpa: accCpa }, DREMPELS.bewijsMaxKans).oordeel === "bewijs";
     const boveLat = !!cijfers && accCpa != null && (cijfers.conversies === 0 || (cpa != null && cpa > accCpa * DREMPELS.verliesCpaFactor));
     // In een account waar de ROAS telt, is de CPA niet de maat: een campagne met dure producten heeft een hoge CPA en een
-    // goede ROAS (jury 17 december 2026: "bewezen verlies" bij een ROAS van 3,12x). Daar alleen de ROAS.
+    // goede ROAS (jury 17 december 2026: "bewezen verlies" bij een ROAS van ongeveer 3). Daar alleen de ROAS.
     const verliesCpa = !roasTelt && boveLat && bewijs;
     const genoegVolume = !!cijfers && accCpa != null && cijfers.kosten >= accCpa * ROAS_MIN_KOSTEN_FACTOR;
-    // Op het ROAS-pad geen "verlies" zolang de marge onbekend is (een ROAS van 3 kan winst of verlies zijn): "onder het
-    // accountrendement".
-    const onderRendement = !!cijfers && roasTelt && roas != null && genoegVolume && roas < accRoas! * DREMPELS.verliesRoasFactor;
-    const verlies = !rendementOnbekend && verliesCpa;
+    // Op het ROAS-pad hangt "verlies" van de marge af zolang de ROAS minstens 1 is (een ROAS van 3 kan winst of verlies
+    // zijn): dan "onder het accountrendement". Onder een ROAS van 1 dekt de waarde de advertentiekosten niet eens: dat is
+    // verlies bij elke marge (review 17 december 2026: een campagne met ROAS 0 en duizenden kosten kreeg "hangt van de marge
+    // af" en geen bedrag). Nul conversies telt alleen met bewijs tegen de account-CPA, zoals op het CPA-pad.
+    const verliesRoas = !!cijfers && roasTelt && (cijfers.conversies === 0
+      ? bewijs && (cijfers.waarde ?? 0) < cijfers.kosten
+      : roas != null && genoegVolume && roas < 1);
+    const onderRendement = !!cijfers && roasTelt && !verliesRoas && roas != null && genoegVolume && roas < accRoas! * DREMPELS.verliesRoasFactor;
+    const verlies = !rendementOnbekend && (verliesCpa || verliesRoas);
     const doel = k.meta && doelStand(k.meta) === "met_doel" ? Number(k.meta.bidding_strategy_target ?? 0) : 0;
     const doelSoort = k.meta && (k.meta.bidding_strategy === "TARGET_ROAS" || k.meta.bidding_strategy === "MAXIMIZE_CONVERSION_VALUE") ? "roas" : "cpa";
     // Meer budget alleen op of boven het rendement van het account, of op of boven het eigen doel (jury 17 december 2026).
@@ -1547,12 +1558,20 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
     // Goed rendement, maar te weinig volume voor een hard oordeel, en Google raadt een hoger budget aan: stapsgewijs.
     const belovend = !rendabel && !rendementOnbekend && !!cijfers && !genoegVolume && cijfers.conversies > 0 && goedRendement && !geblokt && stand.aanbevolenHoger;
     const onderAccount = roasTelt ? roas != null && roas < accRoas! : cpa != null && accCpa != null && cpa > accCpa;
-    const bod = !rendementOnbekend && onderAccount ? bodAdvies(k.meta, roasTelt ? roas : null) : null;
-    const boven = verlies && cijfers && accCpa != null ? Math.max(0, cijfers.kosten - cijfers.conversies * accCpa) : 0;
+    // Genoeg volume, rendement bekend en onder het account, maar niet zo ver dat het "onder het accountrendement" of verlies
+    // is: dat is een oordeel, geen "nog niet te beoordelen" (review 17 december 2026).
+    const tussen = !rendementOnbekend && genoegVolume && !!cijfers && cijfers.conversies > 0 && !verlies && !onderRendement && !goedRendement && onderAccount && !(!roasTelt && boveLat) && !geblokt;
+    const bod = !rendementOnbekend && onderAccount ? bodAdvies(k.meta, roasTelt ? roas : null, { zonderConversies: !!cijfers && cijfers.conversies === 0 }) : null;
+    // Het bedrag: op het CPA-pad de kosten boven de CPA-lat, op het ROAS-pad de kosten die de waarde niet terugverdient.
+    const boven = !verlies || !cijfers
+      ? 0
+      : verliesRoas
+        ? Math.max(0, cijfers.kosten - (cijfers.waarde ?? 0))
+        : accCpa != null ? Math.max(0, cijfers.kosten - cijfers.conversies * accCpa) : 0;
     const rendement = !cijfers
       ? "geen campagnecijfers"
       : [cpa != null ? `CPA ${bedrag(ctx, cpa)}` : `${bedrag(ctx, cijfers.kosten)} kosten, 0 conversies`, roasTelt && roas != null ? `ROAS ${formatRoas(roas)}` : null].filter(Boolean).join(", ");
-    return { naam: c.campaign_name, pct, cijfers, verlies, onderRendement, rendabel, belovend, onder: false, genoeg: true, boven, stand, bod, tekst: `${kop}; ${rendement})` };
+    return { naam: c.campaign_name, pct, cijfers, verlies, onderRendement, tussen, rendabel, belovend, onder: false, genoeg: true, boven, stand, bod, tekst: `${kop}; ${rendement})` };
   });
   const MAX = 5;
   const viaIs = rijen.filter((r) => !kandidaten.find((k) => k.naam === r.naam)!.viaStatus);
@@ -1562,9 +1581,11 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
     viaIs.length > 0 ? `${viaIs.length} campagne(s) verliezen meer dan ${IS_LOSS_ALARM_PCT}% vertoningsaandeel door budget, zwaarste eerst: ${lijst(viaIs)}.` : `Geen campagne verloor in ${ctx.venster.kort} meer dan ${IS_LOSS_ALARM_PCT}% vertoningsaandeel door budget.`,
     viaStatus.length > 0 ? `Daarnaast meldt Google nu een budgetbeperking (ook PMax, waar het vertoningsaandeel alleen het zoekdeel dekt): ${lijst(viaStatus)}.` : "",
   ].filter(Boolean).join(" ");
-  const lat = accCpa != null
-    ? `CPA aantoonbaar boven ${eenDecimaal(DREMPELS.verliesCpaFactor)}x de account-CPA (${bedrag(ctx, accCpa)} in ${ctx.venster.kort})`
-    : "geen account-CPA";
+  const lat = roasTelt
+    ? "ROAS onder 1; de conversiewaarde dekt de advertentiekosten niet, bij elke marge"
+    : accCpa != null
+      ? `CPA aantoonbaar boven ${eenDecimaal(DREMPELS.verliesCpaFactor)}x de account-CPA (${bedrag(ctx, accCpa)} in ${ctx.venster.kort})`
+      : "geen account-CPA";
   const zonderRoas = !roasTelt && isEcommerce(ctx) && !verkoopOordeel
     ? ` ROAS per campagne telt hier niet mee: ${!waardeCompleet ? "de waardemeting in de venstermaand is niet compleet (#50)" : "de conversiekolom telt vooral geen aankopen"}.`
     : "";
@@ -1574,9 +1595,10 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
   const onderRendement = rijen.filter((r) => r.onderRendement && !r.verlies);
   const rendabel = rijen.filter((r) => r.rendabel);
   const belovend = rijen.filter((r) => r.belovend);
-  const onzeker = rijen.filter((r) => !r.verlies && !r.rendabel && !r.belovend && !r.onderRendement && !r.stand.verlaagd && !r.stand.rankZwaarder && !r.stand.nuUit);
+  const tussenAccount = rijen.filter((r) => r.tussen);
+  const onzeker = rijen.filter((r) => !r.verlies && !r.rendabel && !r.belovend && !r.onderRendement && !r.tussen && !r.stand.verlaagd && !r.stand.rankZwaarder && !r.stand.nuUit);
   const boven = verlies.reduce((s, r) => s + r.boven, 0);
-  const geld = boven > 0 ? { bedrag: boven, actie: `Geen extra budget voor ${verlies.length} campagne(s) met bewezen verlies; eerst rendement (${bedrag(ctx, boven)} kosten boven de CPA-lat in ${ctx.venster.kort})` } : undefined;
+  const geld = boven > 0 ? { bedrag: boven, actie: `Geen extra budget voor ${verlies.length} campagne(s) met bewezen verlies; eerst rendement (${bedrag(ctx, boven)} ${roasTelt ? "kosten die de conversiewaarde niet terugverdiende" : "kosten boven de CPA-lat"} in ${ctx.venster.kort})` } : undefined;
   const delen = [kop];
   const standZinnen = () => {
     const verlaagd = rijen.filter((r) => r.stand.verlaagd);
@@ -1591,7 +1613,8 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
   if (verkoopOordeel) {
     const acc = verkoopOordeel.accountRoas!;
     const onder = rijen.filter((r) => r.onder);
-    const weinig = rijen.filter((r) => !r.genoeg);
+    // Een campagne die al onder "budget al verlaagd", "ranking zwaarder" of "niet meer ingeschakeld" staat, niet nog eens hier.
+    const weinig = rijen.filter((r) => !r.genoeg && !r.stand.verlaagd && !r.stand.rankZwaarder && !r.stand.nuUit);
     delen.push(`Beoordeeld op de verkopen, niet op de CPA per lead (die is in dit account een kost per lead): verkoop-ROAS per campagne in ${verkoopOordeel.bereik} (de maanden met verkoopmeting) tegen die van het account (${formatRoas(acc)}).`);
     if (rendabel.length > 0) delen.push(`Boven het account, met minstens ${VERKOOP_MIN_OORDEEL} verkopen: kandidaat voor meer budget, als de marge het draagt: ${namenLijst(rendabel.map((r) => r.naam), 3)}.`);
     if (onder.length > 0) delen.push(`Onder ${eenDecimaal(DREMPELS.verliesRoasFactor)}x de account-ROAS: geen extra budget, eerst rendement: ${namenLijst(onder.map((r) => r.naam), 3)}.`);
@@ -1607,6 +1630,7 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
     if (belovend.length > 0) delen.push(`Rendement op of boven het account (of het eigen doel), maar te weinig volume voor een hard oordeel: verhoog stapsgewijs richting het aanbevolen budget en volg het rendement: ${namenLijst(belovend.map((r) => r.naam), 3)}.`);
     if (verlies.length > 0) delen.push(`Niet meer budget, bewezen verlies (${lat}): ${namenLijst(verlies.map((r) => r.naam), 3)}. Meer budget vergroot het verlies: eerst bod, zoekwoorden en landingspagina.`);
     if (onderRendement.length > 0) delen.push(`Niet meer budget, onder het accountrendement (ROAS onder ${eenDecimaal(DREMPELS.verliesRoasFactor)}x de account-ROAS van ${formatRoas(accRoas!)}): ${namenLijst(onderRendement.map((r) => r.naam), 3)}. Of dat verlies is, hangt van de marge af; meer budget verlaagt het rendement verder.`);
+    if (tussenAccount.length > 0) delen.push(`Rendement onder dat van het account (${roasTelt ? `ROAS onder ${formatRoas(accRoas!)}` : `CPA boven ${bedrag(ctx, accCpa!)}`}), maar niet ver: geen extra budget, ${roasTelt ? "meer budget verlaagt het rendement" : "meer budget maakt de conversies duurder"}: ${namenLijst(tussenAccount.map((r) => r.naam), 3)}.`);
     if (rendementOnbekend) {
       delen.push(`Geen oordeel over winst of verlies per campagne: ${waaromOnbekend}. Nog niet te beoordelen: ${namenLijst(onzeker.map((r) => r.naam), 3)}; geen extra budget op de gok.`);
       if (gemeten) delen.push(gemeten);
@@ -1637,8 +1661,8 @@ function budgetBeperkt(c: AccountContext["campaigns"][number]): boolean {
 
 /**
  * #12: de campagnes die vertoningsaandeel verloren door budget (boven IS_LOSS_ALARM_PCT), zwaarste eerst, en daarna de
- * ingeschakelde campagnes waarvan Google nu budgetbeperking meldt, ook PMax (jury 17 december 2026: een PMax met budget 15
- * per dag, een aanbevolen budget van 24 en een ROAS ver boven het account stond er niet in, want het vertoningsaandeel van
+ * ingeschakelde campagnes waarvan Google nu budgetbeperking meldt, ook PMax (jury 17 december 2026: een PMax met een klein
+ * dagbudget, een hoger aanbevolen budget en een ROAS ver boven het account stond er niet in, want het vertoningsaandeel van
  * PMax dekt alleen het zoekdeel en zei 0%). Puur.
  */
 function budgetKandidaten(ctx: AccountContext): BudgetKandidaat[] {
@@ -1665,7 +1689,7 @@ const BUDGET_VERLAAGD_FACTOR = 0.7;
 
 /**
  * Wat er nu met het budget is (#12): al verlaagd (het budget van nu ligt meer dan 30% onder de besteding per dag in het
- * venster; jury 17 december 2026: meer budget aangeraden voor een campagne waarvan het budget net met 80% omlaag was),
+ * venster; jury 17 december 2026: meer budget aangeraden voor een campagne waarvan het budget net fors omlaag was),
  * ranking zwaarder dan budget (alleen als het vertoningsaandeel de reden is), nu niet meer ingeschakeld, en het
  * aanbevolen budget van Google.
  */
@@ -1704,13 +1728,19 @@ function vensterDagen(ctx: AccountContext): number {
  * 2026: bij handmatige CPC ontbrak "verlaag eerst de biedingen"). Per strategie de knop die er is. null als de strategie
  * geen bodknop heeft die hier helpt.
  */
-function bodAdvies(m: AccountContext["campaigns"][number] | null, roas: number | null): string | null {
+function bodAdvies(m: AccountContext["campaigns"][number] | null, roas: number | null, opties: { opVerkoop?: boolean; zonderConversies?: boolean } = {}): string | null {
   if (!m) return null;
   const st = m.bidding_strategy;
   const stand = doelStand(m);
   const doel = Number(m.bidding_strategy_target ?? 0);
   if (st === "MANUAL_CPC" || st === "ENHANCED_CPC") return "verlaag eerst de max. CPC";
   if (st === "TARGET_SPEND") return "verlaag eerst het CPC-plafond van Klikken maximaliseren, of stap over op een strategie op conversies";
+  // Zonder één conversie is er geen rendement om een doel op te zetten: een doel-ROAS of doel-CPA helpt dan niet (review 17
+  // december 2026). Het advies staat dan bij het verlies (zoekwoorden, landingspagina).
+  if (opties.zonderConversies) return null;
+  // Beoordeeld op de verkopen in een account dat vooral leads telt: een doel-CPA stuurt op leads, niet op de verkopen
+  // (review 17 december 2026: "stel eerst een doel-CPA in" bij een campagne die op de verkoop-ROAS werd beoordeeld).
+  if (opties.opVerkoop && (st === "MAXIMIZE_CONVERSIONS" || st === "TARGET_CPA")) return `verlaag eerst het bod (${stand === "met_doel" ? "een lagere doel-CPA" : "een doel-CPA onder wat een conversie nu kost"}); de strategie biedt op het aantal conversies (vooral leads), dus volg daarna de verkopen, niet de leads`;
   if (st === "MAXIMIZE_CONVERSIONS" && stand === "zonder_doel") return "stel eerst een doel-CPA in, onder wat hij nu kost";
   if (st === "MAXIMIZE_CONVERSION_VALUE" && stand === "zonder_doel") return "stel eerst een doel-ROAS in";
   if ((st === "TARGET_ROAS" || st === "MAXIMIZE_CONVERSION_VALUE") && doel > 0 && roas != null && roas < doel) return `haalt zijn doel-ROAS (${roasPct(doel)}) niet: meer budget lost dat niet op; zoek de oorzaak in zoekwoorden en landingspagina`;
@@ -2569,11 +2599,12 @@ const evaluators: Record<number, Evaluator> = {
 
   // #47: Asset groups zonder conversies?
   47: (ctx) => {
-    const pmax = ctx.campaigns.filter((c) => c.campaign_type === "PERFORMANCE_MAX");
-    if (pmax.length === 0) return { score: "Niet van toepassing", comments: "Geen ingeschakelde PMax-campagnes in dit account (stand bij de laatste sync).", confidence: "high" };
     // Dezelfde set als #25 en #48: alleen de groepen van de actieve PMax-campagnes, per id (jury 17 december 2026: #47
-    // telde vier groepen, waarvan één in een gestopte campagne, en #25 er tien).
+    // telde vier groepen, waarvan één in een gestopte campagne, en #25 er tien). Ook "niet van toepassing" op dezelfde
+    // actieve campagnes (review 17 december 2026: met alleen gestopte PMax gaf #47 "Niet beoordeeld" naast "Niet van
+    // toepassing" bij #25 en #48).
     const stand = pmaxAssetStand(ctx);
+    if (stand.actievePmax.length === 0) return { score: "Niet van toepassing", comments: "Geen ingeschakelde PMax-campagnes in dit account (stand bij de laatste sync).", confidence: "high" };
     if (stand.groepen.length === 0) return { score: "Niet beoordeeld", comments: ctx.assetGroups.length === 0 ? "Geen asset group data beschikbaar." : `Geen cijfers van de assetgroepen van de actieve PMax-campagnes in ${ctx.venster.kort}.`, confidence: "low" };
     const nietMee = stand.groepenBuiten > 0 ? ` ${stand.groepenBuiten} assetgroep(en) in campagnes of groepen die niet meer aan staan, niet meegeteld.` : "";
     const zeroConv = stand.groepen.filter((ag) => ag.conversions === 0 && ag.cost > 10);
@@ -2833,6 +2864,9 @@ const hoofdletter = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 const APPARAAT_NAAM: Record<string, string> = { MOBILE: "mobiel", DESKTOP: "desktop", TABLET: "tablet", CONNECTED_TV: "tv", OTHER: "overig" };
 
+/** Onder dit deel van de kosten staat een apparaat niet apart in de lijst van #11 (ruis). */
+const APPARAAT_KLEIN_AANDEEL = 0.02;
+
 /**
  * #11: per apparaat. In een account dat verkoopt de ROAS per apparaat (jury 17 december 2026: het oordeel keek naar de CPA
  * per lead, en die zei "mobiel goedkoper" terwijl mobiel in de maanden met verkoopmeting een ROAS van ongeveer de helft
@@ -2866,9 +2900,14 @@ function apparaatZin(ctx: AccountContext): string | null {
   const naam = (d: string) => APPARAAT_NAAM[d] ?? d.toLowerCase();
   const kosten = met.reduce((s, [, t]) => s + t.kosten, 0);
   const waarde = met.reduce((s, [, t]) => s + t.waarde, 0);
+  // Apparaten onder APPARAAT_KLEIN_AANDEEL van de kosten zijn ruis ("tv US$0 (ROAS 0,00×)"): samen in één staartje,
+  // zonder ROAS of CPA (review 17 december 2026).
+  const groot = met.filter(([, t]) => t.kosten >= kosten * APPARAAT_KLEIN_AANDEEL);
+  const klein = met.filter(([, t]) => t.kosten < kosten * APPARAAT_KLEIN_AANDEEL);
+  const staart = klein.length > 0 ? `, overige (${opsomming(klein.map(([d]) => naam(d)))}) samen ${bedrag(ctx, klein.reduce((s, [, t]) => s + t.kosten, 0))}` : "";
   if (metRoas && waarde > 0) {
     const accRoas = waarde / kosten;
-    const lijst = met.map(([d, t]) => `${naam(d)} ${bedrag(ctx, t.kosten)} (ROAS ${formatRoas(t.waarde / t.kosten)})`).join(", ");
+    const lijst = `${groot.map(([d, t]) => `${naam(d)} ${bedrag(ctx, t.kosten)} (ROAS ${formatRoas(t.waarde / t.kosten)})`).join(", ")}${staart}`;
     // Een apparaat met minstens 10% van de kosten en een ROAS onder 80% van het account: dat is geen ruis meer.
     const zwak = met.filter(([, t]) => t.kosten >= kosten * 0.1 && t.waarde / t.kosten < accRoas * APPARAAT_ZWAK_FACTOR);
     const sterk = met.filter(([, t]) => t.kosten >= kosten * 0.1 && t.waarde / t.kosten >= accRoas);
@@ -2881,7 +2920,7 @@ function apparaatZin(ctx: AccountContext): string | null {
   const acc = vensterAccount(ctx);
   const accCpa = safeDiv(acc.kosten, acc.conversies);
   if (accCpa == null) return null;
-  const lijst = met.map(([d, t]) => `${naam(d)} ${bedrag(ctx, t.kosten)}${t.conversies > 0 ? ` (CPA ${bedrag(ctx, t.kosten / t.conversies)})` : " (0 conversies)"}`).join(", ");
+  const lijst = `${groot.map(([d, t]) => `${naam(d)} ${bedrag(ctx, t.kosten)}${t.conversies > 0 ? ` (CPA ${bedrag(ctx, t.kosten / t.conversies)})` : " (0 conversies)"}`).join(", ")}${staart}`;
   const duur = met.filter(([, t]) => t.kosten >= accCpa * ROAS_MIN_KOSTEN_FACTOR && (t.conversies === 0 || t.kosten / t.conversies >= accCpa * 2)).map(([d]) => naam(d));
   return `Per apparaat in ${label}: ${lijst}.${duur.length > 0 ? ` ${opsomming(duur)} ${duur.length === 1 ? "zit" : "zitten"} met genoeg kosten op meer dan 2x de account-CPA (${bedrag(ctx, accCpa)}): een bodaanpassing per apparaat (bij handmatig bieden) of de landingspagina op dat apparaat nakijken.` : ""}`;
 }
@@ -2912,11 +2951,11 @@ interface BiedRij {
   plafond: boolean;
 }
 
-/** Een doel-ROAS als percentage: 3,69 wordt "369%". */
+/** Een doel-ROAS als percentage: 3,5 wordt "350%". */
 const roasPct = (r: number) => `${getal(r * 100)}%`;
 
 /**
- * Het getal achter "tROAS"/"ROAS" of "tCPA"/"CPA" in een campagnenaam ("... - tROAS 3.9", "tCPA 45"); null zonder. Een ROAS
+ * Het getal achter "tROAS"/"ROAS" of "tCPA"/"CPA" in een campagnenaam ("... - tROAS 4.2", "tCPA 45"); null zonder. Een ROAS
  * boven 50 of met een procentteken is een percentage ("tROAS 400" is 4,0). Alleen achter die woorden: een jaartal of een
  * datum in de naam is geen doel.
  */
@@ -2946,8 +2985,8 @@ function biedRijen(ctx: AccountContext): { rijen: BiedRij[]; totaal: number; ver
     const x = campagneCijfers(ctx, c.campaign_name);
     if (!x || !(x.kosten > 0)) continue;
     const v = verkoop?.rijen.find((r) => r.naam === c.campaign_name) ?? null;
-    // Een ROAS op een paar dollar kosten is geen rendement (een campagne met 1 dollar kosten en één verkoop "haalde"
-    // 2.000x): onder een half procent van de kosten geen ROAS.
+    // Een ROAS op een paar dollar kosten is geen rendement (een campagne met een paar dollar kosten en één verkoop "haalde"
+    // een ROAS in de duizenden): onder een half procent van de kosten geen ROAS.
     const roas = roasBron === "verkoop"
       ? (v && v.kosten >= verkoopKosten * 0.005 ? v.roas : null)
       : roasBron === "venster" && x.waarde != null && x.kosten >= totaal * 0.005 ? x.waarde / x.kosten : null;
@@ -2962,7 +3001,7 @@ function biedRijen(ctx: AccountContext): { rijen: BiedRij[]; totaal: number; ver
   return { rijen, totaal, verkoopGemeten, roasBron, bereik: verkoop ? verkoop.bereik : null };
 }
 
-/** "Shopping | X (Klikken maximaliseren, beperkt door het CPC-plafond, 12% van de kosten, 9 conversies, ROAS 1,68×)". */
+/** "Shopping | X (Klikken maximaliseren, beperkt door het CPC-plafond, 12% van de kosten, 9 conversies, ROAS 1,5×)". */
 function biedRijTekst(ctx: AccountContext, r: BiedRij, metAandeel = true): string {
   const delen = [STRATEGIE_NAAM[r.c.bidding_strategy] ?? r.c.bidding_strategy];
   if (r.plafond) delen.push("beperkt door het CPC-plafond");
@@ -2977,10 +3016,10 @@ function overstapAdvies(r: BiedRij): string {
   const plafond = r.plafond ? "het CPC-plafond houdt hem nu al tegen; " : "";
   return r.conversies >= DOEL_MIN_CONVERSIES
     ? `${plafond}over naar Conversiewaarde maximaliseren, met een doel-ROAS zodra hij stabiel loopt`
-    : `${plafond}met ${eenDecimaal(r.conversies)} conversies in de maand eerst Conversiewaarde maximaliseren zonder doel (of samenvoegen met een campagne die genoeg conversies heeft)`;
+    : `${plafond}met ${eenDecimaal(r.conversies)} conversies in de maand eerst Conversiewaarde maximaliseren zonder doel als tussenstap, met het budget als rem (zonder doel geeft Google het budget uit tegen elk rendement), en een doel-ROAS zodra hij rond ${DOEL_MIN_CONVERSIES} conversies per maand haalt; of samenvoegen met een campagne die genoeg conversies heeft`;
 }
 
-/** Het doel naast wat gehaald is: "doel-ROAS 600%, gehaald 610%". */
+/** Het doel naast wat gehaald is: "doel-ROAS 500%, gehaald 520%". */
 function doelTekst(ctx: AccountContext, r: BiedRij, bereik: string | null): string | null {
   if (!r.doel) return null;
   if (r.doel.soort === "roas") return `'${r.c.campaign_name}': doel-ROAS ${roasPct(r.doel.waarde)}${r.roas != null ? `, gehaald ${roasPct(r.roas)}${bereik ? ` (${bereik})` : ""}` : ""}`;
@@ -3011,7 +3050,12 @@ function biedstrategieBasis(ctx: AccountContext): Oordeel {
   const handmatig = b.rijen.filter((r) => HANDMATIG_OF_KLIKKEN.has(r.c.bidding_strategy));
   const handmatigAandeel = handmatig.reduce((s, r) => s + r.aandeel, 0);
   const naam = b.rijen.filter((r) => r.naamGetal != null);
-  const mcvZonder = b.rijen.filter((r) => r.c.bidding_strategy === "MAXIMIZE_CONVERSION_VALUE" && doelStand(r.c) === "zonder_doel" && r.aandeel > MCV_ZONDER_DOEL_MAX_AANDEEL);
+  // Conversiewaarde maximaliseren zonder doel: met genoeg conversies voor een doel een melding met "stel een doel-ROAS in";
+  // met minder is zonder doel de juiste start (zoals overstapAdvies zelf aanraadt), dan alleen het budget als rem (review 17
+  // december 2026: #11 raadde "zonder doel" aan en meldde datzelfde boven 20% van de kosten als probleem).
+  const mcvAlle = b.rijen.filter((r) => r.c.bidding_strategy === "MAXIMIZE_CONVERSION_VALUE" && doelStand(r.c) === "zonder_doel" && r.aandeel > MCV_ZONDER_DOEL_MAX_AANDEEL);
+  const mcvZonder = mcvAlle.filter((r) => r.conversies >= DOEL_MIN_CONVERSIES);
+  const mcvWeinig = mcvAlle.filter((r) => r.conversies < DOEL_MIN_CONVERSIES);
   const gemist = b.rijen.filter((r) => doelGemist(ctx, r));
   const metDoel = b.rijen.filter((r) => r.doel);
   const plafond = b.rijen.filter((r) => r.plafond && !handmatig.includes(r));
@@ -3032,16 +3076,40 @@ function biedstrategieBasis(ctx: AccountContext): Oordeel {
   if (gemist.length > 0) delen.push(`Haalt het eigen doel niet (minder dan ${Math.round(DOEL_GEHAALD_FACTOR * 100)}% ervan): ${namenLijst(gemist.map((r) => r.c.campaign_name), 3)}. Een doel dat niet gehaald wordt, remt de campagne: stel het doel bij naar wat haalbaar is, of zoek de oorzaak in zoekwoorden en landingspagina.`);
   if (naam.length > 0) delen.push(`De naam noemt een ander doel dan er ingesteld is: ${naam.map((r) => `'${r.c.campaign_name}' (naam ${r.doel!.soort === "roas" ? roasPct(r.naamGetal!) : bedrag(ctx, r.naamGetal!)}, ingesteld ${r.doel!.soort === "roas" ? roasPct(r.doel!.waarde) : bedrag(ctx, r.doel!.waarde)})`).join(", ")}. Pas de naam of het doel aan, anders stuurt wie het account leest op het verkeerde getal.`);
   if (mcvZonder.length > 0) delen.push(`Conversiewaarde maximaliseren zonder doel-ROAS op ${mcvZonder.map((r) => `'${r.c.campaign_name}' (${Math.round(r.aandeel * 100)}% van de kosten${r.roas != null ? `, ROAS ${formatRoas(r.roas)}` : ""})`).join(", ")}: zonder doel geeft Google het hele budget uit tegen elk rendement. Stel een doel-ROAS in op of iets onder wat hij nu haalt.`);
+  if (mcvWeinig.length > 0) delen.push(`Conversiewaarde maximaliseren zonder doel-ROAS op ${mcvWeinig.map((r) => `'${r.c.campaign_name}' (${Math.round(r.aandeel * 100)}% van de kosten, ${eenDecimaal(r.conversies)} conversies)`).join(", ")}: te weinig conversies voor een doel, dus zonder doel is hier de juiste start, maar dan is het budget de enige rem op het rendement. Stel een doel-ROAS in zodra hij rond ${DOEL_MIN_CONVERSIES} conversies per maand haalt.`);
   if (plafond.length > 0) delen.push(`Beperkt door het CPC-plafond: ${namenLijst(plafond.map((r) => r.c.campaign_name), 3)}.`);
 
   if (onvoldoende) return { score: "Onvoldoende", comments: delen.join(" "), confidence: "high" };
-  if ((b.verkoopGemeten && handmatig.length > 0) || gemist.length > 0 || naam.length > 0 || mcvZonder.length > 0 || plafond.length > 0) return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
-  // Geen verkoopmeting: de oude regel over het geheel.
-  const hasSmartBidding = strategies.some((s) => CONVERSIESTRATEGIEEN.has(s));
-  const hasManual = strategies.some((s) => ["MANUAL_CPC", "MANUAL_CPM"].includes(s));
-  if (hasManual && !hasSmartBidding) return { score: "Onvoldoende", comments: `${delen.join(" ")} Alleen handmatig bieden: overweeg een conversiestrategie bij voldoende volume.`, confidence: "medium" };
-  if (hasManual) return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
-  return { score: "Goed", comments: `${delen.join(" ")} Elke campagne met kosten biedt op conversies${metDoel.length > 0 ? " en haalt haar doel" : ""}.`, confidence: "high" };
+  if ((b.verkoopGemeten && handmatig.length > 0) || gemist.length > 0 || naam.length > 0 || mcvAlle.length > 0 || plafond.length > 0) return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
+  // Geen verkoopmeting: over het geheel. Elke strategie die niet op conversies biedt (handmatig, Klikken maximaliseren,
+  // Enhanced CPC, CPV, vertoningsaandeel) telt als niet op conversies; "Goed" alleen als ELKE campagne met kosten op
+  // conversies biedt (review 17 december 2026: een leadaccount helemaal op Klikken maximaliseren kreeg "Goed" met "elke
+  // campagne met kosten biedt op conversies" in dezelfde tekst als "Op handmatig bieden of Klikken maximaliseren").
+  const hasSmartBidding = b.rijen.some((r) => CONVERSIESTRATEGIEEN.has(r.c.bidding_strategy));
+  const nietOpConversies = b.rijen.filter((r) => !CONVERSIESTRATEGIEEN.has(r.c.bidding_strategy));
+  const overig = nietOpConversies.filter((r) => !HANDMATIG_OF_KLIKKEN.has(r.c.bidding_strategy));
+  if (overig.length > 0) delen.push(`Niet op conversies: ${overig.slice(0, 4).map((r) => biedRijTekst(ctx, r)).join(", ")}${overig.length > 4 ? ` (+${overig.length - 4} meer)` : ""}.`);
+  if (nietOpConversies.length > 0 && !hasSmartBidding) return { score: "Onvoldoende", comments: `${delen.join(" ")} Geen campagne met kosten biedt op conversies: overweeg een conversiestrategie bij voldoende volume.`, confidence: "medium" };
+  if (nietOpConversies.length > 0) return { score: "Voldoende", comments: delen.join(" "), confidence: "medium" };
+  // "Haalt haar doel" alleen als elk doel te toetsen is (genoeg kosten en een ROAS of CPA); anders zegt de tekst welke niet.
+  const nietGetoetst = metDoel.filter((r) => !doelToetsbaar(ctx, r));
+  const doelZin = metDoel.length === 0
+    ? ""
+    : nietGetoetst.length === 0
+      ? " en haalt haar doel"
+      : nietGetoetst.length < metDoel.length
+        ? `; het doel is niet te toetsen (te weinig kosten of geen ${nietGetoetst.some((r) => r.doel!.soort === "roas") ? "ROAS" : "conversies"}) bij ${namenLijst(nietGetoetst.map((r) => r.c.campaign_name), 3)}, de rest haalt haar doel`
+        : `; of de doelen gehaald worden, is niet te toetsen (te weinig kosten of geen ${nietGetoetst.some((r) => r.doel!.soort === "roas") ? "ROAS" : "conversies"})`;
+  return { score: "Goed", comments: `${delen.join(" ")} Elke campagne met kosten biedt op conversies${doelZin}.`, confidence: "high" };
+}
+
+/** Is het doel van deze campagne te toetsen: genoeg kosten (zoals doelGemist) en een ROAS of conversies? */
+function doelToetsbaar(ctx: AccountContext, r: BiedRij): boolean {
+  if (!r.doel) return false;
+  const acc = vensterAccount(ctx);
+  const accCpa = safeDiv(acc.kosten, acc.conversies);
+  if (accCpa == null || r.kosten < accCpa * ROAS_MIN_KOSTEN_FACTOR) return false;
+  return r.doel.soort === "roas" ? r.roas != null : r.conversies > 0;
 }
 
 /**

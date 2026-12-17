@@ -115,48 +115,48 @@ function volledigeGroep(campaign_id: string, campaign_name: string, asset_group_
 }
 
 // ── Account 1: "Tuinvuur", een webshop met feed-only PMax en doelen die niet bij de naam passen. ──
-const VUURTAFELS = "Zoek | Vuurtafels - tROAS 3.9";
+const VUURTAFELS = "Zoek | Vuurtafels - tROAS 3.4";
 const BETON = "Zoek | Betonnen vuurschalen";
-const VUUR_PMAX = "Vuur - PMax - Alleen feed - tROAS 6.4";
-const NOORDKAAP = "Noordkaap - PMax - Alleen feed - tROAS 10";
+const VUUR_PMAX = "Vuur - PMax - Alleen feed - tROAS 6.2";
+const NOORDKAAP = "Poolster - PMax - Alleen feed - tROAS 12";
 const tuinvuur: Account = {
   klant: "gads-9990004001", naam: "Tuinvuur", valuta: "USD",
   campagnes: [
-    // ROAS ongeveer 2,9 tegen een account van ongeveer 5,8; doel 5,5 (de naam zegt 3.9); budget verliest 75%.
-    { naam: VUURTAFELS, id: "41", type: "SEARCH", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 5.5, budget: 300, kosten: 6300, conversies: 15, waarde: 18000, budgetVerlies: 0.75, rankVerlies: 0.21 },
-    // Geen doel, ROAS onder het account; het budget is nu 100 per dag tegen een besteding van ~533 per dag in november.
-    { naam: BETON, id: "42", type: "SEARCH", strategie: "MAXIMIZE_CONVERSION_VALUE", doelBron: "geen", budget: 100, kosten: 16000, conversies: 54, waarde: 82900, budgetVerlies: 0.24, rankVerlies: 0.67 },
-    { naam: VUUR_PMAX, id: "43", type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 7, budget: 710, kosten: 18000, conversies: 72, waarde: 130000 },
-    // Budgetbeperkt volgens Google (aanbevolen 24), ROAS ~11,6 boven het eigen doel; het zoekdeel van PMax zei 0% verlies.
-    { naam: NOORDKAAP, id: "44", type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 6, budget: 15, aanbevolen: 24, redenen: "BUDGET_CONSTRAINED", kosten: 450, conversies: 3, waarde: 5200 },
+    // ROAS ongeveer 2,9 tegen een account van ongeveer 5,9; doel 4,8 (de naam zegt 3.4); budget verliest 75%.
+    { naam: VUURTAFELS, id: "41", type: "SEARCH", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 4.8, budget: 300, kosten: 6300, conversies: 15, waarde: 18000, budgetVerlies: 0.75, rankVerlies: 0.21 },
+    // Geen doel, ROAS onder het account; het budget is nu 120 per dag tegen een besteding van ~500 per dag in november.
+    { naam: BETON, id: "42", type: "SEARCH", strategie: "MAXIMIZE_CONVERSION_VALUE", doelBron: "geen", budget: 120, kosten: 15000, conversies: 54, waarde: 78000, budgetVerlies: 0.24, rankVerlies: 0.67 },
+    { naam: VUUR_PMAX, id: "43", type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 7.5, budget: 710, kosten: 18000, conversies: 72, waarde: 130000 },
+    // Budgetbeperkt volgens Google (aanbevolen 32), ROAS 10 boven het eigen doel; het zoekdeel van PMax zei 0% verlies.
+    { naam: NOORDKAAP, id: "44", type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 6.5, budget: 20, aanbevolen: 32, redenen: "BUDGET_CONSTRAINED", kosten: 500, conversies: 3, waarde: 5000 },
   ],
-  gestopt: [{ naam: "Prisma - PMax - Alleen feed", id: "49", kosten: 900, conversies: 5, waarde: 10800 }],
+  gestopt: [{ naam: "Lumen - PMax - Alleen feed", id: "49", kosten: 900, conversies: 5, waarde: 10800 }],
   // De inventaris: alleen assets van twee GESTOPTE PMax-campagnes, beide groepen heten "Alle producten" en missen koppen.
   assets: [
-    ...["HEADLINE", "HEADLINE", "DESCRIPTION"].map((asset_type, i) => ({ campaign_id: "91", campaign_name: "PMax: Oud - Smart Shopping A", asset_group_id: "g91", asset_group_name: "Alle producten", asset_id: `a91-${i}`, asset_type })),
-    ...["HEADLINE", "DESCRIPTION", "DESCRIPTION"].map((asset_type, i) => ({ campaign_id: "92", campaign_name: "PMax: Oud - Smart Shopping B", asset_group_id: "g92", asset_group_name: "Alle producten", asset_id: `a92-${i}`, asset_type })),
+    ...["HEADLINE", "HEADLINE", "DESCRIPTION"].map((asset_type, i) => ({ campaign_id: "91", campaign_name: "PMax: Oud - Winkel A", asset_group_id: "g91", asset_group_name: "Alle producten", asset_id: `a91-${i}`, asset_type })),
+    ...["HEADLINE", "DESCRIPTION", "DESCRIPTION"].map((asset_type, i) => ({ campaign_id: "92", campaign_name: "PMax: Oud - Winkel B", asset_group_id: "g92", asset_group_name: "Alle producten", asset_id: `a92-${i}`, asset_type })),
   ],
   assetGroepen: [
     { campaign_id: "43", campaign_name: VUUR_PMAX, asset_group_id: "g43", asset_group_name: "Vuur", cost: 18000, conversions: 72 },
-    { campaign_id: "44", campaign_name: NOORDKAAP, asset_group_id: "g44", asset_group_name: "Noordkaap", cost: 450, conversions: 3 },
-    { campaign_id: "49", campaign_name: "Prisma - PMax - Alleen feed", asset_group_id: "g49", asset_group_name: "Prisma", cost: 900, conversions: 5 },
+    { campaign_id: "44", campaign_name: NOORDKAAP, asset_group_id: "g44", asset_group_name: "Poolster", cost: 500, conversions: 3 },
+    { campaign_id: "49", campaign_name: "Lumen - PMax - Alleen feed", asset_group_id: "g49", asset_group_name: "Lumen", cost: 900, conversions: 5 },
   ],
 };
 
-// ── Account 2: "Bidonwinkel", twee actieve PMax met doelen, drie groepen waarvan twee "Asset Group 1" heten. ──
-const BIDONS = "Bidons PMax 2";
+// ── Account 2: "Kookwinkel", twee actieve PMax met doelen, drie groepen waarvan twee "Asset Group 1" heten. ──
+const BIDONS = "Pannen PMax 2";
 const VERKOOP = "Verkoop PMax";
-const bidonwinkel: Account = {
-  klant: "gads-9990004002", naam: "Bidonwinkel", valuta: "AUD",
+const kookwinkel: Account = {
+  klant: "gads-9990004002", naam: "Kookwinkel", valuta: "AUD",
   campagnes: [
-    { naam: BIDONS, id: "51", type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 3.69, budget: 50, aanbevolen: 100, redenen: "BUDGET_CONSTRAINED", kosten: 1500, conversies: 360, waarde: 7500, budgetVerlies: 0.68, rankVerlies: 0.28 },
-    { naam: VERKOOP, id: "52", type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 6, budget: 50, aanbevolen: 100, redenen: "BUDGET_CONSTRAINED", kosten: 1490, conversies: 457, waarde: 9090, budgetVerlies: 0.35, rankVerlies: 0.57 },
+    { naam: BIDONS, id: "51", type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 3.4, budget: 50, aanbevolen: 100, redenen: "BUDGET_CONSTRAINED", kosten: 1500, conversies: 360, waarde: 7200, budgetVerlies: 0.68, rankVerlies: 0.28 },
+    { naam: VERKOOP, id: "52", type: "PERFORMANCE_MAX", strategie: "MAXIMIZE_CONVERSION_VALUE", doel: 5.6, budget: 50, aanbevolen: 100, redenen: "BUDGET_CONSTRAINED", kosten: 1490, conversies: 457, waarde: 8800, budgetVerlies: 0.35, rankVerlies: 0.57 },
   ],
   gestopt: [{ naam: "Koffie PMax", id: "59", kosten: 16, conversies: 7, waarde: 290 }],
   assets: [
     ...volledigeGroep("51", BIDONS, "g511", "Asset Group 1"),
     ...volledigeGroep("52", VERKOOP, "g521", "Asset Group 1"),
-    ...volledigeGroep("52", VERKOOP, "g522", "Hydratatie"),
+    ...volledigeGroep("52", VERKOOP, "g522", "Koken"),
     // Een gepauzeerde groep in een actieve campagne, en een groep in een gestopte campagne: allebei met een tekort.
     ...["HEADLINE"].map((asset_type, i) => ({ campaign_id: "52", campaign_name: VERKOOP, asset_group_id: "g523", asset_group_name: "Vaderdag", asset_group_status: "PAUSED", asset_id: `p-${i}`, asset_type })),
     ...["HEADLINE"].map((asset_type, i) => ({ campaign_id: "59", campaign_name: "Koffie PMax", asset_group_id: "g591", asset_group_name: "Asset Group 1", asset_id: `k-${i}`, asset_type })),
@@ -164,30 +164,30 @@ const bidonwinkel: Account = {
   assetGroepen: [
     { campaign_id: "51", campaign_name: BIDONS, asset_group_id: "g511", asset_group_name: "Asset Group 1", cost: 1500, conversions: 360 },
     { campaign_id: "52", campaign_name: VERKOOP, asset_group_id: "g521", asset_group_name: "Asset Group 1", cost: 1180, conversions: 332 },
-    { campaign_id: "52", campaign_name: VERKOOP, asset_group_id: "g522", asset_group_name: "Hydratatie", cost: 310, conversions: 125 },
-    { campaign_id: "59", campaign_name: "Koffie PMax", asset_group_id: "g591", asset_group_name: "Thongs", cost: 16, conversions: 7 },
+    { campaign_id: "52", campaign_name: VERKOOP, asset_group_id: "g522", asset_group_name: "Koken", cost: 310, conversions: 125 },
+    { campaign_id: "59", campaign_name: "Koffie PMax", asset_group_id: "g591", asset_group_name: "Schorten", cost: 16, conversions: 7 },
   ],
 };
 
-// ── Account 3: "Leermeubel", een webshop die vooral handmatig en op klikken biedt. ──
+// ── Account 3: "Fauteuilhal", een webshop die vooral handmatig en op klikken biedt. ──
 const STIJL = "Zoek | Stijl BOF";
 const MERK_TOF = "Zoek | Merk TOF";
-const OMNI_TOF = "Zoek | Omni TOF";
-const SHOP = "Shopping | Natu - VS";
-const OMNI_BOF = "Zoek | Omni BOF";
-const leermeubel: Account = {
-  klant: "gads-9990004003", naam: "Leermeubel", valuta: "USD",
+const OMNI_TOF = "Zoek | Algemeen TOF";
+const SHOP = "Shopping | Merk N - VS";
+const OMNI_BOF = "Zoek | Algemeen BOF";
+const fauteuilhal: Account = {
+  klant: "gads-9990004003", naam: "Fauteuilhal", valuta: "USD",
   campagnes: [
     { naam: STIJL, id: "61", type: "SEARCH", strategie: "MAXIMIZE_CONVERSIONS", doelBron: "geen", budget: 40, kosten: 1000, conversies: 3, waarde: 1300, budgetVerlies: 0.84, rankVerlies: 0.04 },
     { naam: MERK_TOF, id: "62", type: "SEARCH", strategie: "MANUAL_CPC", budget: 260, aanbevolen: 400, kosten: 7400, conversies: 12, waarde: 12300, budgetVerlies: 0.83, rankVerlies: 0.03 },
     { naam: OMNI_TOF, id: "63", type: "SEARCH", strategie: "MANUAL_CPC", budget: 285, kosten: 4700, conversies: 8, waarde: 15000 },
     { naam: SHOP, id: "64", type: "SHOPPING", strategie: "TARGET_SPEND", systeem: "LIMITED_BY_CPC_BID_CEILING", budget: 233, kosten: 3000, conversies: 9, waarde: 5000 },
-    { naam: OMNI_BOF, id: "65", type: "SEARCH", strategie: "TARGET_CPA", doel: 175, budget: 100, kosten: 2600, conversies: 16, waarde: 12000 },
+    { naam: OMNI_BOF, id: "65", type: "SEARCH", strategie: "TARGET_CPA", doel: 160, budget: 100, kosten: 2400, conversies: 16, waarde: 12000 },
   ],
   apparaten: [
-    { device: "MOBILE", cost: 12000, conversions: 29, conversions_value: 19700 },
-    { device: "DESKTOP", cost: 6000, conversions: 16, conversions_value: 17400 },
-    { device: "TABLET", cost: 700, conversions: 3, conversions_value: 8500 },
+    { device: "MOBILE", cost: 11000, conversions: 29, conversions_value: 16500 },
+    { device: "DESKTOP", cost: 6500, conversions: 16, conversions_value: 17550 },
+    { device: "TABLET", cost: 800, conversions: 3, conversions_value: 6000 },
   ],
 };
 
@@ -208,46 +208,46 @@ async function main() {
   check("Tuinvuur #25: feed-only actieve PMax naast een gestopte met assets is 'Niet van toepassing: alleen feed'", t.rij(25).score === "Niet van toepassing" && t.rij(25).comments.includes("alleen feed") && !t.rij(25).comments.includes("onder Google's minimum"), `${t.rij(25).score}: ${t.rij(25).comments}`);
   check("Tuinvuur #48 ook 'Niet van toepassing'", t.rij(48).score === "Niet van toepassing" && t.rij(48).comments.includes("alleen feed"), `${t.rij(48).score}: ${t.rij(48).comments}`);
   check("Tuinvuur #47 telt alleen de groepen van de actieve campagnes", t.rij(47).comments.includes("Alle 2 assetgroep(en) van de actieve PMax-campagnes") && t.rij(47).comments.includes("niet meegeteld"), t.rij(47).comments);
-  const b = await run(bidonwinkel);
+  const b = await run(kookwinkel);
   const r25 = b.rij(25).comments, r47 = b.rij(47).comments, r48 = b.rij(48).comments;
-  check("Bidonwinkel #25 noemt 3 groepen (de actieve), niet 'onder Google's minimum' door een logo", r25.startsWith("3 assetgroep(en) in de 2 actieve PMax-campagne(s)") && r25.includes("0 onder Google's minimum") && b.rij(25).score === "Goed", `${b.rij(25).score}: ${r25}`);
-  check("Bidonwinkel #25 zegt dat logo en bedrijfsnaam niet beoordeeld zijn", r25.includes("Logo en bedrijfsnaam niet beoordeeld"), r25);
-  check("Bidonwinkel #47 noemt dezelfde 3 groepen", r47.includes("Alle 3 assetgroep(en)"), r47);
-  check("Bidonwinkel #48 noemt dezelfde 3 groepen", r48.includes("over 3 groep(en) in de 2 actieve PMax-campagne(s)"), r48);
+  check("Kookwinkel #25 noemt 3 groepen (de actieve), niet 'onder Google's minimum' door een logo", r25.startsWith("3 assetgroep(en) in de 2 actieve PMax-campagne(s)") && r25.includes("0 onder Google's minimum") && b.rij(25).score === "Goed", `${b.rij(25).score}: ${r25}`);
+  check("Kookwinkel #25 zegt dat logo en bedrijfsnaam niet beoordeeld zijn", r25.includes("Logo en bedrijfsnaam niet beoordeeld"), r25);
+  check("Kookwinkel #47 noemt dezelfde 3 groepen", r47.includes("Alle 3 assetgroep(en)"), r47);
+  check("Kookwinkel #48 noemt dezelfde 3 groepen", r48.includes("over 3 groep(en) in de 2 actieve PMax-campagne(s)"), r48);
 
   console.log("3. #12: ROAS tegen het account en het eigen doel, budget al verlaagd, budgetbeperkte PMax");
   const t12 = t.rij(12).comments;
   check("Tuinvuur #12: geen 'bewezen verlies' bij een ROAS van ongeveer 3", !t12.includes("bewezen verlies"), t12);
   check("Tuinvuur #12: de campagne ver onder het account heet 'onder het accountrendement'", /onder het accountrendement[^:]*\): [^.]*Vuurtafels/.test(t12), t12);
-  check("Tuinvuur #12: de campagne met het verlaagde budget krijgt geen meer-budget-advies", !/Rendabel genoeg voor meer budget: [^.]*Betonnen/.test(t12) && t12.includes(`Budget al verlaagd, geen advies om te verhogen: ${BETON} (nu US$100 per dag`), t12);
-  check("Tuinvuur #12: de budgetbeperkte PMax staat erin met het aanbevolen budget", t12.includes(`${NOORDKAAP} (Google meldt nu budgetbeperking; budget US$15 per dag, aanbevolen US$24`), t12);
-  check("Tuinvuur #12: en wordt niet 'nog niet te beoordelen' genoemd maar stapsgewijs richting het aanbevolen budget", /stapsgewijs richting het aanbevolen budget[^:]*: [^.]*Noordkaap/.test(t12), t12);
-  check("Tuinvuur #12: de campagne onder haar doel krijgt het doel als oorzaak, niet meer budget", t12.includes("haalt zijn doel-ROAS (550%) niet"), t12);
+  check("Tuinvuur #12: de campagne met het verlaagde budget krijgt geen meer-budget-advies", !/Rendabel genoeg voor meer budget: [^.]*Betonnen/.test(t12) && t12.includes(`Budget al verlaagd, geen advies om te verhogen: ${BETON} (nu US$120 per dag`), t12);
+  check("Tuinvuur #12: de budgetbeperkte PMax staat erin met het aanbevolen budget", t12.includes(`${NOORDKAAP} (Google meldt nu budgetbeperking; budget US$20 per dag, aanbevolen US$32`), t12);
+  check("Tuinvuur #12: en wordt niet 'nog niet te beoordelen' genoemd maar stapsgewijs richting het aanbevolen budget", /stapsgewijs richting het aanbevolen budget[^:]*: [^.]*Poolster/.test(t12), t12);
+  check("Tuinvuur #12: de campagne onder haar doel krijgt het doel als oorzaak, niet meer budget", t12.includes("haalt zijn doel-ROAS (480%) niet"), t12);
   const b12 = b.rij(12).comments;
-  check("Bidonwinkel #12: boven het eigen doel en budget weegt zwaarder: kandidaat", /Rendabel genoeg voor meer budget: Bidons PMax 2\./.test(b12), b12);
-  check("Bidonwinkel #12: ranking weegt zwaarder dan budget: geen meer budget", b12.includes(`Verliest meer door ranking dan door budget: ${VERKOOP} (budget 35%, ranking 57%)`) && !/Rendabel genoeg voor meer budget: [^.]*Verkoop PMax/.test(b12), b12);
-  const l = await run(leermeubel);
+  check("Kookwinkel #12: boven het eigen doel en budget weegt zwaarder: kandidaat", /Rendabel genoeg voor meer budget: Pannen PMax 2\./.test(b12), b12);
+  check("Kookwinkel #12: ranking weegt zwaarder dan budget: geen meer budget", b12.includes(`Verliest meer door ranking dan door budget: ${VERKOOP} (budget 35%, ranking 57%)`) && !/Rendabel genoeg voor meer budget: [^.]*Verkoop PMax/.test(b12), b12);
+  const l = await run(fauteuilhal);
   const l12 = l.rij(12).comments;
-  check("Leermeubel #12: handmatige CPC onder het account: 'verlaag eerst de max. CPC'", l12.includes(`${MERK_TOF}: verlaag eerst de max. CPC`), l12);
-  check("Leermeubel #12: Conversies maximaliseren zonder doel onder het account: eerst een doel-CPA", l12.includes(`${STIJL}: stel eerst een doel-CPA in`), l12);
+  check("Fauteuilhal #12: handmatige CPC onder het account: 'verlaag eerst de max. CPC'", l12.includes(`${MERK_TOF}: verlaag eerst de max. CPC`), l12);
+  check("Fauteuilhal #12: Conversies maximaliseren zonder doel onder het account: eerst een doel-CPA", l12.includes(`${STIJL}: stel eerst een doel-CPA in`), l12);
 
   console.log("4. #11 en #28: bieden per campagne, doel tegen gehaald, apparaten op ROAS");
   const l11 = l.rij(11);
-  check("Leermeubel #11 is Onvoldoende bij meer dan de helft van de kosten op handmatig of klikken", l11.score === "Onvoldoende" && l11.comments.includes("81% van de kosten staat op handmatig bieden of Klikken maximaliseren"), `${l11.score}: ${l11.comments}`);
-  check("Leermeubel #11 geeft een advies per campagne", l11.comments.includes(`'${MERK_TOF}' (handmatige CPC`) && l11.comments.includes("Conversiewaarde maximaliseren"), l11.comments);
-  check("Leermeubel #11 noemt mobiel tegen desktop op ROAS", l11.comments.includes("Mobiel haalt een ROAS van 1,64× tegen desktop 2,90×") && !l11.comments.includes("(CPA "), l11.comments);
-  check("Leermeubel #11 noemt de doel-CPA tegen gehaald", l11.comments.includes(`'${OMNI_BOF}': doel-CPA US$175, gehaald US$163`), l11.comments);
+  check("Fauteuilhal #11 is Onvoldoende bij meer dan de helft van de kosten op handmatig of klikken", l11.score === "Onvoldoende" && l11.comments.includes("82% van de kosten staat op handmatig bieden of Klikken maximaliseren"), `${l11.score}: ${l11.comments}`);
+  check("Fauteuilhal #11 geeft een advies per campagne", l11.comments.includes(`'${MERK_TOF}' (handmatige CPC`) && l11.comments.includes("Conversiewaarde maximaliseren"), l11.comments);
+  check("Fauteuilhal #11 noemt mobiel tegen desktop op ROAS", l11.comments.includes("Mobiel haalt een ROAS van 1,50× tegen desktop 2,70×") && !l11.comments.includes("(CPA "), l11.comments);
+  check("Fauteuilhal #11 noemt de doel-CPA tegen gehaald", l11.comments.includes(`'${OMNI_BOF}': doel-CPA US$160, gehaald US$150`), l11.comments);
   const l28 = l.rij(28);
-  check("Leermeubel #28 geeft zelf het Shopping-oordeel en noemt de campagne met het CPC-plafond", l28.score === "Onvoldoende" && l28.comments.includes(`'${SHOP}' (Klikken maximaliseren, beperkt door het CPC-plafond`) && !l28.comments.includes("beoordeelt #11"), `${l28.score}: ${l28.comments}`);
+  check("Fauteuilhal #28 geeft zelf het Shopping-oordeel en noemt de campagne met het CPC-plafond", l28.score === "Onvoldoende" && l28.comments.includes(`'${SHOP}' (Klikken maximaliseren, beperkt door het CPC-plafond`) && !l28.comments.includes("beoordeelt #11"), `${l28.score}: ${l28.comments}`);
   const t11 = t.rij(11);
-  check("Tuinvuur #11 noemt de drie namen met een ander getal dan het ingestelde doel", [VUURTAFELS, VUUR_PMAX, NOORDKAAP].every((n) => t11.comments.includes(`'${n}' (naam`)) && t11.comments.includes("(naam 390%, ingesteld 550%)"), t11.comments);
+  check("Tuinvuur #11 noemt de drie namen met een ander getal dan het ingestelde doel", [VUURTAFELS, VUUR_PMAX, NOORDKAAP].every((n) => t11.comments.includes(`'${n}' (naam`)) && t11.comments.includes("(naam 340%, ingesteld 480%)"), t11.comments);
   check("Tuinvuur #11 noemt de campagne op Conversiewaarde maximaliseren zonder doel", t11.comments.includes(`Conversiewaarde maximaliseren zonder doel-ROAS op '${BETON}'`), t11.comments);
   check("Tuinvuur #11 is niet Goed", t11.score !== "Goed", `${t11.score}: ${t11.comments}`);
   const b11 = b.rij(11).comments;
-  check("Bidonwinkel #11 noemt de doel-ROAS 600% en 369%", b11.includes("doel-ROAS 600%") && b11.includes("doel-ROAS 369%"), b11);
+  check("Kookwinkel #11 noemt de doel-ROAS 560% en 340%", b11.includes("doel-ROAS 560%") && b11.includes("doel-ROAS 340%"), b11);
 
   console.log("5. doelInNaam: alleen een getal achter tROAS of tCPA");
-  check("'tROAS 3.9' is 3,9", doelInNaam("Zoek - tROAS 3.9", "roas") === 3.9);
+  check("'tROAS 4.2' is 4,2", doelInNaam("Zoek - tROAS 4.2", "roas") === 4.2);
   check("'tROAS 400%' is 4", doelInNaam("Zoek tROAS 400%", "roas") === 4);
   check("een jaartal of datum is geen doel", doelInNaam("Sales_P_Max_18_Nov_2025", "roas") === null && doelInNaam("Brand 2025", "cpa") === null);
   check("'tCPA 45' is 45", doelInNaam("Leads | tCPA 45", "cpa") === 45);
