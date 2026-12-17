@@ -163,7 +163,25 @@ export function autoApplyTypeTekst(type: string): string {
     IMPROVE_GOOGLE_TAG_COVERAGE: "Google-tag dekking verbeteren",
     REFRESH_CUSTOMER_MATCH_LIST: "Customer Match-lijst verversen",
   };
+  // UNKNOWN en UNSPECIFIED zijn geen type maar "Google benoemt het niet in deze API-versie" (jury 17 december 2026: de klant
+  // zag de ruwe waarde "UNKNOWN" in #41).
+  if (t === "UNKNOWN" || t === "UNSPECIFIED") return AUTO_APPLY_ONBENOEMD;
   return BEKEND[t] ?? t;
+}
+
+/** De tekst voor een Auto-Apply-type dat Google in deze API-versie niet benoemt (UNKNOWN). */
+export const AUTO_APPLY_ONBENOEMD = "een type dat Google in de API niet benoemt (kijk het na in Google Ads, Aanbevelingen, Automatisch toepassen)";
+
+/**
+ * De typen die de sync in de log zet om na te kijken (review K2: hoe heet "conflicterende uitsluitingen verwijderen" echt):
+ * elk type zonder eigen tekst, OOK UNKNOWN/UNSPECIFIED. Dat die de klant een nette zin tonen, mag de log niet stil maken
+ * (review 17 december 2026). Uniek, in volgorde van voorkomen.
+ */
+export function autoApplyNakijkTypen(typen: readonly string[]): string[] {
+  return [...new Set(typen.filter((t) => {
+    const tekst = autoApplyTypeTekst(t);
+    return tekst === t || tekst === AUTO_APPLY_ONBENOEMD;
+  }))];
 }
 
 /**
@@ -324,7 +342,8 @@ export function bewijsUitAbonnementen(stand: AutoApplyStand | null): AutoApplyBe
 export function autoApplyLijst(typen: readonly string[]): string {
   return typen.map((t) => {
     const tekst = autoApplyTypeTekst(t);
-    return tekst === t ? t : `${tekst} (${t})`;
+    // Geen ruwe code achter een onbenoemd type (UNKNOWN).
+    return tekst === t || tekst === AUTO_APPLY_ONBENOEMD ? tekst : `${tekst} (${t})`;
   }).join("; ");
 }
 
