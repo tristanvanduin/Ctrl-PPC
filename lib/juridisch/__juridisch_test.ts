@@ -60,6 +60,9 @@ import { MERCHANT_GEEN_SCOPE_MELDING, MERCHANT_SCOPE, merchantScopeOntbreekt, sy
 import { googleToegangVoorBureau } from "../tenancy/credentials";
 import { REVOKE_URL } from "../api/google-oauth";
 import { MIN_ACCOUNTS, MIN_BUREAUS } from "../benchmark/cel";
+import { GEBLOKKEERDE_TRACKERS } from "../website/signalen";
+import { SITE_AUDIT_UA } from "../website/robots";
+import { BEELD_REGISTRATIE } from "../analysis/model-registratie";
 
 const req = createRequire(__filename);
 const React = req("react") as typeof import("react");
@@ -783,10 +786,10 @@ async function main(): Promise<void> {
         JSON.stringify([d.overgebleven, d.ongeldig, d.ontbrekend, d.tekstwijzigingNodig]));
     }
     const nlT = tekst(html(nl.markdown, "nl")), enT = tekst(html(en.markdown, "en"));
-    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "11 december 2026", "Versie 1.6"]) {
+    for (const s of ["Ctrl PPC, een initiatief van Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS-regio eu-west-1 (Ierland)", "17 december 2026", "Versie 1.7"]) {
       check(`T39b nl: bevat ${s}`, nlT.includes(s));
     }
-    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "11 December 2026", "Version 1.6"]) {
+    for (const s of ["Ctrl PPC, an initiative of Tristan van Duin", "Waddenstraat 711, Haarlem", "info@ctrlppc.com", "EU: Dublin (dub1)", "EU: AWS region eu-west-1 (Ireland)", "17 December 2026", "Version 1.7"]) {
       check(`T39b en: bevat ${s}`, enT.includes(s));
     }
     check("T39b: geen KvK-nummer op de pagina (er is geen)", !nlT.includes("KvK-nummer 1") && !enT.includes("(KvK) number"));
@@ -1708,6 +1711,41 @@ async function main(): Promise<void> {
       check(`G16 ${taal}: 2.2 beschrijft de accountcatalogus`, moet.every((w) => p22.includes(w)), JSON.stringify(moet.filter((w) => !p22.includes(w))));
       check(`G16 ${taal}: geen bewering meer dat telefoonnummers niet gelezen worden`, !p22.includes(taal === "nl" ? "Telefoonnummers, pixelgegevens en gegevens over personen lezen wij hiervoor niet" : "We do not read phone numbers"));
       check(`G16 ${taal}: 'Waarvoor' noemt het voorstel op het domein`, sectie(md, "4.").includes(taal === "nl" ? "welk Meta-, LinkedIn- of Microsoft Advertising-account bij welke klant hoort" : "which Meta, LinkedIn or Microsoft Advertising account belongs to which client"));
+    }
+  });
+
+  await deel("G17: website-analyse (openbare pagina's van de klant en opgegeven concurrenten)", () => {
+    // Privacy 2.2: het platform opent openbare pagina's zoals een bezoeker, met een eigen naam, volgt robots.txt, laadt
+    // geen analytische of advertentiescripts en bewaart geen schermafbeeldingen of volledige paginatekst.
+    const browserImport = /from\s+["']playwright-core["']|import\(\s*["']playwright-core["']\s*\)|["']@sparticuz\/chromium["']|\bchromium\.launch\(/;
+    const metBrowser = bronbestanden(CODE_MAPPEN).filter((f) => browserImport.test(code(f)));
+    check("G17: Chromium alleen in lib/website/renderer-playwright.ts", JSON.stringify(metBrowser) === JSON.stringify(["lib/website/renderer-playwright.ts"]), JSON.stringify(metBrowser));
+    const websiteCode = [...bronbestanden(["lib/website"]), "app/api/analysis/website-audit/route.ts"];
+    const opslaan = websiteCode.filter((f) => /\.storage\b|\.upload\(|writeFile|createWriteStream/.test(code(f)));
+    check("G17: geen opslag van bestanden (storage, upload, schrijven naar schijf) in de website-analyse", opslaan.length === 0, JSON.stringify(opslaan));
+    const metScherm = websiteCode.filter((f) => /\.screenshot\(/.test(code(f)));
+    check("G17: een schermafbeelding wordt alleen in de renderer gemaakt", JSON.stringify(metScherm) === JSON.stringify(["lib/website/renderer-playwright.ts"]), JSON.stringify(metScherm));
+    const opslagCode = code("lib/website/opslag.ts") + code("lib/website/audit.ts");
+    check("G17: de opslag en het resultaat kennen geen schermafbeelding of paginatekst", !/schermafbeelding\s*:|screenshot|\.tekst\b/.test(code("lib/website/opslag.ts")) && /schermen\.clear\(\)/.test(opslagCode));
+    const renderer = code("lib/website/renderer-playwright.ts");
+    const gotos = [...renderer.matchAll(/\.goto\(/g)].map((m) => m.index ?? 0);
+    check("G17: robots.txt (magOphalen) vóór elke navigatie in de renderer", gotos.length > 0 && gotos.every((i) => renderer.lastIndexOf("magOphalen(", i) >= 0 && renderer.lastIndexOf("magOphalen(", i) > renderer.lastIndexOf("async function render(", i)));
+    check("G17: ook een doorverwijzing en het eindadres gaan langs robots.txt en het domein", /hoofdNavigatie[\s\S]{0,400}magOphalen\(v\.robots, url\)/.test(renderer) && /magOphalen\(v\.robots, eind\)/.test(renderer));
+    check("G17: trackers worden tegengehouden (de lijst bestaat en de renderer gebruikt hem)", GEBLOKKEERDE_TRACKERS.length >= 8 && GEBLOKKEERDE_TRACKERS.includes("googletagmanager.com") && /isTracker\(url\)\) return route\.abort/.test(renderer));
+    check("G17: elk verzoek eerst langs veiligAdres (geen intern adres)", /adresToets\(url\)/.test(renderer) && /veiligAdres/.test(code("app/api/analysis/landing-audit/route.ts")));
+    check("G17: de User-Agent is die uit robots.ts, ook in de landingsaudit", /userAgent: SITE_AUDIT_UA/.test(renderer) && /"User-Agent": SITE_AUDIT_UA/.test(code("app/api/analysis/landing-audit/route.ts")));
+    check("G17: het beeldoordeel staat achter de vlag en zonder geregistreerd beeldmodel", /=== "aan"/.test(code("lib/website/beeldoordeel.ts")) && BEELD_REGISTRATIE.strikt === null && BEELD_REGISTRATIE.safety_retention === null);
+    for (const [taal, md] of NL_EN) {
+      const p22 = md.slice(md.indexOf("### 2.2"), md.indexOf("### 2.3"));
+      const p23 = md.slice(md.indexOf("### 2.3"), md.indexOf("### 2.4"));
+      check(`G17 ${taal}: 2.2 noemt de User-Agent letterlijk`, p22.includes(SITE_AUDIT_UA));
+      check(`G17 ${taal}: 2.2 noemt robots.txt en dat er geen schermafbeeldingen bewaard worden`, p22.includes("robots.txt") && p22.includes(taal === "nl" ? "geen schermafbeeldingen" : "no screenshots"));
+      check(`G17 ${taal}: 2.2 noemt de concurrenten en het maximum van zes pagina's`, p22.includes(taal === "nl" ? "hoogstens drie concurrenten" : "at most three competitors") && p22.includes(taal === "nl" ? "hoogstens zes" : "at most six"));
+      const zinnen = p23.split(/(?<=[.;])\s/).filter((z) => /schermafbeelding|screenshot/i.test(z));
+      check(`G17 ${taal}: 2.3 noemt schermafbeeldingen alleen voorwaardelijk (als het beeldoordeel aanstaat)`, zinnen.length > 0 && zinnen.every((z) => (taal === "nl" ? /als de visuele beoordeling .* aanstaat/ : /if the visual assessment .* is switched on/).test(z)), JSON.stringify(zinnen));
+      check(`G17 ${taal}: 3 noemt openbare webpagina's als herkomst`, sectie(md, "3.").includes(taal === "nl" ? "Openbare webpagina's" : "Public web pages"));
+      check(`G17 ${taal}: 7 noemt de bewaartermijn van de website-analyse`, sectie(md, "7.").includes(taal === "nl" ? "**Website-analyse**" : "**Website analysis**"));
+      check(`G17 ${taal}: 6 noemt dat Vercel de browser draait (geen nieuwe dienstverlener)`, sectie(md, "6.").includes(taal === "nl" ? "de browser van de website-analyse" : "the browser of the website analysis"));
     }
   });
 
