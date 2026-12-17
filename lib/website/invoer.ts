@@ -5,7 +5,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afgeslotenMaandenTerugStart, alleRijen, laatsteAfgeslotenMaandStart } from "@/lib/analysis/db-veilig";
-import { kiesStartpaginas, type CreatieKostenRij, type EindadresRij, type Startkeuze } from "./paginakeuze";
+import { kiesStartpaginas, type CampagneKostenRij, type CreatieKostenRij, type EindadresRij, type Startkeuze } from "./paginakeuze";
 import type { KlantKenmerken } from "./types";
 import { MAX_CONCURRENTEN } from "./usp-vergelijk";
 
@@ -50,15 +50,20 @@ export async function leesWebsiteFeitenOfNull(supabase: SupabaseClient, clientId
 export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: string): Promise<WebsiteInvoer> {
   const van = afgeslotenMaandenTerugStart(2);
   const tot = laatsteAfgeslotenMaandStart();
-  const [feiten, eind, creaties, producten, feed, acties] = await Promise.all([
+  // Het hoofddomein volgt de kosten van de laatste 13 maanden (de lopende maand erbij), niet het aantal advertenties:
+  // dat telde campagnes mee die al jaren gestopt zijn (jury 17 december 2026).
+  const van13 = afgeslotenMaandenTerugStart(12);
+  const [feiten, eind, creaties13, campagnes13, producten, feed, acties] = await Promise.all([
     leesWebsiteFeiten(supabase, clientId),
-    alleRijen<EindadresRij>((a, b) => supabase.from("google_ads_ad_meta").select("final_url, status").eq("client_id", clientId).order("ad_id").range(a, b), "google_ads_ad_meta", { max: 20_000 }),
-    alleRijen<CreatieKostenRij>((a, b) => supabase.from("ads_creative_performance").select("final_urls, cost").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b), "ads_creative_performance", { max: 50_000 }),
+    alleRijen<EindadresRij>((a, b) => supabase.from("google_ads_ad_meta").select("final_url, status, campaign_name").eq("client_id", clientId).order("ad_id").range(a, b), "google_ads_ad_meta", { max: 20_000 }),
+    alleRijen<CreatieKostenRij & { month: string }>((a, b) => supabase.from("ads_creative_performance").select("final_urls, cost, month").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_creative_performance", { max: 50_000 }),
+    alleRijen<CampagneKostenRij>((a, b) => supabase.from("ads_campaign_monthly").select("campaign_name, cost").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_campaign_monthly", { max: 20_000 }),
     alleRijen<{ product_id: string | null; product_title: string | null; cost: number | null }>((a, b) => supabase.from("ads_product_performance_monthly").select("product_id, product_title, cost").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b), "ads_product_performance_monthly", { max: 50_000 }),
     supabase.from("ads_shopping_products").select("item_id, title, price").eq("client_id", clientId).limit(50_000),
     supabase.from("ads_conversion_actions").select("category, status").eq("client_id", clientId).limit(1000),
   ]);
-  const start = kiesStartpaginas({ website: feiten.website, eindadressen: eind.rijen, creaties: creaties.rijen });
+  const creaties = creaties13.rijen.filter((r) => String(r.month).slice(0, 10) >= van && String(r.month).slice(0, 10) <= tot);
+  const start = kiesStartpaginas({ website: feiten.website, eindadressen: eind.rijen, creaties, domeinKosten: creaties13.rijen, campagneKosten: campagnes13.rijen });
 
   const kostenPerProduct = new Map<string, { titel: string | null; kosten: number }>();
   for (const p of producten.rijen) {

@@ -21,6 +21,7 @@ import { isTracker } from "./signalen";
 import { VIEWPORTS } from "./types";
 import { veiligAdres, type AdresOordeel } from "./veilig-adres";
 import type { Renderer, RenderUitkomst, RenderVerzoek } from "./renderer";
+import type { NietLeesbaarReden } from "./types";
 
 const NAVIGATIE_MAX_MS = 20_000;
 /** Hoogstens zo lang voor het sluiten van een context: een vastgelopen pagina mag de run niet ophouden. */
@@ -62,11 +63,56 @@ async function chromiumPad(opties: PlaywrightOpties): Promise<{ executablePath: 
   return { executablePath: process.env.CHROMIUM ?? "/opt/pw-browsers/chromium", args: [] };
 }
 
-/** Herkent een uitdagings- of captchapagina (Cloudflare, hCaptcha, reCAPTCHA) aan titel of tekst. */
+/**
+ * Onder zoveel tekens zichtbare tekst telt een formulier-captcha als blokkade. Een gewone pagina met een captcha in een
+ * formulier (nieuwsbrief, contact) heeft er ruim meer; een captcha-wachtpagina bijna niets.
+ */
+export const WEINIG_TEKST = 2000;
+
+/** Echte uitdagingen: deze staan alleen op een wacht- of blokkadepagina en tellen altijd. */
+const UITDAGING_HTML = /cf_chl_|cf-challenge|challenge-platform\/(?!scripts\/jsd)|captcha-delivery|px-captcha/i;
+/**
+ * Formulierbeveiliging en sensorscripts: die staan ook op gewone pagina's. Shopify zet `captcha-bootstrap` met
+ * 'g-recaptcha-response' en 'h-captcha-response' op elke winkel (jury 17 december 2026: zo kreeg elke Shopify-klant
+ * "de site hield de meting tegen"). Cloudflare zet zijn detectiescript (challenge-platform/scripts/jsd) op gewone
+ * pagina's; dat telt daarom ook alleen bij weinig tekst. Alleen een blokkade bij weinig zichtbare tekst.
+ */
+const FORMULIER_HTML = /g-recaptcha|h-captcha|hcaptcha\.com|perimeterx|challenge-platform\/scripts\/jsd/i;
+const UITDAGING_TITEL = /just a moment|attention required|access denied|checking your browser|are you a robot|ben je een robot/i;
+
+/** Herkent een uitdagings- of captchapagina (Cloudflare, DataDome, PerimeterX, een captcha zonder inhoud). */
 export function lijktBotBlokkade(titel: string, tekst: string, html: string): boolean {
-  return /just a moment|attention required|access denied|checking your browser|are you a robot|ben je een robot/i.test(titel)
-    || /cf-challenge|cf_chl_|challenge-platform|g-recaptcha|h-captcha|hcaptcha\.com|captcha-delivery|perimeterx|px-captcha/i.test(html.slice(0, 200_000))
-    || (/captcha/i.test(tekst) && tekst.length < 2000);
+  const begin = html.slice(0, 200_000);
+  if (UITDAGING_TITEL.test(titel) || UITDAGING_HTML.test(begin)) return true;
+  const weinig = tekst.replace(/\s+/g, " ").trim().length < WEINIG_TEKST;
+  return weinig && (FORMULIER_HTML.test(begin) || /captcha/i.test(tekst));
+}
+
+/**
+ * Wat een geladen pagina met dit antwoord is: null als hij leesbaar kan zijn, anders de reden. Een 403 of 429 zonder
+ * herkende uitdaging is "geweigerd" met de status (de oorzaak is niet vastgesteld), niet "botblokkade".
+ */
+export function beoordeelAntwoord(status: number | null, titel: string, tekst: string, html: string): { reden: NietLeesbaarReden; detail: string } | null {
+  if (lijktBotBlokkade(titel, tekst, html)) return { reden: "bot_blokkade", detail: `status ${status ?? "?"}, titel "${titel.slice(0, 60)}"` };
+  if (status === 403 || status === 429) return { reden: "geweigerd", detail: `status ${status}, geen uitdaging herkend` };
+  if (status !== null && status >= 400) return { reden: "http_fout", detail: `status ${status}` };
+  return null;
+}
+
+/**
+ * De reden bij een navigatie die gooide. Dan is er geen HTTP-antwoord (Playwright gooit niet op een 4xx of 5xx): een
+ * time-out, of een netwerkfout (DNS, verbinding, proxy, een verzoek dat de route afbrak). Nooit "de server gaf een
+ * foutcode": er was geen code.
+ */
+export function redenBijNavigatiefout(melding: string): "time_out" | "netwerk" {
+  return /timeout/i.test(melding) ? "time_out" : "netwerk";
+}
+
+/** Een fout NA het laden (evaluate, content): een time-out, een netwerkfout, of de browser van het platform. */
+export function redenBijPaginafout(melding: string): "time_out" | "netwerk" | "renderer_onbeschikbaar" {
+  if (/timeout/i.test(melding)) return "time_out";
+  if (/net::ERR_/i.test(melding)) return "netwerk";
+  return "renderer_onbeschikbaar";
 }
 
 export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Promise<Renderer> {
@@ -88,8 +134,8 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
 
   async function render(v: RenderVerzoek): Promise<RenderUitkomst> {
     const begin = Date.now();
-    const niet = (reden: Extract<RenderUitkomst, { status: "niet_leesbaar" }>["reden"], detail: string): RenderUitkomst =>
-      ({ status: "niet_leesbaar", url: v.url, viewport: v.viewport, reden, detail });
+    const niet = (reden: NietLeesbaarReden, detail: string, httpStatus: number | null = null): RenderUitkomst =>
+      ({ status: "niet_leesbaar", url: v.url, viewport: v.viewport, reden, detail, httpStatus });
     const vooraf = await adresToets(v.url);
     if (!vooraf.ok) return niet("onveilig_adres", vooraf.reden);
     if (!zelfdeDomein(v.url, v.toegestaanDomein)) return niet("buiten_domein", `niet op ${v.toegestaanDomein}`);
@@ -194,7 +240,7 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
           if (buitenDomein) return niet("buiten_domein", buitenDomein);
           if (robotsGeweigerd) return niet("robots", robotsGeweigerd);
           const msg = e instanceof Error ? e.message : String(e);
-          return niet(/timeout/i.test(msg) ? "time_out" : "http_fout", msg.slice(0, 160));
+          return niet(redenBijNavigatiefout(msg), msg.slice(0, 160));
         }
         break;
       }
@@ -209,8 +255,8 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
       const titel = await binnenTijd(page.title(), stapTijd(), "titel").catch(() => "");
       const html = await binnenTijd(page.content(), stapTijd(), "html").catch(() => "");
       const zichtbareTekst = await binnenTijd(page.evaluate("document.body ? document.body.innerText : ''"), stapTijd(), "tekst").catch(() => "") as string;
-      if (status === 403 || status === 429 || lijktBotBlokkade(titel, zichtbareTekst, html)) return niet("bot_blokkade", `status ${status ?? "?"}, titel "${titel.slice(0, 60)}"`);
-      if (status !== null && status >= 400) return niet("http_fout", `status ${status}`);
+      const antwoord = beoordeelAntwoord(status, titel, zichtbareTekst, html);
+      if (antwoord) return niet(antwoord.reden, antwoord.detail, status);
       if (zichtbareTekst.replace(/\s+/g, " ").trim().length < MIN_TEKST) return niet("geen_inhoud", `${zichtbareTekst.trim().length} tekens zichtbare tekst`);
 
       const cfg = extractieConfig(v.viewport, v.url);
@@ -221,7 +267,7 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
       return { status: "gerenderd", url: v.url, eindUrl: eind, viewport: v.viewport, feiten, ...(schermafbeelding ? { schermafbeelding } : {}), duurMs: Date.now() - begin };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      return niet(/timeout/i.test(msg) ? "time_out" : "http_fout", msg.slice(0, 160));
+      return niet(redenBijPaginafout(msg), msg.slice(0, 160));
     } finally {
       await binnenTijd(context.close(), SLUITEN_MAX_MS, "context sluiten").catch(() => undefined);
     }

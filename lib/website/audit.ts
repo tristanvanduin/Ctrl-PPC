@@ -10,7 +10,7 @@
 
 import { geregistreerdDomein } from "@/lib/kanaal-koppelen/domein";
 import { vasteControles, type PaginaMeting, type WebsiteMeting } from "./controles";
-import { MAX_PAGINAS, isCategorie, isOverslaanPad, isProduct, kandidaatPdp, kandidaatPlp, normaliseerUrl, type Startkeuze } from "./paginakeuze";
+import { MAX_PAGINAS, isCategorie, isCategorieAdres, isOverslaanPad, isProduct, kandidaatPdp, kandidaatPlp, normaliseerUrl, type Startkeuze } from "./paginakeuze";
 import { MAX_CRAWL_DELAY_S, NIETS_TOEGESTAAN, type RobotsRegels } from "./robots";
 import type { Renderer, RenderUitkomst } from "./renderer";
 import {
@@ -70,7 +70,11 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
   const { start, kenmerken } = invoer;
   if (!start.homepage || !start.hoofddomein) {
     return {
-      resultaat: { versie: WEBSITE_AUDIT_VERSIE, datum: invoer.datum, hoofddomein: null, paginas: [], concurrenten: [], oordelen: allesNietBeoordeeld(`Niet beoordeeld: geen website om te meten (${start.reden ?? "geen hoofddomein"}).`), beeldoordeel: "uit", beperking: null },
+      resultaat: {
+        versie: WEBSITE_AUDIT_VERSIE, datum: invoer.datum, hoofddomein: null, paginas: [], concurrenten: [],
+        oordelen: allesNietBeoordeeld(`Niet beoordeeld: geen website om te meten (${start.reden ?? "geen hoofddomein"}).`), beeldoordeel: "uit", beperking: null,
+        ...(start.kandidaten && start.kandidaten.length > 0 ? { kandidaatDomeinen: start.kandidaten.slice(0, 5).map((k) => ({ domein: k.domein, aandeel: Math.round(k.aandeel * 1000) / 1000 })) } : {}),
+      },
       meting: leeg,
     };
   }
@@ -98,12 +102,13 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
   if (alleenHome) beperkingen.push(`robots.txt vraagt ${crawl} s tussen verzoeken: alleen de homepage gemeten`);
 
   async function renderPagina(url: string, type: PaginaType, domein: string, viewports: Viewport[]): Promise<PaginaMeting | null> {
-    const meting: PaginaMeting = { url, type, feiten: {}, redenen: {} };
+    const meting: PaginaMeting = { url, type, feiten: {}, redenen: {}, details: {} };
     const robots = await robotsVoor(url);
     for (const vp of viewports) {
       if (resterend() < MIN_PER_NAVIGATIE_MS) {
         beperkingen.push(`tijdbudget op: ${url} (${vp}) niet gemeten`);
         meting.redenen[vp] = "time_out";
+        meting.details![vp] = { httpStatus: null, detail: "tijdbudget van de meting op" };
         continue;
       }
       if (!eerste) await wacht(tussenVoor(robots));
@@ -116,7 +121,10 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
       if (u.status === "gerenderd") {
         meting.feiten[vp] = u.feiten;
         if (u.schermafbeelding) schermen.set(`${url}|${vp}`, u.schermafbeelding);
-      } else meting.redenen[vp] = u.reden;
+      } else {
+        meting.redenen[vp] = u.reden;
+        meting.details![vp] = { httpStatus: u.httpStatus ?? null, detail: u.detail };
+      }
     }
     return meting;
   }
@@ -132,11 +140,14 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
       if (paginas.length >= MAX_PAGINAS || gehad.has(lp) || isOverslaanPad(lp)) continue;
       const m = await renderPagina(lp, "lp", start.hoofddomein, beide);
       const f = m?.feiten.desktop ?? m?.feiten.mobiel;
-      if (m && f) m.type = isProduct(f) ? "pdp" : isCategorie(f) ? "plp" : "lp";
+      // Het type volgt de feiten; een categorieadres (/collections/, /category/) is ook ZONDER feiten een categoriepagina,
+      // zodat #6 bij een niet geladen pagina de laadreden geeft en niet "geen categoriepagina gevonden".
+      if (m && f) m.type = isProduct(f) ? "pdp" : isCategorie(f) || isCategorieAdres(lp) ? "plp" : "lp";
+      else if (m && isCategorieAdres(lp)) m.type = "plp";
       voegToe(m);
     }
     const homeF = paginas[0]?.feiten.desktop ?? paginas[0]?.feiten.mobiel;
-    if (kenmerken.webshop && !paginas.some((p) => p.type === "plp") && homeF && paginas.length < MAX_PAGINAS) {
+    if (kenmerken.webshop && !paginas.some((p) => p.type === "plp" && (p.feiten.desktop || p.feiten.mobiel)) && homeF && paginas.length < MAX_PAGINAS) {
       const kandidaat = kandidaatPlp(homeF, start.hoofddomein, gehad);
       if (kandidaat) {
         const m = await renderPagina(kandidaat, "plp", start.hoofddomein, beide);
@@ -189,7 +200,10 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
   const gemeten = (p: PaginaMeting): GemetenPagina[] =>
     (["desktop", "mobiel"] as Viewport[]).filter((vp) => p.feiten[vp] || p.redenen[vp]).map((vp) => p.feiten[vp]
       ? { url: p.url, type: p.type, viewport: vp, status: "gerenderd", eindUrl: p.feiten[vp]!.eindUrl }
-      : { url: p.url, type: p.type, viewport: vp, status: "niet_leesbaar", reden: p.redenen[vp] });
+      : {
+        url: p.url, type: p.type, viewport: vp, status: "niet_leesbaar", reden: p.redenen[vp],
+        ...(p.details?.[vp] ? { httpStatus: p.details[vp]!.httpStatus, detail: p.details[vp]!.detail.slice(0, 160) } : {}),
+      });
   return {
     resultaat: {
       versie: WEBSITE_AUDIT_VERSIE,

@@ -12,7 +12,9 @@
 // homepage; JSON-LD-prijs, prijselement, in-winkelwagenknop en drie grote afbeeldingen op de PDP; 24 tegels met prijs,
 // filters en sorteren op de PLP; een formulier van 4 velden op de LP; een cookielaag van meer dan de helft van het
 // scherm met de CMP; en de redenen bot_blokkade (Cloudflare), geen_inhoud (lege app), buiten_domein (doorverwijzing)
-// en robots (Disallow). De zelftest maakt de reviewdetector en de prijsdetector kapot en eist dat de controle dan faalt.
+// en robots (Disallow); plus (jury 17 december 2026) een gewone winkelpagina met het formulier-captchascript van Shopify
+// en het detectiescript van Cloudflare (gerenderd, geen botblokkade), een kale 403 (geweigerd) en een verzoek dat
+// zonder antwoord afbreekt (netwerk, niet "de server gaf een foutcode"). De zelftest maakt de reviewdetector en de prijsdetector kapot en eist dat de controle dan faalt.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,6 +31,7 @@ const CHROOM = process.env.CHROMIUM ?? "/opt/pw-browsers/chromium";
 const PAGINAS: Record<string, string> = {
   "/": "home.html", "/vijgenboom": "pdp.html", "/planten": "plp.html", "/offerte": "lp.html", "/cookie": "cookie.html",
   "/cloudflare": "cloudflare.html", "/leeg": "leeg.html", "/geheim": "home.html",
+  "/shopify-captcha": "shopify-captcha.html", "/verboden": "verboden.html",
 };
 
 function onderschep(url: string): ReturnType<NonNullable<PlaywrightOpties["onderschep"]>> {
@@ -36,9 +39,11 @@ function onderschep(url: string): ReturnType<NonNullable<PlaywrightOpties["onder
   if (u.hostname.endsWith("ander.test")) return { status: 200, body: "<html><body>elders</body></html>" };
   if (u.pathname === "/basis.css") return { status: 200, contentType: "text/css", body: readFileSync(join(MAP, "basis.css"), "utf8") };
   if (u.pathname === "/doorverwijzing") return { status: 302, body: "", headers: { location: "https://www.ander.test/" } };
+  // Een proxy die de verbinding niet opbouwt: de route breekt het verzoek af, er komt geen HTTP-antwoord.
+  if (u.pathname === "/proxyfout") throw new Error("nep-proxyfout: verbinding geweigerd");
   if (u.pathname.startsWith("/cdn-cgi/")) return { status: 200, contentType: "text/javascript", body: "" };
   const bestand = PAGINAS[u.pathname];
-  if (bestand) return { status: u.pathname === "/cloudflare" ? 403 : 200, body: readFileSync(join(MAP, bestand), "utf8") };
+  if (bestand) return { status: u.pathname === "/cloudflare" || u.pathname === "/verboden" ? 403 : 200, body: readFileSync(join(MAP, bestand), "utf8") };
   return { status: 404, body: "<html><body>niet gevonden</body></html>" };
 }
 
@@ -89,6 +94,10 @@ const EISEN: Record<string, { desktop: Eis[]; mobiel: Eis[] }> = {
     ],
     mobiel: [{ naam: "formulier", ok: (f) => f.formulieren.length > 0 }],
   },
+  "/shopify-captcha": {
+    desktop: [{ naam: "gerenderd ondanks captcha-bootstrap en het Cloudflare-detectiescript", ok: (f) => f.tekstLengte > 2000 }],
+    mobiel: [],
+  },
   "/cookie": {
     desktop: [
       { naam: "cookielaag over meer dan de helft, herkend als CMP", ok: (f) => f.overlays.some((o) => o.cmp && o.aandeel > 0.5) },
@@ -103,6 +112,8 @@ const REDENEN: Record<string, RenderUitkomst extends infer R ? R extends { reden
   "/leeg": "geen_inhoud",
   "/doorverwijzing": "buiten_domein",
   "/geheim": "robots",
+  "/verboden": "geweigerd",
+  "/proxyfout": "netwerk",
 };
 
 async function controle(renderer: Renderer): Promise<string[]> {
@@ -153,7 +164,7 @@ async function main() {
     console.error(`${fouten.length} fout(en):\n  ${fouten.join("\n  ")}`);
     process.exit(1);
   }
-  console.log("Website-extractie in orde (desktop en mobiel, plus de vier redenen).");
+  console.log(`Website-extractie in orde (desktop en mobiel, plus de ${Object.keys(REDENEN).length} redenen).`);
 }
 
 void main().catch((e) => { console.error(e); process.exit(1); });

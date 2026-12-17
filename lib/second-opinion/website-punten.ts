@@ -4,7 +4,7 @@
 // ook zonder meting.
 
 import { MAX_LEEFTIJD_DAGEN, type WebsiteStand } from "@/lib/website/opslag";
-import { NIET_LEESBAAR_TEKST, type WebsiteAuditResultaat, type WebsitePunt, type WebsiteScore } from "@/lib/website/types";
+import { nietLeesbaarTekst, TIJDELIJKE_REDENEN, type WebsiteAuditResultaat, type WebsitePunt, type WebsiteScore } from "@/lib/website/types";
 import type { AuditRunContext, AuditScore } from "./types";
 
 export interface WebsitePuntOordeel {
@@ -21,6 +21,24 @@ const SCORE: Record<WebsiteScore, AuditScore> = {
 
 export const WEBSITE_NIET_GEMETEN = "Niet beoordeeld: de website is nog niet gemeten (website-analyse).";
 
+/**
+ * Wat er na een mislukte poging gebeurt. "De volgende Second Opinion probeert het opnieuw" alleen als de oorzaak
+ * TIJDELIJK kan zijn (een storing, een time-out, een weigering); zit hij in de invoer (geen hoofddomein) of in de site
+ * (robots.txt, een captcha, een doorverwijzing), dan geeft dezelfde invoer dezelfde uitkomst en zegt de tekst wat er
+ * nodig is (jury 17 december 2026: die belofte kwam nooit uit).
+ */
+export function pogingVervolg(r: WebsiteAuditResultaat): string {
+  const datum = `Poging van ${r.datum}`;
+  // Geen hoofddomein: de toelichting noemt de kandidaat-domeinen al; zonder opgegeven website blijft het zo.
+  if (!r.hoofddomein) return `${datum}; zonder opgegeven website (Instellingen, website en concurrenten) geeft een nieuwe poging dezelfde uitkomst.`;
+  // Een meting die afbrak voordat er een pagina was (de browser crashte): tijdelijk.
+  if (r.paginas.length === 0) return `${datum}; de volgende Second Opinion probeert het opnieuw.`;
+  const tijdelijk = r.paginas.some((p) => p.reden && TIJDELIJKE_REDENEN.has(p.reden));
+  return tijdelijk
+    ? `${datum}; de volgende Second Opinion probeert het opnieuw.`
+    : `${datum}; de oorzaak ligt bij de site of de opgegeven website, dus een nieuwe poging met dezelfde invoer geeft dezelfde uitkomst.`;
+}
+
 export function websitePuntOordeel(stand: WebsiteStand | null | undefined, punt: WebsitePunt, opts: { webshop: boolean }): WebsitePuntOordeel {
   if (punt === 6 && !opts.webshop) {
     return { score: "Niet van toepassing", comments: "Geen webshop (geen Shopping-producten en geen aankopen in de conversies): een categoriepagina hoort hier niet bij.", confidence: "medium" };
@@ -33,7 +51,7 @@ export function websitePuntOordeel(stand: WebsiteStand | null | undefined, punt:
   if (stand.soort === "poging_mislukt") {
     // De laatste poging laadde geen enkele pagina; het oordeel van die poging is per punt al "Niet beoordeeld" met de reden.
     const o = stand.resultaat.oordelen[punt];
-    return { score: "Niet beoordeeld", comments: `${o.toelichting} (Poging van ${stand.resultaat.datum}; de volgende Second Opinion probeert het opnieuw.)`, confidence: "low", handmatig: true };
+    return { score: "Niet beoordeeld", comments: `${o.toelichting} (${pogingVervolg(stand.resultaat)})`, confidence: "low", handmatig: true };
   }
   const o = stand.resultaat.oordelen[punt];
   const score = SCORE[o.score];
@@ -61,7 +79,7 @@ export function websiteRunContext(stand: WebsiteStand | null | undefined): Audit
     datum: r.datum,
     verouderd: stand.soort === "verouderd",
     paginas: [...r.paginas, ...r.concurrenten].map((p) => ({
-      url: p.url, type: p.type, viewport: p.viewport, status: p.status, reden: p.reden ? NIET_LEESBAAR_TEKST[p.reden] : null,
+      url: p.url, type: p.type, viewport: p.viewport, status: p.status, reden: p.reden ? nietLeesbaarTekst(p.reden, p.httpStatus, p.detail) : null,
     })),
   };
 }

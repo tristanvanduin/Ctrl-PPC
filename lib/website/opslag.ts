@@ -6,7 +6,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { saveAnalysisOutputSection } from "@/lib/analysis/helpers";
-import { NIET_LEESBAAR_TEKST, WEBSITE_PUNTEN, type WebsiteAuditResultaat, type WebsiteScore } from "./types";
+import { nietLeesbaarTekst, WEBSITE_PUNTEN, type WebsiteAuditResultaat, type WebsiteScore } from "./types";
 
 export const WEBSITE_SOP_TYPE = "website_audit";
 export const SECTIE_FEITEN = "website_feiten_v1";
@@ -27,7 +27,7 @@ export function websiteAuditMarkdown(r: WebsiteAuditResultaat): string {
   if (r.beperking) regels.push(`> ${r.beperking}`, "");
   regels.push("## Gemeten pagina's", "");
   for (const p of [...r.paginas, ...r.concurrenten]) {
-    regels.push(`- ${p.type} ${p.viewport}: ${p.url} ${p.status === "gerenderd" ? "gemeten" : `niet leesbaar (${p.reden ? NIET_LEESBAAR_TEKST[p.reden] : "onbekend"})`}`);
+    regels.push(`- ${p.type} ${p.viewport}: ${p.url} ${p.status === "gerenderd" ? "gemeten" : `niet leesbaar (${p.reden ? nietLeesbaarTekst(p.reden, p.httpStatus, p.detail) : "onbekend"})`}`);
   }
   regels.push("");
   for (const punt of WEBSITE_PUNTEN) {

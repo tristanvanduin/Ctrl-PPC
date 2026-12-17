@@ -1,8 +1,12 @@
 // Welke pagina's de website-analyse opent (puur, getoetst in __paginakeuze_test.ts).
 //
 // Hoogstens MAX_PAGINAS pagina's, elk op desktop en mobiel:
-//   1. de homepage: het opgegeven website-adres, anders het hoofddomein van de eindadressen (advertenties die niet
-//      verwijderd zijn);
+//   1. de homepage: het opgegeven website-adres, anders het hoofddomein van de advertenties, gewogen naar de KOSTEN
+//      (kiesHoofddomein): eerst de kosten per eindadres van de creaties van de laatste 13 maanden, anders de eindadressen
+//      van de campagnes met kosten in die 13 maanden (naar de kosten van de campagne), en pas zonder enige kosten het
+//      aantal eindadressen van niet-verwijderde advertenties. Jury 17 december 2026: het aantal advertenties telde
+//      campagnes mee die al jaren gestopt waren, en zo haalde geen domein de helft. Haalt nog steeds geen domein de
+//      helft, dan noemt de keuze de kandidaten met hun aandeel (het rapport zegt dan welke website het bureau kan opgeven);
 //   2. de twee landingspagina's met de meeste kosten in de laatste drie afgesloten maanden (ads_creative_performance),
 //      genormaliseerd (utm_*, gclid, gbraid, wbraid, fbclid en het fragment eraf), alleen op het hoofddomein, de
 //      homepage uitgezonderd;
@@ -12,7 +16,7 @@
 //      het duurste Shopping-product, anders de eerste tegel.
 // Nooit winkelwagen, afrekenen, inloggen, account of zoekresultaten.
 
-import { domeinProfiel, geregistreerdDomein } from "@/lib/kanaal-koppelen/domein";
+import { geregistreerdDomein, HOOFDDOMEIN_AANDEEL } from "@/lib/kanaal-koppelen/domein";
 import type { PaginaFeiten } from "./types";
 
 export const MAX_PAGINAS = 6;
@@ -64,6 +68,20 @@ function isHomepage(url: string): boolean {
 export interface EindadresRij {
   final_url: string | null;
   status?: string | null;
+  /** Voor de weging naar de kosten van de campagne (google_ads_ad_meta heeft geen campaign_id). */
+  campaign_name?: string | null;
+}
+
+/** De kosten van een campagne in de laatste 13 maanden (ads_campaign_monthly). */
+export interface CampagneKostenRij {
+  campaign_name: string | null;
+  cost: number | null;
+}
+
+export interface DomeinKandidaat {
+  domein: string;
+  /** Aandeel 0-1 in de kosten (of, zonder kosten, in het aantal eindadressen). */
+  aandeel: number;
 }
 
 export interface CreatieKostenRij {
@@ -77,6 +95,8 @@ export interface Startkeuze {
   landingspaginas: string[];
   /** Waarom er geen homepage is, als dat zo is. */
   reden: string | null;
+  /** De domeinen met hun aandeel, als er geen opgegeven website is (ook bij een gekozen hoofddomein). */
+  kandidaten?: DomeinKandidaat[];
 }
 
 /** De adressen uit final_urls: een lijst, of een JSON-string met een lijst (zo staan ze in ads_creative_performance). */
@@ -96,13 +116,110 @@ export function urlsUit(waarde: unknown): string[] {
   return [];
 }
 
-/** Homepage en de twee duurste landingspagina's. `website` is een opgegeven adres (klantfeit), als dat er is. */
-export function kiesStartpaginas(invoer: { website?: string | null; eindadressen: readonly EindadresRij[]; creaties: readonly CreatieKostenRij[] }): Startkeuze {
-  const actieveEind = invoer.eindadressen.filter((r) => String(r.status ?? "").toUpperCase() !== "REMOVED").map((r) => r.final_url);
+/** Domeinen gewogen, het zwaarste eerst (bij gelijk gewicht alfabetisch); onbruikbare adressen tellen niet mee. */
+function gewogenDomeinen(paren: Iterable<{ url: string | null | undefined; gewicht: number }>): DomeinKandidaat[] {
+  const tel = new Map<string, number>();
+  let totaal = 0;
+  for (const { url, gewicht } of paren) {
+    const d = geregistreerdDomein(url);
+    if (!d || !(gewicht > 0)) continue;
+    totaal += gewicht;
+    tel.set(d, (tel.get(d) ?? 0) + gewicht);
+  }
+  if (totaal <= 0) return [];
+  return [...tel.entries()]
+    .map(([domein, g]) => ({ domein, aandeel: g / totaal }))
+    .sort((a, b) => b.aandeel - a.aandeel || a.domein.localeCompare(b.domein));
+}
+
+export type DomeinBron = "kosten_creaties" | "kosten_campagnes" | "aantal_advertenties";
+
+export interface HoofddomeinKeuze {
+  hoofddomein: string | null;
+  kandidaten: DomeinKandidaat[];
+  bron: DomeinBron | null;
+}
+
+/**
+ * Het hoofddomein uit de advertenties, gewogen naar wat er nu aan geld heen gaat (zie de kop). `creatieKosten`: de
+ * creaties van de laatste 13 maanden; `campagneKosten`: de kosten per campagne in die 13 maanden. Een domein is het
+ * hoofddomein vanaf HOOFDDOMEIN_AANDEEL (de helft) van het gewicht.
+ */
+export function kiesHoofddomein(invoer: {
+  eindadressen: readonly EindadresRij[];
+  creatieKosten: readonly CreatieKostenRij[];
+  campagneKosten?: readonly CampagneKostenRij[];
+}): HoofddomeinKeuze {
+  const besluit = (kandidaten: DomeinKandidaat[], bron: DomeinBron): HoofddomeinKeuze => ({
+    hoofddomein: kandidaten[0] && kandidaten[0].aandeel >= HOOFDDOMEIN_AANDEEL ? kandidaten[0].domein : null,
+    kandidaten, bron,
+  });
+  // 1. De kosten per eindadres van de creaties (een creatie met meer adressen deelt zijn kosten).
+  const viaCreaties = gewogenDomeinen(invoer.creatieKosten.flatMap((r) => {
+    const urls = urlsUit(r.final_urls);
+    const c = Number(r.cost) || 0;
+    return urls.map((url) => ({ url, gewicht: c / Math.max(1, urls.length) }));
+  }));
+  if (viaCreaties.length > 0) return besluit(viaCreaties, "kosten_creaties");
+
+  const actief = invoer.eindadressen.filter((r) => String(r.status ?? "").toUpperCase() !== "REMOVED");
+  // 2. De eindadressen van de campagnes met kosten, elk met zijn deel van de kosten van de campagne.
+  if (invoer.campagneKosten && invoer.campagneKosten.length > 0) {
+    const kostenPer = new Map<string, number>();
+    for (const r of invoer.campagneKosten) {
+      const naam = String(r.campaign_name ?? "").trim();
+      const c = Number(r.cost) || 0;
+      if (naam && c > 0) kostenPer.set(naam, (kostenPer.get(naam) ?? 0) + c);
+    }
+    const metAdres = new Map<string, number>();
+    for (const r of actief) {
+      const naam = String(r.campaign_name ?? "").trim();
+      if (kostenPer.has(naam) && geregistreerdDomein(r.final_url)) metAdres.set(naam, (metAdres.get(naam) ?? 0) + 1);
+    }
+    const viaCampagnes = gewogenDomeinen(actief.map((r) => {
+      const naam = String(r.campaign_name ?? "").trim();
+      const n = metAdres.get(naam) ?? 0;
+      return { url: r.final_url, gewicht: n > 0 ? (kostenPer.get(naam) ?? 0) / n : 0 };
+    }));
+    if (viaCampagnes.length > 0) return besluit(viaCampagnes, "kosten_campagnes");
+  }
+  // 3. Geen enkele kosten: het aantal eindadressen van niet-verwijderde advertenties (de oude regel).
+  const viaAantal = gewogenDomeinen(actief.map((r) => ({ url: r.final_url, gewicht: 1 })));
+  return viaAantal.length > 0 ? besluit(viaAantal, "aantal_advertenties") : { hoofddomein: null, kandidaten: [], bron: null };
+}
+
+/** "cheeki.example 45%, ander.example 35%" (hoogstens vijf). */
+export function kandidatenTekst(kandidaten: readonly DomeinKandidaat[]): string {
+  return kandidaten.slice(0, 5).map((k) => `${k.domein} ${Math.round(k.aandeel * 100)}%`).join(", ");
+}
+
+const BRON_TEKST: Record<DomeinBron, string> = {
+  kosten_creaties: "van de advertentiekosten van de laatste 13 maanden",
+  kosten_campagnes: "van de kosten van de campagnes van de laatste 13 maanden",
+  aantal_advertenties: "van de advertenties (geen kosten in de laatste 13 maanden)",
+};
+
+/**
+ * Homepage en de twee duurste landingspagina's. `website` is een opgegeven adres (klantfeit), als dat er is.
+ * `creaties`: de laatste drie afgesloten maanden (de landingspagina's); `domeinKosten`: de creaties van 13 maanden (het
+ * hoofddomein; zonder: `creaties`); `campagneKosten`: de kosten per campagne in 13 maanden.
+ */
+export function kiesStartpaginas(invoer: {
+  website?: string | null;
+  eindadressen: readonly EindadresRij[];
+  creaties: readonly CreatieKostenRij[];
+  domeinKosten?: readonly CreatieKostenRij[];
+  campagneKosten?: readonly CampagneKostenRij[];
+}): Startkeuze {
   const opgegeven = invoer.website ? normaliseerUrl(/^https?:\/\//i.test(invoer.website) ? invoer.website : `https://${invoer.website}`) : null;
-  const hoofddomein = opgegeven ? geregistreerdDomein(opgegeven) : domeinProfiel(actieveEind).hoofddomein;
+  const keuze = opgegeven ? null : kiesHoofddomein({ eindadressen: invoer.eindadressen, creatieKosten: invoer.domeinKosten ?? invoer.creaties, campagneKosten: invoer.campagneKosten });
+  const hoofddomein = opgegeven ? geregistreerdDomein(opgegeven) : keuze!.hoofddomein;
+  const kandidaten = keuze?.kandidaten ?? [];
   if (!hoofddomein) {
-    return { hoofddomein: null, homepage: null, landingspaginas: [], reden: actieveEind.length === 0 ? "geen eindadressen in de advertenties" : "geen duidelijk hoofddomein in de eindadressen" };
+    const reden = kandidaten.length === 0
+      ? (invoer.eindadressen.length === 0 && invoer.creaties.length === 0 && (invoer.domeinKosten ?? []).length === 0 ? "geen eindadressen in de advertenties" : "geen bruikbaar domein in de eindadressen")
+      : `geen domein krijgt de helft ${BRON_TEKST[keuze!.bron!]}: ${kandidatenTekst(kandidaten)}; geef de website van de klant op om hem te laten meten`;
+    return { hoofddomein: null, homepage: null, landingspaginas: [], reden, ...(kandidaten.length > 0 ? { kandidaten } : {}) };
   }
   const homepage = opgegeven && isHomepage(opgegeven) ? opgegeven : `https://${hoofddomein}/`;
   const kosten = new Map<string, number>();
@@ -116,7 +233,23 @@ export function kiesStartpaginas(invoer: { website?: string | null; eindadressen
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, MAX_LANDINGSPAGINAS)
     .map(([u]) => u);
-  return { hoofddomein, homepage, landingspaginas, reden: null };
+  return { hoofddomein, homepage, landingspaginas, reden: null, ...(kandidaten.length > 0 ? { kandidaten } : {}) };
+}
+
+/**
+ * Een categoriepagina OP HET ADRES: Shopify `/collections/<naam>` (niet `/collections/<naam>/products/...`, dat is een
+ * product), WooCommerce `/product-category/`, en `/category/`, `/categorie/`, `/categories/`. Jury 17 december 2026:
+ * twee niet geladen landingspagina's onder `/collections/` bleven "lp", en #6 zei daarna "geen categoriepagina
+ * gevonden" terwijl er niets gelezen was.
+ */
+export function isCategorieAdres(url: string): boolean {
+  try {
+    const p = new URL(url).pathname.toLowerCase();
+    if (/\/products?\//.test(p)) return false;
+    return /\/collections\/[^/]+/.test(p) || /\/(product-category|category|categorie|categories|categorieen)\/[^/]+/.test(p);
+  } catch {
+    return false;
+  }
 }
 
 /** Een categoriepagina: JSON-LD ItemList/CollectionPage, of minstens 8 tegels met prijs, afbeelding en link. */

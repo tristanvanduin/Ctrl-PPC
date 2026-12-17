@@ -17,21 +17,45 @@ export type NietLeesbaarReden =
   | "buiten_domein"
   | "eigen_domein"
   | "http_fout"
+  | "geweigerd"
+  | "netwerk"
   | "bot_blokkade"
   | "time_out"
   | "geen_inhoud";
 
 export const NIET_LEESBAAR_TEKST: Readonly<Record<NietLeesbaarReden, string>> = {
-  renderer_onbeschikbaar: "de browser van het platform kon niet starten",
+  renderer_onbeschikbaar: "de browser van het platform kon niet starten of liep vast",
   robots: "robots.txt van de site staat het ophalen niet toe",
   onveilig_adres: "het adres is geen openbaar webadres",
   buiten_domein: "de pagina stuurde door naar een ander domein",
   eigen_domein: "de opgegeven concurrent staat op het domein van de klant zelf",
   http_fout: "de server gaf een foutcode",
+  geweigerd: "de server weigerde de pagina; de oorzaak is niet vastgesteld (geen botbescherming of captcha herkend)",
+  netwerk: "de verbinding kwam niet tot stand (netwerkfout, geen antwoord van de server); dat zegt niets over de site zelf",
   bot_blokkade: "de site hield de meting tegen (botbescherming of captcha)",
   time_out: "de pagina laadde niet op tijd",
   geen_inhoud: "de pagina toonde (bijna) geen tekst",
 };
+
+/**
+ * De tekst van een reden, met de HTTP-status of het detail erbij waar dat iets toevoegt (jury 17 december 2026: een kale
+ * 403 heette "botblokkade" en een netwerkfout "de server gaf een foutcode"; nu staat erbij wat er echt gebeurde).
+ */
+export function nietLeesbaarTekst(reden: NietLeesbaarReden, httpStatus?: number | null, detail?: string | null): string {
+  if (reden === "geweigerd" && httpStatus) return `de server weigerde de pagina (status ${httpStatus}); de oorzaak is niet vastgesteld (geen botbescherming of captcha herkend)`;
+  if (reden === "http_fout") {
+    if (httpStatus) return `de server gaf een foutcode (status ${httpStatus})`;
+    if (detail) return `de server gaf geen bruikbaar antwoord (${detail.slice(0, 80)})`;
+  }
+  return NIET_LEESBAAR_TEKST[reden];
+}
+
+/**
+ * Een reden die bij een volgende poging met DEZELFDE invoer anders kan uitvallen (een storing, een time-out, een
+ * weigering die tijdelijk kan zijn). De andere redenen (robots.txt, een doorverwijzing naar een ander domein, een
+ * captcha, geen inhoud) volgen uit de site of uit de invoer: opnieuw proberen geeft dezelfde uitkomst.
+ */
+export const TIJDELIJKE_REDENEN: ReadonlySet<NietLeesbaarReden> = new Set(["renderer_onbeschikbaar", "time_out", "netwerk", "http_fout", "geweigerd"]);
 
 /** Eén element op de pagina met een id (E1..En), waarnaar een bewijs kan verwijzen. */
 export interface ElementFeit {
@@ -140,6 +164,10 @@ export interface GemetenPagina {
   status: "gerenderd" | "niet_leesbaar";
   eindUrl?: string;
   reden?: NietLeesbaarReden;
+  /** De HTTP-status van het antwoord, als er een was (een netwerkfout heeft er geen). */
+  httpStatus?: number | null;
+  /** Wat de renderer erbij zei (kort, technisch): voor wie de meting naloopt. */
+  detail?: string;
 }
 
 export interface KlantKenmerken {
@@ -167,6 +195,11 @@ export interface WebsiteAuditResultaat {
   oordelen: Record<WebsitePunt, WebsiteOordeel>;
   /** Of het beeldoordeel aan stond en wat het deed. */
   beeldoordeel: "uit" | "geen_model" | "toegepast" | "mislukt";
+  /**
+   * Zonder hoofddomein: de domeinen uit de advertenties met hun aandeel in de kosten (of het aantal), zodat het rapport
+   * kan zeggen waarom er niets gemeten is en welke website het bureau kan opgeven.
+   */
+  kandidaatDomeinen?: Array<{ domein: string; aandeel: number }>;
   /** Waarom er minder gemeten is dan bedoeld (tijdbudget, crawl-delay), of null. */
   beperking: string | null;
   /**

@@ -14,7 +14,7 @@ import {
   GEEN_CTA, GENERIEKE_USP, REVIEW_HOSTS, TEKST, ctaIntentie, isConcreet, uspCategorieenIn, type CtaIntentie,
 } from "./signalen";
 import {
-  NIET_LEESBAAR_TEKST, type Bewijs, type ElementFeit, type KlantKenmerken, type NietLeesbaarReden, type PaginaFeiten,
+  nietLeesbaarTekst, type Bewijs, type ElementFeit, type KlantKenmerken, type NietLeesbaarReden, type PaginaFeiten,
   type PaginaType, type Viewport, type WebsiteOordeel, type WebsitePunt, type WebsiteScore,
 } from "./types";
 
@@ -24,6 +24,8 @@ export interface PaginaMeting {
   type: PaginaType;
   feiten: Partial<Record<Viewport, PaginaFeiten>>;
   redenen: Partial<Record<Viewport, NietLeesbaarReden>>;
+  /** Per viewport die niet laadde: de HTTP-status (als er een antwoord was) en wat de renderer erbij zei. */
+  details?: Partial<Record<Viewport, { httpStatus: number | null; detail: string }>>;
 }
 
 export interface WebsiteMeting {
@@ -40,12 +42,25 @@ function gerenderd(p: PaginaMeting): boolean {
   return !!(p.feiten.desktop || p.feiten.mobiel);
 }
 
+/** De tekst van de reden van één viewport, met de HTTP-status erbij als die er was. */
+function redenTekst(p: PaginaMeting, vp: Viewport): string | null {
+  const r = p.redenen[vp];
+  if (!r) return null;
+  const d = p.details?.[vp];
+  return nietLeesbaarTekst(r, d?.httpStatus ?? null, d?.detail ?? null);
+}
+
+/** De redenen van deze pagina's, elke tekst één keer. */
+function redenenVan(paginas: readonly PaginaMeting[]): string[] {
+  return [...new Set(paginas.flatMap((x) => (["desktop", "mobiel"] as Viewport[]).map((vp) => redenTekst(x, vp))).filter((t): t is string => !!t))];
+}
+
 /** "de website kon niet worden geladen (robots.txt ...)" voor de pagina's van deze typen; null als er geen was. */
 function nietGeladenReden(m: WebsiteMeting, typen: PaginaType[], wat: string): string {
   const p = vanType(m, ...typen);
   if (p.length === 0) return `Niet beoordeeld: geen ${wat} gevonden om te meten.`;
-  const redenen = [...new Set(p.flatMap((x) => Object.values(x.redenen)).filter((r): r is NietLeesbaarReden => !!r))];
-  return `Niet beoordeeld: de website kon niet worden geladen (${redenen.length > 0 ? redenen.map((r) => NIET_LEESBAAR_TEKST[r]).join("; ") : "onbekende reden"}).`;
+  const redenen = redenenVan(p);
+  return `Niet beoordeeld: de website kon niet worden geladen (${redenen.length > 0 ? redenen.join("; ") : "onbekende reden"}).`;
 }
 
 function bewijsEl(f: PaginaFeiten, signaal: string, el: ElementFeit | null | undefined, citaat?: string): Bewijs | null {
@@ -96,8 +111,8 @@ function uitkomst(punt: WebsitePunt, score: WebsiteScore, toelichting: string, b
  * als afwijking.
  */
 function nietGemetenOpmerking(p: PaginaMeting, vp: Viewport): string {
-  const r = p.redenen[vp];
-  return `${vp === "mobiel" ? "Mobiel" : "Desktop"} niet gemeten${r ? ` (${NIET_LEESBAAR_TEKST[r]})` : ""}; het oordeel rust alleen op ${vp === "mobiel" ? "desktop" : "mobiel"} en kan daarom niet Goed zijn.`;
+  const r = redenTekst(p, vp);
+  return `${vp === "mobiel" ? "Mobiel" : "Desktop"} niet gemeten${r ? ` (${r})` : ""}; het oordeel rust alleen op ${vp === "mobiel" ? "desktop" : "mobiel"} en kan daarom niet Goed zijn.`;
 }
 
 function nietBeoordeeld(punt: WebsitePunt, toelichting: string): WebsiteOordeel {
@@ -424,7 +439,17 @@ export function productAantal(telling: string | null | undefined): number {
 export function controleerPlp(m: WebsiteMeting, k: KlantKenmerken): WebsiteOordeel {
   if (!k.webshop) return { punt: 6, score: "niet_van_toepassing", toelichting: "Geen webshop (geen Shopping-producten en geen aankopen in de conversies): een categoriepagina hoort hier niet bij.", bewijs: [] };
   const p = vanType(m, "plp").find(gerenderd);
-  if (!p) return nietBeoordeeld(6, vanType(m, "plp").length > 0 ? nietGeladenReden(m, ["plp"], "categoriepagina") : "Niet beoordeeld: geen categoriepagina gevonden (niet onder de landingspagina's en niet in de navigatie van de homepage).");
+  if (!p) {
+    // Een pagina die niet laadde (de homepage met zijn navigatie, een landingspagina, een categoriepagina) kan de
+    // categoriepagina zijn geweest: dan de laadreden, nooit "geen categoriepagina gevonden" (jury 17 december 2026: dat
+    // stond er terwijl er niets gelezen was).
+    const nietGeladen = m.paginas.filter((x) => (x.type === "home" || x.type === "lp" || x.type === "plp") && !gerenderd(x));
+    if (nietGeladen.length > 0) {
+      const redenen = redenenVan(nietGeladen);
+      return nietBeoordeeld(6, `Niet beoordeeld: de website kon niet worden geladen (${redenen.length > 0 ? redenen.join("; ") : "onbekende reden"}).`);
+    }
+    return nietBeoordeeld(6, "Niet beoordeeld: geen categoriepagina gevonden (niet onder de landingspagina's en niet in de navigatie van de homepage).");
+  }
   const d = p.feiten.desktop;
   const mob = p.feiten.mobiel;
   const f = (d ?? mob)!;

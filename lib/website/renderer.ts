@@ -27,7 +27,7 @@ export interface RenderVerzoek {
 
 export type RenderUitkomst =
   | { status: "gerenderd"; url: string; eindUrl: string; viewport: Viewport; feiten: PaginaFeiten; schermafbeelding?: Buffer; duurMs: number }
-  | { status: "niet_leesbaar"; url: string; viewport: Viewport; reden: NietLeesbaarReden; detail: string };
+  | { status: "niet_leesbaar"; url: string; viewport: Viewport; reden: NietLeesbaarReden; detail: string; httpStatus?: number | null };
 
 export interface Renderer {
   render(v: RenderVerzoek): Promise<RenderUitkomst>;
@@ -62,7 +62,12 @@ export async function maakRenderer(): Promise<Renderer> {
  * Een renderer voor tests en de demo: per adres (exact, of met "*" als laatste teken een voorvoegsel) vaste feiten
  * of een reden. Een adres zonder vermelding is time_out. De viewport wordt in de feiten gezet.
  */
-export function nepRenderer(paginas: Record<string, PaginaFeiten | NietLeesbaarReden | ((v: Viewport) => PaginaFeiten | NietLeesbaarReden)>): Renderer & { verzoeken: RenderVerzoek[] } {
+/** Een niet leesbare nep-pagina met status en detail (een 403 zonder uitdaging, een netwerkfout). */
+export interface NepNietLeesbaar { reden: NietLeesbaarReden; httpStatus?: number | null; detail?: string }
+
+type NepPagina = PaginaFeiten | NietLeesbaarReden | NepNietLeesbaar;
+
+export function nepRenderer(paginas: Record<string, NepPagina | ((v: Viewport) => NepPagina)>): Renderer & { verzoeken: RenderVerzoek[] } {
   const verzoeken: RenderVerzoek[] = [];
   const zoek = (url: string) => {
     if (url in paginas) return paginas[url];
@@ -77,6 +82,7 @@ export function nepRenderer(paginas: Record<string, PaginaFeiten | NietLeesbaarR
       const gevonden = typeof ruw === "function" ? ruw(v.viewport) : ruw;
       if (gevonden === undefined) return { status: "niet_leesbaar", url: v.url, viewport: v.viewport, reden: "time_out", detail: "geen nep-pagina" };
       if (typeof gevonden === "string") return { status: "niet_leesbaar", url: v.url, viewport: v.viewport, reden: gevonden, detail: "nep" };
+      if ("reden" in gevonden) return { status: "niet_leesbaar", url: v.url, viewport: v.viewport, reden: gevonden.reden, detail: gevonden.detail ?? "nep", httpStatus: gevonden.httpStatus ?? null };
       const feiten: PaginaFeiten = { ...gevonden, url: v.url, viewport: v.viewport, eindUrl: gevonden.eindUrl || v.url };
       return { status: "gerenderd", url: v.url, eindUrl: feiten.eindUrl, viewport: v.viewport, feiten, duurMs: 1 };
     },
