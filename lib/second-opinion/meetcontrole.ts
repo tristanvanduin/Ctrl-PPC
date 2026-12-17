@@ -93,6 +93,12 @@ export interface Meetcontrole {
   meetbreuken: Array<{ actieId: string; naam: string; tekst: string; soort: ConversieSoort; begint: string | null; stopt: string | null; uitKolom: string | null; waarde12: number; aandeelWaarde: number; gemisteWaarde: number }>;
   /** Wat de conversiekolom over twaalf maanden telt; null zonder cijfers per actie. */
   accountSoort: AccountSoort | null;
+  /**
+   * Is de METING zelf fout (een actie die stopt, een waarde per conversie die alle kanten op springt)? Los van het
+   * rendement (jury 17 december 2026: een stijgende kost per lead gaf "de meetcontrole faalt", en #27 verwees ernaar
+   * als "met een onbetrouwbare waarde"). Alleen dit mag een ander punt laten zeggen dat de meting niet deugt.
+   */
+  metingFout: boolean;
 }
 
 /** De cijfers per conversieactie, als die er zijn (ads_conversion_actions en ads_conversion_action_monthly). */
@@ -126,7 +132,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     maandenVorigJaar: 0, roasVorigJaar: null, cpaVorigJaar: null, cpaEerste3: null, cpaLaatste3: null, waardePerConversie: null, waardeDeels: null,
   };
   if (!eindMaand) {
-    return { score: "Niet beoordeeld", comments: "Geen volle maand met accountcijfers; de meting is niet te toetsen.", confidence: "low", kopregel: null, bevindingen: [], cijfers: leeg, meetbreuken: [], accountSoort: null };
+    return { score: "Niet beoordeeld", comments: "Geen volle maand met accountcijfers; de meting is niet te toetsen.", confidence: "low", kopregel: null, bevindingen: [], cijfers: leeg, meetbreuken: [], accountSoort: null, metingFout: false };
   }
 
   const perMaand = new Map(rijen.map((r) => [r.month.slice(0, 10), r]));
@@ -219,11 +225,16 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     return {
       score: "Niet beoordeeld",
       comments: `Pas ${venster12.length} volle maand(en) met accountcijfers; voor een meetcontrole zijn er minstens ${MEETCONTROLE_MIN_MAANDEN} nodig.${kopregel ? ` ${kopregel}` : ""}`,
-      confidence: "low", kopregel, bevindingen: [], cijfers, meetbreuken, accountSoort: soort,
+      confidence: "low", kopregel, bevindingen: [], cijfers, meetbreuken, accountSoort: soort, metingFout: false,
     };
   }
 
-  const bevindingen: string[] = [];
+  // Drie soorten (jury 17 december 2026): een fout in de METING (Onvoldoende), een RENDEMENT dat de kosten aantoonbaar niet
+  // dekt (Onvoldoende), en een SIGNAAL (een stijgende CPA, of een rendement dat over twaalf maanden niet te zeggen is): een
+  // bevinding, geen Onvoldoende. Een stijgende kost per lead zegt niets over de meting.
+  const meetFouten: string[] = [];
+  const rendementFouten: string[] = [];
+  const signalen: string[] = [];
   // De actie die de meeste waarde levert, met zijn breuk als hij er een heeft.
   const topWaarde = pa && pa.totaalWaarde12 > 0 ? [...pa.reeksen].sort((a, b) => b.waarde12 - a.waarde12)[0] : null;
   const topBreuk = topWaarde ? breuken.find((b) => b.actieId === topWaarde.id) ?? null : null;
@@ -235,7 +246,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   // alleen bij kwam en daarna telt, werkt: dat is een voorbehoud bij trends en vergelijkingen, geen bevinding.
   const procentTekst = (b: (typeof breuken)[number]) => `${Math.round(b.aandeelTelling * 100)}% van de telling, ${Math.round(b.aandeelWaarde * 100)}% van de waarde over ${bereik12}`;
   if (stopBreuken.length > 0) {
-    bevindingen.push(`Meetbreuk in de conversieacties: ${stopBreuken.map((b) => `${b.tekst} (${procentTekst(b)})`).join("; ")}. Trends en vergelijkingen over deze acties zeggen niets over de vraag.`);
+    meetFouten.push(`Meetbreuk in de conversieacties: ${stopBreuken.map((b) => `${b.tekst} (${procentTekst(b)})`).join("; ")}. Trends en vergelijkingen over deze acties zeggen niets over de vraag.`);
   }
   // Geen fout op zich, wel nodig om de cijfers te lezen: een notitie, geen bevinding.
   const notities: string[] = [];
@@ -261,9 +272,9 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   if (ecommerce && roasW != null && roasW < 1 && waardeMaanden.length >= 3) {
     if (waardeDeels && !waardeVanaf) {
       // Geen feit over het rendement: de waarde is maar een deel van het venster gemeten.
-      bevindingen.push(`De geregistreerde ROAS over ${bereikW} is ${formatRoas(roasW)} (${geld(tW.waarde)} waarde op ${geld(tW.kosten)} kosten), maar ${Math.round(waardeDeels.aandeel * 100)}% van die waarde komt van '${waardeDeels.naam}', die alleen in ${waardeDeels.bereik} ${waardeDeels.uitKolom ? "in de conversiekolom telde (daarna als secundaire conversie, buiten de kolom)" : "mat"}: of het account zijn kosten terugverdient, is over twaalf maanden niet te zeggen. In ${waardeDeels.bereik} was de ROAS ${waardeDeels.roas == null ? "onbekend" : formatRoas(waardeDeels.roas)} (${geld(waardeDeels.waarde)} waarde op ${geld(waardeDeels.kosten)} kosten).`);
+      signalen.push(`De geregistreerde ROAS over ${bereikW} is ${formatRoas(roasW)} (${geld(tW.waarde)} waarde op ${geld(tW.kosten)} kosten), maar ${Math.round(waardeDeels.aandeel * 100)}% van die waarde komt van '${waardeDeels.naam}', die alleen in ${waardeDeels.bereik} ${waardeDeels.uitKolom ? "in de conversiekolom telde (daarna als secundaire conversie, buiten de kolom)" : "mat"}: of het account zijn kosten terugverdient, is over twaalf maanden niet te zeggen. In ${waardeDeels.bereik} was de ROAS ${waardeDeels.roas == null ? "onbekend" : formatRoas(waardeDeels.roas)} (${geld(waardeDeels.waarde)} waarde op ${geld(waardeDeels.kosten)} kosten).`);
     } else {
-      bevindingen.push(`De ROAS over ${bereikW} is ${formatRoas(roasW)}: de geregistreerde waarde (${geld(tW.waarde)}) dekt de advertentiekosten (${geld(tW.kosten)}) niet.${(topBreuk?.stopt || topBreuk?.uitKolom) && topTekst ? ` ${topTekst}; de ROAS mengt dus maanden met en zonder die actie.` : ""}`);
+      rendementFouten.push(`De ROAS over ${bereikW} is ${formatRoas(roasW)}: de geregistreerde waarde (${geld(tW.waarde)}) dekt de advertentiekosten (${geld(tW.kosten)}) niet.${(topBreuk?.stopt || topBreuk?.uitKolom) && topTekst ? ` ${topTekst}; de ROAS mengt dus maanden met en zonder die actie.` : ""}`);
     }
   }
 
@@ -282,7 +293,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
         const oorzaak = topTekst
           ? `De oorzaak staat in de acties: ${topTekst}.`
           : "Zo'n spreiding wijst op een kapotte of wisselende waardemeting, niet op echte vraag: controleer welke conversieactie de waarde levert.";
-        bevindingen.push(`De waarde per conversie loopt per maand van ${geld(min)} tot ${geld(max)} (mediaan ${geld(med)}); ${afwijkend} van ${wpc.length} maanden wijken meer dan factor ${WAARDE_SPREIDING_FACTOR} af. ${oorzaak}`);
+        meetFouten.push(`De waarde per conversie loopt per maand van ${geld(min)} tot ${geld(max)} (mediaan ${geld(med)}); ${afwijkend} van ${wpc.length} maanden wijken meer dan factor ${WAARDE_SPREIDING_FACTOR} af. ${oorzaak}`);
       }
     }
   }
@@ -303,12 +314,29 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     cijfers.cpaLaatste3 = cpaL;
     if (cpaE != null && cpaL != null && cpaL >= cpaE * CPA_STIJGING_FACTOR) {
       const over = metBreuk ? ` over dezelfde acties (zonder ${breuken.map((b) => `'${b.naam}'`).join(", ")}: meetbreuk)` : "";
-      bevindingen.push(`De CPA${over} steeg van ${geld(cpaE)} (${maandBereik(eerste[0].month, eerste[2].month)}) naar ${geld(cpaL)} (${maandBereik(laatste[0].month, laatste[2].month)}), ${procent(cpaL / cpaE - 1)}.`);
+      const kostPer = (soort === "gemengd" || soort === "lead") && /^leads/.test(nietAankoop) ? " (een kost per lead)" : "";
+      signalen.push(`De CPA${over}${kostPer} steeg van ${geld(cpaE)} (${maandBereik(eerste[0].month, eerste[2].month)}) naar ${geld(cpaL)} (${maandBereik(laatste[0].month, laatste[2].month)}), ${procent(cpaL / cpaE - 1)}: een signaal over het rendement, geen meetfout. Zoek de oorzaak in biedingen, concurrentie en de mix van campagnes.`);
     }
   }
 
-  if (bevindingen.length > 0) {
-    return { score: "Onvoldoende", comments: [...bevindingen, ...notities].join(" "), confidence: "high", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort };
+  const bevindingen = [...meetFouten, ...rendementFouten, ...signalen];
+  const metingFout = meetFouten.length > 0;
+  // Het rendement in één zin als het WEL te zeggen is en de kosten dekt (jury 17 december 2026: "verdient het account zijn
+  // kosten terug" kreeg geen antwoord naast een stijgende kost per lead).
+  const rendementGoed = ecommerce && roasW != null && roasW >= 1 && waardeMaanden.length >= 3 && rendementFouten.length === 0
+    ? `Rendement: de geregistreerde waarde dekt de kosten, ROAS over ${bereikW} ${formatRoas(roasW)} (${geld(tW.waarde)} waarde op ${geld(tW.kosten)} kosten).`
+    : null;
+  if (meetFouten.length > 0 || rendementFouten.length > 0) {
+    const delen = [
+      ...(meetFouten.length > 0 ? [`Meting: ${meetFouten.join(" ")}`] : []),
+      ...(rendementFouten.length > 0 ? [`Rendement: ${rendementFouten.join(" ")}`] : rendementGoed ? [rendementGoed] : []),
+      ...signalen,
+    ];
+    return { score: "Onvoldoende", comments: [...delen, ...notities].join(" "), confidence: "high", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
+  }
+  if (signalen.length > 0) {
+    const meting = pa ? (beginBreuken.length > 0 ? "Meting: geen conversieactie die stopt." : "Meting: geen meetbreuk in de conversieacties.") : null;
+    return { score: "Voldoende", comments: [meting, rendementGoed, ...signalen, ...notities].filter(Boolean).join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
   }
   const goed = [
     ecommerce && roasW != null ? `ROAS over ${bereikW} ${formatRoas(roasW)}` : null,
@@ -322,7 +350,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     const reden = t12.conversies <= 0 && t12.waarde <= 0
       ? `Geen enkele conversie in ${bereik12} bij ${geld(t12.kosten)} kosten: er is geen meting om te toetsen. Controleer of de conversieacties bestaan en of de tag laadt.`
       : `Geen onderdeel van de meting was te toetsen over ${bereik12}.`;
-    return { score: "Niet beoordeeld", comments: [reden, ...notities].join(" "), confidence: "low", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort };
+    return { score: "Niet beoordeeld", comments: [reden, ...notities].join(" "), confidence: "low", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
   }
-  return { score: "Goed", comments: [`Geen meetafwijkingen: ${goed.join(", ")}.`, ...notities].join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort };
+  return { score: "Goed", comments: [`Geen meetafwijkingen: ${goed.join(", ")}.`, ...notities].join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
 }

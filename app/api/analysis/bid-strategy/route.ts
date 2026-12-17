@@ -13,6 +13,7 @@
 // en de classificatie weegt volume per maand en toetst ook de doelhoogte (review_target).
 // =====================================================================
 
+import { NIET_INGESCHAKELD } from "@/lib/sync/campagne-metadata-stand";
 import { NextRequest } from "next/server";
 import { getOpenRouterKey, fetchClientContext, saveAnalysisOutputSection } from "@/lib/analysis/helpers";
 import { callNiveau } from "@/lib/analysis/llm-router";
@@ -104,7 +105,8 @@ export async function POST(request: NextRequest) {
 
     // Alleen campagnes die (nog) leveren: een ENDED-campagne heeft geen biedstrategie om
     // te herzien. We melden het aantal wel, zodat de dekking eerlijk is.
-    const actief = metadata.filter((m) => m.serving_status !== "ENDED" && m.campaign_id);
+    // NIET_INGESCHAKELD: bij de laatste sync niet meer ingeschakeld (lib/sync/campagne-metadata-stand.ts).
+    const actief = metadata.filter((m) => m.serving_status !== "ENDED" && m.serving_status !== NIET_INGESCHAKELD && m.campaign_id);
     if (actief.length === 0) {
       return Response.json(
         { error: "Geen actieve campagnes met metadata voor deze klant. Bron: ads_campaign_metadata; draai de Google-sync als die leeg hoort te zijn." },

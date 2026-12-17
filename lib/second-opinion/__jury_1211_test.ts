@@ -242,7 +242,9 @@ async function main() {
   // Jury: "#34 geeft 'Goed' en #37 'Voldoende' voor Remarketing #2: $608 kosten en 0 conversies";
   // "#29 geeft 'Voldoende' met alleen 'controleer handmatig'"; "#44 leidt Merchant Center nog steeds alleen af".
   check("#34: remarketing zonder conversies is niet 'Goed'", rij(34).score === "Voldoende" && rij(34).comments.includes("0 conversies"), `${rij(34).score}: ${rij(34).comments}`);
-  check("#37: op conversies bieden zonder één conversie is Onvoldoende", rij(37).score === "Onvoldoende", `${rij(37).score}: ${rij(37).comments}`);
+  // Jury 17 december 2026: #34 en #37 gaven op hetzelfde feit Voldoende en Onvoldoende. Nu één bewijsregel voor beide
+  // (Onvoldoende alleen boven de bewijsdrempel); hier is dat niet gehaald, dus beide Voldoende, en #37 niet "Goed".
+  check("#37: op conversies bieden zonder één conversie is niet Goed, en hetzelfde oordeel als #34", rij(37).score !== "Goed" && rij(37).score === rij(34).score, `${rij(37).score} / ${rij(34).score}: ${rij(37).comments}`);
   check("#29: geen score zonder oordeel", rij(29).score === "Niet beoordeeld", `${rij(29).score}: ${rij(29).comments}`);
   check("#44 leest GA4 en het Merchant-id uit de data", rij(44).comments.includes("GA4: gekoppeld") && rij(44).comments.includes("123456789") && rij(44).comments.includes("Bedrijfsprofiel: lokale acties"), rij(44).comments);
   check("#44 is beoordeeld", rij(44).score === "Goed" || rij(44).score === "Voldoende", rij(44).score);

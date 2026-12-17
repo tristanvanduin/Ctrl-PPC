@@ -225,7 +225,9 @@ async function main() {
   // compleet, maar de kolom telt nog steeds vooral leads, en kreeg dezelfde campagne weer "bewezen verlies" op de lead-CPA.
   const compleet = await run({ metVerkoop: true, verkoopInNov: true });
   const c12 = compleet.rij(12).comments;
-  check("gemengd account met complete verkoopwaarde: nog steeds geen 'bewezen verlies' op de lead-CPA", !c12.includes("bewezen verlies") && c12.includes("de CPA per lead zegt niets over rendement"), c12);
+  // Jury 17 december 2026: met de verkoopactie IN de kolom en een complete verkoopwaarde wordt de verkoop-ROAS beoordeeld (niet
+  // meer "niet te beoordelen"); op de lead-CPA nog steeds geen verlies.
+  check("gemengd account met complete verkoopwaarde: nog steeds geen 'bewezen verlies' op de lead-CPA", !c12.includes("bewezen verlies") && c12.includes("Beoordeeld op de verkopen, niet op de CPA per lead"), c12);
   check("en wel de verkoopwaarde per campagne (jul t/m nov)", c12.includes("in de maanden met meting (jul 2026 t/m nov 2026)") && c12.includes(`${BOF}: US$13.500 verkoopwaarde op US$15.000 kosten`), c12);
 
   console.log("3. Een actie die uit de kolom is gehaald, is niet kapot; acties die nooit telden apart");
@@ -320,7 +322,10 @@ async function main() {
   check("R2 #36 geeft geen 'Goed' als Display (zonder plaatsingscijfers) meedraait", d36.score === "Niet beoordeeld" && d36.comments.includes("Display | Apps") && d36.comments.includes("alleen voor Video en Demand Gen"), `${d36.score}: ${d36.comments}`);
 
   // Review: "#36 zet een bedrag over drie maanden in de top 5 ... en telt geld dubbel met #34."
-  check("R3 #36 zet geen bedrag in de top 5 voor plaatsingen op remarketing die #34 al als geheel noemt", rij(36).geldwaarde == null && rij(36).comments.includes("#34") && rij(34).geldwaarde != null, `${rij(36).geldwaarde} / ${rij(34).geldwaarde}: ${rij(36).comments}`);
+  // Sinds de jury van 17 december 2026 zet #34 alleen een bedrag in de top 5 met bewijs; dan telt #36 het niet nog eens, en
+  // anders wel (en noemt #36 #34 niet).
+  const r3 = rij(34).geldwaarde != null ? rij(36).geldwaarde == null && rij(36).comments.includes("#34") : rij(36).geldwaarde != null && !rij(36).comments.includes("#34");
+  check("R3 #36 telt geen bedrag dubbel met #34", r3, `${rij(36).geldwaarde} / ${rij(34).geldwaarde}: ${rij(36).comments}`);
   const rmMetConversie = await run({ metVerkoop: true }, (sb) => {
     for (const r of sb.tables.ads_campaign_monthly) if (r.campaign_name === RM2 && r.month === NOV) r.conversions = 3;
     // Een plaatsing die alleen in september kosten had: kan intussen zijn uitgesloten.

@@ -98,6 +98,22 @@ const n = (v: unknown): number => {
 };
 
 /** Een upload: de cijfers komen pas als iemand (of een koppeling) ze aanlevert. */
+/**
+ * Een actie die het BEGIN van een contact meet, niet het contact zelf: een chat die geopend of gestart wordt, een formulier
+ * dat begint (jury 17 december 2026: de grootste primaire conversie was een GA4-gebeurtenis van een chatwidget die bij het
+ * openen van een gesprek afgaat, gecategoriseerd als lead). Herkend aan de GA4-gebeurtenis of de naam: een woord voor het
+ * kanaal (chat, conversation, form, widget, gesprek, formulier) samen met een woord voor het begin (start, started, open,
+ * opened, initiated, begin, gestart, geopend). Puur.
+ */
+export function isBeginSignaal(a: Pick<ActieInfo, "name" | "ga4EventName">): boolean {
+  const KANAAL = new Set(["chat", "conversation", "form", "widget", "gesprek", "formulier", "livechat"]);
+  const BEGIN = new Set(["start", "started", "open", "opened", "initiated", "begin", "begun", "gestart", "geopend"]);
+  return [a.ga4EventName, a.name].some((t) => {
+    const w = String(t ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    return w.some((x) => KANAAL.has(x)) && w.some((x) => BEGIN.has(x));
+  });
+}
+
 export function isImport(type: string | null | undefined): boolean {
   return /^(UPLOAD_|STORE_SALES|SALESFORCE)/.test(String(type ?? "").toUpperCase());
 }
