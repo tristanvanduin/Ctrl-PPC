@@ -53,6 +53,14 @@ import { opsomming } from "@/lib/util/tekst";
 /** Wat er per rij uit ads_pmax_asset_performance nodig is. */
 export type AssetRegel = {
   asset_group_name?: string | null;
+  /**
+   * Het id van de assetgroep. Met id telt elke groep apart, ook als twee groepen dezelfde naam dragen ("Asset Group 1"
+   * in drie campagnes; jury 17 december 2026: op naam werden vijf groepen er twee). Zonder id (oudere rijen, de
+   * dashboardkaart) blijft de naam de sleutel.
+   */
+  asset_group_id?: string | null;
+  /** De campagne van de groep: alleen om twee groepen met dezelfde naam uit elkaar te houden in de tekst. */
+  campaign_name?: string | null;
   asset_id?: string | null;
   /** Google's field_type; zie de kop. */
   asset_type?: string | null;
@@ -139,6 +147,13 @@ export type Typedekking = {
 
 export type Groepsdekking = {
   groep: string;
+  /** De sleutel van de groep: het asset_group_id, of de naam als de regels geen id hebben. */
+  sleutel: string;
+  /**
+   * Types die in deze groep ontbreken maar niet als tekort tellen, omdat ze niet gelezen worden (optie
+   * `nietGelezenAlsAfwezig`; standaard leeg). Een logo staat bij merkrichtlijnen op campagneniveau, niet in de groep.
+   */
+  nietGelezen: Assettype[];
   perType: Typedekking[];
   /** Types onder het minimum. Dit is wat er gerepareerd moet worden. */
   tekorten: Assettype[];
@@ -217,31 +232,58 @@ function bruikbaar(v: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+/** Opties van analyseerAssetdekking. */
+export type DekkingOpties = {
+  /**
+   * Types die als ze in een groep ontbreken NIET als tekort tellen, maar als "niet gelezen" (Groepsdekking.nietGelezen).
+   * De Second Opinion zet hier LOGO: met merkrichtlijnen staan logo en bedrijfsnaam op campagneniveau (campaign_asset),
+   * en die worden niet gesynchroniseerd; "1 logo tekort" was dan een vals tekort (jury 17 december 2026). Staat het type
+   * er wel, dan telt het gewoon.
+   */
+  nietGelezenAlsAfwezig?: readonly Assettype[];
+};
+
 export function analyseerAssetdekking(
   regels: readonly AssetRegel[],
   cijfers?: Groepscijfers,
+  opties: DekkingOpties = {},
 ): Assetdekking {
   // Per asset één regel: een asset komt in elke maand terug, en dan zou hij twaalf keer meetellen
   // en zou elke groep ruim boven het minimum lijken te zitten. Het meest recente label wint, want
-  // dat is het oordeel van nu.
-  const perAsset = new Map<string, { groep: string; type: Assettype; label: string; month: string }>();
+  // dat is het oordeel van nu. Per groep: dezelfde asset in twee groepen is in elke groep een asset.
+  const perAsset = new Map<string, { sleutel: string; type: Assettype; label: string; month: string }>();
+  // De naam (en campagne) per groepsleutel, voor de tekst.
+  const naamVan = new Map<string, { naam: string; campagne: string }>();
 
   for (const r of regels) {
     const type = normaliseerType(r.asset_type);
     if (type === null) continue;
     const groep = String(r.asset_group_name ?? "").trim();
     if (!groep) continue;
-    const id = String(r.asset_id ?? `${groep}|${type}|${r.performance_label ?? ""}`);
+    const groepId = String(r.asset_group_id ?? "").trim();
+    const sleutel = groepId ? `id:${groepId}` : groep;
+    if (!naamVan.has(sleutel)) naamVan.set(sleutel, { naam: groep, campagne: String(r.campaign_name ?? "").trim() });
+    const id = `${sleutel}|${String(r.asset_id ?? `${type}|${r.performance_label ?? ""}`)}`;
     const month = String(r.month ?? "");
     const bestaand = perAsset.get(id);
     if (bestaand && bestaand.month >= month) continue;
-    perAsset.set(id, { groep, type, label: String(r.performance_label ?? "").toUpperCase().trim(), month });
+    perAsset.set(id, { sleutel, type, label: String(r.performance_label ?? "").toUpperCase().trim(), month });
   }
+
+  // Twee groepen met dezelfde naam krijgen hun campagne (of id) erbij, anders staan er twee keer "Asset Group 1".
+  const naamTelling = new Map<string, number>();
+  for (const v of naamVan.values()) naamTelling.set(v.naam, (naamTelling.get(v.naam) ?? 0) + 1);
+  const weergave = (sleutel: string): string => {
+    const v = naamVan.get(sleutel)!;
+    if ((naamTelling.get(v.naam) ?? 0) <= 1) return v.naam;
+    return `${v.naam} (${v.campagne || sleutel.replace(/^id:/, "")})`;
+  };
+  const nietGelezenTypes = new Set(opties.nietGelezenAlsAfwezig ?? []);
 
   const perGroep = new Map<string, Map<Assettype, { aantal: number; zwak: number; onbeoordeeld: number }>>();
   for (const a of perAsset.values()) {
-    if (!perGroep.has(a.groep)) perGroep.set(a.groep, new Map());
-    const g = perGroep.get(a.groep)!;
+    if (!perGroep.has(a.sleutel)) perGroep.set(a.sleutel, new Map());
+    const g = perGroep.get(a.sleutel)!;
     const t = g.get(a.type) ?? { aantal: 0, zwak: 0, onbeoordeeld: 0 };
     t.aantal += 1;
     if (a.label === "LOW") t.zwak += 1;
@@ -257,15 +299,22 @@ export function analyseerAssetdekking(
   const conversieTotaal = alle.reduce((s, v) => s + bruikbaar(v?.conversies), 0);
 
   const groepen: Groepsdekking[] = [...perGroep.entries()]
-    .sort(([a], [b]) => a.localeCompare(b, "nl"))
-    .map(([groep, tellingen]) => {
+    .map(([sleutel, tellingen]) => ({ sleutel, groep: weergave(sleutel), tellingen }))
+    .sort((a, b) => a.groep.localeCompare(b.groep, "nl"))
+    .map(({ sleutel, groep, tellingen }) => {
+      const nietGelezen: Assettype[] = [];
       const perType: Typedekking[] = TYPES.map((regel) => {
         const t = tellingen.get(regel.type) ?? { aantal: 0, zwak: 0, onbeoordeeld: 0 };
-        return { type: regel.type, aantal: t.aantal, zwak: t.zwak, onbeoordeeld: t.onbeoordeeld, tekort: t.aantal < regel.min };
+        const ongelezen = t.aantal === 0 && nietGelezenTypes.has(regel.type);
+        if (ongelezen && regel.min > 0) nietGelezen.push(regel.type);
+        return { type: regel.type, aantal: t.aantal, zwak: t.zwak, onbeoordeeld: t.onbeoordeeld, tekort: !ongelezen && t.aantal < regel.min };
       });
-      const eigen = cijfers?.[groep];
+      // De kostentabel kent de groep op naam (de dashboardkaart) of op id.
+      const eigen = cijfers?.[sleutel.replace(/^id:/, "")] ?? cijfers?.[naamVan.get(sleutel)!.naam];
       return {
         groep,
+        sleutel,
+        nietGelezen,
         perType,
         tekorten: perType.filter((t) => t.tekort).map((t) => t.type),
         zonderVideo: (tellingen.get("YOUTUBE_VIDEO")?.aantal ?? 0) === 0,

@@ -275,7 +275,9 @@ async function main() {
   check("#16 telt de tCPA-campagne als met doel en 2 als onbekend", rij(16).comments.includes("1 met doel") && rij(16).comments.includes("2 onbekend"), rij(16).comments);
   check("#16 telt de 8 beëindigde campagnes niet", rij(16).comments.includes("8 beëindigde campagne(s) niet meegeteld"), rij(16).comments);
   check("#16: meer onbekend dan bekend is Niet beoordeeld, geen Onvoldoende", rij(16).score === "Niet beoordeeld", rij(16).score);
-  check("#28: Shopping op handmatig en Klikken maximaliseren is n.v.t., geen '6 van 6 zonder doel'", rij(28).score === "Niet van toepassing" && !rij(28).comments.includes("zonder specifiek biedingsdoel"), rij(28).comments);
+  // Jury 17 december 2026 (plan punt 6): #28 gaf hier "n.v.t., beoordeelt #11", en #11 gaf geen oordeel per campagne. Nu
+  // geeft #28 zelf het Shopping-oordeel; nog steeds geen "6 van 6 zonder doel".
+  check("#28: Shopping op handmatig en Klikken maximaliseren krijgt een eigen oordeel, geen '6 van 6 zonder doel'", rij(28).score === "Onvoldoende" && rij(28).comments.includes("Shopping-kosten op handmatig bieden of Klikken maximaliseren") && !rij(28).comments.includes("zonder specifiek biedingsdoel") && !rij(28).comments.includes("beoordeelt #11"), rij(28).comments);
 
   console.log("7. Campagnetypes: Demand Gen is een plaatsingscampagne; #17/#32 per type");
   // Jury: "'Remarketing #2' is DEMAND_GEN en SERVING. Toch ... 'Geen Display/Video campagnes'"; "#42 krijgt daardoor 'Goed'".
