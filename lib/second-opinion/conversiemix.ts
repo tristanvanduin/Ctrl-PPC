@@ -18,6 +18,7 @@
  */
 
 import { maandBereik, maandNaam } from "./venster";
+import { TELWAARDE_MAX } from "../indeling/waarde-betekenisvol";
 
 export type ConversieSoort = "aankoop" | "lead" | "micro" | "overig";
 
@@ -52,15 +53,72 @@ export function soortVanCategorie(categorie: string | null | undefined): Convers
 }
 
 /**
- * De soort van een actie: de categorie, en bij een categorie die niets zegt (DEFAULT, onbekend) het type
- * (`*_PURCHASE`), de GA4-gebeurtenis (purchase) of een geregistreerde waarde per conversie: dan is het een aankoop.
+ * Wat de waarde per conversie van een actie zegt (jury 17 december 2026: een GA4-paginabezoek met een paar cent per conversie
+ * werd een "aankoop", en twee derde van de "aankopen" in een maand waren paginabezoeken). `perConversie`: de geregistreerde waarde
+ * gedeeld door de conversies van de actie (null zonder conversies); `referentie`: hetzelfde over de acties die zeker een
+ * aankoop zijn (categorie, type of GA4-gebeurtenis), null als er geen zijn.
  */
-export function soortVanActie(a: Pick<ActieInfo, "category" | "type" | "ga4EventName"> | undefined, heeftWaarde = false): ConversieSoort {
+export interface WaardeSignaal {
+  perConversie: number | null;
+  referentie: number | null;
+}
+
+/** Een DEFAULT-actie is pas een aankoop als zijn waarde per conversie minstens dit deel van die van de aankoopacties is. */
+export const AANKOOP_MIN_WAARDE_AANDEEL = 0.1;
+
+/**
+ * Is de waarde per conversie betekenisvol? Niet als hij een telwaarde is (hoogstens TELWAARDE_MAX per conversie, de regel van
+ * waardeBetekenisvol), en niet als hij onder AANKOOP_MIN_WAARDE_AANDEEL van de waarde per aankoop van de echte aankoopacties
+ * ligt. Puur.
+ */
+export function waardeIsBetekenisvol(w: WaardeSignaal): boolean {
+  if (w.perConversie == null || !(w.perConversie > TELWAARDE_MAX)) return false;
+  return w.referentie == null || w.perConversie >= w.referentie * AANKOOP_MIN_WAARDE_AANDEEL;
+}
+
+/** De naam en de GA4-gebeurtenis als woorden met _ ertussen: "Winkel (web) cart_page" -> "_winkel_web_cart_page_". */
+function woorden(a: Pick<ActieInfo, "name" | "ga4EventName">): string {
+  return `_${[a.ga4EventName, a.name].map((t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_")).join("_")}_`;
+}
+
+// Gedrag op de site: winkelwagen, pagina's, bekijken, zoeken, de stappen vóór de betaling (GA4: view_item, add_to_cart,
+// begin_checkout, add_payment_info, ...). Niet "checkout" alleen: completed_checkout is een aankoop.
+const MICRO_WOORD = /_(cart|basket|winkelwagen|winkelmand|page|pages|pageview|view|views|viewed|view_item|scroll|click|clicks|search|session_start|first_visit|engagement|user_engagement|read|reviews|add_to|add_payment|add_payment_info|add_shipping_info|begin_checkout|checkout_start|start_checkout|initiate_checkout|video|download|file_download)_/;
+const AANKOOP_WOORD = /_(purchase|purchases|order|orders|transaction|transactions|sale|sales|bestelling|aankoop|verkoop|thank_you|thankyou|bedankt)_|_complete[d]?_checkout_|_checkout_complete[d]?_/;
+// Een woord voor contact gaat vóór een woord voor gedrag (review 17 december 2026: "Contact Page Form", "Quote page",
+// "Click to call", "phone_click" en GA4 click_tel of whatsapp werden micro, en #9 en #50 adviseerden dan een echte
+// leadconversie op secundair te zetten).
+const LEAD_WOORD = /_(lead|leads|form|forms|formulier|contact|contactformulier|call|calls|phone|tel|telefoon|bel|bellen|mailto|email|e_mail|mail|whatsapp|quote|offerte|signup|sign_up|subscribe|submit|afspraak|appointment|booking|reservering|demo|chat)_/;
+
+/** Een GA4-gebeurtenis (de koppeling met Google Analytics), niet de aankoopgebeurtenis zelf. */
+function isGa4Gebeurtenis(a: Pick<ActieInfo, "type">): boolean {
+  return /^GOOGLE_ANALYTICS_4/.test(String(a.type ?? "").toUpperCase());
+}
+
+/**
+ * De soort van een actie: de categorie, en bij een categorie die niets zegt (DEFAULT, onbekend):
+ *   - het type (`*_PURCHASE`) of de GA4-gebeurtenis purchase: aankoop;
+ *   - een naam of gebeurtenis voor gedrag op de site (cart_page, page_view, view_item, add_payment_info): micro, ook met
+ *     een waarde (jury 17 december 2026), behalve met een woord voor een aankoop of een contact (form, call, phone, tel,
+ *     quote, whatsapp, ...): "Contact Page Form" of "Click to call" is geen gedrag maar een lead (review 17 december 2026);
+ *   - een BETEKENISVOLLE waarde per conversie (waardeIsBetekenisvol): aankoop. Met alleen `true` (een waarde, onbekend
+ *     hoeveel) geldt dat niet voor een GA4-gebeurtenis zonder aankoopwoord;
+ *   - een andere GA4-gebeurtenis zonder woord voor een aankoop of een lead (bijvoorbeeld een categorienaam): micro;
+ *   - anders overig. DEFAULT zelf is geen micro (review 11 december 2026: een oude aankoopactie werd dan micro).
+ */
+export function soortVanActie(a: Pick<ActieInfo, "category" | "type" | "ga4EventName"> & { name?: string } | undefined, waarde: boolean | WaardeSignaal = false): ConversieSoort {
   const s = soortVanCategorie(a?.category);
-  if (s !== "overig") return s;
-  if (/_PURCHASE$/.test(String(a?.type ?? "").toUpperCase())) return "aankoop";
-  if (String(a?.ga4EventName ?? "").toLowerCase() === "purchase") return "aankoop";
-  if (heeftWaarde) return "aankoop";
+  if (s !== "overig" || !a) return s;
+  if (/_PURCHASE$/.test(String(a.type ?? "").toUpperCase())) return "aankoop";
+  if (String(a.ga4EventName ?? "").toLowerCase() === "purchase") return "aankoop";
+  const w = woorden({ name: a.name ?? "", ga4EventName: a.ga4EventName ?? null });
+  const aankoopWoord = AANKOOP_WOORD.test(w);
+  const leadWoord = LEAD_WOORD.test(w);
+  if (!aankoopWoord && !leadWoord && MICRO_WOORD.test(w)) return "micro";
+  const ga4 = isGa4Gebeurtenis(a);
+  const betekenisvol = typeof waarde === "boolean" ? waarde && (!ga4 || aankoopWoord) : waardeIsBetekenisvol(waarde);
+  if (betekenisvol) return "aankoop";
+  if (ga4 && !aankoopWoord && !leadWoord) return "micro";
   return "overig";
 }
 
@@ -76,6 +134,8 @@ export interface ActieInfo {
   primaryForGoal: boolean;
   includeInConversionsMetric: boolean;
   ga4EventName?: string | null;
+  /** Wanneer de actie zijn laatste conversie(verzoek) kreeg (last_request_at); null of afwezig als onbekend. */
+  laatsteVerzoekOp?: string | null;
 }
 
 export interface ActieMaandRij {
@@ -135,15 +195,37 @@ function legeMix(): Mix {
   return { telling: { aankoop: 0, lead: 0, micro: 0, overig: 0 }, waarde: { aankoop: 0, lead: 0, micro: 0, overig: 0 }, totaalTelling: 0, totaalWaarde: 0 };
 }
 
-/** Acties met een geregistreerde waarde in de rijen. */
-function actiesMetWaarde(rijen: readonly ActieMaandRij[]): Set<string> {
-  return new Set(rijen.filter((r) => n(r.conversions_value) > 0).map((r) => String(r.conversion_action_id)));
+/**
+ * De waarde per conversie per actie over alle rijen, met als referentie die van de acties die zeker een aankoop zijn
+ * (categorie PURCHASE, type `*_PURCHASE` of GA4 purchase). Puur.
+ */
+export function waardeSignalen(acties: readonly ActieInfo[], rijen: readonly ActieMaandRij[]): Map<string, WaardeSignaal> {
+  const som = new Map<string, { telling: number; waarde: number }>();
+  for (const r of rijen) {
+    const id = String(r.conversion_action_id);
+    const t = som.get(id) ?? { telling: 0, waarde: 0 };
+    t.telling += n(r.conversions);
+    t.waarde += n(r.conversions_value);
+    som.set(id, t);
+  }
+  let refT = 0, refW = 0;
+  for (const a of acties) {
+    if (soortVanActie(a, false) !== "aankoop") continue;
+    const t = som.get(String(a.id));
+    if (t && t.telling > 0) { refT += t.telling; refW += t.waarde; }
+  }
+  const referentie = refT > 0 && refW > 0 ? refW / refT : null;
+  const uit = new Map<string, WaardeSignaal>();
+  for (const [id, t] of som) uit.set(id, { perConversie: t.telling > 0 ? t.waarde / t.telling : null, referentie });
+  return uit;
 }
 
-/** De soort van een actie-id (soortVanActie); een actie die niet in de lijst staat is "overig". */
+const GEEN_WAARDE: WaardeSignaal = { perConversie: null, referentie: null };
+
+/** De soort van een actie-id (soortVanActie, met zijn waarde per conversie); een actie die niet in de lijst staat is "overig". */
 export function soortKaart(acties: readonly ActieInfo[], rijen: readonly ActieMaandRij[] = []): Map<string, ConversieSoort> {
-  const metWaarde = actiesMetWaarde(rijen);
-  return new Map(acties.map((a) => [String(a.id), soortVanActie(a, metWaarde.has(String(a.id)))]));
+  const w = waardeSignalen(acties, rijen);
+  return new Map(acties.map((a) => [String(a.id), soortVanActie(a, w.get(String(a.id)) ?? GEEN_WAARDE)]));
 }
 
 /**
@@ -170,7 +252,7 @@ export function mixVan(
   return mix.totaalTelling > 0 || mix.totaalWaarde > 0 ? mix : null;
 }
 
-const eenDecimaal = (v: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(v);
+export const eenDecimaal = (v: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 1 }).format(v);
 
 /** "1,1 aankoop, 79,5 lead/call" (alleen soorten met een telling). */
 export function mixTekst(mix: Mix): string {
@@ -293,7 +375,7 @@ export interface PerActieOpties {
 
 function reeksenVan(rijen: readonly ActieMaandRij[], acties: readonly ActieInfo[]): ActieReeks[] {
   const info = new Map(acties.map((a) => [String(a.id), a]));
-  const metWaarde = actiesMetWaarde(rijen);
+  const signaal = waardeSignalen(acties, rijen);
   const per = new Map<string, ActieReeks>();
   for (const r of rijen) {
     const id = String(r.conversion_action_id);
@@ -301,7 +383,7 @@ function reeksenVan(rijen: readonly ActieMaandRij[], acties: readonly ActieInfo[
     const reeks = per.get(id) ?? {
       id,
       naam: a?.name || r.conversion_action_name || id,
-      soort: soortVanActie(a, metWaarde.has(id)),
+      soort: soortVanActie(a ?? { category: "", type: "", ga4EventName: null, name: r.conversion_action_name ?? "" }, signaal.get(id) ?? GEEN_WAARDE),
       import: isImport(a?.type),
       perMaand: new Map(),
       telling12: 0,
@@ -485,4 +567,211 @@ export function nooitGeteld(acties: readonly ActieInfo[], rijen: readonly ActieM
     .filter((r) => n(r.conversions) > 0 || n(r.conversions_value) > 0 || n(r.all_conversions) > 0)
     .map((r) => String(r.conversion_action_id)));
   return acties.filter((a) => a.status === "ENABLED" && !geteld.has(String(a.id)));
+}
+
+// ── Meetbreuken die de kolom zelf maakt (jury 17 december 2026) ──────────────
+
+/**
+ * Een micro-actie (paginabezoek, winkelwagen, begin van de checkout) die in het venster in de conversiekolom telde. Altijd
+ * gemeld, los van BREUK_MIN_AANDEEL (jury 17 december 2026: een begin-checkout-actie telde twee maanden met een flinke
+ * waarde mee en bleef onder de 5%, dus "geen meetbreuk"). `nogInKolom`: de actie staat vandaag nog in de kolom.
+ */
+export interface MicroInKolom {
+  actieId: string;
+  naam: string;
+  /** De maanden van het venster waarin hij in de kolom telde, met telling en waarde. */
+  perMaand: Array<{ maand: string; telling: number; waarde: number }>;
+  telling: number;
+  waarde: number;
+  nogInKolom: boolean;
+}
+
+export function microInKolom(pa: PerActie, acties: readonly ActieInfo[]): MicroInKolom[] {
+  const info = new Map(acties.map((a) => [String(a.id), a]));
+  const uit: MicroInKolom[] = [];
+  for (const r of pa.reeksen) {
+    if (r.soort !== "micro") continue;
+    const perMaand = pa.venster
+      .map((m) => ({ maand: m, telling: r.perMaand.get(m)?.telling ?? 0, waarde: r.perMaand.get(m)?.waarde ?? 0 }))
+      .filter((x) => x.telling > 0);
+    if (perMaand.length === 0) continue;
+    const a = info.get(r.id);
+    uit.push({
+      actieId: r.id, naam: r.naam, perMaand,
+      telling: perMaand.reduce((s, x) => s + x.telling, 0), waarde: perMaand.reduce((s, x) => s + x.waarde, 0),
+      nogInKolom: !!a && a.includeInConversionsMetric && a.status === "ENABLED",
+    });
+  }
+  return uit.sort((a, b) => b.waarde - a.waarde || b.telling - a.telling);
+}
+
+/**
+ * Een actie die in de laatste maand van het venster in de conversiekolom telde (conversions > 0) en er vandaag niet meer in
+ * staat (includeInConversionsMetric false). Vanaf de maand na het venster telt hij niet meer mee: een meetbreuk, ook al ligt
+ * hij na het venster (jury 17 december 2026: een paginabezoek ging begin december op secundair en het aantal conversies zakte
+ * met twee derde, terwijl #50 "geen meetbreuk" zei). Alleen acties met minstens BREUK_MIN_AANDEEL van de telling van die
+ * maand, en micro-acties altijd. Ook een actie die nu verwijderd of gepauzeerd is (`status`).
+ */
+export interface KolomUit {
+  actieId: string;
+  naam: string;
+  soort: ConversieSoort;
+  /** De laatste maand van het venster, waarin hij nog telde. */
+  maand: string;
+  telling: number;
+  /** Zijn deel van de telling van die maand. */
+  aandeel: number;
+  /** De status van vandaag: ENABLED (dan op secundair), REMOVED, PAUSED, ... */
+  status: string;
+}
+
+/**
+ * Waarom een actie die in de kolom telde, er nu niet meer in telt: op secundair, verwijderd of gepauzeerd (review 17 december
+ * 2026: een verwijderde actie heette "nu op secundair").
+ */
+export function buitenKolomTekst(status: string | null | undefined): string {
+  const st = String(status ?? "").toUpperCase();
+  if (st === "REMOVED") return "nu verwijderd";
+  if (st === "HIDDEN") return "nu verborgen";
+  if (st !== "ENABLED") return "nu uitgeschakeld";
+  return "nu op secundair";
+}
+
+export function kolomUitNaVenster(pa: PerActie, acties: readonly ActieInfo[]): KolomUit[] {
+  const eind = pa.venster[pa.venster.length - 1];
+  const info = new Map(acties.map((a) => [String(a.id), a]));
+  const totaal = pa.reeksen.reduce((s, r) => s + (r.perMaand.get(eind)?.telling ?? 0), 0);
+  if (!(totaal > 0)) return [];
+  const uit: KolomUit[] = [];
+  for (const r of pa.reeksen) {
+    const t = r.perMaand.get(eind)?.telling ?? 0;
+    const a = info.get(r.id);
+    // Uit de kolom: secundair, maar ook verwijderd of gepauzeerd (die tellen niet meer, wat de vlag ook zegt).
+    if (!(t > 0) || !a || (a.includeInConversionsMetric && a.status === "ENABLED")) continue;
+    const aandeel = t / totaal;
+    if (aandeel < BREUK_MIN_AANDEEL && r.soort !== "micro") continue;
+    uit.push({ actieId: r.id, naam: r.naam, soort: r.soort, maand: eind, telling: t, aandeel, status: a.status });
+  }
+  return uit.sort((a, b) => b.telling - a.telling);
+}
+
+/** Een doorlopende actie verandert rond een breukmaand pas "door de meting" vanaf dit deel (twee maanden tegen twee). */
+export const STAP_MIN_VERANDERING = 0.3;
+/** ... en alleen bij minstens zoveel conversies per maand (het gemiddelde ervoor of erna). */
+export const STAP_MIN_PER_MAAND = 20;
+
+/**
+ * Een doorlopende actie die rond een bekende breukmaand van een ANDERE actie (die begint, stopt of uit de kolom gaat) van
+ * niveau verspringt: de twee maanden ervoor tegen de maand zelf en de maand erna, meer dan STAP_MIN_VERANDERING verschil bij
+ * minstens STAP_MIN_PER_MAAND per maand. Met kosten per maand moet ook het aantal per uitgegeven euro zo verspringen (anders
+ * is het de vraag of het budget, niet de meting), en met all_conversions mogen die niet bijna even hard meespringen (dan
+ * veranderde de vraag, niet de telling in de kolom). Jury 17 december 2026: een geïmporteerde belactie zakte van ~69 naar ~40
+ * per maand in de maand waarin de GA4-belactie uit de kolom ging, en #50 zei "geen meetfout".
+ */
+export interface NiveauStap {
+  actieId: string;
+  naam: string;
+  /** De breukmaand: de eerste maand na de wissel. */
+  maand: string;
+  voor: number;
+  na: number;
+  verandering: number;
+  /** Het gemiddelde van all_conversions ervoor en erna; null als onbekend. */
+  alleVoor: number | null;
+  alleNa: number | null;
+  /** De actie(s) waarvan de wissel in die maand valt. */
+  oorzaak: string[];
+}
+
+export function niveausprongen(
+  pa: PerActie,
+  breukMaanden: ReadonlyArray<{ maand: string; actieId: string; naam: string }>,
+  kosten?: ReadonlyMap<string, number>,
+): NiveauStap[] {
+  const eind = pa.venster[pa.venster.length - 1];
+  const perMaand = new Map<string, Array<{ actieId: string; naam: string }>>();
+  for (const b of breukMaanden) perMaand.set(b.maand, [...(perMaand.get(b.maand) ?? []), b]);
+  const uit: NiveauStap[] = [];
+  for (const [b, wissels] of [...perMaand].sort((x, y) => x[0].localeCompare(y[0]))) {
+    const voorM = [plusMaanden(b, -2), plusMaanden(b, -1)];
+    const naM = [b, plusMaanden(b, 1)];
+    if (voorM[0] < pa.dataVanaf || naM[1] > eind) continue;
+    const ids = new Set(wissels.map((w) => w.actieId));
+    for (const r of pa.reeksen) {
+      if (ids.has(r.id) || r.soort === "micro") continue;
+      const t = (ms: string[]) => ms.map((m) => r.perMaand.get(m)?.telling ?? 0);
+      if ([...t(voorM), ...t(naM)].some((x) => !(x > 0))) continue;
+      const gem = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+      const voor = gem(t(voorM));
+      const na = gem(t(naM));
+      if (Math.max(voor, na) < STAP_MIN_PER_MAAND) continue;
+      const verandering = na / voor - 1;
+      if (Math.abs(verandering) <= STAP_MIN_VERANDERING) continue;
+      if (kosten && kosten.size > 0) {
+        const kV = voorM.reduce((s, m) => s + (kosten.get(m) ?? 0), 0);
+        const kN = naM.reduce((s, m) => s + (kosten.get(m) ?? 0), 0);
+        if (kV > 0 && kN > 0) {
+          const perKost = (na * 2 / kN) / (voor * 2 / kV) - 1;
+          if (Math.abs(perKost) <= STAP_MIN_VERANDERING || Math.sign(perKost) !== Math.sign(verandering)) continue;
+        }
+      }
+      const alle = (ms: string[]) => {
+        const xs = ms.map((m) => r.perMaand.get(m)?.alle);
+        return xs.every((x) => x != null) ? gem(xs as number[]) : null;
+      };
+      // Sprongen alle conversies (ook buiten de kolom) bijna even hard mee, dan veranderde de vraag, niet de telling in de kolom.
+      const alleVoor = alle(voorM);
+      const alleNa = alle(naM);
+      if (alleVoor != null && alleNa != null && alleVoor > 0 && Math.abs(alleNa / alleVoor - 1) >= Math.abs(verandering) / 2) continue;
+      uit.push({ actieId: r.id, naam: r.naam, maand: b, voor, na, verandering, alleVoor, alleNa, oorzaak: wissels.map((w) => w.naam) });
+    }
+  }
+  return uit;
+}
+
+/**
+ * De overgang van hele naar fractionele conversies (een ander attributiemodel, bijvoorbeeld van laatste klik naar
+ * datagedreven): de eerste maand waarin een actie met minstens BREUK_MIN_AANDEEL van de telling geen heel getal meer telt,
+ * na minstens twee maanden met alleen hele getallen, en daarna in minstens twee derde van de maanden fracties. Een voorbehoud
+ * bij de jaarvergelijking (jury 17 december 2026). null zonder zo'n overgang.
+ */
+export function overgangNaarFracties(pa: PerActie): { actieId: string; naam: string; maand: string } | null {
+  const heel = (x: number) => Math.abs(x - Math.round(x)) < 0.001;
+  let beste: { actieId: string; naam: string; maand: string; telling: number } | null = null;
+  for (const r of pa.reeksen) {
+    if (r.soort === "micro" || pa.totaalTelling12 <= 0 || r.telling12 / pa.totaalTelling12 < BREUK_MIN_AANDEEL) continue;
+    const ms = [...r.perMaand.entries()].filter(([, t]) => t.telling > 0).sort((a, b) => a[0].localeCompare(b[0]));
+    const i = ms.findIndex(([, t]) => !heel(t.telling));
+    if (i < 2) continue;
+    const na = ms.slice(i);
+    if (na.length < 2 || na.filter(([, t]) => !heel(t.telling)).length < (na.length * 2) / 3) continue;
+    if (!beste || r.telling12 > beste.telling) beste = { actieId: r.id, naam: r.naam, maand: ms[i][0], telling: r.telling12 };
+  }
+  return beste ? { actieId: beste.actieId, naam: beste.naam, maand: beste.maand } : null;
+}
+
+/**
+ * Twee ingeschakelde aankoopacties die hun laatste conversie op hetzelfde moment kregen (last_request_at binnen
+ * DUBBEL_MAX_SECONDEN): waarschijnlijk twee tags op dezelfde aankoop (jury 17 december 2026: een GTM-aankooptag en een
+ * tweede aankooptag kregen hun laatste verzoek binnen dezelfde milliseconde, en telden per maand bijna even veel). Een
+ * onbekend moment (leeg, of het begin van de Unix-tijd) telt niet. Puur.
+ */
+export const DUBBEL_MAX_SECONDEN = 2;
+
+export function dubbeleAankooptags(acties: readonly ActieInfo[]): Array<[ActieInfo, ActieInfo]> {
+  const moment = (a: ActieInfo) => {
+    const t = Date.parse(String(a.laatsteVerzoekOp ?? "").replace(" ", "T"));
+    return Number.isFinite(t) && t > Date.UTC(2000, 0, 1) ? t : null;
+  };
+  const kandidaten = acties
+    .filter((a) => a.status === "ENABLED" && soortVanCategorie(a.category) === "aankoop" && moment(a) != null)
+    .sort((a, b) => moment(a)! - moment(b)!);
+  const paren: Array<[ActieInfo, ActieInfo]> = [];
+  for (let i = 0; i < kandidaten.length; i++) {
+    for (let j = i + 1; j < kandidaten.length; j++) {
+      if (moment(kandidaten[j])! - moment(kandidaten[i])! > DUBBEL_MAX_SECONDEN * 1000) break;
+      paren.push([kandidaten[i], kandidaten[j]]);
+    }
+  }
+  return paren;
 }
