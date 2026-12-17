@@ -217,4 +217,6 @@ export interface Wijzigingsfeit {
   tekst: string;
   /** Een statuswijziging: de nieuwe status (ENABLED, PAUSED, REMOVED); anders afwezig (wijziging-waarden.ts). */
   statusNaar?: string | null;
+  /** Een budget- of statuswijziging: gaat voor bij de keuze van de feiten en in de toelichting van D10. */
+  voorrang?: boolean;
 }

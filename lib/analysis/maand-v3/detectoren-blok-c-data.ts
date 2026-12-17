@@ -508,20 +508,23 @@ export const vraagVerdwenen = (a: VerdwenenActie, focus: string): string => {
 /** Een verkoopactie aan haar naam (aankoop, verkoop, order); de rest met conversies in de kolom telt als lead. */
 const VERKOOPACTIE = /(?:purchase\w*|\bsales?\b|aankoop|aankopen|verkoop|verkopen|\borders?\b|bestelling\w*|transacti\w*)/i;
 
+/** Een maand telt mee als haar verkopen minstens dit deel van het niveau van de nieuwste maanden zijn. */
+export const VERKOOP_NIVEAU_MIN = 0.25;
+
 export interface LeadsPerVerkoop {
   leads: number;
   verkopen: number;
   /** Leads per verkoop, op één decimaal. */
   perVerkoop: number;
-  /** De eerste en de laatste maand met gemeten verkopen (YYYY-MM). */
+  /** De eerste en de laatste maand van het doorlopende venster met gemeten verkopen (YYYY-MM). */
   van: string;
   tot: string;
   verkoopacties: string[];
 }
 
 /**
- * Hoeveel leads er in de kolom Conversies op één verkoop komen, over de maanden (t/m de focusmaand, hoogstens twaalf)
- * waarin een verkoopactie conversies telde. Een verkoopactie herkent de code aan haar naam (VERKOOPACTIE) en aan een
+ * Hoeveel leads er in de kolom Conversies op één verkoop komen, over de doorlopende reeks nieuwste maanden (t/m de
+ * focusmaand, hoogstens twaalf) waarin de verkoopmeting op niveau liep. Een verkoopactie herkent de code aan haar naam (VERKOOPACTIE) en aan een
  * waarde; de rest met conversies is een lead. De jury vond "Welke conversieacties tellen als lead en welke als verkoop?"
  * terwijl de data het antwoord bij benadering gaf: rekenen en ter bevestiging voorleggen. Null zonder verkoopactie, met
  * minder dan twee maanden met verkopen of minder dan drie verkopen. Zuiver.
@@ -541,7 +544,21 @@ export function leadsPerVerkoop(maanden: readonly Rij[] | null | undefined, focu
     if (verkoop) { t.verkopen += c; acties.add(naam); } else t.leads += c;
     per.set(m, t);
   }
-  const met = [...per.entries()].filter(([, t]) => t.verkopen > 0).sort((a, b) => a[0].localeCompare(b[0]));
+  // Review 17 december 2026, punt 2: alleen de maanden waarin de verkoopmeting DOORLOPEND en op niveau liep. Losse
+  // verkopen van een paar per maand (een GA4-aankoop die af en toe vuurt) vóór de echte import gaven over twaalf maanden
+  // een verhouding die twee tot tweeënhalf keer te hoog was (dezelfde vensterfout als jury-fout a). Terug vanaf de
+  // nieuwste maand met verkopen: elke maand met verkopen van minstens VERKOOP_NIVEAU_MIN van het niveau (de mediaan van
+  // de nieuwste drie maanden met verkopen); de eerste maand die daaronder valt (of nul heeft) sluit het venster af.
+  const metVerkoop = [...per.keys()].sort().filter((m) => per.get(m)!.verkopen > 0);
+  if (metVerkoop.length === 0) return null;
+  const nieuwste = metVerkoop.slice(-3).map((m) => per.get(m)!.verkopen).sort((a, b) => a - b);
+  const niveau = nieuwste[Math.floor((nieuwste.length - 1) / 2)];
+  const met: Array<[string, { leads: number; verkopen: number }]> = [];
+  for (let m = metVerkoop.at(-1)!; m >= van; m = maandPlus(m, -1)) {
+    const t = per.get(m);
+    if (!t || t.verkopen <= 0 || t.verkopen < VERKOOP_NIVEAU_MIN * niveau) break;
+    met.unshift([m, t]);
+  }
   const leads = met.reduce((s, [, t]) => s + t.leads, 0), verkopen = met.reduce((s, [, t]) => s + t.verkopen, 0);
   if (met.length < 2 || verkopen < 3 || leads <= 0) return null;
   return { leads, verkopen, perVerkoop: Math.round((leads / verkopen) * 10) / 10, van: met[0][0], tot: met.at(-1)![0], verkoopacties: [...acties].sort() };
@@ -553,7 +570,7 @@ const nl1 = (x: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigit
 export function leadVerkoopVraag(lpv: LeadsPerVerkoop | null): string {
   if (!lpv) return "Welke conversieacties tellen als lead en welke als verkoop, en welke waarde geeft u een lead?";
   const periode = lpv.van === lpv.tot ? maandTekst(lpv.van) : `${maandTekst(lpv.van)} t/m ${maandTekst(lpv.tot)}`;
-  return `Over ${periode} (de maanden met gemeten verkopen) telde de kolom Conversies ${nl1(lpv.leads)} leads op ${nl1(lpv.verkopen)} verkopen (${lpv.verkoopacties.map((a) => `"${a}"`).join(", ")}): ongeveer ${nl1(lpv.perVerkoop)} leads per verkoop. Klopt dat ongeveer met wat u ziet, en welke waarde geeft u dan een lead?`;
+  return `Over ${periode} (de maanden waarin de verkoopmeting doorlopend liep) telde de kolom Conversies ${nl1(lpv.leads)} leads op ${nl1(lpv.verkopen)} verkopen (${lpv.verkoopacties.map((a) => `"${a}"`).join(", ")}): ongeveer ${nl1(lpv.perVerkoop)} leads per verkoop. Klopt dat ongeveer met wat u ziet, en welke waarde geeft u dan een lead?`;
 }
 
 // ── C5: productdata (S-01) en de feed ───────────────────────────────────────

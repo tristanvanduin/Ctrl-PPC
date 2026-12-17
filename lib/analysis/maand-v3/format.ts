@@ -435,7 +435,8 @@ export function kiesActies(opts: {
 /** De soort ingreep, grof: twee acties van dezelfde soort op hetzelfde object zijn één actie. */
 const INGREEP_SOORTEN: ReadonlyArray<readonly [string, RegExp]> = [
   ["uitsluiting weghalen", /\b(?:verwijder\w*|schrap\w*|ophef\w*|opheffen|hef\w*\s+op|haal\s+(?:\w+\s+){0,6}weg)\b[^.]*\b(?:negative\w*|negatie\w*|uitsluit\w*)|\b(?:negative\w*|negatie\w*|uitsluit\w*)\b[^.]*\b(?:verwijder\w*|opheffen|weghal\w*)\b/i],
-  ["uitsluiting toevoegen", /\b(?:voeg\w*|sluit\w*)\b[^.]*\b(?:uit|negative\w*|uitsluiting\w*)\b/i],
+  // Review 17 december 2026, punt 7: niet elke "voeg ... uit"-zin; "sluit ... uit", of toevoegen MET een uitsluiting.
+  ["uitsluiting toevoegen", /\bsluit\w*\b[^.]*\buit\b|\bvoeg\w*\b[^.]*\b(?:negative\w*|negatie\w*|uitsluiting\w*)\b/i],
   ["pauzeren", /\bpauzeer\w*|\bpauzeren\b/i],
   ["samenvoegen", /\b(?:samenvoeg\w*|voeg\w*\s+(?:\w+\s+){0,6}samen|bundel\w*|portfoliostrategie)\b/i],
   ["budget", /\bbudget\w*/i],
@@ -459,13 +460,16 @@ export function ontdubbelActies<T extends Pick<Actierij, "campagne" | "ingreep">
   const uit: T[] = [];
   const lot: string[] = [];
   const normaal = (s: string) => s.toLowerCase().replace(/[^a-z0-9à-ÿ ]+/g, " ").replace(/\s+/g, " ").trim();
+  // Review 17 december 2026, punt 7: de campagnenaam zelf tussen aanhalingstekens is geen gedeeld object (de campagne is
+  // al gelijk); anders werden twee verschillende bodacties die allebei de campagne citeren één actie.
+  const objecten = (r: T) => { const o = genoemdeObjecten(r.ingreep); o.delete(String(r.campagne ?? "").trim().toLowerCase()); return o; };
   for (const r of rijen) {
     const soort = ingreepSoort(r.ingreep);
-    const obj = genoemdeObjecten(r.ingreep);
+    const obj = objecten(r);
     const i = uit.findIndex((x) => gelijk(x.campagne, r.campagne) && (normaal(x.ingreep) === normaal(r.ingreep)
-      || (!!soort && ingreepSoort(x.ingreep) === soort && [...genoemdeObjecten(x.ingreep)].some((o) => obj.has(o)))));
+      || (!!soort && ingreepSoort(x.ingreep) === soort && [...objecten(x)].some((o) => obj.has(o)))));
     if (i < 0) { uit.push(r); continue; }
-    const blijft = genoemdeObjecten(uit[i].ingreep).size >= obj.size ? uit[i] : r;
+    const blijft = objecten(uit[i]).size >= obj.size ? uit[i] : r;
     const weg = blijft === r ? uit[i] : r;
     uit[i] = blijft;
     lot.push(`"${kort(weg.ingreep, 80)}" (${weg.campagne}): weg, dezelfde ingreep als "${kort(blijft.ingreep, 80)}"`);
@@ -549,10 +553,19 @@ const DATUM_IN_TEKST = new RegExp(String.raw`\b(\d{1,2})\s+(${MAANDNAAM})\s+(\d{
  * voorwaarde erin staat). De volledige zin staat in de bijlage. Met hoogstens één datum: ongewijzigd. Zuiver.
  */
 export function eenDatum(t: string): string {
-  const data = [...t.matchAll(DATUM_IN_TEKST)].map((m) => ({ tekst: m[0], sleutel: Number(m[3]) * 10_000 + MAANDNUMMER[m[2].toLowerCase()] * 100 + Number(m[1]) }));
+  const data = [...t.matchAll(DATUM_IN_TEKST)].map((m) => ({
+    tekst: m[0], sleutel: Number(m[3]) * 10_000 + MAANDNUMMER[m[2].toLowerCase()] * 100 + Number(m[1]),
+    // Review 17 december 2026, punt 5: "uiterlijk X" is een deadline, geen startdatum.
+    deadline: /\b(?:uiterlijk|vóór|voor|tot|op\s+zijn\s+laatst)\s*$/i.test(t.slice(0, m.index)) && !/\bniet\s+(?:vóór|voor)\s*$/i.test(t.slice(0, m.index)),
+  }));
   if (new Set(data.map((d) => d.sleutel)).size < 2) return t;
-  const laatste = [...data].sort((a, b) => b.sleutel - a.sleutel)[0];
-  return `vanaf ${laatste.tekst}${/meetfix/i.test(t) ? " (na de meetfix)" : ""}`;
+  // Benoemde controlemomenten ("verkeer vanaf A, conversies vanaf B"): elk moment is een eigen controle, laten staan.
+  if (new RegExp(String.raw`^\s*\w+\s+vanaf\s+${DATUM_IN_TEKST.source}(?:\s*[,;]\s*(?:en\s+)?\w+\s+vanaf\s+${DATUM_IN_TEKST.source})+\s*$`, "i").test(t)) return t;
+  const start = data.filter((d) => !d.deadline).sort((a, b) => b.sleutel - a.sleutel)[0];
+  const eind = data.filter((d) => d.deadline).sort((a, b) => a.sleutel - b.sleutel)[0];
+  const na = /meetfix/i.test(t) ? " (na de meetfix)" : "";
+  if (!start) return `uiterlijk ${eind.tekst}${na}`;
+  return `vanaf ${start.tekst}${na}${eind && eind.sleutel > start.sleutel ? `, uiterlijk ${eind.tekst}` : ""}`;
 }
 
 function wanneerCel(t: string): string {
@@ -648,7 +661,8 @@ export function stapAlineaTekst(t: string, opties: { metingRood?: boolean; verbo
   return zinnen
     .filter((z) => !ADVIESZIN.test(z))
     .filter((z) => !(opties.metingRood && APPARAAT_OF_ROAS.test(z)))
-    .filter((z) => !tegenBewustNiet(z, opties.verboden))
+    .map((z) => zinZonderBewustNiet(z, opties.verboden))
+    .filter((z): z is string => z !== null)
     .join(" ")
     .trim();
 }
@@ -661,7 +675,10 @@ export function stapAlineaTekst(t: string, opties: { metingRood?: boolean; verbo
  */
 const CONVERSIEMAAT = /\bCPA\b|\bCPL\b|kosten per conversie|\bconversieratio\b|\bconverteerde\b|\bconverteert\b/i;
 const ROASMAAT = /\bROAS\b/i;
-const OORDEEL = /\b(?:efficiënt\w*|effici[eë]nt\w*|sterk\w*|zwak\w*|goed\w*|best\w*|slecht\w*|uitstekend\w*|rendabel\w*|winstgevend\w*|verlieslatend\w*|te\s+hoog|te\s+laag|presteer\w*|presteert|onder(?:presteer\w*|maats\w*)|bovengemiddeld\w*|ondergemiddeld\w*|gezond\w*|ongezond\w*)\b/i;
+// Review 17 december 2026, punt 3: smaller dan eerst. "best\w*" ving "bestedingen", "goed\w*" ook "goedkoper" en "goed
+// meetbaar", en "sterk" ook een beweging ("steeg sterk van X naar Y"): dat zijn beschrijvingen, geen oordeel.
+const BEWEGING = String.raw`(?:steeg|stegen|stijgt|stijgen|gestegen|daalde|daalden|daalt|dalen|gedaald|groeide|groeiden|groeit|gegroeid|nam|namen|neemt|toegenomen|afgenomen|liep|liepen|loopt|veranderde|wisselde|schommelde)`;
+const OORDEEL = new RegExp(String.raw`\b(?:effici[eë]nt\w*|(?<!\b${BEWEGING}\s+(?:\w+\s+)?)(?:sterk|sterke|sterker|sterkst\w*|zwak|zwakke|zwakker|zwakst\w*)|goed(?:e|er|ere|ste)?(?!\s+(?:meetbaar|te\s+(?:meten|zien|volgen)|zichtbaar|gemeten|bijgehouden))|beste|best\s+(?:presterend|converterend)\w*|slecht\w*|uitstekend\w*|rendabel\w*|winstgevend\w*|verlieslatend\w*|te\s+hoog|te\s+laag|presteer\w*|presteert|onder(?:presteer\w*|maats\w*)|bovengemiddeld\w*|ondergemiddeld\w*|gezond\w*|ongezond\w*)\b`, "i");
 const OP_VERKOPEN = /\bop\s+(?:gemeten\s+)?verkopen\b|\bper\s+verkoop\b/i;
 export function tegenBewustNiet(zin: string, verboden: ReadonlySet<string> | undefined): boolean {
   if (!verboden || verboden.size === 0 || !OORDEEL.test(zin) || OP_VERKOPEN.test(zin)) return false;
@@ -669,6 +686,35 @@ export function tegenBewustNiet(zin: string, verboden: ReadonlySet<string> | und
   if ((verboden.has("geen_roas_advies") || verboden.has("geen_roas_als_rendement") || verboden.has("geen_roas_per_maand")) && ROASMAAT.test(zin)) return true;
   if (verboden.has("geen_account_cpa_als_kostprijs") && CONVERSIEMAAT.test(zin) && /\bverkoop\b|\border\b|\bkostprijs\b/i.test(zin)) return true;
   return false;
+}
+
+/**
+ * Een oordeelsbijwoord achter een conversiewerkwoord ("converteerde [campagne] zeer efficiënt op een CPA van X") valt weg; de
+ * beschrijving ("converteerde op een CPA van X") blijft. Review 17 december 2026, punt 3: anders ging met de lof ook een
+ * feit uit dezelfde zin weg ("verloor 70,8% vertoningsaandeel door zijn budgetbeperking").
+ */
+const LOF_NA_CONVERTEREN = /\b(convert\w+(?:\s+[^.;,()]{1,80}?)??)\s+(?:(?:zeer|erg|heel|bijzonder|uiterst|relatief|opvallend|bovengemiddeld)\s+)?(?:effici[eë]nt|sterk|goed|uitstekend|slecht|zwak)(?=\s+(?:op|met|tegen|bij)\b)/gi;
+
+/**
+ * Een zin tegen "bewust niet", zo klein mogelijk ingegrepen (review 17 december 2026, punt 3): eerst het oordeelsbijwoord
+ * weg (LOF_NA_CONVERTEREN); dan per deel tussen puntkomma's; een bijzin met "terwijl" die zelf geen oordeel geeft, blijft
+ * als "Verder geldt dat ...". Null als er niets overblijft. Zuiver.
+ */
+export function zinZonderBewustNiet(zin: string, verboden: ReadonlySet<string> | undefined): string | null {
+  if (!tegenBewustNiet(zin, verboden)) return zin;
+  const zacht = zin.replace(LOF_NA_CONVERTEREN, "$1");
+  if (!tegenBewustNiet(zacht, verboden)) return zacht;
+  const delen = zacht.split(/;\s+/);
+  const houd: string[] = [];
+  for (const deel of delen) {
+    if (!tegenBewustNiet(deel, verboden)) { houd.push(deel); continue; }
+    const m = /^(.*?),\s+terwijl\s+(.+)$/.exec(deel);
+    if (m && !tegenBewustNiet(m[2], verboden)) houd.push(`Verder geldt dat ${m[2]}`);
+  }
+  if (houd.length === 0) return null;
+  const tekst = houd.join("; ").trim();
+  const metHoofdletter = tekst.charAt(0).toUpperCase() + tekst.slice(1);
+  return /[.!?]$/.test(metHoofdletter) ? metHoofdletter : `${metHoofdletter}.`;
 }
 
 /**

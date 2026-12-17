@@ -361,6 +361,8 @@ export interface Afspraak {
   voorwaarde: string | null;
   /** Het id op het feitenblad ({KF4}). */
   klantfeitId: string;
+  /** Vanaf wanneer de afspraak geldt (geldig_vanaf van het klantfeit); afwezig: onbekend. */
+  geldigVanaf?: string;
 }
 
 /** Wat de diagnoselaag uit de klantfeiten haalt (diagnose.ts). Elk veld weggelaten of leeg is onbekend. */
@@ -391,8 +393,8 @@ export function klantfeitenVoorDiagnose(feiten: readonly KlantfeitMetId[] | null
     if (w.soort === "meetinstelling") uit.enhancedConversions = { aan: w.aan, id: f.bladId };
     if (w.soort === "marge") uit.marge = { fractie: w.fractie, id: f.bladId };
     if (w.soort === "doel") uit.doelen[w.metriek] = { waarde: w.waarde, id: f.bladId };
-    if (w.soort === "verboden_actie") uit.afspraken.push({ soort: "verboden", campagne: w.campagne, onderwerp: null, ingrepen: w.ingrepen, voorwaarde: w.tot, klantfeitId: f.bladId });
-    if (w.soort === "uitgestelde_actie") uit.afspraken.push({ soort: "uitgesteld", campagne: w.campagne, onderwerp: w.onderwerp, ingrepen: [w.ingreep], voorwaarde: w.voorwaarde, klantfeitId: f.bladId });
+    if (w.soort === "verboden_actie") uit.afspraken.push({ soort: "verboden", campagne: w.campagne, onderwerp: null, ingrepen: w.ingrepen, voorwaarde: w.tot, klantfeitId: f.bladId, geldigVanaf: f.geldigVanaf });
+    if (w.soort === "uitgestelde_actie") uit.afspraken.push({ soort: "uitgesteld", campagne: w.campagne, onderwerp: w.onderwerp, ingrepen: [w.ingreep], voorwaarde: w.voorwaarde, klantfeitId: f.bladId, geldigVanaf: f.geldigVanaf });
   }
   return uit;
 }

@@ -64,7 +64,7 @@ import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } 
 import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, telKlantenlijsten, type MeetSignalen } from "./detectoren-sync-stand";
 import type { AutoApplyBewijs } from "@/lib/analysis/auto-apply";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
-import { pauzeTegenAfspraak, wijzigingWaarde, type PauzeTegenAfspraak } from "./wijziging-waarden";
+import { pauzeTegenAfspraak, statusNa, wijzigingWaarde, type PauzeTegenAfspraak } from "./wijziging-waarden";
 
 type Rij = Record<string, unknown>;
 type Concept = Omit<Diagnose, "id">;
@@ -922,20 +922,26 @@ export const isAutoApply = (r: Rij): boolean => AUTO_APPLY_CLIENT.test(String(r.
 export const isHandmatigeAanbeveling = (r: Rij): boolean => HANDMATIGE_AANBEVELING_CLIENT.test(String(r.client_type ?? "").toUpperCase());
 const RESOURCE_LABEL: Record<string, string> = { CAMPAIGN: "campagne", AD_GROUP: "advertentiegroep", CAMPAIGN_BUDGET: "budget", CAMPAIGN_CRITERION: "targeting", AD_GROUP_CRITERION: "zoekwoorden of targeting", AD_GROUP_AD: "advertentie", AD: "advertentie" };
 
+/** Hoeveel wijzigingsfeiten (W1..) op het blad komen. */
+export const WIJZIGINGSFEITEN_MAX = 16;
+/** Hoeveel wijzigingen D10 (A-08) hoogstens in zijn toelichting noemt. */
+export const TOELICHTING_WIJZIGINGEN_MAX = 10;
+
 /**
  * De wijzigingen die ertoe doen als feit (W1..): nieuw, elk budget en elke campagne-instelling MET de oude en de nieuwe
  * waarde (jury maandrun 17 december 2026, fout h: "campagne-instelling gewijzigd" zonder dat de status van aan naar
  * gepauzeerd ging; budgetten zonder bedrag), Auto-Apply.
  */
 export function wijzigingsfeiten(rijen: readonly Rij[], valuta: string | null = null): Wijzigingsfeit[] {
-  const groepen = new Map<string, { datum: string; campagne: string | null; soort: string; aantal: number; auto: boolean; statusNaar: string | null }>();
+  const groepen = new Map<string, { datum: string; campagne: string | null; soort: string; aantal: number; auto: boolean; statusNaar: string | null; voorrang: boolean }>();
   for (const r of rijen) {
     const datum = String(r.change_datetime ?? "").slice(0, 10);
     const resource = String(r.resource_type ?? "").toUpperCase();
     const type = String(r.change_type ?? "").toUpperCase();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(datum)) continue;
     let soort: string | null = null;
-    if (type === "CREATE" && ["CAMPAIGN", "AD_GROUP", "CAMPAIGN_BUDGET"].includes(resource)) soort = `nieuw: ${RESOURCE_LABEL[resource]}`;
+    if (type === "CREATE" && resource === "CAMPAIGN_BUDGET") soort = wijzigingWaarde(r, valuta)?.soort ?? "nieuw: budget";
+    else if (type === "CREATE" && ["CAMPAIGN", "AD_GROUP"].includes(resource)) soort = `nieuw: ${RESOURCE_LABEL[resource]}`;
     else if (resource === "CAMPAIGN_BUDGET" && type === "UPDATE") soort = wijzigingWaarde(r, valuta)?.soort ?? null;
     else if (resource === "CAMPAIGN" && (type === "UPDATE" || type === "REMOVE")) soort = wijzigingWaarde(r, valuta)?.soort ?? "campagne-instelling gewijzigd (welke staat niet in de geschiedenis)";
     const statusNaar = resource === "CAMPAIGN" ? wijzigingWaarde(r, valuta)?.statusNaar ?? null : null;
@@ -949,15 +955,20 @@ export function wijzigingsfeiten(rijen: readonly Rij[], valuta: string | null = 
     if (!soort) continue;
     const campagne = String(r.campaign_name ?? "").trim() || null;
     const k = `${datum}|${campagne ?? ""}|${soort}`;
-    const g = groepen.get(k) ?? { datum, campagne, soort, aantal: 0, auto, statusNaar };
+    // Review 17 december 2026, punt 1: een budget- of statuswijziging gaat voor bij de plekken op het blad (WIJZIGINGSFEITEN_MAX). Op een echt account
+    // vulden de nieuwste instellingswijzigingen (automatisering, locatieoptie) alle plekken en viel elke budgetstap eruit.
+    const voorrang = resource === "CAMPAIGN_BUDGET" || !!statusNaar;
+    const g = groepen.get(k) ?? { datum, campagne, soort, aantal: 0, auto, statusNaar, voorrang };
     g.aantal += 1; g.auto = g.auto || auto; g.statusNaar = g.statusNaar ?? statusNaar;
     groepen.set(k, g);
   }
-  return [...groepen.values()]
-    .sort((a, b) => b.datum.localeCompare(a.datum) || (a.campagne ?? "").localeCompare(b.campagne ?? "") || a.soort.localeCompare(b.soort))
-    .slice(0, 12)
+  const opDatum = (a: { datum: string; campagne: string | null; soort: string }, b: { datum: string; campagne: string | null; soort: string }) =>
+    b.datum.localeCompare(a.datum) || (a.campagne ?? "").localeCompare(b.campagne ?? "") || a.soort.localeCompare(b.soort);
+  const alle = [...groepen.values()].sort(opDatum);
+  const gekozen = new Set([...alle.filter((g) => g.voorrang), ...alle.filter((g) => !g.voorrang)].slice(0, WIJZIGINGSFEITEN_MAX));
+  return alle.filter((g) => gekozen.has(g))
     .map((g, i) => ({
-      id: `W${i + 1}`, datum: g.datum, campagne: g.campagne, soort: g.soort, ...(g.statusNaar ? { statusNaar: g.statusNaar } : {}),
+      id: `W${i + 1}`, datum: g.datum, campagne: g.campagne, soort: g.soort, ...(g.statusNaar ? { statusNaar: g.statusNaar } : {}), ...(g.voorrang ? { voorrang: true } : {}),
       tekst: `${datumTekst(g.datum)}: ${g.soort}${g.campagne ? ` in "${g.campagne}"` : ""}${g.auto ? " (door Auto-Apply)" : ""}`,
     }));
 }
@@ -982,7 +993,7 @@ export function evaluatieNaWijziging(blad: FeitenBlad, campagne: string, datum: 
   return { oordeel: t.oordeel, factor: t.factor };
 }
 
-export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | null, wijzigingen: readonly Wijzigingsfeit[], vandaag: string, nieuwePeriode: (tekst: string) => string, campagnesNaFocus: readonly string[] | null = null, isPiek: (maand: string) => boolean = () => false): Concept {
+export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | null, wijzigingen: readonly Wijzigingsfeit[], vandaag: string, nieuwePeriode: (tekst: string) => string, campagnesNaFocus: readonly string[] | null = null, isPiek: (maand: string) => boolean = () => false, geenActieOp: readonly string[] = []): Concept {
   const kostenVoor = (naam: string, totEnMet: string) => blad.feiten.some((f) => f.niveau === "campagne" && f.naam === naam && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && isMaand(f.periode) && f.periode <= totEnMet && f.waarde > 0);
   // Nieuwe campagnes: de eerste maand met kosten is de focusmaand.
   const nieuw = campagnesInFocus(blad).filter((naam) => !kostenVoor(naam, maandPlus(blad.focusMaand, -1)));
@@ -1027,6 +1038,19 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
   const stapCampagnes = new Set(stappen.map((x) => x.campagne));
   const campagnes = [...new Set([...wijzigingen.map((w) => w.campagne).filter((c): c is string => !!c), ...nieuw, ...nieuwNa])];
   const nogTeVroeg = vandaag < conversies;
+  // Review 17 december 2026, punt 4d: een campagne die tegen een afspraak is gepauzeerd, krijgt hier geen "evalueren
+  // voordat er opnieuw iets verandert": daar staat de vraag aan de klant (diagnosePauzeTegenAfspraak).
+  const zonderActie = new Set(geenActieOp.map((c) => c.trim().toLowerCase()));
+  const actieCampagnes = campagnes.filter((c) => !zonderActie.has(c.trim().toLowerCase()));
+  // Review 17 december 2026, punt 1: in de tekst eerst de budgetstappen (van en naar), dan de statuswijzigingen, dan de
+  // nieuwe budgetten, dan de nieuwste andere; hoogstens tien, minstens zes als er zoveel zijn, in datumvolgorde. Met
+  // alleen de zes nieuwste stond er op een echt account geen enkel budgetbedrag in D10.
+  const inToelichting = (() => {
+    const rang = (w: Wijzigingsfeit) => (/^budget /.test(w.soort) ? 0 : w.statusNaar ? 1 : w.voorrang ? 2 : 3);
+    const voor = wijzigingen.filter((w) => rang(w) < 3).length;
+    const kies = new Set([...wijzigingen].sort((a, b) => rang(a) - rang(b)).slice(0, Math.max(6, Math.min(TOELICHTING_WIJZIGINGEN_MAX, voor))));
+    return wijzigingen.filter((w) => kies.has(w));
+  })();
   const auto = wijzigingen.some((w) => /Auto-Apply/.test(w.tekst));
   // Vraag 20: na de evaluatiedatum een oordeel per gewijzigde campagne; terugdraaien alleen buiten toeval.
   const geevalueerd = nogTeVroeg ? [] : [...new Map(wijzigingen.filter((w) => w.campagne && vandaag >= plusDagen(w.datum, DREMPELS.evaluatieConversiesDagen))
@@ -1038,8 +1062,8 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
   return {
     regel: "A-08", detector: "wijzigingen", uitkomst: "oranje",
     label: "recente eigen wijzigingen: evalueren, niet opnieuw adviseren",
-    toelichting: `${wijzigingen.slice(0, 6).map((w) => v(w.id)).join("; ")}.${evaluatieZin}${pStap ? ` Volgende stap: ${v(pStap)}.` : ""}${nieuw.length > 0 ? ` Nieuw met kosten in ${maandTekst(blad.focusMaand)}: ${nieuw.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""}${nieuwNa.length > 0 ? ` Nieuw met kosten na ${maandTekst(blad.focusMaand)} (de lopende maand): ${nieuwNa.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""} ${v(pVerkeer)}.`.trim(),
-    bewijs: [...wijzigingen.slice(0, 6).map((w) => w.id), ...nieuwIds, pVerkeer, ...(pStap ? [pStap] : [])], zekerheid: "middel", campagnes,
+    toelichting: `${inToelichting.map((w) => v(w.id)).join("; ")}.${evaluatieZin}${pStap ? ` Volgende stap: ${v(pStap)}.` : ""}${nieuw.length > 0 ? ` Nieuw met kosten in ${maandTekst(blad.focusMaand)}: ${nieuw.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""}${nieuwNa.length > 0 ? ` Nieuw met kosten na ${maandTekst(blad.focusMaand)} (de lopende maand): ${nieuwNa.slice(0, 4).map((n) => `"${n}"`).join(", ")}.` : ""} ${v(pVerkeer)}.`.trim(),
+    bewijs: [...inToelichting.map((w) => w.id), ...nieuwIds, pVerkeer, ...(pStap ? [pStap] : [])], zekerheid: "middel", campagnes,
     recent: {
       nieuweCampagnes: [...new Set([...nieuwNa, ...wijzigingen.filter((w) => w.campagne && /^nieuw: /.test(w.soort) && /campagne/i.test(w.soort)).map((w) => w.campagne as string)])],
       gewijzigd: [...new Set(wijzigingen.map((w) => w.campagne).filter((c): c is string => !!c))],
@@ -1049,19 +1073,19 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
       verboden: ["evalueer_niet_opnieuw_adviseren", "geen_leerfase_claims"],
       verplicht: [],
       vragen: auto ? ["Staan automatisch toegepaste aanbevelingen bewust aan?"] : [],
-      kandidaatActies: nogTeVroeg && campagnes.length > 0 ? [{
-        object: campagnes[0],
+      kandidaatActies: nogTeVroeg && actieCampagnes.length > 0 ? [{
+        object: actieCampagnes[0],
         // Review correctheid, punt 4: na een budget- of doelstap is de volgende stap van hooguit 20% na 1,5 tot 2 weken geen
         // "opnieuw iets veranderen" (vraag 12); het eindoordeel op conversies blijft na de evaluatiedatum.
-        ingreep: stapCampagnes.has(campagnes[0])
-          ? `De stap van ${datumTekst(laatste)} volgen: een volgende stap van hooguit ${DREMPELS.budgetWijzigingMin}% mag na 1,5 tot 2 weken (zie de volgende stap), andere wijzigingen pas na de evaluatie; het eindoordeel op conversies vanaf ${datumTekst(conversies)}${campagnes.length > 1 ? ` (ook ${campagnes.slice(1, 3).join(", ")})` : ""}`
-          : `De wijziging van ${datumTekst(laatste)} evalueren voordat er opnieuw iets verandert${campagnes.length > 1 ? ` (ook ${campagnes.slice(1, 3).join(", ")})` : ""}`,
+        ingreep: stapCampagnes.has(actieCampagnes[0])
+          ? `De stap van ${datumTekst(laatste)} volgen: een volgende stap van hooguit ${DREMPELS.budgetWijzigingMin}% mag na 1,5 tot 2 weken (zie de volgende stap), andere wijzigingen pas na de evaluatie; het eindoordeel op conversies vanaf ${datumTekst(conversies)}${actieCampagnes.length > 1 ? ` (ook ${actieCampagnes.slice(1, 3).join(", ")})` : ""}`
+          : `De wijziging van ${datumTekst(laatste)} evalueren voordat er opnieuw iets verandert${actieCampagnes.length > 1 ? ` (ook ${actieCampagnes.slice(1, 3).join(", ")})` : ""}`,
         // C12 (F9): "wijziging", geen "ombouw" of "herstructurering": de specialist noemde 1 december "geen grote herbouw".
         waarom: "Een wijziging die nog loopt, beoordeel je niet op haar eerste dagen",
         verwachtEffect: "Een eerlijk oordeel over de wijziging; geen bedrag",
         risico: "Opnieuw ingrijpen voor de evaluatie maakt het effect van beide wijzigingen onmeetbaar",
         wanneer: `verkeer vanaf ${datumTekst(verkeer)}, conversies vanaf ${datumTekst(conversies)}`,
-        bewijs: [...wijzigingen.slice(0, 3).map((w) => w.id), pVerkeer, ...(pStap && stapCampagnes.has(campagnes[0]) ? [pStap] : [])],
+        bewijs: [...wijzigingen.slice(0, 3).map((w) => w.id), pVerkeer, ...(pStap && stapCampagnes.has(actieCampagnes[0]) ? [pStap] : [])],
         laag: "evaluatie",
         waaromNuZo: "Het bureau of de klant wijzigde dit zelf; de reden staat niet in de data",
         conflicten: ["Elke andere actie op dezelfde campagnes vóór de evaluatiedatum maakt het effect van beide onmeetbaar"],
@@ -1405,18 +1429,30 @@ export function diagnoseAfspraken(afspraken: readonly Afspraak[], nieuw: readonl
  * de actiepoort zou "weer aanzetten" na een eigen pauze terecht als terugdraaien lezen.
  */
 export function diagnosePauzeTegenAfspraak(tegen: readonly PauzeTegenAfspraak[], wijzigingen: readonly Wijzigingsfeit[]): Concept {
-  const zin = (p: PauzeTegenAfspraak) => `"${p.campagne}" is op ${datumTekst(p.datum)} ${p.wat}, tegen de vastgelegde afspraak in ({${p.afspraak.klantfeitId}})`;
+  // Review 17 december 2026, punt 4a: met een voorwaarde in de afspraak ("tot de nieuwe opzet staat") en een andere
+  // campagne die rond de pauze aanging, kan de voorwaarde vervuld zijn. Dan oranje en de opvolger erbij, geen
+  // "tegen de afspraak in" als vaststelling.
+  const mogelijk = (p: PauzeTegenAfspraak) => !!p.afspraak.voorwaarde && p.aanElders.length > 0;
+  const elders = (p: PauzeTegenAfspraak) => p.aanElders.slice(0, 2).map((x) => `"${x.campagne}" ging op ${datumTekst(x.datum)} aan`).join(", ");
+  const zin = (p: PauzeTegenAfspraak) => mogelijk(p)
+    ? `"${p.campagne}" is op ${datumTekst(p.datum)} ${p.wat}; de afspraak ({${p.afspraak.klantfeitId}}) was dat niet te doen tot ${p.afspraak.voorwaarde}, en ${elders(p)}: mogelijk is die voorwaarde vervuld`
+    : `"${p.campagne}" is op ${datumTekst(p.datum)} ${p.wat}, tegen de vastgelegde afspraak in ({${p.afspraak.klantfeitId}})`;
   const ids = tegen.flatMap((p) => wijzigingen.filter((w) => w.campagne && w.campagne.trim().toLowerCase() === p.campagne.trim().toLowerCase() && w.datum === p.datum && w.statusNaar).map((w) => w.id));
+  const alleMogelijk = tegen.every(mogelijk);
   return {
-    regel: "KF", detector: "afspraken", uitkomst: "rood",
-    label: tegen.length === 1 ? `"${tegen[0].campagne}" ${tegen[0].wat} op ${datumTekst(tegen[0].datum)}, tegen de afspraak met de klant` : `${tegen.length} campagnes gepauzeerd of verwijderd tegen de afspraak met de klant`,
+    regel: "KF", detector: "afspraken", uitkomst: alleMogelijk ? "oranje" : "rood",
+    label: tegen.length === 1
+      ? (alleMogelijk ? `"${tegen[0].campagne}" ${tegen[0].wat} op ${datumTekst(tegen[0].datum)}: nagaan of dat volgens de afspraak met de klant is` : `"${tegen[0].campagne}" ${tegen[0].wat} op ${datumTekst(tegen[0].datum)}, tegen de afspraak met de klant`)
+      : `${tegen.length} campagnes gepauzeerd of verwijderd ${alleMogelijk ? "terwijl er een afspraak met de klant over is" : "tegen de afspraak met de klant"}`,
     toelichting: `${tegen.map(zin).join("; ")}. Aankaarten bij de klant: bewust (dan de afspraak bijwerken) of per vergissing.`,
-    bewijs: [...tegen.map((p) => p.afspraak.klantfeitId), ...ids], zekerheid: "hoog",
+    bewijs: [...tegen.map((p) => p.afspraak.klantfeitId), ...ids], zekerheid: alleMogelijk ? "middel" : "hoog",
     campagnes: tegen.map((p) => p.campagne),
     gevolgen: {
       ...leeg(),
       verboden: ["afspraak_klant"],
-      vragen: tegen.map((p) => `"${p.campagne}" staat sinds ${datumTekst(p.datum)} op ${p.wat}, terwijl we hadden afgesproken dat niet te doen${p.afspraak.voorwaarde ? ` tot ${p.afspraak.voorwaarde}` : ""}. Was dat bewust, en geldt de afspraak nog?`),
+      vragen: tegen.map((p) => mogelijk(p)
+        ? `"${p.campagne}" staat sinds ${datumTekst(p.datum)} op ${p.wat}; we hadden afgesproken dat niet te doen tot ${p.afspraak.voorwaarde}. ${elders(p).replace(/^./, (c) => c.toUpperCase())}: staat de nieuwe opzet daarmee, en mag de afspraak dan worden afgesloten?`
+        : `"${p.campagne}" staat sinds ${datumTekst(p.datum)} op ${p.wat}, terwijl we hadden afgesproken dat niet te doen${p.afspraak.voorwaarde ? ` tot ${p.afspraak.voorwaarde}` : ""}. Was dat bewust, en geldt de afspraak nog?`),
     },
   };
 }
@@ -1445,6 +1481,12 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // Klantfeiten (migratie 129): wat de klant of de specialist al vastlegde, vult de onbekende bedrijfsgegevens; wat
   // in de context staat, gaat voor.
   const kf = klantfeitenVoorDiagnose(blad.klantfeiten);
+  // Jury maandrun 17 december 2026, fout h: een pauze (of verwijdering) tegen een vastgelegde afspraak. Uit alle geladen
+  // rijen, niet alleen de wijzigingsfeiten op het blad; een nieuwe campagne telt als aanzetten (review punt 4a).
+  const tegenAfspraak = kf.afspraken.length > 0 && ctx.wijzigingen ? pauzeTegenAfspraak(ctx.wijzigingen.map((r) => ({
+    datum: String(r.change_datetime ?? "").slice(0, 10), tijd: String(r.change_datetime ?? ""), campagne: String(r.campaign_name ?? "").trim() || null,
+    statusNaar: statusNa(r),
+  })), kf.afspraken) : [];
   ctx = { ...ctx, bedrijf: { ...bedrijfUitKlantfeiten(kf), ...(ctx.bedrijf ?? {}) } };
   const at = diagnoseAccounttype(blad, ctx);
   const seizoen = diagnoseSeizoen(blad, nieuwePeriode, at.type);
@@ -1466,7 +1508,7 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   // seizoensdiagnose (A-11). Review correctheid, punt 12.
   const retail = !!at.type && (at.type.shopping || at.type.pmax || at.type.orders);
   const isPiek = (m: string) => retail && (m.slice(5) === "11" || m.slice(5) === "12");
-  const wijzigingenConcept = diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode, ctx.campagnesNaFocus ?? null, isPiek);
+  const wijzigingenConcept = diagnoseWijzigingen(blad, ctx.wijzigingen, wijzigingen, ctx.vandaag, nieuwePeriode, ctx.campagnesNaFocus ?? null, isPiek, tegenAfspraak.map((p) => p.campagne));
   const pmax = diagnosePmax(blad, at.type, {
     metingRood, aanbodRood: aanbod.some((d) => d.uitkomst === "rood"), wijzigingenRecent: wijzigingenConcept.uitkomst === "oranje",
     piek: seizoen.concept.uitkomst === "oranje", wanneer: seizoen.naPiek ? wanneer : "na de evaluatie van de andere acties",
@@ -1559,13 +1601,9 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   const grenzen = diagnoseGrenzen(blad, { wanneer, metingRood, orders: !!at.type?.orders, heeftRemarketing: campagnesInFocus(blad).some((n) => /remarketing|retargeting/i.test(n)), klantenlijsten: telKlantenlijsten(ctx.doelgroeplijsten) });
   if (grenzen) concepten.push(grenzen);
   // Jury maandrun 17 december 2026, fout h en verbeterpunt 6: een pauze (of verwijdering) van een campagne met een
-  // vastgelegde afspraak "niet pauzeren" wordt altijd gemeld, rood, met de vraag aan de klant. Helemaal achteraan (geen
-  // ids die verschuiven). Uit alle geladen rijen, niet alleen de twaalf wijzigingsfeiten.
-  if (kf.afspraken.length > 0 && ctx.wijzigingen) {
-    const status = ctx.wijzigingen.map((r) => ({ datum: String(r.change_datetime ?? "").slice(0, 10), campagne: String(r.campaign_name ?? "").trim() || null, statusNaar: wijzigingWaarde(r)?.statusNaar ?? null }));
-    const tegen = pauzeTegenAfspraak(status, kf.afspraken);
-    if (tegen.length > 0) concepten.push(diagnosePauzeTegenAfspraak(tegen, wijzigingen));
-  }
+  // vastgelegde afspraak "niet pauzeren" wordt altijd gemeld, met de vraag aan de klant: rood, of oranje als de
+  // voorwaarde van de afspraak vervuld kan zijn (review punt 4a). Helemaal achteraan (geen ids die verschuiven).
+  if (tegenAfspraak.length > 0) concepten.push(diagnosePauzeTegenAfspraak(tegenAfspraak, wijzigingen));
   const diagnoses = concepten.map((c, i): Diagnose => ({ id: `D${i + 1}`, ...c }));
   const klantvragen = vasteKlantvragen(blad, at.type, ctx, { metingGroen, structuurDiagnose: diagnoses.some((d) => d.detector === "structuur" && (d.uitkomst === "rood" || d.uitkomst === "oranje")) });
   return { diagnoses, periodes, wijzigingen, accounttype: at.type, klantvragen };

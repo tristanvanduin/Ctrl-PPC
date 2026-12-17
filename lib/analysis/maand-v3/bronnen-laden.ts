@@ -200,6 +200,8 @@ export interface GelezenUurschema extends Gelezen {
   jaar?: Rij[];
   /** De eerste maand van `jaar` (YYYY-MM). */
   jaarVan?: string;
+  /** De twaalf maanden konden niet gelezen worden (een leesfout, gelogd); `jaar` is dan leeg. */
+  jaarNietGelezen?: true;
 }
 
 /** Over hoeveel maanden (t/m de focusmaand) het uurschema voor een dagdeeladvies telt. Herkomst: jury maandrun 17 december 2026, verbeterpunt 8 ("uurschema over 12 maanden"). */
@@ -240,9 +242,14 @@ export async function laadUurschema(supabase: SupabaseClient, clientId: string, 
     (a, b) => supabase.from("ads_ad_schedule_performance").select("id, period_start, period_end, day_of_week, hour_of_day, cost, conversions, conversions_value").eq("client_id", clientId).gte("period_start", `${jaarVan}-01`).lte("period_end", tot).order("period_start").order("id").range(a, b),
     "ads_ad_schedule_performance (twaalf maanden)",
     { max: max * UURSCHEMA_MAANDEN },
-  ).catch(() => ({ rijen: [] as Rij[], afgekapt: false }));
+  ).then((x) => ({ ...x, fout: false }), (e: unknown) => {
+    // Review 17 december 2026, punt 6: niet stil. De stap valt terug op de sectie van de focusmaand; de log en het
+    // merkteken zeggen waarom het dagdeeladvies dan ontbreekt.
+    console.warn(`[maand] uurschema over ${UURSCHEMA_MAANDEN} maanden niet gelezen, terug naar de focusmaand: ${e instanceof Error ? e.message : String(e)}`);
+    return { rijen: [] as Rij[], afgekapt: false, fout: true };
+  });
   const jaar = uurschemaJaarRijen(jaarGelezen.rijen, jaarVan, focusMaand);
-  if (rijen.length > 0) return { data: rijen, afgekapt: afgekapt || jaarGelezen.afgekapt, past: true, beschikbaar: null, jaar, jaarVan };
+  if (rijen.length > 0) return { data: rijen, afgekapt: afgekapt || jaarGelezen.afgekapt, past: true, beschikbaar: null, jaar, jaarVan, ...(jaarGelezen.fout ? { jaarNietGelezen: true } : {}) };
   const laatste = await supabase.from("ads_ad_schedule_performance").select("period_start, period_end").eq("client_id", clientId).order("period_end", { ascending: false }).limit(1);
   const r = (laatste.data ?? [])[0] as Rij | undefined;
   if (!r || !r.period_start || !r.period_end) return { data: [], afgekapt: false, past: false, beschikbaar: null };

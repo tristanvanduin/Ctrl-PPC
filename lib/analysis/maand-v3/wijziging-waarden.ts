@@ -81,7 +81,7 @@ export interface WijzigingWaarde {
 }
 
 /**
- * Wat een rij uit ads_change_history veranderde, met de oude en de nieuwe waarde. Alleen CAMPAIGN_BUDGET UPDATE en
+ * Wat een rij uit ads_change_history veranderde, met de oude en de nieuwe waarde. Alleen CAMPAIGN_BUDGET CREATE/UPDATE en
  * CAMPAIGN UPDATE/REMOVE; null voor alles anders (de aanroeper houdt dan zijn eigen omschrijving).
  */
 export function wijzigingWaarde(r: Rij, valuta: string | null = null): WijzigingWaarde | null {
@@ -100,6 +100,11 @@ export function wijzigingWaarde(r: Rij, valuta: string | null = null): Wijziging
       soort: van === null ? `budget naar ${b(naar)} per dag` : `budget van ${b(van)} naar ${b(naar)} per dag (${pct !== null && pct > 0 ? "+" : ""}${pct}%)`,
       statusNaar: null, budgetOmhoog: van === null ? null : naar > van,
     };
+  }
+  // Review 17 december 2026, punt 1: een nieuw budget met zijn bedrag ("nieuw: budget van US$ 80 per dag"), niet kaal.
+  if (resource === "CAMPAIGN_BUDGET" && type === "CREATE") {
+    const naar = microsNaar(nieuw.amountMicros);
+    return { soort: naar === null ? "nieuw: budget" : `nieuw: budget van ${formatBedrag(naar, valuta, { decimalen: naar % 1 === 0 ? 0 : 2 })} per dag`, statusNaar: null, budgetOmhoog: null };
   }
   if (resource === "CAMPAIGN" && type === "REMOVE") return { soort: "campagne verwijderd", statusNaar: "REMOVED", budgetOmhoog: null };
   if (resource !== "CAMPAIGN" || type !== "UPDATE") return null;
@@ -151,26 +156,60 @@ export interface PauzeTegenAfspraak {
   /** "gepauzeerd" of "verwijderd". */
   wat: string;
   afspraak: Afspraak;
+  /**
+   * Andere campagnes die vanaf AANZET_VENSTER_DAGEN vóór de pauze aangingen (aangezet of nieuw). Met een voorwaarde in de
+   * afspraak ("tot de nieuwe opzet staat") kan die dan vervuld zijn: geen rood maar een vraag (review 17 december 2026,
+   * punt 4a: de opvolger ging 49 seconden eerder aan).
+   */
+  aanElders: Array<{ campagne: string; datum: string }>;
 }
 
+/** Hoeveel dagen vóór de pauze een andere campagne die aanging, als mogelijke opvolger telt. */
+export const AANZET_VENSTER_DAGEN = 14;
+
 /**
- * Een wijziging naar PAUSED of REMOVED op een campagne waarvoor een vastgelegde afspraak pauzeren of verwijderen
- * verbiedt (of afschalen: pauzeren is de sterkste vorm). Per campagne de laatste. Zuiver.
+ * De status na een rij uit ads_change_history: een statuswijziging (wijzigingWaarde), of bij een nieuwe campagne haar
+ * beginstatus (zonder status in de rij: aan). Null voor alles anders.
+ */
+export function statusNa(r: Rij): string | null {
+  if (s(r.resource_type).toUpperCase() === "CAMPAIGN" && s(r.change_type).toUpperCase() === "CREATE") {
+    const st = s(obj(r.new_value).status).toUpperCase();
+    return st || "ENABLED";
+  }
+  return wijzigingWaarde(r)?.statusNaar ?? null;
+}
+
+const minDagen = (dag: string, n: number) => new Date(Date.parse(`${dag}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * Een campagne waarvan de LAATSTE statuswijziging een pauze of verwijdering is, terwijl een vastgelegde afspraak dat
+ * verbiedt (pauzeren, verwijderen, afschalen of wijzigen). Weer aangezet daarna: niets (review punt 4b). Een pauze van
+ * vóór de geldigheid van de afspraak: niets (punt 4c). Zuiver.
  */
 export function pauzeTegenAfspraak(
-  wijzigingen: ReadonlyArray<{ datum: string; campagne: string | null; statusNaar?: string | null }>,
+  wijzigingen: ReadonlyArray<{ datum: string; tijd?: string; campagne: string | null; statusNaar?: string | null }>,
   afspraken: readonly Afspraak[],
 ): PauzeTegenAfspraak[] {
-  const per = new Map<string, PauzeTegenAfspraak>();
-  for (const w of wijzigingen) {
-    if (!w.campagne || (w.statusNaar !== "PAUSED" && w.statusNaar !== "REMOVED")) continue;
+  const moment = (w: { datum: string; tijd?: string }) => (w.tijd && w.tijd.slice(0, 10) === w.datum ? w.tijd : w.datum);
+  const status = wijzigingen.filter((w) => w.campagne && w.statusNaar && /^\d{4}-\d{2}-\d{2}$/.test(w.datum));
+  const laatste = new Map<string, (typeof status)[number]>();
+  for (const w of status) {
+    const k = naamSleutel(w.campagne as string);
+    const eerder = laatste.get(k);
+    if (!eerder || moment(w) >= moment(eerder)) laatste.set(k, w);
+  }
+  const uit: PauzeTegenAfspraak[] = [];
+  for (const [k, w] of laatste) {
+    if (w.statusNaar !== "PAUSED" && w.statusNaar !== "REMOVED") continue;
     const wat = w.statusNaar === "PAUSED" ? "gepauzeerd" : "verwijderd";
-    const a = afspraken.find((x) => x.soort === "verboden" && x.campagne && naamSleutel(x.campagne) === naamSleutel(w.campagne as string)
+    const a = afspraken.find((x) => x.soort === "verboden" && x.campagne && naamSleutel(x.campagne) === k
+      && (!x.geldigVanaf || x.geldigVanaf <= w.datum)
       && (x.ingrepen.includes(w.statusNaar === "PAUSED" ? "pauzeren" : "verwijderen") || x.ingrepen.includes("afschalen") || x.ingrepen.includes("wijzigen")));
     if (!a) continue;
-    const k = naamSleutel(w.campagne);
-    const eerder = per.get(k);
-    if (!eerder || w.datum > eerder.datum) per.set(k, { campagne: w.campagne, datum: w.datum, wat, afspraak: a });
+    const vanaf = minDagen(w.datum, AANZET_VENSTER_DAGEN);
+    const aan = new Map<string, { campagne: string; datum: string }>();
+    for (const x of status) if (x.statusNaar === "ENABLED" && naamSleutel(x.campagne as string) !== k && x.datum >= vanaf) aan.set(naamSleutel(x.campagne as string), { campagne: x.campagne as string, datum: x.datum });
+    uit.push({ campagne: w.campagne as string, datum: w.datum, wat, afspraak: a, aanElders: [...aan.values()].sort((p, q) => q.datum.localeCompare(p.datum)) });
   }
-  return [...per.values()].sort((a, b) => b.datum.localeCompare(a.datum));
+  return uit.sort((a, b) => b.datum.localeCompare(a.datum));
 }
