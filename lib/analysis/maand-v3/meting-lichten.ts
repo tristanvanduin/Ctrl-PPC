@@ -237,6 +237,9 @@ const plusDagen = (iso: string, dagen: number) => {
  * Eigenaar, vraag 7 (10 dec 2026), keuze C: wat kapot is, direct; een nieuwe actie direct als SECUNDAIR, twee weken naast
  * de oude, dan pas primair; in de piek pas na de piek. `naPiek` is de eerste dag na de piek (seizoensdiagnose) of null.
  * De eerste actie neemt de velden van de bestaande meetactie over (`basis`); het risico zegt "kan de leerfase starten".
+ *
+ * Uitzondering, akkoord eigenaar 17 december 2026: bij "telling gemengd" (de verkoopactie bestaat al en draagt de
+ * waarde) vervallen stap 2 en 3 (geen nieuwe aankoopactie naast de oude); alleen de meetactie op de leads blijft.
  */
 export function meetfixActies(basis: KandidaatActie, opts: { naPiek: string | null; vandaag: string }): KandidaatActie[] {
   const na = plusDagen(opts.vandaag, DREMPELS.meetfixNaastElkaarDagen);
