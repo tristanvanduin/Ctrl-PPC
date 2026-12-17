@@ -756,6 +756,22 @@ niet, de proef met twee mensen, het eerste bezoek aan een echte klant met meer k
 "Voor de schakelaar standaard aan kan". Terug: de constante, en de tests van de standaard mee
 (`docs/overzicht-nieuwe-weergave.md`, "Terugdraaien").
 
+## Website-analyse (Second Opinion #1-8)
+
+Voorlopig, ter bevestiging door de eigenaar (17 december 2026: beide renderopties voorgelegd, antwoord "Akkoord op de rest
+denk ik", geen uitdrukkelijke keuze): de browser draait in Vercel zelf (`@sparticuz/chromium` 152.0.0, alleen in de functie van
+`/api/analysis/website-audit` via `outputFileTracingIncludes`), geen externe renderdienst; het beeldoordeel staat achter
+`WEBSITE_BEELDOORDEEL=aan` en heeft nog geen model (`BEELD_REGISTRATIE` is `null`, eerst de proefbank met akkoord). Alles in
+`lib/website/`; de Second Opinion meet zonder verse meting (30 dagen) eerst de website via een interne aanroep. Regels:
+Chromium alleen in `lib/website/renderer-playwright.ts`; elk verzoek langs `veiligAdres`, elke navigatie langs robots.txt
+van de origin van dat adres (`magOphalen`), doorverwijzingen haalt de route zelf op (de browser stuurt ze niet langs
+`context.route`); bekende trackers tegengehouden (`isTracker`; de lader van GTM bewust niet); een poging waarin geen
+enkele pagina van de klant laadde, telt nooit als verse meting en kost geen credit (`isMislukteMeting`); de website-JSON
+(sop_type `website_audit`) hoort niet als "laatste SOP" in een prompt of in de publieke teller; nooit klikken of invullen; geen schermafbeelding of volledige paginatekst opgeslagen (G17 in de juridische
+test). "Goed" alleen met bewijs voor elk vereist signaal. Browsercontrole (niet in de poorten):
+`tsx --tsconfig ./tsconfig.json scripts/check-website-extractie.ts --zelftest`. Migratie 144 (website en concurrenten als
+klantfeit) is KLAARGEZET, niet gedraaid. Uitleg, drempels en open punten: `docs/website-analyse.md`.
+
 ## De browser-rookproef
 
 `scripts/rookproef.mjs` opent op 390 px elke hoofdpagina van de demo-klant: Vandaag, God View (demo en

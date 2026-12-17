@@ -82,6 +82,12 @@ export interface OpenRouterRequest {
   /** M3: optionele afbeelding (base64) voor multimodale calls; laat het tekstpad ongemoeid. */
   imageBase64?: string;
   imageMediaType?: string;
+  /**
+   * Meer afbeeldingen in één aanroep (website-analyse: desktop en mobiel van dezelfde pagina). Naast imageBase64;
+   * beide mogen, de enkele afbeelding komt dan eerst. Alleen via callBeeld (llm-router.ts), dat een keten met
+   * alleen beeldmodellen eist.
+   */
+  afbeeldingen?: ReadonlyArray<{ base64: string; mediaType: string }>;
   /** Label for logging (e.g. "step-7-findings") */
   label?: string;
   /**
@@ -397,10 +403,11 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
       { role: "system", content: sysSan.sanitized },
       {
         role: "user",
-        content: opts.imageBase64
+        content: opts.imageBase64 || (opts.afbeeldingen && opts.afbeeldingen.length > 0)
           ? [
               { type: "text", text: userSan.sanitized },
-              { type: "image_url", image_url: { url: `data:${opts.imageMediaType ?? "image/jpeg"};base64,${opts.imageBase64}` } },
+              ...(opts.imageBase64 ? [{ type: "image_url", image_url: { url: `data:${opts.imageMediaType ?? "image/jpeg"};base64,${opts.imageBase64}` } }] : []),
+              ...(opts.afbeeldingen ?? []).map((a) => ({ type: "image_url", image_url: { url: `data:${a.mediaType};base64,${a.base64}` } })),
             ]
           : userSan.sanitized,
       },

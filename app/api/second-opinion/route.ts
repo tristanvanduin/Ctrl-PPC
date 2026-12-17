@@ -20,6 +20,11 @@ import { today } from "@/lib/reporting-date";
 import { isDemoRequest, supabaseForClient } from "@/lib/demo/server-supabase";
 import { bureauVanKlant } from "@/lib/analysis/o2-targets-cost";
 import { SECOND_OPINION_DEMO, controleerSecondOpinionTrial, verbruikSecondOpinionTrial } from "@/lib/analysis/second-opinion-trial";
+import { zorgVoorVerseWebsiteMeting } from "@/lib/website/so-start";
+
+// De audit zelf, plus (zonder verse meting) de website-analyse via een interne aanroep van hoogstens 255 s
+// (lib/website/so-start.ts). Hier stond geen maxDuration: dan gold de standaard van het platform.
+export const maxDuration = 600;
 
 /**
  * POST /api/second-opinion — trigger a second opinion audit.
@@ -35,12 +40,14 @@ export async function POST(request: NextRequest) {
   let clientId: string;
   let clientName: string;
   let mode: AuditMode;
+  let websiteMeten = true;
   let jobId = crypto.randomUUID();
   try {
     const body = await request.json();
     clientId = body.client_id;
     clientName = body.client_name || clientId;
     mode = body.mode === "full" ? "full" : "quick";
+    websiteMeten = body.website_meten !== false;
     jobId = body.job_id || crypto.randomUUID();
     if (!clientId) throw new Error("missing");
   } catch {
@@ -98,6 +105,14 @@ export async function POST(request: NextRequest) {
     }
 
     const runId = runRow.id;
+
+    // 1b. De website (#1-8): zonder meting van hoogstens 30 dagen oud eerst meten. Mislukt het, dan gaat de audit door en
+    // staan die punten op "Niet beoordeeld" met de reden. `website_meten: false` slaat dit over.
+    if (websiteMeten) {
+      await updateProgressPhase(supabase, { jobId, phaseKey: "init", message: "Website meten (kan enkele minuten duren)..." });
+      const meting = await zorgVoorVerseWebsiteMeting(supabase, clientId, today(), new URL(request.url).origin);
+      if (meting.uitkomst === "mislukt") logger.warn("[second-opinion] website-analyse mislukt; #1-8 niet beoordeeld", { clientId, detail: meting.detail });
+    }
 
     // 2. Run the audit
     const result = await runSecondOpinionAudit(supabase, clientId, mode, async (phaseKey, message) => {

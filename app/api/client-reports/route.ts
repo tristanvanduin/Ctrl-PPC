@@ -27,6 +27,7 @@ import { getAuthUser, vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 import { RAPPORT_NIET_GEVONDEN, RAPPORT_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
+import { WEBSITE_SOP_TYPE } from "@/lib/website/opslag";
 
 export const maxDuration = 120;
 
@@ -305,7 +306,9 @@ export async function POST(request: NextRequest) {
       supabase.from("ads_change_history").select("change_datetime, change_type, campaign_name, old_value, new_value").eq("client_id", clientId).gte("change_datetime", daysAgo60).order("change_datetime", { ascending: false }).limit(30),
       fetchClientContext(supabase, clientId),
       computeAnalysisTargets(supabase, clientId),
-      supabase.from("sop_analysis_output").select("output, sop_type, analysis_date").eq("client_id", clientId).order("analysis_date", { ascending: false }).limit(1).maybeSingle(),
+      // Niet de website-analyse (sop_type website_audit): dat is de JSON van een meting met paginacitaten, geen SOP, en
+      // privacy 2.3 noemt paginatekst alleen bij de landingsaudit.
+      supabase.from("sop_analysis_output").select("output, sop_type, analysis_date").eq("client_id", clientId).neq("sop_type", WEBSITE_SOP_TYPE).order("analysis_date", { ascending: false }).limit(1).maybeSingle(),
       supabase.from("sprint_hypotheses").select("hypothesis, expected_result, status, ice_total").eq("client_id", clientId).in("status", ["pending", "accepted", "completed"]).order("ice_total", { ascending: false }).limit(15),
       // De kolommen komen uit dagbronSelect: dezelfde lijst als de KPI-band en het Jaaroverzicht,
       // met ALLE selecteerbare conversievelden. De tabelnaam blijft hier letterlijk staan, zodat

@@ -21,6 +21,7 @@ import { callNiveau } from "@/lib/analysis/llm-router";
 import { recordUsage, usageUitRespons } from "@/lib/analysis/o2-targets-cost";
 import { buildMessageMatchFacts, buildMessageMatchPrompt, MessageMatchSchema, type MessageMatchFacts, type MessageMatchJudgement } from "@/lib/analysis/landing-message-match";
 import { extractPageText } from "@/lib/analysis/page-extract";
+import { haalPaginaHtml } from "@/lib/website/pagina-ophalen";
 import { saveLandingAuditHypotheses, type LandingAuditItem } from "@/lib/analysis/standalone-to-hypotheses";
 import { today } from "@/lib/reporting-date";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
@@ -55,17 +56,11 @@ function stripFences(text: string): string {
   return text.replace(/```json/gi, "").replace(/```/g, "").trim();
 }
 
-async function fetchPageHtml(url: string): Promise<string | null> {
-  try {
-    const response = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; RankingMastersAudit/1.0)" },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    return await response.text();
-  } catch {
-    return null;
-  }
+// Dezelfde regels als de website-analyse (lib/website/pagina-ophalen.ts): veiligAdres vóór elk verzoek, robots.txt van de
+// origin van elk adres, de herkenbare User-Agent (privacybeleid 2.2), doorverwijzingen zelf gevolgd binnen hetzelfde
+// registreerbare domein. Hier stond tot 17 december 2026 een fetch zonder die regels, met de oude bureaunaam als User-Agent.
+function fetchPageHtml(url: string): Promise<string | null> {
+  return haalPaginaHtml(url, { timeoutMs: FETCH_TIMEOUT_MS });
 }
 
 function renderAuditMarkdown(results: UrlAuditResult[], analysisMonth: string, assetsMonth: string | null, eindadresStand: string | null): string {

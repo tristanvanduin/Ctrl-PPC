@@ -1,0 +1,159 @@
+// De browsercontrole van de website-analyse: draait de echte renderer (lib/website/renderer-playwright.ts) met
+// Chromium op verzonnen pagina's uit scripts/website-nep/ op een nep-domein (nep-winkel.test), via de onderschepping
+// van de renderer (page.route). Geen enkel verzoek naar een echte site. NIET in scripts/gates.sh: hij heeft Chromium
+// nodig (lokaal CHROMIUM of /opt/pw-browsers/chromium).
+//
+//   tsx --tsconfig ./tsconfig.json scripts/check-website-extractie.ts             # de controle
+//   tsx --tsconfig ./tsconfig.json scripts/check-website-extractie.ts --zelftest  # eist dat kapotte detectoren falen
+//
+// Exit 0 alles goed, 1 een fout, 3 niet gemeten (geen Chromium).
+//
+// Wat hij eist, op 1366x768 en 390x844: navigatie en menuknop, zoekveld, USP-balk, reviewmarkup en telefoonlink op de
+// homepage; JSON-LD-prijs, prijselement, in-winkelwagenknop en drie grote afbeeldingen op de PDP; 24 tegels met prijs,
+// filters en sorteren op de PLP; een formulier van 4 velden op de LP; een cookielaag van meer dan de helft van het
+// scherm met de CMP; en de redenen bot_blokkade (Cloudflare), geen_inhoud (lege app), buiten_domein (doorverwijzing)
+// en robots (Disallow). De zelftest maakt de reviewdetector en de prijsdetector kapot en eist dat de controle dan faalt.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { magOphalen, parseRobots } from "../lib/website/robots";
+import type { Renderer, RenderUitkomst } from "../lib/website/renderer";
+import { startPlaywrightRenderer, type PlaywrightOpties } from "../lib/website/renderer-playwright";
+import type { PaginaFeiten, Viewport } from "../lib/website/types";
+
+const MAP = join(__dirname, "website-nep");
+const DOMEIN = "nep-winkel.test";
+const B = `https://www.${DOMEIN}`;
+const CHROOM = process.env.CHROMIUM ?? "/opt/pw-browsers/chromium";
+
+const PAGINAS: Record<string, string> = {
+  "/": "home.html", "/vijgenboom": "pdp.html", "/planten": "plp.html", "/offerte": "lp.html", "/cookie": "cookie.html",
+  "/cloudflare": "cloudflare.html", "/leeg": "leeg.html", "/geheim": "home.html",
+};
+
+function onderschep(url: string): ReturnType<NonNullable<PlaywrightOpties["onderschep"]>> {
+  const u = new URL(url);
+  if (u.hostname.endsWith("ander.test")) return { status: 200, body: "<html><body>elders</body></html>" };
+  if (u.pathname === "/basis.css") return { status: 200, contentType: "text/css", body: readFileSync(join(MAP, "basis.css"), "utf8") };
+  if (u.pathname === "/doorverwijzing") return { status: 302, body: "", headers: { location: "https://www.ander.test/" } };
+  if (u.pathname.startsWith("/cdn-cgi/")) return { status: 200, contentType: "text/javascript", body: "" };
+  const bestand = PAGINAS[u.pathname];
+  if (bestand) return { status: u.pathname === "/cloudflare" ? 403 : 200, body: readFileSync(join(MAP, bestand), "utf8") };
+  return { status: 404, body: "<html><body>niet gevonden</body></html>" };
+}
+
+type Eis = { naam: string; ok: (f: PaginaFeiten) => boolean };
+const soort = (f: PaginaFeiten, s: string) => f.elementen.filter((e) => e.soorten.includes(s));
+
+const EISEN: Record<string, { desktop: Eis[]; mobiel: Eis[] }> = {
+  "/": {
+    desktop: [
+      { naam: "navigatie zichtbaar met 6 items", ok: (f) => f.nav.zichtbaar && f.nav.topItems === 6 },
+      { naam: "zoekveld", ok: (f) => !!f.zoekveld },
+      { naam: "USP-balk met 3 items boven de vouw", ok: (f) => soort(f, "usp").filter((e) => e.bovenVouw).length >= 3 },
+      { naam: "reviewmarkup (Trustpilot)", ok: (f) => f.reviewMarkup.some((r) => /trustpilot/i.test(r)) && soort(f, "review").length > 0 },
+      { naam: "telefoonlink", ok: (f) => f.telLink === "tel:+31200000000" },
+      { naam: "logo naar home", ok: (f) => f.logoNaarHome },
+      { naam: "geen zijwaartse scroll", ok: (f) => !f.horizontaleScroll },
+    ],
+    mobiel: [
+      { naam: "navigatie verborgen", ok: (f) => !f.nav.zichtbaar },
+      { naam: "menuknop zichtbaar bovenaan", ok: (f) => !!f.menuknop?.zichtbaar && f.menuknop.y <= 120 },
+    ],
+  },
+  "/vijgenboom": {
+    desktop: [
+      { naam: "JSON-LD Product met prijs 49,95", ok: (f) => f.jsonLd.typen.includes("Product") && f.jsonLd.productPrijs === 49.95 },
+      { naam: "AggregateRating", ok: (f) => f.jsonLd.aggregateRating?.aantal === 120 },
+      { naam: "prijselement boven de vouw", ok: (f) => soort(f, "prijs").some((e) => e.bovenVouw && /49,95/.test(e.tekst)) },
+      { naam: "in-winkelwagenknop", ok: (f) => soort(f, "cta").some((e) => /winkelwagen/i.test(e.tekst)) },
+      { naam: "3 grote afbeeldingen", ok: (f) => f.afbeeldingen.groot >= 3 },
+      { naam: "broodkruimels", ok: (f) => !!f.broodkruimels },
+    ],
+    mobiel: [{ naam: "in-winkelwagenknop", ok: (f) => soort(f, "cta").some((e) => /winkelwagen/i.test(e.tekst)) }],
+  },
+  "/planten": {
+    desktop: [
+      { naam: "24 tegels met prijs en afbeelding", ok: (f) => !!f.tegels && f.tegels.aantal === 24 && f.tegels.metPrijs === 24 && f.tegels.metAfbeelding === 24 },
+      { naam: "filters", ok: (f) => !!f.filters },
+      { naam: "sorteren", ok: (f) => !!f.sorteren },
+      { naam: "producttelling", ok: (f) => /24 producten/.test(f.productTelling ?? "") },
+    ],
+    mobiel: [{ naam: "tegels", ok: (f) => !!f.tegels && f.tegels.aantal === 24 }],
+  },
+  "/offerte": {
+    desktop: [
+      { naam: "formulier met 4 velden, 2 verplicht", ok: (f) => f.formulieren.some((x) => x.velden === 4 && x.verplicht === 2) },
+      { naam: "offerteknop als CTA", ok: (f) => soort(f, "cta").some((e) => /offerte/i.test(e.tekst) && e.knopachtig === true) },
+      { naam: "vinklijst", ok: (f) => soort(f, "vinklijst").length >= 3 },
+    ],
+    mobiel: [{ naam: "formulier", ok: (f) => f.formulieren.length > 0 }],
+  },
+  "/cookie": {
+    desktop: [
+      { naam: "cookielaag over meer dan de helft, herkend als CMP", ok: (f) => f.overlays.some((o) => o.cmp && o.aandeel > 0.5) },
+      { naam: "CMP Cookiebot", ok: (f) => f.cmp === "Cookiebot" },
+    ],
+    mobiel: [],
+  },
+};
+
+const REDENEN: Record<string, RenderUitkomst extends infer R ? R extends { reden: infer X } ? X : never : never> = {
+  "/cloudflare": "bot_blokkade",
+  "/leeg": "geen_inhoud",
+  "/doorverwijzing": "buiten_domein",
+  "/geheim": "robots",
+};
+
+async function controle(renderer: Renderer): Promise<string[]> {
+  const fouten: string[] = [];
+  const robots = parseRobots("User-agent: *\nDisallow: /geheim\n");
+  if (magOphalen(robots, `${B}/geheim`)) fouten.push("robots: de nep-robots verbiedt /geheim niet");
+  for (const [pad, eisen] of Object.entries(EISEN)) {
+    for (const vp of ["desktop", "mobiel"] as Viewport[]) {
+      const u = await renderer.render({ url: `${B}${pad}`, viewport: vp, toegestaanDomein: DOMEIN, robots, schermafbeelding: false, deadlineMs: 30_000 });
+      if (u.status !== "gerenderd") { fouten.push(`${pad} ${vp}: niet gerenderd (${u.reden}: ${u.detail})`); continue; }
+      for (const e of eisen[vp]) if (!e.ok(u.feiten)) fouten.push(`${pad} ${vp}: ${e.naam}`);
+    }
+  }
+  for (const [pad, reden] of Object.entries(REDENEN)) {
+    const u = await renderer.render({ url: `${B}${pad}`, viewport: "desktop", toegestaanDomein: DOMEIN, robots, schermafbeelding: false, deadlineMs: 30_000 });
+    if (u.status !== "niet_leesbaar" || u.reden !== reden) fouten.push(`${pad}: verwacht ${reden}, kreeg ${u.status === "niet_leesbaar" ? `${u.reden} (${u.detail})` : "gerenderd"}`);
+  }
+  return fouten;
+}
+
+async function main() {
+  if (!existsSync(CHROOM)) {
+    console.log(`NIET GEMETEN: geen Chromium op ${CHROOM} (zet CHROMIUM).`);
+    process.exit(3);
+  }
+  const basis: PlaywrightOpties = { executablePath: CHROOM, onderschep, adresControle: async (url) => (/\.test(\/|$|:)/.test(new URL(url).hostname + "/") || url.startsWith("data:") ? { ok: true } : { ok: false, reden: "alleen het nep-domein" }) };
+  const zelftest = process.argv.includes("--zelftest");
+  let fouten: string[] = [];
+  const r = await startPlaywrightRenderer(basis);
+  try {
+    fouten = await controle(r);
+  } finally {
+    await r.sluit();
+  }
+  if (zelftest) {
+    // Kapotte detectoren terugzetten: een reviewpatroon en een prijspatroon die nooit iets vinden.
+    const kapot = await startPlaywrightRenderer({ ...basis, configAanpassen: (c) => ({ ...c, review: "^nooit-iets$", prijs: "^nooit-iets$" }) });
+    let kapotFouten: string[] = [];
+    try { kapotFouten = await controle(kapot); } finally { await kapot.sluit(); }
+    const gevonden = kapotFouten.some((f) => /reviewmarkup/.test(f)) && kapotFouten.some((f) => /tegels met prijs|prijselement/.test(f));
+    if (!gevonden) {
+      console.error("ZELFTEST GEFAALD: met kapotte detectoren keurde de controle de pagina's goed:", kapotFouten);
+      process.exit(1);
+    }
+    console.log(`Zelftest: met kapotte detectoren ${kapotFouten.length} fout(en), zoals verwacht.`);
+  }
+  if (fouten.length > 0) {
+    console.error(`${fouten.length} fout(en):\n  ${fouten.join("\n  ")}`);
+    process.exit(1);
+  }
+  console.log("Website-extractie in orde (desktop en mobiel, plus de vier redenen).");
+}
+
+void main().catch((e) => { console.error(e); process.exit(1); });
