@@ -50,6 +50,15 @@ function redenTekst(p: PaginaMeting, vp: Viewport): string | null {
   return nietLeesbaarTekst(r, d?.httpStatus ?? null, d?.detail ?? null);
 }
 
+/** Een productadres (Shopify /products/, WooCommerce /product/): dat is nooit de categoriepagina. */
+function isProductAdres(url: string): boolean {
+  try {
+    return /\/products?\//i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
 /** De redenen van deze pagina's, elke tekst één keer. */
 function redenenVan(paginas: readonly PaginaMeting[]): string[] {
   return [...new Set(paginas.flatMap((x) => (["desktop", "mobiel"] as Viewport[]).map((vp) => redenTekst(x, vp))).filter((t): t is string => !!t))];
@@ -443,7 +452,10 @@ export function controleerPlp(m: WebsiteMeting, k: KlantKenmerken): WebsiteOorde
     // Een pagina die niet laadde (de homepage met zijn navigatie, een landingspagina, een categoriepagina) kan de
     // categoriepagina zijn geweest: dan de laadreden, nooit "geen categoriepagina gevonden" (jury 17 december 2026: dat
     // stond er terwijl er niets gelezen was).
-    const nietGeladen = m.paginas.filter((x) => (x.type === "home" || x.type === "lp" || x.type === "plp") && !gerenderd(x));
+    // Alleen pagina's die de categoriepagina KUNNEN zijn geweest (review 17 december 2026): een niet geladen PLP, de
+    // homepage (zonder navigatie geen zoektocht) en een landingspagina die geen productadres is. Laadde de homepage en
+    // faalde alleen een /products/-pagina, dan is er gewoon geen categoriepagina gevonden.
+    const nietGeladen = m.paginas.filter((x) => !gerenderd(x) && (x.type === "home" || x.type === "plp" || (x.type === "lp" && !isProductAdres(x.url))));
     if (nietGeladen.length > 0) {
       const redenen = redenenVan(nietGeladen);
       return nietBeoordeeld(6, `Niet beoordeeld: de website kon niet worden geladen (${redenen.length > 0 ? redenen.join("; ") : "onbekende reden"}).`);

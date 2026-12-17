@@ -98,16 +98,16 @@ async function main() {
   // Veel oude advertenties (campagnes zonder kosten) naar twee oude domeinen, de lopende campagne naar het nieuwe.
   const oud = (domein: string, n: number, campagne: string) => Array.from({ length: n }, () => ({ final_url: `https://${domein}/x`, status: "ENABLED", campaign_name: campagne }));
   const eindadressen = [
-    ...oud("fles.example", 85, "Oude zoekcampagne 2021"), ...oud("fles-au.example", 56, "Remarketing nu"),
-    ...oud("fles-net.example", 34, "Display 2020"), ...oud("andere-merk.example", 31, "Video 2022"),
+    ...oud("winkel-oud.example", 70, "Oude zoekcampagne 2021"), ...oud("winkel-nu.example", 48, "Remarketing nu"),
+    ...oud("winkel-net.example", 40, "Display 2020"), ...oud("andere-merk.example", 27, "Video 2022"),
   ];
   const zonderKosten = kiesStartpaginas({ eindadressen, creaties: [] });
   assert(zonderKosten.hoofddomein === null && (zonderKosten.kandidaten ?? []).length >= 3, "alleen op aantal: geen domein boven de helft, wel de kandidaten");
-  assert(/fles\.example \d+%/.test(zonderKosten.reden ?? "") && /geef de website/.test(zonderKosten.reden ?? ""), `de reden noemt de kandidaten met hun aandeel en wat er nodig is (${zonderKosten.reden})`);
-  const viaCreaties = kiesStartpaginas({ eindadressen, creaties: [], domeinKosten: [{ final_urls: JSON.stringify(["https://fles-au.example/"]), cost: 1200 }] });
-  assert(viaCreaties.hoofddomein === "fles-au.example", `de kosten van de creaties (13 maanden) kiezen het domein (${viaCreaties.hoofddomein})`);
+  assert(/winkel-oud\.example \d+%/.test(zonderKosten.reden ?? "") && /geef de website/.test(zonderKosten.reden ?? ""), `de reden noemt de kandidaten met hun aandeel en wat er nodig is (${zonderKosten.reden})`);
+  const viaCreaties = kiesStartpaginas({ eindadressen, creaties: [], domeinKosten: [{ final_urls: JSON.stringify(["https://winkel-nu.example/"]), cost: 1200 }] });
+  assert(viaCreaties.hoofddomein === "winkel-nu.example", `de kosten van de creaties (13 maanden) kiezen het domein (${viaCreaties.hoofddomein})`);
   const viaCampagnes = kiesStartpaginas({ eindadressen, creaties: [], campagneKosten: [{ campaign_name: "Remarketing nu", cost: 1100 }, { campaign_name: "Remarketing nu", cost: 10 }] });
-  assert(viaCampagnes.hoofddomein === "fles-au.example", `zonder creatiekosten: de advertenties van de campagnes met kosten (${viaCampagnes.hoofddomein})`);
+  assert(viaCampagnes.hoofddomein === "winkel-nu.example", `zonder creatiekosten: de advertenties van de campagnes met kosten (${viaCampagnes.hoofddomein})`);
   const gedeeld = kiesStartpaginas({ eindadressen: [], creaties: [], domeinKosten: [
     { final_urls: ["https://a.example/"], cost: 40 }, { final_urls: ["https://b.example/"], cost: 35 }, { final_urls: ["https://c.example/"], cost: 25 },
   ] });

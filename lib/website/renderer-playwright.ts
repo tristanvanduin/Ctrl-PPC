@@ -69,23 +69,31 @@ async function chromiumPad(opties: PlaywrightOpties): Promise<{ executablePath: 
  */
 export const WEINIG_TEKST = 2000;
 
+/**
+ * Een captcha die je ZIET: een widget-element (class g-recaptcha of h-captcha, niet het verborgen veld
+ * g-recaptcha-response) of het iframe van de uitdaging (reCAPTCHA anchor/bframe, niet de onzichtbare variant; hCaptcha).
+ * Shopify zet in captcha-bootstrap op elke pagina de tekenreeksen 'g-recaptcha-response' en 'h-captcha-response'
+ * (review 17 december 2026: een gewone collectiepagina met 1.296 tekens zichtbare tekst op mobiel werd zo een
+ * "botblokkade"); die tellen nooit.
+ */
+const CAPTCHA_WIDGET = /class=["'][^"']*(?<![\w-])(?:g-recaptcha|h-captcha)(?![\w-])[^"']*["']|<iframe[^>]*\ssrc=["'](?:https?:)?\/\/[^"']*(?:recaptcha\/(?:api2|enterprise)\/(?:anchor|bframe)(?![^"']*size=invisible)|hcaptcha\.com\/captcha)/i;
+/** Zo weinig zichtbare tekst en het woord captcha: een wachtpagina, ook zonder herkend widget. */
+const CAPTCHA_WACHTPAGINA_TEKST = 500;
+
 /** Echte uitdagingen: deze staan alleen op een wacht- of blokkadepagina en tellen altijd. */
 const UITDAGING_HTML = /cf_chl_|cf-challenge|challenge-platform\/(?!scripts\/jsd)|captcha-delivery|px-captcha/i;
-/**
- * Formulierbeveiliging en sensorscripts: die staan ook op gewone pagina's. Shopify zet `captcha-bootstrap` met
- * 'g-recaptcha-response' en 'h-captcha-response' op elke winkel (jury 17 december 2026: zo kreeg elke Shopify-klant
- * "de site hield de meting tegen"). Cloudflare zet zijn detectiescript (challenge-platform/scripts/jsd) op gewone
- * pagina's; dat telt daarom ook alleen bij weinig tekst. Alleen een blokkade bij weinig zichtbare tekst.
- */
-const FORMULIER_HTML = /g-recaptcha|h-captcha|hcaptcha\.com|perimeterx|challenge-platform\/scripts\/jsd/i;
 const UITDAGING_TITEL = /just a moment|attention required|access denied|checking your browser|are you a robot|ben je een robot/i;
 
 /** Herkent een uitdagings- of captchapagina (Cloudflare, DataDome, PerimeterX, een captcha zonder inhoud). */
 export function lijktBotBlokkade(titel: string, tekst: string, html: string): boolean {
   const begin = html.slice(0, 200_000);
   if (UITDAGING_TITEL.test(titel) || UITDAGING_HTML.test(begin)) return true;
-  const weinig = tekst.replace(/\s+/g, " ").trim().length < WEINIG_TEKST;
-  return weinig && (FORMULIER_HTML.test(begin) || /captcha/i.test(tekst));
+  // Formulierbeveiliging, sensorscripts (PerimeterX, het detectiescript van Cloudflare) en de tekenreeksen van Shopify
+  // staan ook op gewone pagina's en tellen nooit; een zichtbare captcha alleen bij weinig zichtbare tekst (innerText van
+  // DEZE viewport: een ingeklapt menu telt daar niet mee).
+  const lengte = tekst.replace(/\s+/g, " ").trim().length;
+  if (lengte < WEINIG_TEKST && CAPTCHA_WIDGET.test(begin)) return true;
+  return lengte < CAPTCHA_WACHTPAGINA_TEKST && /captcha/i.test(tekst);
 }
 
 /**
@@ -100,12 +108,18 @@ export function beoordeelAntwoord(status: number | null, titel: string, tekst: s
 }
 
 /**
- * De reden bij een navigatie die gooide. Dan is er geen HTTP-antwoord (Playwright gooit niet op een 4xx of 5xx): een
- * time-out, of een netwerkfout (DNS, verbinding, proxy, een verzoek dat de route afbrak). Nooit "de server gaf een
- * foutcode": er was geen code.
+ * De reden bij een navigatie die gooide (Playwright gooit niet op een 4xx of 5xx). "netwerk" ALLEEN bij een netwerkfout
+ * van Chromium zonder antwoord (net::ERR_*: DNS, verbinding, proxy, een verzoek dat de route afbrak). Een navigatie die
+ * door een andere navigatie werd onderbroken (een doorverwijzing of script van de site, of de foutpagina van een
+ * afgebroken stap) had wel een antwoord: "navigatie_onderbroken" (review 17 december 2026: die heette "netwerk", met de
+ * zin "zegt niets over de site" en de belofte van een nieuwe poging). Iets anders (de browser of de pagina gesloten, een
+ * protocolfout) ligt bij het platform.
  */
-export function redenBijNavigatiefout(melding: string): "time_out" | "netwerk" {
-  return /timeout/i.test(melding) ? "time_out" : "netwerk";
+export function redenBijNavigatiefout(melding: string): "time_out" | "netwerk" | "navigatie_onderbroken" | "renderer_onbeschikbaar" {
+  if (/interrupted by another navigation/i.test(melding)) return "navigatie_onderbroken";
+  if (/net::ERR_/i.test(melding)) return "netwerk";
+  if (/timeout/i.test(melding)) return "time_out";
+  return "renderer_onbeschikbaar";
 }
 
 /** Een fout NA het laden (evaluate, content): een time-out, een netwerkfout, of de browser van het platform. */
@@ -167,12 +181,16 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
     let onveilig: string | null = null;
     let doorverwijzing: string | null = null;
     try {
-      const page = await context.newPage();
+      let page = await context.newPage();
       // Elk verzoek gaat hierlangs. Doorverwijzingen volgt NIET de browser (die zou een tweede stap niet meer langs deze
       // route sturen, en dus niet langs veiligAdres): het platform haalt elke stap zelf op (route.fetch, maxRedirects 0)
       // en toetst het volgende adres. Een doorverwijzing van de hoofdpagina wordt een nieuwe navigatie (de lus hieronder),
       // met domein, veiligAdres en robots.txt opnieuw.
-      await context.route("**/*", async (route) => {
+      // Elke stap van de handler is afgevangen: een route.fulfill of route.abort nadat de pagina of de context al dicht
+      // is ("Fetch response has been disposed", "Route is already handled") gooide anders een ONGEVANGEN fout, en die
+      // stopt het hele Node-proces (review 17 december 2026, lokaal nagespeeld).
+      await context.route("**/*", (route) => behandel(route).catch(() => undefined));
+      async function behandel(route: Parameters<Parameters<typeof context.route>[1]>[0]): Promise<void> {
         const req = route.request();
         const url = req.url();
         if (url.startsWith("data:") || url.startsWith("blob:")) return route.continue();
@@ -209,14 +227,14 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
               huidig = volgende;
               continue;
             }
-            if (nep) return route.fulfill({ status: nep.status, contentType: nep.contentType ?? "text/html; charset=utf-8", body: nep.body, headers: nep.headers });
-            return route.fulfill({ response: echt! });
+            if (nep) return await route.fulfill({ status: nep.status, contentType: nep.contentType ?? "text/html; charset=utf-8", body: nep.body, headers: nep.headers });
+            return await route.fulfill({ response: echt! });
           }
           return route.abort("blockedbyclient");
         } catch {
-          return route.abort("failed");
+          return await route.abort("failed");
         }
-      });
+      }
 
       const resterend = () => v.deadlineMs - (Date.now() - begin);
       let doel = v.url;
@@ -235,7 +253,15 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
           const antwoord = await page.goto(doel, { waitUntil: "load", timeout: Math.min(NAVIGATIE_MAX_MS, resterend()) });
           status = antwoord?.status() ?? null;
         } catch (e) {
-          if (doorverwijzing) { doel = doorverwijzing; continue; }
+          if (doorverwijzing) {
+            // De afgebroken navigatie laat Chromium een foutpagina (chrome-error://chromewebdata/) committen, en die
+            // onderbrak de volgende goto op DEZE pagina ("interrupted by another navigation"; review 17 december 2026: zo
+            // faalde elke doorverwijzing naar www als "netwerk"). Daarom elke stap op een verse pagina.
+            doel = doorverwijzing;
+            await binnenTijd(page.close(), SLUITEN_MAX_MS, "pagina sluiten").catch(() => undefined);
+            page = await context.newPage();
+            continue;
+          }
           if (onveilig) return niet("onveilig_adres", onveilig);
           if (buitenDomein) return niet("buiten_domein", buitenDomein);
           if (robotsGeweigerd) return niet("robots", robotsGeweigerd);

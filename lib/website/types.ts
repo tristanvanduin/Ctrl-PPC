@@ -19,6 +19,7 @@ export type NietLeesbaarReden =
   | "http_fout"
   | "geweigerd"
   | "netwerk"
+  | "navigatie_onderbroken"
   | "bot_blokkade"
   | "time_out"
   | "geen_inhoud";
@@ -32,6 +33,7 @@ export const NIET_LEESBAAR_TEKST: Readonly<Record<NietLeesbaarReden, string>> = 
   http_fout: "de server gaf een foutcode",
   geweigerd: "de server weigerde de pagina; de oorzaak is niet vastgesteld (geen botbescherming of captcha herkend)",
   netwerk: "de verbinding kwam niet tot stand (netwerkfout, geen antwoord van de server); dat zegt niets over de site zelf",
+  navigatie_onderbroken: "de pagina navigeerde tijdens het laden zelf verder (een doorverwijzing of script van de site) en de meting kon die stap niet volgen",
   bot_blokkade: "de site hield de meting tegen (botbescherming of captcha)",
   time_out: "de pagina laadde niet op tijd",
   geen_inhoud: "de pagina toonde (bijna) geen tekst",
@@ -52,10 +54,18 @@ export function nietLeesbaarTekst(reden: NietLeesbaarReden, httpStatus?: number 
 
 /**
  * Een reden die bij een volgende poging met DEZELFDE invoer anders kan uitvallen (een storing, een time-out, een
- * weigering die tijdelijk kan zijn). De andere redenen (robots.txt, een doorverwijzing naar een ander domein, een
- * captcha, geen inhoud) volgen uit de site of uit de invoer: opnieuw proberen geeft dezelfde uitkomst.
+ * weigering die tijdelijk kan zijn).
  */
 export const TIJDELIJKE_REDENEN: ReadonlySet<NietLeesbaarReden> = new Set(["renderer_onbeschikbaar", "time_out", "netwerk", "http_fout", "geweigerd"]);
+
+/**
+ * Een reden die vastligt in de invoer of in een regel van de site: robots.txt, een doorverwijzing naar een ander domein,
+ * een adres dat geen openbaar webadres is, een concurrent op het eigen domein. Alleen dan geeft dezelfde invoer zeker
+ * dezelfde uitkomst. Een botblokkade, een pagina zonder tekst of een onderbroken navigatie hoort hier NIET bij (review
+ * 17 december 2026): een blokkade hangt vaak aan het meetadres (een datacenter-IP), de herkenning kan zich vergissen, en
+ * de Second Opinion meet de volgende dag gewoon opnieuw; daar past geen belofte, de ene noch de andere kant op.
+ */
+export const VASTE_REDENEN: ReadonlySet<NietLeesbaarReden> = new Set(["robots", "onveilig_adres", "buiten_domein", "eigen_domein"]);
 
 /** Eén element op de pagina met een id (E1..En), waarnaar een bewijs kan verwijzen. */
 export interface ElementFeit {
@@ -200,6 +210,11 @@ export interface WebsiteAuditResultaat {
    * kan zeggen waarom er niets gemeten is en welke website het bureau kan opgeven.
    */
   kandidaatDomeinen?: Array<{ domein: string; aandeel: number }>;
+  /**
+   * Bij een hoofddomein uit de advertenties: welk deel van de campagnekosten de keuze draagt (zie lageDomeinDekking in
+   * paginakeuze.ts; onder de helft staat het ook in `beperking`). Ontbreekt bij een opgegeven website.
+   */
+  domeinDekking?: { bron: "kosten_creaties" | "kosten_campagnes" | "aantal_advertenties"; dekking: number };
   /** Waarom er minder gemeten is dan bedoeld (tijdbudget, crawl-delay), of null. */
   beperking: string | null;
   /**

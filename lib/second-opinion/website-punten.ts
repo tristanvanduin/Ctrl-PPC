@@ -4,7 +4,7 @@
 // ook zonder meting.
 
 import { MAX_LEEFTIJD_DAGEN, type WebsiteStand } from "@/lib/website/opslag";
-import { nietLeesbaarTekst, TIJDELIJKE_REDENEN, type WebsiteAuditResultaat, type WebsitePunt, type WebsiteScore } from "@/lib/website/types";
+import { nietLeesbaarTekst, TIJDELIJKE_REDENEN, VASTE_REDENEN, type WebsiteAuditResultaat, type WebsitePunt, type WebsiteScore } from "@/lib/website/types";
 import type { AuditRunContext, AuditScore } from "./types";
 
 export interface WebsitePuntOordeel {
@@ -23,9 +23,10 @@ export const WEBSITE_NIET_GEMETEN = "Niet beoordeeld: de website is nog niet gem
 
 /**
  * Wat er na een mislukte poging gebeurt. "De volgende Second Opinion probeert het opnieuw" alleen als de oorzaak
- * TIJDELIJK kan zijn (een storing, een time-out, een weigering); zit hij in de invoer (geen hoofddomein) of in de site
- * (robots.txt, een captcha, een doorverwijzing), dan geeft dezelfde invoer dezelfde uitkomst en zegt de tekst wat er
- * nodig is (jury 17 december 2026: die belofte kwam nooit uit).
+ * TIJDELIJK kan zijn (een storing, een time-out, een weigering); zit hij vast in de invoer (geen hoofddomein) of in een
+ * regel van de site (robots.txt, een doorverwijzing naar een ander domein), dan geeft dezelfde invoer dezelfde uitkomst
+ * (jury 17 december 2026: die belofte kwam nooit uit). Een captcha of een pagina zonder tekst krijgt geen van beide
+ * beloften (review 17 december 2026, VASTE_REDENEN in types.ts).
  */
 export function pogingVervolg(r: WebsiteAuditResultaat): string {
   const datum = `Poging van ${r.datum}`;
@@ -33,10 +34,13 @@ export function pogingVervolg(r: WebsiteAuditResultaat): string {
   if (!r.hoofddomein) return `${datum}; zonder opgegeven website (Instellingen, website en concurrenten) geeft een nieuwe poging dezelfde uitkomst.`;
   // Een meting die afbrak voordat er een pagina was (de browser crashte): tijdelijk.
   if (r.paginas.length === 0) return `${datum}; de volgende Second Opinion probeert het opnieuw.`;
-  const tijdelijk = r.paginas.some((p) => p.reden && TIJDELIJKE_REDENEN.has(p.reden));
-  return tijdelijk
-    ? `${datum}; de volgende Second Opinion probeert het opnieuw.`
-    : `${datum}; de oorzaak ligt bij de site of de opgegeven website, dus een nieuwe poging met dezelfde invoer geeft dezelfde uitkomst.`;
+  const redenen = r.paginas.map((p) => p.reden).filter((x): x is NonNullable<typeof x> => !!x);
+  if (redenen.some((x) => TIJDELIJKE_REDENEN.has(x))) return `${datum}; de volgende Second Opinion probeert het opnieuw.`;
+  if (redenen.length > 0 && redenen.every((x) => VASTE_REDENEN.has(x))) {
+    return `${datum}; de oorzaak ligt bij de site of de opgegeven website, dus een nieuwe poging met dezelfde invoer geeft dezelfde uitkomst.`;
+  }
+  // Botblokkade, geen tekst, een onderbroken navigatie: niet tijdelijk en niet vast. Geen belofte (review 17 december 2026).
+  return `${datum}; de volgende Second Opinion meet opnieuw, maar of de site de meting dan doorlaat is niet te voorspellen (een blokkade kan aan het meetadres hangen); blijft het zo, beoordeel deze punten dan met de hand.`;
 }
 
 export function websitePuntOordeel(stand: WebsiteStand | null | undefined, punt: WebsitePunt, opts: { webshop: boolean }): WebsitePuntOordeel {

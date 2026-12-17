@@ -100,23 +100,40 @@ domein (http naar https en het kale domein naar www gaan door, een ander domein 
 - **Botblokkade alleen bij een echte uitdaging** (`lijktBotBlokkade` in `renderer-playwright.ts`). Altijd: de titel van een
   wachtpagina ("Just a moment", "Attention required", ...), `cf_chl_`, `cf-challenge`, `challenge-platform/` (behalve het
   detectiescript `challenge-platform/scripts/jsd`, dat Cloudflare op gewone pagina's zet), `captcha-delivery` en
-  `px-captcha`. Formulier-captcha's (`g-recaptcha`, `h-captcha`, `hcaptcha.com`, `perimeterx`, het jsd-script) alleen bij
-  minder dan 2.000 tekens zichtbare tekst (`WEINIG_TEKST`): Shopify zet `captcha-bootstrap` met 'g-recaptcha-response' op
-  elke winkel, en zo kreeg elke Shopify-klant "de site hield de meting tegen".
+  `px-captcha`. Een ZICHTBARE captcha (een element met class `g-recaptcha` of `h-captcha`, of het iframe van de uitdaging:
+  reCAPTCHA anchor/bframe zonder `size=invisible`, hCaptcha) alleen bij minder dan 2.000 tekens zichtbare tekst
+  (`WEINIG_TEKST`, de innerText van die viewport), en het woord "captcha" zonder widget alleen onder 500 tekens. De
+  tekenreeksen 'g-recaptcha-response' en 'h-captcha-response' (Shopify `captcha-bootstrap`, op elke winkel), PerimeterX
+  en het jsd-script tellen nooit (review 17 december 2026: een gewone collectiepagina met 1.296 tekens op mobiel werd
+  anders een blokkade).
 - **Een kale 403 of 429** is `geweigerd` (met de status, "oorzaak niet vastgesteld"), geen botblokkade. **Een navigatie
-  zonder HTTP-antwoord** (proxy, DNS, verbinding, een afgebroken verzoek) is `netwerk`, met de zin dat dat niets over de
-  site zegt; nooit "de server gaf een foutcode". Status en detail staan per pagina in het resultaat (`httpStatus`, `detail`).
-- **#6** geeft de laadreden zodra de homepage, een landingspagina of een categoriepagina niet laadde; "geen
-  categoriepagina gevonden" alleen als alles geladen is. Een adres onder `/collections/`, `/category/`,
-  `/product-category/` (niet `/products/`) is op het adres een categoriepagina, ook als hij niet laadde.
+  zonder HTTP-antwoord** (`net::ERR_*`: proxy, DNS, verbinding, een afgebroken verzoek) is `netwerk`, met de zin dat dat
+  niets over de site zegt; nooit "de server gaf een foutcode". Een navigatie die door een andere werd onderbroken is
+  `navigatie_onderbroken`, iets anders `renderer_onbeschikbaar`. Status en detail staan per pagina in het resultaat
+  (`httpStatus`, `detail`).
+- **Doorverwijzingen** (review 17 december 2026): de route haalt elke stap zelf op en breekt de navigatie af; Chromium
+  commit dan een foutpagina, en die onderbrak de volgende `goto` op dezelfde pagina ("interrupted by another
+  navigation", bij elke doorverwijzing van het kale domein naar www of van de ene collectie naar de andere). Elke stap
+  gaat daarom op een verse pagina. Een `route.fulfill` of `route.abort` op een gesloten pagina is afgevangen (gaf eerst
+  een ongevangen fout die het proces stopte).
+- **#6** geeft de laadreden zodra een pagina die de categoriepagina kan zijn niet laadde (de homepage, een categoriepagina,
+  een landingspagina die geen `/products/`-adres is); anders "geen categoriepagina gevonden". Een adres onder
+  `/collections/`, `/category/`, `/product-category/` (niet `/products/`) is een categoriepagina ALLEEN als hij niet laadde;
+  een geladen pagina moet `isCategorie` halen, net als een kandidaat uit de navigatie.
 - **Het hoofddomein volgt de kosten** (`kiesHoofddomein` in `paginakeuze.ts`): de kosten per eindadres van de creaties van
   de laatste 13 maanden, anders de eindadressen van de campagnes met kosten in die 13 maanden (naar de kosten van de
   campagne), pas zonder enige kosten het aantal advertenties. Het aantal telde campagnes mee die al jaren gestopt waren.
-  Haalt geen domein de helft, dan noemt de reden de kandidaten met hun aandeel en staan ze in `kandidaatDomeinen`.
+  Haalt geen domein de helft, dan noemt de reden de kandidaten met hun aandeel en staan ze in `kandidaatDomeinen`. De
+  13 maanden zijn 12 afgesloten maanden en de lopende. **Dekking**: welk deel van de campagnekosten de basis draagt staat
+  in `domeinDekking`; onder de helft (`DEKKING_LAAG`) noemt `beperking` het, met het advies de website op te geven (bij een
+  winkel met vooral Shopping en Performance Max heeft het grootste deel van de kosten geen eindadres in de data). De keuze
+  blijft staan: er is geen betere bron (`ads_shopping_products` heeft geen productlink).
 - **"De volgende Second Opinion probeert het opnieuw"** alleen bij een tijdelijke oorzaak (`TIJDELIJKE_REDENEN`: storing,
-  time-out, netwerk, foutcode, weigering). Zonder hoofddomein of bij robots.txt, een captcha of een doorverwijzing zegt de
-  tekst dat dezelfde invoer dezelfde uitkomst geeft.
-- Toets: `lib/website/__website_jury_1217_test.ts`; in de browser `scripts/check-website-extractie.ts` (een gewone
+  time-out, netwerk, foutcode, weigering). "Dezelfde invoer geeft dezelfde uitkomst" alleen zonder hoofddomein of als elke
+  reden vastligt (`VASTE_REDENEN`: robots.txt, een ander domein, geen openbaar adres, eigen domein). Bij een botblokkade,
+  een pagina zonder tekst of een onderbroken navigatie geen van beide: de volgende Second Opinion meet opnieuw, maar een
+  blokkade kan aan het meetadres hangen.
+- Toets: `lib/website/__website_jury_1217_test.ts` en `lib/website/__website_review_1217_test.ts`; in de browser `scripts/check-website-extractie.ts` (een gewone
   winkelpagina met beide scripts, een kale 403 en een proxyfout).
 
 ## Wat de controles eisen
@@ -261,11 +278,11 @@ Bestaand risico, niet in deze bouw opgelost: `app/api/analysis/meta-creatives/ro
     (ook hexadecimaal), IPv4-compatible, NAT64, 6to4 en Teredo worden sinds 17 december 2026 herkend.
 11. De Vercel-regio en botbescherming of geoblokkering bij klantsites: vooraf niet te meten, wel eerlijk "bot_blokkade" bij
     een herkende uitdaging en "geweigerd" (met de status) bij een kale 403 of 429.
-15. Het websitevoorstel in Instellingen (`websiteVoorstel` in `concurrent-voorstellen.ts`) telt nog eindadressen, niet
-    kosten: bij een account met veel oude advertenties naar andere domeinen geeft het geen voorstel.
 12. De keuze waar de browser draait (Vercel zelf of een externe renderdienst) is voorgelegd en beantwoord met "Akkoord op
     de rest denk ik": ter uitdrukkelijke bevestiging door de eigenaar.
 13. Op de preview meten: `--single-process` met een context per pagina (13-15 per run), de vertraging door `route.fetch`
     op zware pagina's, en of de grenzen per stap (`binnenTijd`) een vastgelopen pagina echt binnen het budget stoppen.
 14. Een SO in de modus quick start ook de meting (eens per dag bij een mislukte poging). Moet quick nooit meten? Besluit
     eigenaar.
+15. Het websitevoorstel in Instellingen (`websiteVoorstel` in `concurrent-voorstellen.ts`) telt nog eindadressen, niet
+    kosten: bij een account met veel oude advertenties naar andere domeinen geeft het geen voorstel.

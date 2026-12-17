@@ -14,7 +14,10 @@
 // scherm met de CMP; en de redenen bot_blokkade (Cloudflare), geen_inhoud (lege app), buiten_domein (doorverwijzing)
 // en robots (Disallow); plus (jury 17 december 2026) een gewone winkelpagina met het formulier-captchascript van Shopify
 // en het detectiescript van Cloudflare (gerenderd, geen botblokkade), een kale 403 (geweigerd) en een verzoek dat
-// zonder antwoord afbreekt (netwerk, niet "de server gaf een foutcode"). De zelftest maakt de reviewdetector en de prijsdetector kapot en eist dat de controle dan faalt.
+// zonder antwoord afbreekt (netwerk, niet "de server gaf een foutcode"); en (review 17 december 2026) doorverwijzingen
+// binnen het domein (kaal naar www, oude naar nieuwe collectie) die gerenderd worden, en een korte pagina met de
+// captcha-tekenreeksen van Shopify die geen botblokkade is. De zelftest maakt de reviewdetector en de prijsdetector
+// kapot en eist dat de controle dan faalt.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +34,7 @@ const CHROOM = process.env.CHROMIUM ?? "/opt/pw-browsers/chromium";
 const PAGINAS: Record<string, string> = {
   "/": "home.html", "/vijgenboom": "pdp.html", "/planten": "plp.html", "/offerte": "lp.html", "/cookie": "cookie.html",
   "/cloudflare": "cloudflare.html", "/leeg": "leeg.html", "/geheim": "home.html",
-  "/shopify-captcha": "shopify-captcha.html", "/verboden": "verboden.html",
+  "/shopify-captcha": "shopify-captcha.html", "/verboden": "verboden.html", "/kussens": "shopify-kort.html",
 };
 
 function onderschep(url: string): ReturnType<NonNullable<PlaywrightOpties["onderschep"]>> {
@@ -39,6 +42,10 @@ function onderschep(url: string): ReturnType<NonNullable<PlaywrightOpties["onder
   if (u.hostname.endsWith("ander.test")) return { status: 200, body: "<html><body>elders</body></html>" };
   if (u.pathname === "/basis.css") return { status: 200, contentType: "text/css", body: readFileSync(join(MAP, "basis.css"), "utf8") };
   if (u.pathname === "/doorverwijzing") return { status: 302, body: "", headers: { location: "https://www.ander.test/" } };
+  // Doorverwijzingen BINNEN het domein (review 17 december 2026): het kale domein naar www, en een oude collectie naar een
+  // nieuwe. Die faalden als "netwerk" (de foutpagina van de afgebroken stap onderbrak de volgende navigatie).
+  if (u.hostname === DOMEIN) return { status: 301, body: "", headers: { location: `${B}${u.pathname}` } };
+  if (u.pathname === "/oude-collectie") return { status: 301, body: "", headers: { location: `${B}/planten` } };
   // Een proxy die de verbinding niet opbouwt: de route breekt het verzoek af, er komt geen HTTP-antwoord.
   if (u.pathname === "/proxyfout") throw new Error("nep-proxyfout: verbinding geweigerd");
   if (u.pathname.startsWith("/cdn-cgi/")) return { status: 200, contentType: "text/javascript", body: "" };
@@ -98,6 +105,11 @@ const EISEN: Record<string, { desktop: Eis[]; mobiel: Eis[] }> = {
     desktop: [{ naam: "gerenderd ondanks captcha-bootstrap en het Cloudflare-detectiescript", ok: (f) => f.tekstLengte > 2000 }],
     mobiel: [],
   },
+  // Een gewone pagina met weinig tekst en de tekenreeksen van Shopify (review 17 december 2026): geen botblokkade.
+  "/kussens": {
+    desktop: [{ naam: "korte pagina met captcha-bootstrap gerenderd", ok: (f) => f.tekstLengte > 200 && f.tekstLengte < 2000 }],
+    mobiel: [{ naam: "korte pagina met captcha-bootstrap gerenderd", ok: (f) => f.tekstLengte > 200 }],
+  },
   "/cookie": {
     desktop: [
       { naam: "cookielaag over meer dan de helft, herkend als CMP", ok: (f) => f.overlays.some((o) => o.cmp && o.aandeel > 0.5) },
@@ -125,6 +137,14 @@ async function controle(renderer: Renderer): Promise<string[]> {
       const u = await renderer.render({ url: `${B}${pad}`, viewport: vp, toegestaanDomein: DOMEIN, robots, schermafbeelding: false, deadlineMs: 30_000 });
       if (u.status !== "gerenderd") { fouten.push(`${pad} ${vp}: niet gerenderd (${u.reden}: ${u.detail})`); continue; }
       for (const e of eisen[vp]) if (!e.ok(u.feiten)) fouten.push(`${pad} ${vp}: ${e.naam}`);
+    }
+  }
+  // Doorverwijzingen binnen het domein: gerenderd op het eindadres, op beide viewports.
+  for (const [van, naar] of [[`https://${DOMEIN}/planten`, `${B}/planten`], [`${B}/oude-collectie`, `${B}/planten`]] as const) {
+    for (const vp of ["desktop", "mobiel"] as Viewport[]) {
+      const u = await renderer.render({ url: van, viewport: vp, toegestaanDomein: DOMEIN, robots, robotsVoor: async () => robots, schermafbeelding: false, deadlineMs: 30_000 });
+      if (u.status !== "gerenderd") fouten.push(`doorverwijzing ${van} ${vp}: niet gerenderd (${u.reden}: ${u.detail})`);
+      else if (u.eindUrl !== naar || !u.feiten.tegels || u.feiten.tegels.aantal !== 24) fouten.push(`doorverwijzing ${van} ${vp}: eindadres ${u.eindUrl}, verwacht ${naar} met 24 tegels`);
     }
   }
   for (const [pad, reden] of Object.entries(REDENEN)) {

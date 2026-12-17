@@ -10,7 +10,7 @@
 
 import { geregistreerdDomein } from "@/lib/kanaal-koppelen/domein";
 import { vasteControles, type PaginaMeting, type WebsiteMeting } from "./controles";
-import { MAX_PAGINAS, isCategorie, isCategorieAdres, isOverslaanPad, isProduct, kandidaatPdp, kandidaatPlp, normaliseerUrl, type Startkeuze } from "./paginakeuze";
+import { MAX_PAGINAS, isCategorie, isCategorieAdres, isOverslaanPad, isProduct, kandidaatPdp, kandidaatPlp, lageDomeinDekking, normaliseerUrl, type Startkeuze } from "./paginakeuze";
 import { MAX_CRAWL_DELAY_S, NIETS_TOEGESTAAN, type RobotsRegels } from "./robots";
 import type { Renderer, RenderUitkomst } from "./renderer";
 import {
@@ -92,6 +92,8 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
   const beeldAan = !!dep.beeld;
   const schermen = new Map<string, Buffer>();
   const beperkingen: string[] = [];
+  const dekkingZin = lageDomeinDekking(start);
+  if (dekkingZin) beperkingen.push(dekkingZin);
   let eerste = true;
 
   const homeRobots = await robotsVoor(start.homepage);
@@ -140,9 +142,11 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
       if (paginas.length >= MAX_PAGINAS || gehad.has(lp) || isOverslaanPad(lp)) continue;
       const m = await renderPagina(lp, "lp", start.hoofddomein, beide);
       const f = m?.feiten.desktop ?? m?.feiten.mobiel;
-      // Het type volgt de feiten; een categorieadres (/collections/, /category/) is ook ZONDER feiten een categoriepagina,
-      // zodat #6 bij een niet geladen pagina de laadreden geeft en niet "geen categoriepagina gevonden".
-      if (m && f) m.type = isProduct(f) ? "pdp" : isCategorie(f) || isCategorieAdres(lp) ? "plp" : "lp";
+      // Het type volgt de feiten. Alleen een pagina die NIET laadde, krijgt zijn type van het adres (een categorieadres,
+      // /collections/ of /category/), zodat #6 dan de laadreden geeft en niet "geen categoriepagina gevonden". Een geladen
+      // pagina moet net als een kandidaat uit de navigatie isCategorie halen (review 17 december 2026: anders viel een
+      // geladen collectiepagina zonder herkende tegels buiten #2-#5 en #8 en blokkeerde hij de zoektocht via de navigatie).
+      if (m && f) m.type = isProduct(f) ? "pdp" : isCategorie(f) ? "plp" : "lp";
       else if (m && isCategorieAdres(lp)) m.type = "plp";
       voegToe(m);
     }
@@ -214,6 +218,7 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
       oordelen,
       beeldoordeel,
       beperking: beperkingen.length > 0 ? [...new Set(beperkingen)].join("; ") : null,
+      ...(start.domeinDekking ? { domeinDekking: start.domeinDekking } : {}),
     },
     meting,
   };

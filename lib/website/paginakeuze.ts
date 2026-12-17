@@ -97,6 +97,23 @@ export interface Startkeuze {
   reden: string | null;
   /** De domeinen met hun aandeel, als er geen opgegeven website is (ook bij een gekozen hoofddomein). */
   kandidaten?: DomeinKandidaat[];
+  /** Bij een hoofddomein uit de advertenties: de bron en welk deel van de campagnekosten die basis draagt. */
+  domeinDekking?: { bron: DomeinBron; dekking: number };
+}
+
+function procent(x: number): string {
+  const p = Math.round(x * 100);
+  return p === 0 && x > 0 ? "minder dan 1%" : `${p}%`;
+}
+
+/**
+ * De zin over een smalle basis van het hoofddomein (dekking onder DEKKING_LAAG), of null. Een opgegeven website heeft
+ * geen dekking nodig. De keuze blijft staan (het eindadres dat er is, is het beste bewijs), maar niet meer stil.
+ */
+export function lageDomeinDekking(start: Pick<Startkeuze, "hoofddomein" | "domeinDekking">): string | null {
+  const d = start.domeinDekking;
+  if (!start.hoofddomein || !d || d.dekking >= DEKKING_LAAG) return null;
+  return `het hoofddomein ${start.hoofddomein} rust op advertenties met een eindadres die ${procent(d.dekking)} van de campagnekosten van de laatste 13 maanden dragen; de rest (vaak Shopping of Performance Max) heeft geen eindadres in de data. Klopt het domein niet, geef de website dan op (Instellingen, website en concurrenten)`;
 }
 
 /** De adressen uit final_urls: een lijst, of een JSON-string met een lijst (zo staan ze in ads_creative_performance). */
@@ -138,7 +155,17 @@ export interface HoofddomeinKeuze {
   hoofddomein: string | null;
   kandidaten: DomeinKandidaat[];
   bron: DomeinBron | null;
+  /**
+   * Welk deel van de campagnekosten (13 maanden) de basis van de keuze draagt: de kosten van de creaties met een
+   * bruikbaar eindadres (of van de campagnes met een eindadres) gedeeld door alle campagnekosten. Null zonder
+   * campagnekosten of bij de telling van advertenties. Review 17 december 2026: bij een winkel met vooral Shopping en
+   * Performance Max (geen eindadres in de data) rustte "100% van de creatiekosten" op 1,7% van de spend.
+   */
+  dekking: number | null;
 }
+
+/** Onder dit deel van de campagnekosten noemt de meting de smalle basis van het hoofddomein (lageDomeinDekking). */
+export const DEKKING_LAAG = 0.5;
 
 /**
  * Het hoofddomein uit de advertenties, gewogen naar wat er nu aan geld heen gaat (zie de kop). `creatieKosten`: de
@@ -150,17 +177,23 @@ export function kiesHoofddomein(invoer: {
   creatieKosten: readonly CreatieKostenRij[];
   campagneKosten?: readonly CampagneKostenRij[];
 }): HoofddomeinKeuze {
-  const besluit = (kandidaten: DomeinKandidaat[], bron: DomeinBron): HoofddomeinKeuze => ({
+  const campagneTotaal = (invoer.campagneKosten ?? []).reduce((s, r) => s + Math.max(0, Number(r.cost) || 0), 0);
+  const besluit = (kandidaten: DomeinKandidaat[], bron: DomeinBron, basis: number | null): HoofddomeinKeuze => ({
     hoofddomein: kandidaten[0] && kandidaten[0].aandeel >= HOOFDDOMEIN_AANDEEL ? kandidaten[0].domein : null,
     kandidaten, bron,
+    dekking: basis !== null && campagneTotaal > 0 ? Math.min(1, basis / campagneTotaal) : null,
   });
+  /** Het totale gewicht met een bruikbaar domein: de basis waarop de keuze rust. */
+  const basisVan = (paren: Array<{ url: string | null | undefined; gewicht: number }>) =>
+    paren.reduce((s, p) => s + (geregistreerdDomein(p.url) && p.gewicht > 0 ? p.gewicht : 0), 0);
   // 1. De kosten per eindadres van de creaties (een creatie met meer adressen deelt zijn kosten).
-  const viaCreaties = gewogenDomeinen(invoer.creatieKosten.flatMap((r) => {
+  const creatieParen = invoer.creatieKosten.flatMap((r) => {
     const urls = urlsUit(r.final_urls);
     const c = Number(r.cost) || 0;
     return urls.map((url) => ({ url, gewicht: c / Math.max(1, urls.length) }));
-  }));
-  if (viaCreaties.length > 0) return besluit(viaCreaties, "kosten_creaties");
+  });
+  const viaCreaties = gewogenDomeinen(creatieParen);
+  if (viaCreaties.length > 0) return besluit(viaCreaties, "kosten_creaties", basisVan(creatieParen));
 
   const actief = invoer.eindadressen.filter((r) => String(r.status ?? "").toUpperCase() !== "REMOVED");
   // 2. De eindadressen van de campagnes met kosten, elk met zijn deel van de kosten van de campagne.
@@ -176,19 +209,20 @@ export function kiesHoofddomein(invoer: {
       const naam = String(r.campaign_name ?? "").trim();
       if (kostenPer.has(naam) && geregistreerdDomein(r.final_url)) metAdres.set(naam, (metAdres.get(naam) ?? 0) + 1);
     }
-    const viaCampagnes = gewogenDomeinen(actief.map((r) => {
+    const campagneParen = actief.map((r) => {
       const naam = String(r.campaign_name ?? "").trim();
       const n = metAdres.get(naam) ?? 0;
       return { url: r.final_url, gewicht: n > 0 ? (kostenPer.get(naam) ?? 0) / n : 0 };
-    }));
-    if (viaCampagnes.length > 0) return besluit(viaCampagnes, "kosten_campagnes");
+    });
+    const viaCampagnes = gewogenDomeinen(campagneParen);
+    if (viaCampagnes.length > 0) return besluit(viaCampagnes, "kosten_campagnes", basisVan(campagneParen));
   }
   // 3. Geen enkele kosten: het aantal eindadressen van niet-verwijderde advertenties (de oude regel).
   const viaAantal = gewogenDomeinen(actief.map((r) => ({ url: r.final_url, gewicht: 1 })));
-  return viaAantal.length > 0 ? besluit(viaAantal, "aantal_advertenties") : { hoofddomein: null, kandidaten: [], bron: null };
+  return viaAantal.length > 0 ? besluit(viaAantal, "aantal_advertenties", null) : { hoofddomein: null, kandidaten: [], bron: null, dekking: null };
 }
 
-/** "cheeki.example 45%, ander.example 35%" (hoogstens vijf). */
+/** "winkel.example 45%, ander.example 35%" (hoogstens vijf). */
 export function kandidatenTekst(kandidaten: readonly DomeinKandidaat[]): string {
   return kandidaten.slice(0, 5).map((k) => `${k.domein} ${Math.round(k.aandeel * 100)}%`).join(", ");
 }
@@ -233,7 +267,8 @@ export function kiesStartpaginas(invoer: {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, MAX_LANDINGSPAGINAS)
     .map(([u]) => u);
-  return { hoofddomein, homepage, landingspaginas, reden: null, ...(kandidaten.length > 0 ? { kandidaten } : {}) };
+  const domeinDekking = keuze && keuze.bron && keuze.dekking !== null ? { bron: keuze.bron, dekking: Math.round(keuze.dekking * 1000) / 1000 } : null;
+  return { hoofddomein, homepage, landingspaginas, reden: null, ...(kandidaten.length > 0 ? { kandidaten } : {}), ...(domeinDekking ? { domeinDekking } : {}) };
 }
 
 /**

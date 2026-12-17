@@ -50,9 +50,10 @@ export async function leesWebsiteFeitenOfNull(supabase: SupabaseClient, clientId
 export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: string): Promise<WebsiteInvoer> {
   const van = afgeslotenMaandenTerugStart(2);
   const tot = laatsteAfgeslotenMaandStart();
-  // Het hoofddomein volgt de kosten van de laatste 13 maanden (de lopende maand erbij), niet het aantal advertenties:
-  // dat telde campagnes mee die al jaren gestopt zijn (jury 17 december 2026).
-  const van13 = afgeslotenMaandenTerugStart(12);
+  // Het hoofddomein volgt de kosten van de laatste 13 maanden (12 afgesloten maanden en de lopende), niet het aantal
+  // advertenties: dat telde campagnes mee die al jaren gestopt zijn (jury 17 december 2026). Met 12 terug waren het er 14
+  // (review 17 december 2026).
+  const van13 = afgeslotenMaandenTerugStart(11);
   const [feiten, eind, creaties13, campagnes13, producten, feed, acties] = await Promise.all([
     leesWebsiteFeiten(supabase, clientId),
     alleRijen<EindadresRij>((a, b) => supabase.from("google_ads_ad_meta").select("final_url, status, campaign_name").eq("client_id", clientId).order("ad_id").range(a, b), "google_ads_ad_meta", { max: 20_000 }),
@@ -62,6 +63,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
     supabase.from("ads_shopping_products").select("item_id, title, price").eq("client_id", clientId).limit(50_000),
     supabase.from("ads_conversion_actions").select("category, status").eq("client_id", clientId).limit(1000),
   ]);
+  if (creaties13.afgekapt) console.warn(`[website] ${clientId}: creaties van 13 maanden afgekapt op 50.000 rijen; het hoofddomein rust op een deel`);
   const creaties = creaties13.rijen.filter((r) => String(r.month).slice(0, 10) >= van && String(r.month).slice(0, 10) <= tot);
   const start = kiesStartpaginas({ website: feiten.website, eindadressen: eind.rijen, creaties, domeinKosten: creaties13.rijen, campagneKosten: campagnes13.rijen });
 
