@@ -415,6 +415,46 @@ export function formatSchemaSectie(samenvatting: SchemaSamenvatting, minConversi
   ].filter((r) => r !== "").join("\n");
 }
 
+/**
+ * Jury maandrun 17 december 2026, verbeterpunt 8: het uurschema over twaalf maanden, met de focusmaand als eigen kolom.
+ * Het advies per blok hangt aan de twaalf maanden (genoeg conversies), de focusmaand laat zien of het blok nu anders
+ * loopt. Zonder rijen over twaalf maanden: null (de aanroeper valt terug op de sectie van de focusmaand).
+ */
+export function formatSchemaSectieJaar(jaarRijen: readonly Record<string, unknown>[], focusRijen: readonly Record<string, unknown>[], opts: { focusMaand: string; van: string; minConversies?: number }): string | null {
+  const min = opts.minConversies ?? MIN_CONVERSIES_PER_SEGMENT;
+  const jaar = schemaSamenvatting(jaarRijen, min);
+  if (jaar.blokken.length === 0) return null;
+  const focus = new Map(schemaSamenvatting(focusRijen, min).blokken.map((b) => [`${b.dag}|${b.dagdeel}`, b]));
+  const maanden = new Set(jaarRijen.map((r) => s(r.period_start).slice(0, 7)).filter(Boolean));
+  const tabel = jaar.blokken.map((b) => {
+    const f = focus.get(`${b.dag}|${b.dagdeel}`);
+    return {
+      dag: b.dag,
+      dagdeel: b.dagdeel,
+      kosten_12m: b.kosten,
+      conversies_12m: b.conversies,
+      waarde_12m: b.waarde,
+      roas_12m: b.roas == null ? null : Math.round(b.roas * 100) / 100,
+      cpa_12m: b.cpa == null ? null : Math.round(b.cpa * 100) / 100,
+      [`kosten_${opts.focusMaand}`]: f ? f.kosten : 0,
+      [`conversies_${opts.focusMaand}`]: f ? f.conversies : 0,
+      advies_toegestaan: b.genoegData ? "ja" : "te weinig data",
+    };
+  });
+  const metData = jaar.blokken.filter((b) => b.genoegData && b.cpa != null);
+  const opCpa = [...metData].sort((a, b) => (a.cpa ?? 0) - (b.cpa ?? 0));
+  return [
+    "",
+    "",
+    `## Ad Schedule Performance per dag en dagdeel over ${maanden.size} maanden (${opts.van} t/m ${opts.focusMaand}), met ${opts.focusMaand} als eigen kolom`,
+    "```",
+    toPromptTable(tabel),
+    "```",
+    "Conversies zijn hier alle conversieacties samen, ook leads met een vaste waarde: uit deze tabel is niet te zien hoeveel orders erachter zitten. Zeg dat bij elk uur- of dagdeeladvies.",
+    `Regels: een advies per dag of dagdeel (bodaanpassing in het advertentieschema) alleen voor blokken met minstens ${min} conversies over de ${maanden.size} maanden ("advies_toegestaan": ja); noem de periode erbij ("over ${opts.van} t/m ${opts.focusMaand}"), niet "in ${opts.focusMaand}". De kolommen van ${opts.focusMaand} laten zien of een blok nu afwijkt; een oordeel op die maand alleen kan niet. Kies geen losse uren binnen een blok. Rangorde op kosten per conversie van de blokken met genoeg data (berekend, laag is goedkoop): ${opCpa.slice(0, 5).map((b, i) => `${i + 1}. ${b.dag} ${b.dagdeel} ${nl(b.cpa, 2)}`).join("; ") || "geen"}${opCpa.length > 5 ? `; duurste: ${opCpa.slice(-3).reverse().map((b) => `${b.dag} ${b.dagdeel} ${nl(b.cpa, 2)}`).join("; ")}` : ""}.`,
+  ].join("\n");
+}
+
 // ── Apparaten ───────────────────────────────────────────────────────────────
 
 /** De apparaten (MOBILE, DESKTOP, TABLET) met genoeg conversies over het venster voor een biedadvies. */

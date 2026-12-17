@@ -9,7 +9,7 @@
 import { bouwFeitenblad } from "./feitenblad";
 import { DOELVRAAG, koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import {
-  ACTIES_KOP, bronstatusRegel, cijferregelsVoorMeting, DIAGNOSES_KOP, kiesActies, MAX_ACTIES, MIN_ACTIES, NIET_DOEN_KOP, renderKlantFormat, STAPPEN_KOP, VRAGEN_KOP, WIE_MET_KLANT, WANNEER_KOP,
+  ACTIES_KOP, bronstatusRegel, KLANTVERSIE_KOP, cijferregelsVoorMeting, DIAGNOSES_KOP, kiesActies, MAX_ACTIES, MIN_ACTIES, NIET_DOEN_KOP, renderKlantFormat, STAPPEN_KOP, VRAGEN_KOP, WIE_MET_KLANT, WANNEER_KOP,
 } from "./format";
 import { berekendBovenaan, keurMaandrapport, MAX_SAMENVATTING_REGELS, SAMENVATTING_KOP } from "@/lib/analysis/maandrapport";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
@@ -61,9 +61,10 @@ check(`hooguit ${MAX_ACTIES}, de rest staat in het lot`, veel.rijen.length === M
 
 const cijferregels = ["- november 2026: kosten 28.758, 80,6 conversies, conversiewaarde 3.861, ROAS 0,13.", "- ROAS valt binnen de spreiding van de 12 maanden ervoor."];
 const md = renderKlantFormat({ cijferregels, diagnoses: D, acties: keuze, onbesprokenVerliesposten: onbesproken, blad });
-const samenvatting = md.slice(0, md.indexOf(ACTIES_KOP));
+// Jury maandrun 17 december 2026, verbeterpunt 10: de klantversie van één pagina staat bovenaan, dan de samenvatting.
+const samenvatting = md.slice(md.indexOf(SAMENVATTING_KOP), md.indexOf(ACTIES_KOP));
 const regels = samenvatting.split("\n").filter((x) => x.trim() && !x.startsWith("#"));
-check("de samenvatting staat eerst", md.startsWith(SAMENVATTING_KOP));
+check("de klantversie staat eerst, de samenvatting direct erna", md.startsWith(KLANTVERSIE_KOP) && md.indexOf(SAMENVATTING_KOP) > 0 && md.indexOf(SAMENVATTING_KOP) < md.indexOf(ACTIES_KOP));
 check(`samenvatting hooguit ${MAX_SAMENVATTING_REGELS} regels`, regels.length <= MAX_SAMENVATTING_REGELS && regels.length >= 4, String(regels.length));
 check("samenvatting: de verliesposten, en welke geen stap bespreekt", /verliesposten .*Alfa.*geen stap bespreekt .*Alfa/i.test(samenvatting), samenvatting);
 // C14: de meting is de hoofddiagnose, de verliesposten de tweede.

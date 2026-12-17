@@ -139,6 +139,11 @@ export interface KandidaatActie {
   bewijs: string[];
   /** Wie het doet; leeg is het bureau. */
   wie?: string;
+  /**
+   * Een vastgesteld mechanisme dat vóór de rest komt (jury maandrun 17 december 2026, verbeterpunt 5: de Catch-opzet):
+   * het format neemt hem altijd op en zet hem direct na de meting, in de top drie.
+   */
+  voorrang?: boolean;
 }
 
 export interface Diagnose {
@@ -163,6 +168,11 @@ export interface Diagnose {
   aanname?: string;
   /** Campagnes waar de diagnose over gaat (budget, aanbod, wijzigingen, verlies). */
   campagnes?: string[];
+  /**
+   * Het vastgestelde Catch-mechanisme (detector-catch.ts): de hoofdcampagnes die het verkeer kwijt zijn en de nieuwe
+   * campagnes op de hogere prioriteit. Een samenvoeging van die hoofdcampagnes wacht daarop.
+   */
+  catchOpzet?: { hoofd: string[]; nieuw: string[] };
   /** De afspraken met de klant (detector "afspraken"): de actiepoort en het format houden zich eraan. */
   afspraken?: Afspraak[];
   /** Alleen op de diagnose "meting": de twee meetlichten (vraag 1). */
@@ -211,4 +221,8 @@ export interface Wijzigingsfeit {
   campagne: string | null;
   soort: string;
   tekst: string;
+  /** Een statuswijziging: de nieuwe status (ENABLED, PAUSED, REMOVED); anders afwezig (wijziging-waarden.ts). */
+  statusNaar?: string | null;
+  /** Een budget- of statuswijziging: gaat voor bij de keuze van de feiten en in de toelichting van D10. */
+  voorrang?: boolean;
 }

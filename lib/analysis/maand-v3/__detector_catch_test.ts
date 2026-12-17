@@ -8,7 +8,7 @@
 import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import { catchMechanisme, catchParen, CATCH_VRAAG_KERN, merkWoorden } from "./detector-catch";
-import { kiesVragen } from "./format";
+import { kiesActies, kiesVragen, samenvoegenWachtOpCatch } from "./format";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { isGrens, schrijfGetal } from "./feit-render";
 import { CATCH, GAMMA, diagnoseContext, lfDiagnoseInvoer } from "./__lf_vorm";
@@ -75,12 +75,38 @@ check("tegenvoorbeeld: een campagne die al lang bestaat, is geen nieuwe opzet", 
   check("tegenvoorbeeld: een laag bod van een ANDERE campagne telt niet voor dit paar",
     catchMechanisme(paar, { strategieen, wijzigingen: wijzigingen.map((r) => ({ ...r, campaign_name: "Shopping Ander" })), catalogus }) === null);
   {
+    // Jury maandrun 17 december 2026, verbeterpunt 5: een hogere prioriteit plus een groot verlies door rang VAN DEZE
+    // CAMPAGNE (gemeten per campagne, anders dan low_manual_bids) is vastgesteld, ook zonder bod in de geschiedenis.
+    // Zonder hogere prioriteit blijft het een vraag, ook met low_manual_bids in de catalogus (review ronde 2).
+    const bladGelijk = bouwFeitenblad(hernoem(lfDiagnoseInvoer()));
+    const uGelijk = stelDiagnoses(bladGelijk, diagnoseContext({ strategieen: [strat(NIEUW, 0), strat(GAMMA, 0)], wijzigingen: [], catalogus }));
+    koppelDiagnoses(bladGelijk, uGelijk);
+    const ag = uGelijk.diagnoses.find((d) => d.regel === "S-02");
+    check("tegenvoorbeeld: gelijke prioriteit, geen bod: een vraag, ook met low_manual_bids en rangverlies",
+      !!ag && !/afgeknepen door de Catch-opzet/.test(ag.label) && !/Vastgesteld:/.test(ag.toelichting) && /Een vraag, geen oorzaak/.test(ag.toelichting), `${ag?.label} | ${ag?.zekerheid}`);
     const bladZonder = bouwFeitenblad(hernoem(lfDiagnoseInvoer()));
     const uZonder = stelDiagnoses(bladZonder, diagnoseContext({ strategieen, wijzigingen: [], catalogus }));
     koppelDiagnoses(bladZonder, uZonder);
     const az = uZonder.diagnoses.find((d) => d.regel === "S-02");
-    check("zonder bod van de campagne blijft het een vraag, ook met low_manual_bids in de catalogus",
-      !!az && !/afgeknepen door de Catch-opzet/.test(az.label) && !/Vastgesteld:/.test(az.toelichting) && /Een vraag, geen oorzaak/.test(az.toelichting), `${az?.label} | ${az?.zekerheid}`);
+    check("+ prioriteit 2 tegen 0 en >90% verloren op rang, zonder bod in de geschiedenis: vastgesteld",
+      !!az && /afgeknepen door de Catch-opzet/.test(az.label) && /Vastgesteld:/.test(az.toelichting) && /verliest \{[A-Z]+\d+:waarde\} van haar vertoningen op rang/.test(az.toelichting) && az.zekerheid === "hoog", `${az?.label} | ${az?.toelichting.slice(-300)}`);
+    check("+ met de vraag 'bewust?' vooraan", /Is dat bewust\?/.test(az?.gevolgen.vragen[0] ?? "") && (az?.gevolgen.vragen[0] ?? "").includes(CATCH_VRAAG_KERN), az?.gevolgen.vragen[0]);
+    const k0 = az?.gevolgen.kandidaatActies[0];
+    check("+ de actie: bod naar een realistische ondergrens of prioriteit gelijk, bijsturing met voorrang, waaromNuZo zonder verwijzing",
+      !!k0 && /realistische ondergrens/.test(k0.ingreep) && /prioriteit gelijk/.test(k0.ingreep) && k0.laag === "bijsturing" && k0.voorrang === true && !/\{[A-Z]+\d+/.test(k0.waaromNuZo) && />90%/.test(k0.waaromNuZo), JSON.stringify(k0));
+    check("+ de diagnose draagt de opzet (hoofd en nieuw)", az?.catchOpzet?.hoofd.includes(GAMMA) === true && az.catchOpzet.nieuw.includes(NIEUW));
+    // In de actietabel: in de top drie, ook als het model vijf eigen acties gaf.
+    const rec = (object: string, handeling: string) => ({ object, handeling, doel: "x", risico: "y", voorwaarde: "nu", beslisregel: "" }) as unknown as Parameters<typeof kiesActies>[0]["aanbevelingen"][number];
+    const vijf = [rec("Zoek Alfa", "Sluit de zoekterm 'gratis' uit in Zoek Alfa"), rec("Zoek Beta", "Verwijder de dubbele uitsluiting in Zoek Beta"), rec("Zoek Delta", "Herschrijf de zwakste advertentie in Zoek Delta"),
+      rec("Zoek Epsilon", "Voeg sitelinks toe aan Zoek Epsilon"), rec(`${GAMMA} + Shopping Ander`, `Voeg "${GAMMA}" en "Shopping Ander" samen onder één portfoliostrategie`)];
+    const keuze = kiesActies({ aanbevelingen: vijf, diagnoses: uZonder.diagnoses });
+    const plek = keuze.rijen.findIndex((r) => r.campagne === NIEUW && /realistische ondergrens/.test(r.ingreep));
+    check("+ de Catch-actie staat in de top drie van de tabel", plek >= 0 && plek < 3, keuze.rijen.map((r) => `${r.laag}: ${r.campagne}`).join(" | "));
+    const samen = kiesActies({ aanbevelingen: [vijf[0], vijf[4]], diagnoses: uZonder.diagnoses }).rijen.find((r) => /samen/.test(r.ingreep));
+    check("+ samenvoegen van de afgeknepen hoofdcampagne wacht op de Catch-opzet", !!samen && (/pas nadat de Catch-opzet is rechtgezet/.test(samen.wanneer) && samen.conflicten.some((c) => /Hangt af van de Catch-opzet/.test(c))), JSON.stringify(samen));
+    check("+ samenvoegWacht: een samenvoeging met de hoofdcampagne wacht", !!samenvoegenWachtOpCatch({ campagne: GAMMA, ingreep: `Voeg ${GAMMA} en Shopping Ander samen` }, uZonder.diagnoses));
+    check("- samenvoegWacht: een andere ingreep op dezelfde campagne wacht niet", samenvoegenWachtOpCatch({ campagne: GAMMA, ingreep: `Verhoog het bod van ${GAMMA}` }, uZonder.diagnoses) === null);
+    check("- samenvoegWacht: zonder vastgestelde opzet wacht niets", samenvoegenWachtOpCatch({ campagne: GAMMA, ingreep: `Voeg ${GAMMA} en Shopping Ander samen` }, uGelijk.diagnoses) === null);
   }
   const blad = bouwFeitenblad(hernoem(lfDiagnoseInvoer()));
   const u = stelDiagnoses(blad, diagnoseContext({ strategieen, wijzigingen, catalogus }));

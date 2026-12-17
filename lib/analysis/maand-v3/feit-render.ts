@@ -180,11 +180,13 @@ export function vulVerwijzingenIn(tekst: string, blad: FeitenBlad, opties: { jso
     if (bron) return veilig(bron.status === "afgekapt" ? `(${bron.bron} is niet volledig geladen)`
       : bron.status === "stand" ? `(${bron.tekst.split(":")[0]}: ${bron.standVan ? `stand van ${bron.standVan}` : "stand onbekend"})`
       : "(de brondata is niet consistent)");
-    // Een diagnose (blok B2) wordt zijn label; een wijziging zijn omschrijving. Beide zonder getallen.
+    // Een diagnose (blok B2) wordt zijn label (zonder getallen); een wijziging zijn omschrijving.
     const diagnose = blad.diagnoses?.find((d) => d.id === id);
     if (diagnose) return veilig(`(diagnose: ${diagnose.label})`);
     const wijziging = blad.wijzigingen?.find((w) => w.id === id);
-    if (wijziging) return veilig(wijziging.tekst);
+    // Jury maandrun 17 december 2026, verbeterpunt 6: een wijziging draagt nu haar oude en nieuwe waarde ("budget van
+    // US$ 80 naar US$ 120 per dag (+50%)"); de code schreef die, dus de cijferpoort laat ze zo door.
+    if (wijziging) { blad.ingevuld.set(wijziging.tekst, wijziging.id); return veilig(wijziging.tekst); }
     // Een klantfeit (KF1..) wordt zijn zin, zonder getallen (lib/memory/klantfeiten.ts, klantfeitTekst).
     const klantfeit = blad.klantfeiten?.find((k) => k.bladId === id);
     if (klantfeit) return veilig(`(klantfeit: ${klantfeit.tekst})`);

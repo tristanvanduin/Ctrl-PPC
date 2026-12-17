@@ -38,11 +38,15 @@ const groot: Camp = { naam: "Search Groot", type: "SEARCH", strategie: "MAXIMIZE
 
 // ── Vraag 12: de volgende stap na een budgetwijziging (P-feit) ──────────────
 {
+  // Jury maandrun 17 december 2026, verbeterpunt 6: de stap van de vorm is een VERLAGING (425 naar 65), en daarna is er
+  // geen "volgende stap van hooguit 20%". De regel van vraag 12 geldt voor een stap omhoog: hier een verhoging.
   const b = bouwFeitenblad(lfDiagnoseInvoer());
-  const u = stelDiagnoses(b, ctx());
+  const omhoog = { ...ctx().wijzigingen![0], old_value: "65", new_value: "75" };
+  const u = stelDiagnoses(b, ctx({ wijzigingen: [omhoog, ...ctx().wijzigingen!.slice(1)] }));
   koppelDiagnoses(b, u);
   const w = u.diagnoses.find((d) => d.detector === "wijzigingen");
   const p = u.periodes.find((x) => /volgende budget- of doelstap/.test(x.tekst));
+  check("- na de verlaging van de vorm: geen volgende stap", !stelDiagnoses(bouwFeitenblad(lfDiagnoseInvoer()), ctx()).periodes.some((x) => /volgende budget- of doelstap/.test(x.tekst)));
   // Review beslisbomen, punt 13: 1,5 week = 10,5 dagen, dus vanaf 12 december (dag 11), binnen de richtlijn (geen "risico").
   check("+ na de budgetwijziging van 1 december: vanaf 12 december binnen de richtlijn, ruim veilig vanaf 15 december, per campagne", !!p && /15 december 2026/.test(p.tekst) && /vanaf 12 december 2026 \(binnen de richtlijn/.test(p.tekst) && /"[^"]+" na de wijziging/.test(p.tekst) && !!w?.bewijs.includes(p.id), p?.tekst);
   const zonder = stelDiagnoses(bouwFeitenblad(lfDiagnoseInvoer()), ctx({ wijzigingen: [] }));

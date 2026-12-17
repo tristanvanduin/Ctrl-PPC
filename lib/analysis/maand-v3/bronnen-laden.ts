@@ -20,7 +20,7 @@ import { maandagVanWeek } from "@/lib/api/google-weekvensters";
 import { ontbreektTabel } from "@/lib/util/ontbrekende-tabel";
 import { productOphalenMislukt } from "@/lib/analysis/maand-dekking";
 import type { Afkapping } from "./feitenblad";
-import type { Niveau } from "@/lib/eval/cijfercontrole";
+import { maandPlus, type Niveau } from "@/lib/eval/cijfercontrole";
 import type { ProductdataStand } from "./detectoren-blok-c-data";
 
 type Rij = Record<string, unknown>;
@@ -208,6 +208,31 @@ export interface GelezenUurschema extends Gelezen {
    * venster (alleen het laatste).
    */
   beschikbaar: { van: string; tot: string; perMaand?: boolean } | null;
+  /**
+   * Jury maandrun 17 december 2026, verbeterpunt 8: de maandrijen van de laatste UURSCHEMA_MAANDEN maanden t/m de
+   * focusmaand (alleen de kolommen voor dag, uur, kosten, conversies en waarde). Over één maand haalt geen blok van dag
+   * en dagdeel de dertig conversies (92 conversies over 28 blokken), dus stond "te weinig data" bij voorbaat vast; over
+   * twaalf maanden kan er een dagdeeladvies komen, met de focusmaand als eigen kolom. Leeg: niet geladen of geen rijen.
+   */
+  jaar?: Rij[];
+  /** De eerste maand van `jaar` (YYYY-MM). */
+  jaarVan?: string;
+  /** De twaalf maanden konden niet gelezen worden (een leesfout, gelogd); `jaar` is dan leeg. */
+  jaarNietGelezen?: true;
+}
+
+/** Over hoeveel maanden (t/m de focusmaand) het uurschema voor een dagdeeladvies telt. Herkomst: jury maandrun 17 december 2026, verbeterpunt 8 ("uurschema over 12 maanden"). */
+export const UURSCHEMA_MAANDEN = 12;
+
+/**
+ * De maandrijen van het uurschema over UURSCHEMA_MAANDEN maanden t/m de focusmaand. Alleen rijen die precies één maand
+ * dekken (een oud totaal over een venster telt niet). Zuiver op de rijen; de lezer staat hieronder.
+ */
+export function uurschemaJaarRijen(rijen: readonly Rij[], van: string, focusMaand: string): Rij[] {
+  return rijen.filter((r) => {
+    const a = String(r.period_start ?? "").slice(0, 7), b = String(r.period_end ?? "").slice(0, 7);
+    return a !== "" && a === b && a >= van && a <= focusMaand;
+  });
 }
 
 /**
@@ -228,7 +253,20 @@ export async function laadUurschema(supabase: SupabaseClient, clientId: string, 
     "ads_ad_schedule_performance",
     { max },
   );
-  if (rijen.length > 0) return { data: rijen, afgekapt, past: true, beschikbaar: null };
+  // Verbeterpunt 8: de twaalf maanden erbij, met alleen de kolommen die de samenvatting per dag en dagdeel leest.
+  const jaarVan = maandPlus(focusMaand, -(UURSCHEMA_MAANDEN - 1));
+  const jaarGelezen = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_ad_schedule_performance").select("id, period_start, period_end, day_of_week, hour_of_day, cost, conversions, conversions_value").eq("client_id", clientId).gte("period_start", `${jaarVan}-01`).lte("period_end", tot).order("period_start").order("id").range(a, b),
+    "ads_ad_schedule_performance (twaalf maanden)",
+    { max: max * UURSCHEMA_MAANDEN },
+  ).then((x) => ({ ...x, fout: false }), (e: unknown) => {
+    // Review 17 december 2026, punt 6: niet stil. De stap valt terug op de sectie van de focusmaand; de log en het
+    // merkteken zeggen waarom het dagdeeladvies dan ontbreekt.
+    console.warn(`[maand] uurschema over ${UURSCHEMA_MAANDEN} maanden niet gelezen, terug naar de focusmaand: ${e instanceof Error ? e.message : String(e)}`);
+    return { rijen: [] as Rij[], afgekapt: false, fout: true };
+  });
+  const jaar = uurschemaJaarRijen(jaarGelezen.rijen, jaarVan, focusMaand);
+  if (rijen.length > 0) return { data: rijen, afgekapt: afgekapt || jaarGelezen.afgekapt, past: true, beschikbaar: null, jaar, jaarVan, ...(jaarGelezen.fout ? { jaarNietGelezen: true } : {}) };
   const laatste = await supabase.from("ads_ad_schedule_performance").select("period_start, period_end").eq("client_id", clientId).order("period_end", { ascending: false }).limit(1);
   const r = (laatste.data ?? [])[0] as Rij | undefined;
   if (!r || !r.period_start || !r.period_end) return { data: [], afgekapt: false, past: false, beschikbaar: null };

@@ -154,9 +154,9 @@ import { toPromptTable } from "@/lib/analysis/prompt-table";
 // Maandkwaliteit (maandrun Meubelvoorbeeld.com, 8 december 2026): reeks en jaar op jaar uit de
 // maandtabellen, voorberekende segmenten en rangordes, aanbevelingen uit de stapacties, keuring.
 import { analyseerMaandreeks, campagnetypeYoy, formatMaandreeksSectie, zoekImpressiesYoyFractie, type MaandbronRij } from "@/lib/analysis/maandreeks";
-import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, GEEN_WEEKDATA_BEHALVE_CAMPAGNE, regioSectie, productenGeaggregeerd, productStaartRegels, advertentiesGeaggregeerd, advertentieStaartRegels, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN, MAX_PRODUCTRIJEN_ALLE } from "@/lib/analysis/maand-segmenten";
+import { verspillendeTermenInFocusmaand, campagnesPerTerm, termenZonderConversies, rangordeRegel, zoektermTabel, zoekwoordenGeaggregeerd, zoekwoordTabel, matchtypeVergelijking, schemaSamenvatting, formatSchemaSectie, formatSchemaSectieJaar, apparaatDrempelSectie, apparatenMetAdvies, schemaBlokkenMetAdvies, laadZoektermenMaanden, GEEN_WEEKDATA_INSTRUCTIE, GEEN_WEEKDATA_BEHALVE_CAMPAGNE, regioSectie, productenGeaggregeerd, productStaartRegels, advertentiesGeaggregeerd, advertentieStaartRegels, PRODUCT_KOLOMMEN, MAX_PRODUCT_RIJEN, MAX_PRODUCTRIJEN_ALLE } from "@/lib/analysis/maand-segmenten";
 import { stap6ZonderData, shoppingKostenInMaand, ontbrekendeDimensies, ontbrekendUitVolledigheid, productOphalenMislukt, type Stap6Invoer } from "@/lib/analysis/maand-dekking";
-import { poortVoorAnalyse, bewaakUitvoer, metExtraOordeel } from "@/lib/sync/volledigheid-lezen";
+import { poortVoorAnalyse, bewaakUitvoer, bewaakOpgeslagen, metExtraOordeel } from "@/lib/sync/volledigheid-lezen";
 import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
 import { zoektermenJaarOpJaar } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
 import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
@@ -455,7 +455,7 @@ export function buildStep12RepairUserMessage(message: string, runningContext: st
 De vorige output voor stap 12 was leeg of niet parsebaar. Antwoord nu met EXACT één JSON-object conform het afgesproken schema.
 - Geen markdown code fence
 - Geen toelichting buiten JSON
-- Benoem alleen checkout als niet beschikbaar als checkout-data echt ontbreekt
+- Noem checkout niet als er geen checkout-data in de invoer staat
 - Laat schedule en network findings staan als daar data voor is
 
 ## Data beschikbaarheid voor deze stap
@@ -2682,6 +2682,10 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     // De volledigheid (lib/sync/volledigheid.ts, besluit eigenaar 11 december 2026): een automatische run wacht op een gat
     // dat de sync dicht; het Databasis-blok staat al in enrichment.dimensionAvailability.
     const volPoort = poortVoorAnalyse(enrichment.volledigheid, triggeredBy);
+    // Jury maandrun 17 december 2026, verbeterpunt 8: de tekstpoort ook over elke opgeslagen stap, het technische deel
+    // en structured_monthly_v2, niet alleen over het klantdocument. Leest enrichment.volledigheid bij elke aanroep (het
+    // oordeel over de zoektermen van vorig jaar komt er later bij).
+    const bewaakOpslag = (tekst: string): string => bewaakOpgeslagen(tekst, enrichment.volledigheid, "monthly");
     if (volPoort.weiger) {
       await markProgressUitgesteld(supabase, { jobId, reden: volPoort.weiger });
       return Response.json({ error: volPoort.weiger, uitgesteld: true }, { status: 409 });
@@ -3199,7 +3203,7 @@ ${runningContext}`,
             period_start: periodStart,
             period_end: periodEnd,
             section: stepName,
-            output: step.output,
+            output: bewaakOpslag(step.output),
             model_used: step.model,
             tokens_used: step.tokensUsed,
             step_number: stepNumber,
@@ -3529,7 +3533,7 @@ ${runningContext}`,
           period_start: periodStart,
           period_end: periodEnd,
           section: "Demand & Search Intelligence",
-          output: mergedStepOutput,
+          output: bewaakOpslag(mergedStepOutput),
           model_used: step7b.model,
           tokens_used: step7a.tokensUsed + step7b.tokensUsed + step7RepairTokens,
           step_number: 7,
@@ -3940,12 +3944,16 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
     // Per dag en dagdeel over ALLE uurcellen, met de echte periode in de kop en een minimum aantal
     // conversies per blok. De maandrun noemde één periode van veertien maanden "de laatste 2
     // maanden" en adviseerde "zondag +20%" op twee uurcellen.
+    // Jury maandrun 17 december 2026, verbeterpunt 8: over twaalf maanden met de focusmaand als eigen kolom, zodat een
+    // blok de dertig conversies kan halen; zonder maandrijen over twaalf maanden de sectie van de focusmaand.
     const scheduleSection = scheduleRes.past
-      ? formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]), undefined, analysisMonth)
+      ? (formatSchemaSectieJaar(scheduleRes.jaar ?? [], scheduleData as Record<string, unknown>[], { focusMaand: analysisMonth, van: scheduleRes.jaarVan ?? analysisMonth })
+        ?? formatSchemaSectie(schemaSamenvatting(scheduleData as Record<string, unknown>[]), undefined, analysisMonth))
       : `\n\n${uurschemaNietInPeriode(analysisMonth, scheduleRes.beschikbaar)}`;
+    // Verbeterpunt 8: zonder checkout-data geen zin erover (geen "niet beschikbaar" die het model overneemt).
     const checkoutSection = checkoutData.length > 0
       ? `\n\n## Checkout Funnel (laatste 3 maanden)\n\`\`\`\n${toPromptTable(checkoutData)}\n\`\`\``
-      : "\n\nGeen checkout funnel data beschikbaar.";
+      : "";
     // Het plaatsingenlek (video, Demand Gen, PMax; Display wordt niet per plaatsing gesynct): de plaatsingen van de focusmaand, de duurste bij naam en de staart als totaal.
     const plaatsingSection = `\n${plaatsingenSectie(plaatsingData as Record<string, unknown>[], analysisMonth, { afgekapt: plaatsingRes.afgekapt, leesfout: plaatsingRes.leesfout, campagneTypes: feitenblad.campagneTypes })}`;
     await runNarrativeStep(12, "Checkout, Schedule & Network Performance", `Analyseer checkout funnel, schedule en network performance (met de plaatsingen) voor client "${clientId}".${checkoutSection}${scheduleSection}${networkSection}${plaatsingSection}
@@ -4063,7 +4071,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         // pauze uit de maandtabel, niet uit de verwachte impact van het model.
         segmentAdvies: {
           apparaten: apparatenMetAdvies(deviceData as Record<string, unknown>[], analysisMonth),
-          schemaBlokken: schemaBlokkenMetAdvies(schemaSamenvatting(scheduleData as Record<string, unknown>[])),
+          // Verbeterpunt 8: het advies per blok rust op de twaalf maanden (dezelfde tabel als stap 12 kreeg).
+          schemaBlokken: schemaBlokkenMetAdvies(schemaSamenvatting((scheduleRes.jaar && scheduleRes.jaar.length > 0 ? scheduleRes.jaar : scheduleData) as Record<string, unknown>[])),
         },
         kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
         // Jury 12 december, fout b: een actie op producten krijgt alleen de kosten van die producten (focusmaand en lopende maand).
@@ -4176,7 +4185,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const technischBreuk = haalBreuktaalWeg(nabewerkMaandrapport([STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"), nabewerking), { ...k9Ctx, vrijeBlokken: ["samenvatting", "beursedities"] });
     const technischMarkdown = technischBreuk.tekst;
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [berekendBovenaan([googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort })].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort, verboden: new Set(diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden)) })].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.
@@ -4253,7 +4262,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const fullOutput = bewaakUitvoer(sanitizeOutput(structured.deliverable_markdown), enrichment.volledigheid, "monthly").tekst;
     // Het technische deel ook in structured_monthly_v2 (technisch_markdown): de PDF-export valideert en leest dat, want
     // het klantdocument heeft de koppen van final_sop en operating_detail niet meer (review ronde 3, B1).
-    const technischVoorOpslag = sanitizeOutput(zetBedragtekensOm(technischMarkdown, valuta));
+    const technischVoorOpslag = bewaakOpslag(sanitizeOutput(zetBedragtekensOm(technischMarkdown, valuta)));
 
     await updateProgressPhase(supabase, {
       jobId,
@@ -4444,7 +4453,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         period_start: periodStart,
         period_end: periodEnd,
         section: "structured_monthly_v2",
-        output: JSON.stringify({
+        output: bewaakOpslag(JSON.stringify({
           stats: {
             ...canonical.stats,
             curated_count: curatedFindings.length,
@@ -4494,7 +4503,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
           quality_gate: qualityGate,
           success_next_month: structured.success_next_month,
           what_is_not_the_problem: structured.what_is_not_the_problem,
-        }),
+        })),
         model_used: steps[0].model,
         tokens_used: 0,
         step_number: 0,

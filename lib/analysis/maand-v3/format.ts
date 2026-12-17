@@ -42,7 +42,7 @@
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__format_test.ts en __blok_c_regels_test.ts.
 
-import { MAX_SAMENVATTING_REGELS, STAP_ZONDER_VASTSTELLING } from "@/lib/analysis/maandrapport";
+import { KLANTVERSIE_KOP_RAPPORT, MAX_SAMENVATTING_REGELS, STAP_ZONDER_VASTSTELLING } from "@/lib/analysis/maandrapport";
 import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
 import { uitgesteldeAfspraak, verbodenActie, zodraAfspraak } from "@/lib/analysis/actiepoort";
 import type { FinalSopRecommendation } from "@/lib/analysis/monthly-structured";
@@ -142,10 +142,13 @@ export const wachtOpVoorwaarde = (k: Pick<KandidaatActie, "wanneer">): boolean =
 
 const ERNST: Record<Diagnose["uitkomst"], number> = { rood: 0, oranje: 1, groen: 2, niet_beoordeeld: 3 };
 const kort = (t: string, max = 160) => { const z = t.replace(/\s+/g, " ").trim(); return z.length > max ? `${z.slice(0, max - 1).trimEnd()}…` : z; };
-const cel = (t: string) => kort(t, 260).replace(/\|/g, "/");
+// Jury maandrun 17 december 2026, verbeterpunt 10: een "|" in een campagnenaam ESCAPEN, niet vervangen: "Shopping / IMG"
+// is in Google Ads niet terug te vinden. In een markdowntabel (GFM) toont "\|" een gewone "|".
+const pijp = (t: string) => t.replace(/\\?\|/g, "\\|");
+const cel = (t: string) => pijp(kort(t, 260));
 // De ingreep en het moment worden nooit afgekapt: "eerst per…" midden in een woord liet de lezer raden wat de actie was
 // (jury maandrun 11 december 2026, punt i). Liever een lange cel dan een halve actie.
-const celHeel = (t: string) => t.replace(/\s+/g, " ").trim().replace(/\|/g, "/");
+const celHeel = (t: string) => pijp(t.replace(/\s+/g, " ").trim());
 const eersteZin = (t: string) => (t.split(/(?<=[.!?])\s+/)[0] ?? t).trim();
 const gelijk = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -296,6 +299,15 @@ export function kiesActies(opts: {
       bron: a.bronstap ? `stap ${a.bronstap}${d ? `, ${d.id}` : ""}` : d ? d.id : "stapacties",
     });
   }
+  // Jury maandrun 17 december 2026, verbeterpunt 10: dezelfde ingreep op hetzelfde object staat er één keer (acties 2 en 4
+  // waren allebei "verwijder de uitsluiting 'office chair'" in dezelfde campagne).
+  {
+    const o = ontdubbelActies(rijen);
+    rijen.splice(0, rijen.length, ...o.rijen);
+    lot.push(...o.lot);
+  }
+  // En opruimwerk (hygiëne) krijgt een risico en een terugweg die bij opruimwerk passen, geen "een test kost budget".
+  for (let i = 0; i < rijen.length; i++) rijen[i] = metHygieneTeksten(rijen[i]);
   // Bij het aanvullen gaan de zetten van nu vóór een opbouw met een openstaande voorwaarde ("zodra de
   // meting groen is"): anders neemt PMax de plek van het ontleden van een verliespost (review C-a, punt 8).
   const kandidaten = opts.diagnoses
@@ -335,6 +347,18 @@ export function kiesActies(opts: {
     rijen.unshift(rij);
     lot.push(`${d.id} "${k.object}": toegevoegd bovenaan (laag meting)`);
   }
+  // Jury maandrun 17 december 2026, verbeterpunt 5: een vastgesteld mechanisme (de Catch-opzet) staat altijd in de tabel,
+  // direct na de meting: in de top drie, niet als aanvulling achteraan of in de overloop.
+  const voorrang = new Set<Actierij>();
+  for (const { d, k } of kandidaten.filter((x) => x.k.voorrang)) {
+    if (gedekt(k)) { for (const r of rijen) if (gelijk(r.campagne, k.object)) { voorrang.add(r); beschermd.add(r); } continue; }
+    if (!maakRuimte(`een vastgesteld mechanisme (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
+    const rij = naarRij(d, k);
+    beschermd.add(rij);
+    voorrang.add(rij);
+    rijen.push(rij);
+    lot.push(`${d.id} "${k.object}": toegevoegd met voorrang (vastgesteld mechanisme)`);
+  }
   // C3 (R13, T05): pauzeren of afschalen is nooit de enige remarketingactie. Staat er een afbouw van een
   // remarketingcampagne in de tabel, dan komt de opbouw erbij, ook boven het minimum en bij vijf in plaats
   // van een rij buiten de keten (maakRuimte); de afbouw zelf blijft staan, want juist het paar telt.
@@ -371,11 +395,14 @@ export function kiesActies(opts: {
   for (let i = 0; i < rijen.length; i++) {
     const r = legLangsEigenRegels(rijen[i], { verboden, naPiek, diagnoses: opts.diagnoses });
     if (beschermd.has(rijen[i])) beschermd.add(r.rij);
+    if (voorrang.has(rijen[i])) voorrang.add(r.rij);
     rijen[i] = r.rij;
     lot.push(...r.notities);
   }
   // C2: in de volgorde van de lagen; wat na de vijfde valt, is de latere laag.
-  const gesorteerd = sorteerOpLaag(rijen);
+  const opLaag = sorteerOpLaag(rijen);
+  // Voorrang direct na de meting (verbeterpunt 5).
+  const gesorteerd = [...opLaag.filter((r) => r.laag === "meting"), ...opLaag.filter((r) => r.laag !== "meting" && voorrang.has(r)), ...opLaag.filter((r) => r.laag !== "meting" && !voorrang.has(r))];
   for (const r of gesorteerd.slice(MAX_ACTIES)) lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): niet opgenomen, al ${MAX_ACTIES} acties (laag ${LAAG_NAAM[r.laag]})`);
   const gekozen = gesorteerd.slice(0, MAX_ACTIES);
   const wijzigingen = opts.diagnoses.filter((d) => d.detector === "wijzigingen" && d.uitkomst === "oranje");
@@ -393,9 +420,94 @@ export function kiesActies(opts: {
     if (metingIndex >= 0 && metingIndex !== i && (r.laag === "bijsturing" || r.laag === "structuur")) {
       conflicten.push(`Stuurt op de kolom Conversies, die actie ${metingIndex + 1} (meting) verandert: lees het effect niet over die overgang heen`);
     }
-    return { ...r, wanneer: na && !/\bna actie\b/i.test(r.wanneer) ? `${na}; ${r.wanneer}` : r.wanneer, conflicten: [...new Set(conflicten)] };
+    // Verbeterpunt 5: samenvoegen van campagnes die de Catch-opzet afknijpt, wacht op die opzet; hun cijfers zijn nu die
+    // van een campagne zonder haar verkeer.
+    const catchWacht = samenvoegenWachtOpCatch(r, opts.diagnoses);
+    if (catchWacht) conflicten.push(catchWacht.conflict);
+    const wanneer = na && !/\bna actie\b/i.test(r.wanneer) ? `${na}; ${r.wanneer}` : r.wanneer;
+    return { ...r, wanneer: catchWacht ? `${catchWacht.wanneer}; ${wanneer}` : wanneer, conflicten: [...new Set(conflicten)] };
   });
   return { rijen: uit, lot, geweigerd, vragen: [...new Set(biedVragen)] };
+}
+
+// ── De consistentiepoort van de acties (jury maandrun 17 december 2026, verbeterpunt 10) ─────────────────
+
+/** De soort ingreep, grof: twee acties van dezelfde soort op hetzelfde object zijn één actie. */
+const INGREEP_SOORTEN: ReadonlyArray<readonly [string, RegExp]> = [
+  ["uitsluiting weghalen", /\b(?:verwijder\w*|schrap\w*|ophef\w*|opheffen|hef\w*\s+op|haal\s+(?:\w+\s+){0,6}weg)\b[^.]*\b(?:negative\w*|negatie\w*|uitsluit\w*)|\b(?:negative\w*|negatie\w*|uitsluit\w*)\b[^.]*\b(?:verwijder\w*|opheffen|weghal\w*)\b/i],
+  // Review 17 december 2026, punt 7: niet elke "voeg ... uit"-zin; "sluit ... uit", of toevoegen MET een uitsluiting.
+  ["uitsluiting toevoegen", /\bsluit\w*\b[^.]*\buit\b|\bvoeg\w*\b[^.]*\b(?:negative\w*|negatie\w*|uitsluiting\w*)\b/i],
+  ["pauzeren", /\bpauzeer\w*|\bpauzeren\b/i],
+  ["samenvoegen", /\b(?:samenvoeg\w*|voeg\w*\s+(?:\w+\s+){0,6}samen|bundel\w*|portfoliostrategie)\b/i],
+  ["budget", /\bbudget\w*/i],
+  ["bod", /\bbod\b|\bbiedingen\b|\bbied\w*|\bCPC\b/i],
+  ["advertentie", /\badvertentie\w*|\bRSA\b/i],
+];
+export function ingreepSoort(t: string): string | null {
+  return INGREEP_SOORTEN.find(([, re]) => re.test(t))?.[0] ?? null;
+}
+/** De genoemde objecten in een ingreep: wat tussen aanhalingstekens staat (zoekwoorden, advertenties, campagnes). */
+function genoemdeObjecten(t: string): Set<string> {
+  return new Set([...t.matchAll(/['"‘’“”]([^'"‘’“”]{2,80})['"‘’“”]/g)].map((m) => m[1].trim().toLowerCase()));
+}
+
+/**
+ * Ontdubbelt de acties op campagne + object + ingreep: dezelfde campagne, dezelfde soort ingreep en een overlap in de
+ * genoemde objecten (of zonder objecten een gelijke tekst) is één actie. De rij met de meeste objecten blijft, op de plek
+ * van de eerste. Zuiver.
+ */
+export function ontdubbelActies<T extends Pick<Actierij, "campagne" | "ingreep">>(rijen: readonly T[]): { rijen: T[]; lot: string[] } {
+  const uit: T[] = [];
+  const lot: string[] = [];
+  const normaal = (s: string) => s.toLowerCase().replace(/[^a-z0-9à-ÿ ]+/g, " ").replace(/\s+/g, " ").trim();
+  // Review 17 december 2026, punt 7: de campagnenaam zelf tussen aanhalingstekens is geen gedeeld object (de campagne is
+  // al gelijk); anders werden twee verschillende bodacties die allebei de campagne citeren één actie.
+  const objecten = (r: T) => { const o = genoemdeObjecten(r.ingreep); o.delete(String(r.campagne ?? "").trim().toLowerCase()); return o; };
+  for (const r of rijen) {
+    const soort = ingreepSoort(r.ingreep);
+    const obj = objecten(r);
+    const i = uit.findIndex((x) => gelijk(x.campagne, r.campagne) && (normaal(x.ingreep) === normaal(r.ingreep)
+      || (!!soort && ingreepSoort(x.ingreep) === soort && [...objecten(x)].some((o) => obj.has(o)))));
+    if (i < 0) { uit.push(r); continue; }
+    const blijft = objecten(uit[i]).size >= obj.size ? uit[i] : r;
+    const weg = blijft === r ? uit[i] : r;
+    uit[i] = blijft;
+    lot.push(`"${kort(weg.ingreep, 80)}" (${weg.campagne}): weg, dezelfde ingreep als "${kort(blijft.ingreep, 80)}"`);
+  }
+  return { rijen: uit, lot };
+}
+
+/** De algemene risico- en terugwegzinnen van maand-aanbevelingen.ts (routeVoor): bij opruimwerk passen ze niet. */
+const ALGEMEEN_RISICO = /^(?:Een test kost budget zonder zekerheid dat hij rendeert\.|Te hard ingrijpen kan ook converterend verkeer afsnijden\.|Opschalen op een onbetrouwbare meting vergroot het verkeerde\.)$/;
+const ALGEMENE_TERUGWEG = /^(?:Zet de test op|Houd de ingreep op|Schaal .+ pas verder op)/;
+export const HYGIENE_RISICO = "Laag: opruimwerk, met één wijziging terug te draaien; het kost geen testbudget.";
+export const hygieneTerugweg = (campagne: string): string => `Kijk na een week in de zoektermen van ${campagne} of de bedoelde termen weer vertoond worden en er geen ongewenst verkeer bijkomt; zo niet, zet de wijziging terug.`;
+
+/** Een hygiëne-actie met de algemene test-risicozin of test-terugweg krijgt die van opruimwerk. Zuiver. */
+export function metHygieneTeksten<T extends Pick<Actierij, "laag" | "risico" | "bijMislukking" | "campagne">>(r: T): T {
+  if (r.laag !== "hygiene") return r;
+  return {
+    ...r,
+    risico: ALGEMEEN_RISICO.test(r.risico.trim()) || !r.risico.trim() ? HYGIENE_RISICO : r.risico,
+    bijMislukking: ALGEMENE_TERUGWEG.test(r.bijMislukking.trim()) || !r.bijMislukking.trim() ? hygieneTerugweg(r.campagne) : r.bijMislukking,
+  };
+}
+
+const SAMENVOEGEN = /\b(?:samenvoeg\w*|voeg\w*\s+(?:\w+\s+){0,6}samen|bundel\w*|portfoliostrategie|consolid\w*)\b/i;
+
+/**
+ * Een samenvoeging die een hoofdcampagne van een vastgestelde Catch-opzet raakt (diagnose met catchOpzet): wacht tot die
+ * opzet is rechtgezet. Null als de rij geen samenvoeging is of geen van die campagnes raakt. Zuiver.
+ */
+export function samenvoegenWachtOpCatch(r: Pick<Actierij, "campagne" | "ingreep">, diagnoses: readonly Diagnose[]): { wanneer: string; conflict: string } | null {
+  if (!SAMENVOEGEN.test(r.ingreep)) return null;
+  const tekst = `${r.campagne} ${r.ingreep}`.toLowerCase();
+  const hoofd = diagnoses.flatMap((d) => d.catchOpzet?.hoofd ?? []).filter((h) => tekst.includes(h.toLowerCase()));
+  if (hoofd.length === 0) return null;
+  return {
+    wanneer: "pas nadat de Catch-opzet is rechtgezet of als bewust bevestigd",
+    conflict: `Hangt af van de Catch-opzet: ${hoofd.map((h) => `"${h}"`).join(", ")} verliest nu verkeer aan een campagne op een hogere prioriteit; eerst die vraag, dan pas samenvoegen`,
+  };
 }
 
 /**
@@ -432,9 +544,33 @@ export function alsMoment(t: string): string {
  * ingreep die nu kan); een rij zonder enig moment is "Niet gepland", geen "Nu" (review ronde 3, klein 5). Alleen een rij
  * met het meetvenster krijgt het merkteken: de voetnoot geldt niet voor een meetactie zonder die regel.
  */
+const MAANDNUMMER: Record<string, number> = { januari: 1, februari: 2, maart: 3, april: 4, mei: 5, juni: 6, juli: 7, augustus: 8, september: 9, oktober: 10, november: 11, december: 12 };
+const DATUM_IN_TEKST = new RegExp(String.raw`\b(\d{1,2})\s+(${MAANDNAAM})\s+(\d{4})\b`, "gi");
+
+/**
+ * Eén datum per actie (jury maandrun 17 december 2026, verbeterpunt 10): "pas na de meetfix en niet vóór 30 december
+ * 2026, en na 14 dagen naast de oude actie" in één cel wordt "vanaf <de laatste datum>" (met "na de meetfix" als die
+ * voorwaarde erin staat). De volledige zin staat in de bijlage. Met hoogstens één datum: ongewijzigd. Zuiver.
+ */
+export function eenDatum(t: string): string {
+  const data = [...t.matchAll(DATUM_IN_TEKST)].map((m) => ({
+    tekst: m[0], sleutel: Number(m[3]) * 10_000 + MAANDNUMMER[m[2].toLowerCase()] * 100 + Number(m[1]),
+    // Review 17 december 2026, punt 5: "uiterlijk X" is een deadline, geen startdatum.
+    deadline: /\b(?:uiterlijk|vóór|voor|tot|op\s+zijn\s+laatst)\s*$/i.test(t.slice(0, m.index)) && !/\bniet\s+(?:vóór|voor)\s*$/i.test(t.slice(0, m.index)),
+  }));
+  if (new Set(data.map((d) => d.sleutel)).size < 2) return t;
+  // Benoemde controlemomenten ("verkeer vanaf A, conversies vanaf B"): elk moment is een eigen controle, laten staan.
+  if (new RegExp(String.raw`^\s*\w+\s+vanaf\s+${DATUM_IN_TEKST.source}(?:\s*[,;]\s*(?:en\s+)?\w+\s+vanaf\s+${DATUM_IN_TEKST.source})+\s*$`, "i").test(t)) return t;
+  const start = data.filter((d) => !d.deadline).sort((a, b) => b.sleutel - a.sleutel)[0];
+  const eind = data.filter((d) => d.deadline).sort((a, b) => a.sleutel - b.sleutel)[0];
+  const na = /meetfix/i.test(t) ? " (na de meetfix)" : "";
+  if (!start) return `uiterlijk ${eind.tekst}${na}`;
+  return `vanaf ${start.tekst}${na}${eind && eind.sleutel > start.sleutel ? `, uiterlijk ${eind.tekst}` : ""}`;
+}
+
 function wanneerCel(t: string): string {
   const metVenster = new RegExp(MEETVENSTER_ZIN.source).test(t);
-  const rest = t.replace(MEETVENSTER_ZIN, " ").trim().replace(/[;,]\s*$/, "").trim();
+  const rest = eenDatum(t.replace(MEETVENSTER_ZIN, " ").trim().replace(/[;,]\s*$/, "").trim());
   if (!metVenster) return rest || "Niet gepland";
   return `${rest || "Nu"} ${MEETVENSTER_MERK}`;
 }
@@ -518,15 +654,81 @@ const APPARAAT_OF_ROAS = /\b(?:desktop|mobiel\w*|mobile|tablet\w*|apparaat\w*|ap
  * in de actietabel, langs de actiepoort), en bij een rode meting zonder apparaat- of ROAS-oordeel. Leeg als er niets
  * overblijft.
  */
-export function stapAlineaTekst(t: string, opties: { metingRood?: boolean } = {}): string {
+export function stapAlineaTekst(t: string, opties: { metingRood?: boolean; verboden?: ReadonlySet<string> } = {}): string {
   let tekst = klantTekst(t);
   for (const [patroon, woord] of KLANTWOORDEN) tekst = tekst.replace(patroon, woord);
   const zinnen = tekst.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/).filter((z) => z.trim() !== "");
   return zinnen
     .filter((z) => !ADVIESZIN.test(z))
     .filter((z) => !(opties.metingRood && APPARAAT_OF_ROAS.test(z)))
+    .map((z) => zinZonderBewustNiet(z, opties.verboden))
+    .filter((z): z is string => z !== null)
     .join(" ")
     .trim();
+}
+
+/**
+ * De consistentiepoort van de stapteksten en kansen (jury maandrun 17 december 2026, verbeterpunt 10): een zin die een
+ * OORDEEL geeft op wat "Wat we nu bewust niet doen" uitsluit. Stap 1 schreef "converteerde zeer efficiënt op een CPA
+ * van ..." terwijl de lijst zei "Geen oordeel op conversies, kosten per conversie of ROAS" (de CPA was vooral leads).
+ * Een beschrijving zonder oordeel ("de CPA was X") blijft; een oordeel op gemeten VERKOPEN ook (een andere kolom).
+ */
+const CONVERSIEMAAT = /\bCPA\b|\bCPL\b|kosten per conversie|\bconversieratio\b|\bconverteerde\b|\bconverteert\b/i;
+const ROASMAAT = /\bROAS\b/i;
+// Review 17 december 2026, punt 3: smaller dan eerst. "best\w*" ving "bestedingen", "goed\w*" ook "goedkoper" en "goed
+// meetbaar", en "sterk" ook een beweging ("steeg sterk van X naar Y"): dat zijn beschrijvingen, geen oordeel.
+const BEWEGING = String.raw`(?:steeg|stegen|stijgt|stijgen|gestegen|daalde|daalden|daalt|dalen|gedaald|groeide|groeiden|groeit|gegroeid|nam|namen|neemt|toegenomen|afgenomen|liep|liepen|loopt|veranderde|wisselde|schommelde)`;
+const OORDEEL = new RegExp(String.raw`\b(?:effici[eë]nt\w*|(?<!\b${BEWEGING}\s+(?:\w+\s+)?)(?:sterk|sterke|sterker|sterkst\w*|zwak|zwakke|zwakker|zwakst\w*)|goed(?:e|er|ere|ste)?(?!\s+(?:meetbaar|te\s+(?:meten|zien|volgen)|zichtbaar|gemeten|bijgehouden))|beste|best\s+(?:presterend|converterend)\w*|slecht\w*|uitstekend\w*|rendabel\w*|winstgevend\w*|verlieslatend\w*|te\s+hoog|te\s+laag|presteer\w*|presteert|onder(?:presteer\w*|maats\w*)|bovengemiddeld\w*|ondergemiddeld\w*|gezond\w*|ongezond\w*)\b`, "i");
+const OP_VERKOPEN = /\bop\s+(?:gemeten\s+)?verkopen\b|\bper\s+verkoop\b/i;
+export function tegenBewustNiet(zin: string, verboden: ReadonlySet<string> | undefined): boolean {
+  if (!verboden || verboden.size === 0 || !OORDEEL.test(zin) || OP_VERKOPEN.test(zin)) return false;
+  if (verboden.has("geen_conversieoordeel") && (CONVERSIEMAAT.test(zin) || ROASMAAT.test(zin))) return true;
+  if ((verboden.has("geen_roas_advies") || verboden.has("geen_roas_als_rendement") || verboden.has("geen_roas_per_maand")) && ROASMAAT.test(zin)) return true;
+  if (verboden.has("geen_account_cpa_als_kostprijs") && CONVERSIEMAAT.test(zin) && /\bverkoop\b|\border\b|\bkostprijs\b/i.test(zin)) return true;
+  return false;
+}
+
+/**
+ * Een oordeelsbijwoord achter een conversiewerkwoord ("converteerde [campagne] zeer efficiënt op een CPA van X") valt weg; de
+ * beschrijving ("converteerde op een CPA van X") blijft. Review 17 december 2026, punt 3: anders ging met de lof ook een
+ * feit uit dezelfde zin weg ("verloor 70,8% vertoningsaandeel door zijn budgetbeperking").
+ */
+const LOF_NA_CONVERTEREN = /\b(convert\w+(?:\s+[^.;,()]{1,80}?)??)\s+(?:(?:zeer|erg|heel|bijzonder|uiterst|relatief|opvallend|bovengemiddeld)\s+)?(?:effici[eë]nt|sterk|goed|uitstekend|slecht|zwak)(?=\s+(?:op|met|tegen|bij)\b)/gi;
+
+/**
+ * Een zin tegen "bewust niet", zo klein mogelijk ingegrepen (review 17 december 2026, punt 3): eerst het oordeelsbijwoord
+ * weg (LOF_NA_CONVERTEREN); dan per deel tussen puntkomma's; een bijzin met "terwijl" die zelf geen oordeel geeft, blijft
+ * als "Verder geldt dat ...". Null als er niets overblijft. Zuiver.
+ */
+export function zinZonderBewustNiet(zin: string, verboden: ReadonlySet<string> | undefined): string | null {
+  if (!tegenBewustNiet(zin, verboden)) return zin;
+  const zacht = zin.replace(LOF_NA_CONVERTEREN, "$1");
+  if (!tegenBewustNiet(zacht, verboden)) return zacht;
+  const delen = zacht.split(/;\s+/);
+  const houd: string[] = [];
+  for (const deel of delen) {
+    if (!tegenBewustNiet(deel, verboden)) { houd.push(deel); continue; }
+    const m = /^(.*?),\s+terwijl\s+(.+)$/.exec(deel);
+    if (m && !tegenBewustNiet(m[2], verboden)) houd.push(`Verder geldt dat ${m[2]}`);
+  }
+  if (houd.length === 0) return null;
+  const tekst = houd.join("; ").trim();
+  const metHoofdletter = tekst.charAt(0).toUpperCase() + tekst.slice(1);
+  return /[.!?]$/.test(metHoofdletter) ? metHoofdletter : `${metHoofdletter}.`;
+}
+
+/**
+ * De kansen tegen "bewust niet": een kansregel (een genummerd punt) met een oordeel dat de lijst uitsluit, valt weg. Een
+ * kans op gemeten verkopen ("ROAS op verkopen") blijft: die leest een andere kolom dan de kolom Conversies. Zuiver.
+ */
+export function kansenTegenBewustNiet(kansen: string, verboden: ReadonlySet<string>): { tekst: string; weg: string[] } {
+  const weg: string[] = [];
+  const regels = kansen.split("\n").filter((r) => {
+    if (!/^\s*\d+\.\s/.test(r) || !tegenBewustNiet(r, verboden)) return true;
+    weg.push(r.trim());
+    return false;
+  });
+  return { tekst: regels.join("\n"), weg };
 }
 
 const STAP_NAAM_NL: Record<number, string> = {
@@ -538,7 +740,7 @@ const STAP_NAAM_NL: Record<number, string> = {
  * Per stap één Nederlandse alinea voor het klantdocument: de conclusie van de stap (al door de cijferpoort), of bij een
  * stap zonder data dat er geen data was. Geen Engelse sjabloonkoppen, geen "null", geen sleutels (klantTekst).
  */
-export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepName: string; step_conclusion?: string | null; narrative?: string | null; zonderData?: boolean }>, opties: { metingRood?: boolean } = {}): string {
+export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepName: string; step_conclusion?: string | null; narrative?: string | null; zonderData?: boolean }>, opties: { metingRood?: boolean; verboden?: ReadonlySet<string> } = {}): string {
   const regels = stappen.filter((s) => s.stepNumber !== 13).map((s) => {
     const naam = STAP_NAAM_NL[s.stepNumber] ?? s.stepName;
     // Zonder conclusie de eerste twee zinnen van het verhaal van de stap (ook al door de cijferpoort). Advies en, bij een
@@ -562,6 +764,8 @@ export function actiesUitgewerkt(rijen: readonly Actierij[], vragen: readonly st
     ...rijen.flatMap((r, i) => [
       `**${i + 1}. ${kort(r.campagne, 120)}**: ${r.ingreep.replace(/\s+/g, " ").trim()}`,
       `- Laag: ${LAAG_NAAM[r.laag]}.`,
+      // Verbeterpunt 10: de tabel toont één datum; de volledige voorwaarde staat hier.
+      ...(eenDatum(r.wanneer.replace(MEETVENSTER_ZIN, " ").trim()) !== r.wanneer.replace(MEETVENSTER_ZIN, " ").trim() ? [`- Wanneer precies: ${zonderRegelcodes(r.wanneer.replace(MEETVENSTER_ZIN, " ").replace(/\s+/g, " ").trim())}.`.replace(/\.\.$/, ".")] : []),
       `- Waarom het nu zo is: ${kort(waaromNuTekst(r, vragen), 260)}.`.replace(/\.\.$/, "."),
       `- Conflicten: ${r.conflicten.length > 0 ? r.conflicten.map((c) => kort(zonderRegelcodes(c), 220)).join("; ") : "geen bekend conflict"}.`.replace(/\.\.$/, "."),
       `- Bij succes: ${r.bijSucces && gelijk(r.bijSucces, r.verwachtEffect) ? "het verwachte effect uit de tabel" : kort(r.bijSucces || "niet genoemd", 260)}.`.replace(/\.\.$/, "."),
@@ -577,7 +781,7 @@ export function actiesUitgewerkt(rijen: readonly Actierij[], vragen: readonly st
  * budget, wijzigingen, de orderwaarde naast de CPA (C7), de opbouw van remarketing (C3), naam tegen
  * inhoud (C13), wat ontbreekt (PMax) en als laatste de uitsluitingen (C4: opruimwerk, een bijzaak).
  */
-const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "bieden", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "orderwaarde", "productdata", "remarketing", "overlap", "pmax", "uitsluitingen"];
+const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "bieden", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "afspraken", "orderwaarde", "productdata", "remarketing", "overlap", "pmax", "uitsluitingen"];
 
 /**
  * C14: welke detectoren een hoofddiagnose mogen geven, in volgorde (de meting eerst, dan de
@@ -654,11 +858,12 @@ export const NIET_DOEN_KOP = "## Wat we nu bewust niet doen";
 /** De verboden die een handeling uitsluiten, in klanttaal; woordregels (breuk, leerfase) staan er niet in. */
 const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
   // Eigenaar, vraag 1 (10 dec 2026): de telling kapot is iets anders dan de waarde kapot.
-  geen_conversieoordeel: "Geen oordeel op conversies, kosten per conversie of ROAS: de telling van de conversies is nu niet betrouwbaar; eerst de meetfix (A-01).",
+  // Verbeterpunt 10: de grens precies, zodat een rangorde op GEMETEN VERKOPEN (de kansen) er niet tegenin gaat.
+  geen_conversieoordeel: "Geen oordeel op de kolom Conversies (conversies, kosten per conversie of ROAS daaruit): die telling is nu niet betrouwbaar; eerst de meetfix (A-01). Een rangorde op gemeten verkopen is iets anders.",
   geen_roas_advies: "Geen ROAS-doel en geen advies op ROAS: de conversiewaarde is nu geen bruikbare stuurmaat (A-01).",
   geen_roas_per_maand: "De ROAS niet per maand beoordelen: de waardemeting is niet betrouwbaar genoeg; alleen als richting over minstens drie maanden. Kosten per conversie en aantallen mogen wel (A-01).",
   geen_waardebieden_advies: "Niet overstappen op waardebieden (Doel-ROAS, maximale conversiewaarde) zolang de meting niet klopt (A-01, A-06).",
-  geen_roas_als_rendement: "ROAS niet als rendement lezen: de kolom Conversies telt leads, geen verkopen (L-01).",
+  geen_roas_als_rendement: "De ROAS uit de kolom Conversies niet als rendement lezen: die kolom telt leads, geen verkopen (L-01).",
   geen_opschalen_op_leadkolom: "Niet opschalen op het aantal conversies zolang leads en verkopen niet gescheiden zijn (A-13).",
   geen_account_cpa_als_kostprijs: "De kosten per conversie van het account niet als kostprijs per verkoop gebruiken: het account is gemengd (G-01).",
   geen_strategiewissel_in_piek: "Geen biedstrategie of primaire conversieactie wijzigen in de piek (A-11).",
@@ -833,6 +1038,37 @@ export function modelveldenKlantFormat(invoer: Pick<KlantFormatInvoer, "acties" 
   ].filter((t) => t.trim() !== "");
 }
 
+export const KLANTVERSIE_KOP = KLANTVERSIE_KOP_RAPPORT;
+/** Eén pagina: hoogstens zoveel tekens (ongeveer 350 woorden). Herkomst: jury maandrun 17 december 2026, verbeterpunt 10 ("een klantversie van één pagina"); eigen afleiding van de lengte. */
+export const KLANTVERSIE_MAX_TEKENS = 2600;
+export const KLANTVERSIE_SLOT = "_Hieronder het werkdocument met de onderbouwing, de bijlagen en de diagnoses._";
+
+/**
+ * De klantversie (jury maandrun 17 december 2026, verbeterpunt 10: het stuk was 48 KB met interne codes): hoogstens vier
+ * regels uit de samenvatting, de eerste drie acties met één datum, de eerste drie vragen, en nooit langer dan
+ * KLANTVERSIE_MAX_TEKENS; wat niet past, valt van achteren weg (de vragen eerst). Zuiver.
+ */
+export function klantversie(opts: { samenvatting: readonly string[]; acties: readonly Actierij[]; vragen: readonly string[] }): string {
+  const kern = opts.samenvatting.slice(0, 4).map((r) => `- ${kort(r.replace(/^-\s*/, ""), 300)}`);
+  const acties = opts.acties.slice(0, 3).map((r, i) => `${i + 1}. **${r.campagne}**: ${kort(zonderRegelcodes(r.ingreep.replace(/\s+/g, " ").trim()), 180)} (${wanneerCel(r.wanneer).replace(` ${MEETVENSTER_MERK}`, "")})`);
+  const vragen = opts.vragen.slice(0, 3).map((q, i) => `${i + 1}. ${kort(q, 220)}`);
+  const bouw = (v: string[], a: string[], k: string[]) => [
+    KLANTVERSIE_KOP, "", ...k,
+    ...(a.length > 0 ? ["", "**Wat we gaan doen**", ...a] : []),
+    ...(v.length > 0 ? ["", "**Wat we van u willen weten**", ...v] : []),
+    "", KLANTVERSIE_SLOT,
+  ].join("\n");
+  let [v, a, k] = [vragen, acties, kern];
+  let tekst = bouw(v, a, k);
+  while (tekst.length > KLANTVERSIE_MAX_TEKENS && (v.length + a.length + k.length) > 1) {
+    if (v.length > 0) v = v.slice(0, -1);
+    else if (k.length > 1) k = k.slice(0, -1);
+    else a = a.slice(0, -1);
+    tekst = bouw(v, a, k);
+  }
+  return tekst;
+}
+
 export const EVALUEREN_KOP = "## Eerst evalueren (recente eigen wijzigingen)";
 
 /** De evaluatiepunten, één per wijziging, met wat er voorgesteld was en waarom dat nu niet gebeurt. */
@@ -852,8 +1088,14 @@ export function evaluatieSectie(punten: KlantFormatInvoer["evaluatiepunten"]): s
 const CODE = String.raw`(?:[A-Z]{1,2}-\d{2}|D\d{1,2}|R\d{1,2}|C\d{1,2}[a-z]?|T\d{2}|[1-9][a-e]|vraag \d{1,2}(?: \([A-C]\))?|[a-z]+(?:_[a-z]+)+)`;
 const CODEGROEP = new RegExp(String.raw`\s*\((?:${CODE})(?:\s*[,;:]\s*(?:${CODE}))*\)`, "g");
 const CODE_ACHTER = new RegExp(String.raw`\s*\((?:${CODE})(?:\s*[,;]\s*(?:${CODE}))*:\s*`, "g");
+/** Een code achter tekst binnen haakjes: "(onder vijftien conversies per maand, 8c)" wordt "(onder ... per maand)". */
+const CODE_NA = new RegExp(String.raw`\s*[,;]\s*(?:${CODE})(?:\s*[,;]\s*(?:${CODE}))*(?=\))`, "g");
+/** De lettercodes van het accounttype achter een omschrijving: "(L)", "(S)", "(G)", "(P)" (jury 17 december, punt 10). */
+const LETTERCODE = /\s\((?:[LSGPOM])\)(?=[\s,.;:]|$)/g;
+/** Een verwijzing naar een diagnosenummer in lopende tekst: "zie D3", "(diagnose D10)". */
+const DIAGNOSE_VERWIJZING = /\s*\((?:zie\s+)?(?:diagnose\s+)?D\d{1,2}\)|\b(?:zie\s+)(?:diagnose\s+)?D\d{1,2}\b/g;
 export function zonderRegelcodes(t: string): string {
-  return t.replace(CODEGROEP, "").replace(CODE_ACHTER, " (");
+  return t.replace(CODEGROEP, "").replace(CODE_ACHTER, " (").replace(CODE_NA, "").replace(LETTERCODE, "").replace(DIAGNOSE_VERWIJZING, "");
 }
 
 /**
@@ -900,21 +1142,28 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   const { vragen, overloop } = kiesVragen(invoer.diagnoses, [...(invoer.vasteVragen ?? []), ...(invoer.acties.vragen ?? [])]);
   const nietGezien = invoer.diagnoses.filter((d) => d.uitkomst === "niet_beoordeeld" && d.redenNietBeoordeeld && !d.aanname);
   const tekst = (t: string) => vulVerwijzingenIn(t, invoer.blad).tekst;
+  // Verbeterpunt 10: de kansen tegen de eigen lijst "bewust niet".
+  const verbodenAlle = new Set(invoer.diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden));
+  const kansenPoort = invoer.kansen ? kansenTegenBewustNiet(invoer.kansen, verbodenAlle) : { tekst: "", weg: [] };
+  const kansenTekst = kansenPoort.tekst.split("\n").some((r) => /^\s*\d+\.\s/.test(r)) ? kansenPoort.tekst : "";
   const bijlage = [
     DIAGNOSES_KOP, "",
     // Ronde 3: zonder de kolom met de regelcode (A-01, S-02): bureautaal (jury 11 december, verbeterpunt 6).
     "| Nr | Oordeel | Diagnose | Onderbouwing |",
     "|---|---|---|---|",
-    ...invoer.diagnoses.map((d) => `| ${d.id} | ${UITKOMST_LABEL[d.uitkomst]} | ${cel(klantTekst(d.label))} | ${klantTekst(tekst(d.uitkomst === "niet_beoordeeld" ? d.redenNietBeoordeeld ?? "" : d.toelichting)).replace(/\|/g, "/").replace(/\s+/g, " ").trim()} |`),
+    ...invoer.diagnoses.map((d) => `| ${d.id} | ${UITKOMST_LABEL[d.uitkomst]} | ${cel(klantTekst(d.label))} | ${pijp(klantTekst(tekst(d.uitkomst === "niet_beoordeeld" ? d.redenNietBeoordeeld ?? "" : d.toelichting)).replace(/\s+/g, " ").trim())} |`),
     ...(invoer.acties.lot.length > 0 ? ["", "Keuze van de acties:", ...invoer.acties.lot.map((l) => `- ${klantTekst(l)}`)] : []),
+    ...(kansenPoort.weg.length > 0 ? ["", "Kansen weggelaten (een oordeel dat \"bewust niet\" uitsluit):", ...kansenPoort.weg.map((r) => `- ${klantTekst(r.replace(/^\s*\d+\.\s*/, ""))}`)] : []),
     ...(overloop.length > 0 ? ["", `Vragen die niet in de ${MAX_VRAGEN} pasten:`, ...overloop.map((q) => `- ${q}`)] : []),
     ...(nietDoenAlle.length > MAX_NIET_DOEN ? ["", "Ook bewust niet (pasten niet in de lijst bovenaan):", ...nietDoenAlle.slice(MAX_NIET_DOEN).map(zonderRegelcodes)] : []),
   ];
   return [
+    // Verbeterpunt 10: een klantversie van hoogstens één pagina bovenaan; daaronder het werkdocument.
+    klantversie({ samenvatting: zonderRegelcodes(samenvatting.join("\n")).split("\n").filter((r) => r.startsWith("- ")), acties: invoer.acties.rijen, vragen }),
     zonderRegelcodes(samenvatting.join("\n")),
     actieTabel(invoer.acties.rijen.map((r) => ({ ...r, waarom: zonderRegelcodes(r.waarom), wanneer: zonderRegelcodes(r.wanneer), risico: zonderRegelcodes(r.risico) }))),
     evaluatieSectie(invoer.evaluatiepunten),
-    invoer.kansen ? zonderRegelcodes(invoer.kansen) : "",
+    kansenTekst ? zonderRegelcodes(kansenTekst) : "",
     nietDoen.length > 0 ? [NIET_DOEN_KOP, "", ...nietDoen.map(zonderRegelcodes)].join("\n") : "",
     vragen.length > 0 ? [VRAGEN_KOP, "", ...vragen.map((q, i) => `${i + 1}. ${q}`)].join("\n") : "",
     // De reden kan een verwijzing dragen (S-01: het aandeel van Shopping, {T3}): ingevuld, zoals in de bijlage.
