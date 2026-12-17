@@ -2624,6 +2624,9 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       conversieacties: conversieRes.acties ? conversieactiesUitRijen(conversieRes.acties, conversieRes.maanden, { focusMaand: analysisMonth }) : null,
       // Beslisbomen (eigenaar, vraag 4): gebruiken alle campagnes dezelfde conversieacties? Null zonder migratie 127.
       conversieactieMaanden: conversieRes.maanden ?? null,
+      // Jury 17 december: de categorie per actie (verkoop of lead) en het terugkijkvenster; de weken voor de batchimport.
+      conversieactieCategorieen: conversieRes.acties ?? null,
+      accountWeken: weeklyData as Record<string, unknown>[],
       productdata: productDimensiesRes.error ? null : productStand,
       // Pakket 1 (migratie 135): de meetinstellingen (auto-tagging, conversiemeting) en de doelgroeplijsten; null = niet gemeten.
       accountInstellingen: syncStand.accountInstellingen,
@@ -4059,6 +4062,12 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         // Jury 12 december, fout b: een actie op producten krijgt alleen de kosten van die producten (focusmaand en lopende maand).
         productKosten: productKostenUit(enrichedProductData as Record<string, unknown>[], analysisMonth, lopendeProductRijen),
         focusMaand: analysisMonth,
+        // Jury 17 december, fout e: de concrete meetactie van de meetdiagnose ("waarde bruikbaar, telling gemengd").
+        meetcontrole: (() => {
+          const m = diagnoses.find((d) => d.detector === "meting" && d.waardeUitVerkopenSinds);
+          const a = m?.gevolgen.kandidaatActies.find((k) => k.laag === "meting");
+          return a ? { handeling: a.ingreep, doel: a.bijSucces } : null;
+        })(),
         stapactieLijst,
         keurActie: (actie) => keurActie(actie, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent }),
       },

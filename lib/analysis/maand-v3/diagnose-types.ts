@@ -172,6 +172,12 @@ export interface Diagnose {
    * zegt welke actie er mogelijk in ontbreekt (een primaire actie die normaal telt en nu 0 is). Leeg: geen kanttekening.
    */
   kanttekeningTelling?: string;
+  /**
+   * Alleen op de diagnose "meting" (jury maandrun 17 december 2026, fout e): de kolom Conversies mengt leads en verkopen,
+   * maar de conversiewaarde komt sinds deze maand vrijwel helemaal uit verkopen (kansen.ts, WAARDE_UIT_VERKOPEN_MIN): de
+   * waarde is dan bruikbaar als ROAS op verkopen, de telling niet. Weggelaten: niet zo.
+   */
+  waardeUitVerkopenSinds?: string;
   /** Alleen op de diagnose "bieden": elke campagne tegen de lat (8c, vraag 4). */
   biedbanden?: Biedband[];
   /** Alleen op de diagnose "bieden": conversies per maand van het hele account over het venster (vraag 4). */

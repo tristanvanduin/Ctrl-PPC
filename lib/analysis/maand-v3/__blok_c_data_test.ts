@@ -20,7 +20,7 @@ import { bouwFeitenblad, type FeitenInvoer } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses } from "./diagnose";
 import {
   actieSoort, conversieactiesUitRijen, CONVERSIEACTIE_HOOFD_MIN_AANDEEL, CONVERSIEACTIE_NIEUW_MARGE_DAGEN, CONVERSIEACTIE_NIEUW_RECENT_MAANDEN, FEEDVRAAG_ATTRIBUTEN, FEEDVRAAG_BUITEN,
-  hoofdactieWissels, PRODUCTDATA_OBJECT, WAARDE_PLAATSHOUDER_MAX,
+  hoofdactieWissels, vraagWissel, PRODUCTDATA_OBJECT, WAARDE_PLAATSHOUDER_MAX,
   type Conversieactie, type ProductdataStand,
 } from "./detectoren-blok-c-data";
 import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT } from "./diagnose-feiten";
@@ -248,6 +248,29 @@ console.log("review C-c: de wissel van de hoofdactie (punt 3)");
   const half = [rij("2026-10", "Website-aankoop", 10, 4500), rij("2026-10", "Telefoonverkoop", 10, 4000), rij("2026-10", "Nieuwsbrief", 10, 1500),
     rij("2026-11", "Website-aankoop", 10, 4000), rij("2026-11", "Telefoonverkoop", 10, 4500), rij("2026-11", "Nieuwsbrief", 10, 1500)];
   check("3 tegenvoorbeeld: geen actie met de helft of meer, geen wissel (ruis)", hoofdactieWissels(maak(lfBlokCInvoer({ conversieactieMaanden: half }), { conversieacties: a }).blad).length === 0 && CONVERSIEACTIE_HOOFD_MIN_AANDEEL === 50);
+}
+
+console.log("jury maandrun 17 december 2026, fout d: de wissel met de werkelijk gecontroleerde maanden");
+{
+  const a = conversieactiesUitRijen([actieRij("Belverzoek"), actieRij("Chatlead")]);
+  const rij = (m: string, naam: string, conversions: number) => ({ month: `${m}-01`, campaign_id: "1", conversion_action_name: naam, conversions, conversions_value: 0 });
+  // Belverzoek is december t/m april de grootste, maar zonder meerderheid (een derde actie ernaast); alleen in mei heeft
+  // Chatlead een meerderheid, en in juni t/m september Belverzoek. "Tot mei vooral Chatlead" rustte op die ene maand.
+  const zonderMeerderheid = ["2025-12", "2026-01", "2026-02", "2026-03", "2026-04"].flatMap((m) => [rij(m, "Belverzoek", 40), rij(m, "Chatlead", 30), rij(m, "Overig", 30)]);
+  const reeks = [...zonderMeerderheid, rij("2026-05", "Chatlead", 60), rij("2026-05", "Belverzoek", 40),
+    ...["2026-06", "2026-07", "2026-08", "2026-09"].flatMap((m) => [rij(m, "Belverzoek", 70), rij(m, "Chatlead", 30)])];
+  const { blad } = maak(lfBlokCInvoer({ conversieactieMaanden: reeks }), { conversieacties: a });
+  const w = hoofdactieWissels(blad).find((x) => x.metriek === "conversies" && x.maand === "2026-06");
+  check("17-d de wissel in juni: van Chatlead (alleen mei) naar Belverzoek (juni t/m september)", !!w && w.van === "Chatlead" && w.vanSinds === "2026-05" && w.naarTot === "2026-09" && w.aaneengesloten === true, JSON.stringify(w));
+  const vraag = w ? vraagWissel(w) : "";
+  check("17-d de vraag zegt niet 'tot mei vooral', maar noemt de ene gecontroleerde maand", !/tot mei 2026 vooral/.test(vraag) && /In mei 2026 kwamen de conversies vooral uit "Chatlead", van juni 2026 t\/m september 2026 uit "Belverzoek"/.test(vraag), vraag);
+  // Een gat tussen de twee maanden (augustus zonder meerderheid) wordt genoemd, niet weggelaten.
+  const gat = [...["2026-05", "2026-06", "2026-07"].flatMap((m) => [rij(m, "Chatlead", 70), rij(m, "Belverzoek", 30)]),
+    rij("2026-08", "Chatlead", 40), rij("2026-08", "Belverzoek", 40), rij("2026-08", "Overig", 20),
+    ...["2026-09", "2026-10"].flatMap((m) => [rij(m, "Belverzoek", 70), rij(m, "Chatlead", 30)])];
+  const w2 = hoofdactieWissels(maak(lfBlokCInvoer({ conversieactieMaanden: gat }), { conversieacties: a }).blad).find((x) => x.metriek === "conversies" && x.maand === "2026-09");
+  const vraag2 = w2 ? vraagWissel(w2) : "";
+  check("17-d een periode alleen over aaneengesloten maanden, en het gat erbij", !!w2 && /Van mei 2026 t\/m juli 2026 kwamen de conversies vooral uit "Chatlead", van september 2026 t\/m oktober 2026 uit "Belverzoek" \(de maanden ertussen hadden geen actie met meer dan de helft\)/.test(vraag2), vraag2);
 }
 
 console.log("review C-c: nieuw en zonder waarde uit de data (punt 5)");
