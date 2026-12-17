@@ -31,7 +31,9 @@ import {
   buitenKolomTekst,
   type MicroInKolom,
   type NiveauStap,
+  type CampagneDoelBreuk,
   accountSoort,
+  campagneDoelBreuken,
   actieveMaanden,
   kolomUitNaVenster,
   microInKolom,
@@ -78,6 +80,8 @@ export const MICRO_KOP_WAARDE_AANDEEL = 0.01;
  * laatste maand; daaronder een signaal met hetzelfde advies (review 17 december 2026: 0,3 conversie maakte #50 Onvoldoende).
  */
 export const MICRO_FOUT_MIN_AANDEEL = 0.02;
+/** Bleven alle conversies van een actie (ook buiten de kolom) binnen dit deel gelijk, dan is een sprong in de kolom volledig door de meting. */
+export const STAP_ALLE_VLAK = 0.1;
 
 /** Wat meetcontrole verder nog kan weten. */
 export interface MeetcontroleOpties {
@@ -126,6 +130,8 @@ export interface Meetcontrole {
   kolomUit?: KolomUit[];
   /** Doorlopende acties die rond een breukmaand van een andere actie van niveau versprongen (deels door de meting). */
   niveausprongen?: NiveauStap[];
+  /** Acties in de kolom die in sommige campagnes niet als conversie tellen (conversiedoelen op campagneniveau). */
+  campagneDoelen?: CampagneDoelBreuk[];
   /**
    * De meetbreuken per conversieactie (conversiemix.ts); leeg zonder cijfers per actie of met te weinig maanden.
    * `stopt`: de actie telt aantoonbaar niet meer (een fout); alleen `begint`: een voorbehoud bij vergelijkingen.
@@ -214,6 +220,11 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     ...(b.uitKolom ? [{ maand: plusMaanden(b.uitKolom, 1), actieId: b.actieId, naam: b.naam }] : []),
   ]);
   const stappen = pa && genoegMaanden ? niveausprongen(pa, breukMaanden, kostenPerMaand) : [];
+  // Conversiedoelen op campagneniveau (jury 17 december 2026, derde ronde): een actie die in een paar campagnes niet als
+  // conversie telt terwijl ze daar doortelt, en elders wel volledig. Over de twaalf maanden van het venster.
+  const doelen = pa && perActie && genoegMaanden ? campagneDoelBreuken(perActie.rijen, perActie.acties, (m) => m >= begin12 && m <= eindMaand) : [];
+  /** De doelbreuk van dezelfde actie die rond de maand van een niveausprong begint (een maand speling). */
+  const doelBijStap = (st: NiveauStap) => doelen.find((d) => d.actieId === st.actieId && d.van >= plusMaanden(st.maand, -1) && d.van <= plusMaanden(st.maand, 1)) ?? null;
   const fracties = pa && genoegMaanden ? overgangNaarFracties(pa) : null;
   const stopBreuken = breuken.filter((b) => b.stopt);
   const beginBreuken = breuken.filter((b) => !b.stopt);
@@ -377,9 +388,22 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     else meetSignalen.push(`${tekst}${klein}${naVenster}${nietMeer}`);
   }
   if (kolomUitRest.length > 0) meetSignalen.push(breukNaVenster(kolomUitRest, true));
+  const doelTekst = (d: CampagneDoelBreuk) => `${d.campagnes.slice(0, 4).map((c) => `${c.campagne} (${maandBereik(c.maanden[0], c.maanden[c.maanden.length - 1])}: ${eenDecimaal(c.conversies)} in de kolom van ${eenDecimaal(c.alle)} conversies)`).join(", ")}${d.campagnes.length > 4 ? ` (+${d.campagnes.length - 4} meer)` : ""}`;
   for (const st of stappen) {
     const alle = st.alleVoor != null && st.alleNa != null ? `; alle conversies van die actie, ook buiten de kolom: ${eenDecimaal(st.alleVoor)} naar ${eenDecimaal(st.alleNa)}` : "";
-    meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag), in de maand waarin ${st.oorzaak.map((x) => `'${x}'`).join(" en ")} van de conversiekolom ${st.oorzaak.length === 1 ? "wisselde" : "wisselden"}${alle}: die sprong is deels door de meting, niet alleen door de vraag.`);
+    // Volledig door de meting als alle conversies binnen 10% bleven (jury 17 december 2026, derde ronde).
+    const volledig = st.alleVoor != null && st.alleNa != null && st.alleVoor > 0 && Math.abs(st.alleNa / st.alleVoor - 1) <= STAP_ALLE_VLAK;
+    const mate = volledig ? "volledig door de meting, niet door de vraag" : "deels door de meting, niet alleen door de vraag";
+    const d = doelBijStap(st);
+    if (d) {
+      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand in de kolom (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag)${alle}. De oorzaak: vanaf ${maandNaam(d.van)} telt hij in ${d.campagnes.length} campagne(s) niet meer als conversie, terwijl hij daar wel doortelt en in andere campagnes gewoon meetelt: ${doelTekst(d)}. Dat zijn conversiedoelen op campagneniveau (de campagne bepaalt zelf welke doelen tellen), niet een wissel in de kolom van het account${st.oorzaak.length > 0 ? ` (in dezelfde maand wisselde ook ${st.oorzaak.map((x) => `'${x}'`).join(" en ")})` : ""}: die sprong is ${mate}. Controleer bij die campagnes onder Instellingen > Doelen of dat bewust is; zo niet, zet de campagne terug op de accountdoelen.`);
+    } else {
+      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag), in de maand waarin ${st.oorzaak.map((x) => `'${x}'`).join(" en ")} van de conversiekolom ${st.oorzaak.length === 1 ? "wisselde" : "wisselden"}${alle}: die sprong is ${mate}.`);
+    }
+  }
+  // Doelbreuken zonder niveausprong in het account: apart, ze verklaren de telling van die campagnes.
+  for (const d of doelen.filter((x) => !stappen.some((st) => doelBijStap(st) === x))) {
+    meetSignalen.push(`'${d.naam}' telt in ${d.campagnes.length} campagne(s) niet als conversie, terwijl hij daar wel doortelt en in andere campagnes gewoon meetelt: ${doelTekst(d)}. Dat zijn conversiedoelen op campagneniveau: de conversies en de CPA van die campagnes missen deze actie. Controleer bij die campagnes onder Instellingen > Doelen of dat bewust is.`);
   }
   // Geen fout op zich, wel nodig om de cijfers te lezen: een notitie, geen bevinding.
   const notities: string[] = [];
@@ -469,7 +493,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
       const kostPer = (soort === "gemengd" || soort === "lead") && /^leads/.test(nietAankoop) ? " (een kost per lead)" : "";
       // Nooit "geen meetfout" zonder toets (jury 17 december 2026): met een niveausprong noemt hij de actie.
       const meting = stappen.length > 0
-        ? `deels door de meting (${[...new Set(stappen.map((st) => `'${st.naam}'`))].join(", ")} sprong mee met een wissel in de kolom, zie hierboven)`
+        ? `deels door de meting (${[...new Set(stappen.map((st) => `'${st.naam}'`))].join(", ")} sprong mee door een wijziging in wat de kolom telt, zie hierboven)`
         : "in de conversieacties is daarvoor geen meetbreuk gevonden";
       signalen.push(`De CPA${over}${kostPer} steeg van ${geld(cpaE)} (${maandBereik(eerste[0].month, eerste[2].month)}) naar ${geld(cpaL)} (${maandBereik(laatste[0].month, laatste[2].month)}), ${procent(cpaL / cpaE - 1)}: een signaal over het rendement; ${meting}. Zoek de oorzaak in biedingen, concurrentie en de mix van campagnes.`);
     }
@@ -495,7 +519,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
       ...(rendementFouten.length > 0 ? [`Rendement: ${rendementFouten.join(" ")}`] : rendementGoed ? [rendementGoed] : []),
       ...signalen,
     ];
-    return { score: "Onvoldoende", comments: [...delen, ...notities].join(" "), confidence: "high", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen };
+    return { score: "Onvoldoende", comments: [...delen, ...notities].join(" "), confidence: "high", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen, campagneDoelen: doelen };
   }
   if (signalen.length > 0) {
     // Met een actie die uit de kolom ging of er later bij kwam: dat zeggen, anders leest "geen actie die stopt" naast het
@@ -507,7 +531,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     // Nooit "geen meetfout" (jury 17 december 2026): wat niet gevonden is, heet "niet gevonden".
     const meting = !pa || meetSignalen.length > 0 ? null
       : beginBreuken.length > 0 ? `Meting: geen conversieactie gevonden die stopt; wel ${wel} (zie het voorbehoud).` : "Meting: geen meetbreuk gevonden in de conversieacties.";
-    return { score: "Voldoende", comments: [meting, rendementGoed, ...signalen, ...notities].filter(Boolean).join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen };
+    return { score: "Voldoende", comments: [meting, rendementGoed, ...signalen, ...notities].filter(Boolean).join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen, campagneDoelen: doelen };
   }
   const goed = [
     ecommerce && roasW != null ? `ROAS over ${bereikW} ${formatRoas(roasW)}` : null,
@@ -521,7 +545,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     const reden = t12.conversies <= 0 && t12.waarde <= 0
       ? `Geen enkele conversie in ${bereik12} bij ${geld(t12.kosten)} kosten: er is geen meting om te toetsen. Controleer of de conversieacties bestaan en of de tag laadt.`
       : `Geen onderdeel van de meting was te toetsen over ${bereik12}.`;
-    return { score: "Niet beoordeeld", comments: [reden, ...notities].join(" "), confidence: "low", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen };
+    return { score: "Niet beoordeeld", comments: [reden, ...notities].join(" "), confidence: "low", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen, campagneDoelen: doelen };
   }
-  return { score: "Goed", comments: [`Geen meetafwijkingen gevonden: ${goed.join(", ")}.`, ...notities].join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen };
+  return { score: "Goed", comments: [`Geen meetafwijkingen gevonden: ${goed.join(", ")}.`, ...notities].join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen, campagneDoelen: doelen };
 }

@@ -97,6 +97,12 @@ export interface ZoektermInvoer {
   /** De kosten van de campagnes van dit type in het venster (ads_campaign_monthly), voor de dekking; null als onbekend. */
   campagneKosten?: number | null;
   /**
+   * De campagnes van dit type met kosten in het venster die nu niet meer aan staan. Hun zoektermen en hun kosten tellen
+   * allebei mee (teller en noemer uit dezelfde set; jury 17 december 2026, derde ronde: ze stonden wel in de noemer en niet
+   * in de teller); de tekst noemt ze, zodat de set zichtbaar is.
+   */
+  nietMeerAan?: readonly string[];
+  /**
    * De CPA van het campagnetype in het venster uit de campagnecijfers (ads_campaign_monthly). Zonder valt de toets terug op
    * de CPA binnen het zoektermrapport, en zegt hij dat. Hier stond altijd die laatste, "de CPA van het type" genoemd, en
    * zo stonden er in één rapport twee verschillende CPA's van Shopping, en voor Search een die ver boven die van de
@@ -249,7 +255,9 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
     // privacydrempel van Google en is per term niet te beoordelen.
     if (inv.campagneKosten != null && inv.campagneKosten > 0) {
       const dekking = Math.min(1, typeKosten / inv.campagneKosten);
-      delen.push(`Het zoektermrapport dekt ${Math.round(dekking * 100)}% van de ${typeLabel}-kosten in ${inv.vensterKort} (${inv.geld(typeKosten)} van ${inv.geld(inv.campagneKosten)}); de rest is per term niet zichtbaar.`);
+      const weg = inv.nietMeerAan ?? [];
+      const set = weg.length > 0 ? `, over alle ${typeLabel}-campagnes met kosten in ${inv.vensterKort}, ook ${weg.length === 1 ? "de campagne die nu niet meer aan staat" : `de ${weg.length} die nu niet meer aan staan`} (${weg.slice(0, 3).join(", ")}${weg.length > 3 ? ", ..." : ""})` : "";
+      delen.push(`Het zoektermrapport dekt ${Math.round(dekking * 100)}% van de ${typeLabel}-kosten in ${inv.vensterKort} (${inv.geld(typeKosten)} van ${inv.geld(inv.campagneKosten)}${set}); de rest is per term niet zichtbaar.`);
     }
 
     const eigenMerk = nul.filter((t) => soort(t) === "eigen_merk");
