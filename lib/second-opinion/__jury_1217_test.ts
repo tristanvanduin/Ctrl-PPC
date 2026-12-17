@@ -241,7 +241,8 @@ async function main() {
   console.log("4. #50 gesplitst: meting tegen rendement; een stijgende kost per lead is geen Onvoldoende");
   // Jury: "#50 geeft Onvoldoende op een stijgende kost per lead ... het deel 'verdient het account zijn kosten terug' krijgt geen oordeel."
   check("#50: een stijgende CPA alleen is Voldoende, geen Onvoldoende", rij(50).score === "Voldoende", `${rij(50).score}: ${rij(50).comments}`);
-  check("#50 zegt dat het geen meetfout is en noemt het rendement", rij(50).comments.includes("geen meetfout") && rij(50).comments.includes("Rendement: de geregistreerde waarde dekt de advertentiekosten"), rij(50).comments);
+  // Jury 17 december 2026 (tweede ronde): nooit "geen meetfout" zonder toets; wel wat er niet gevonden is.
+  check("#50 zegt wat er niet gevonden is (geen 'geen meetfout') en noemt het rendement", !rij(50).comments.includes("geen meetfout") && rij(50).comments.includes("geen conversieactie gevonden die stopt") && rij(50).comments.includes("Rendement: de geregistreerde waarde dekt de advertentiekosten"), rij(50).comments);
   check("#50 zegt niet dat de waarde 'de kosten' dekt zonder de marge", !rij(50).comments.includes("dekt de kosten,") && rij(50).comments.includes("hangt van de marge af") && rij(50).comments.includes("welke brutomarge geldt"), rij(50).comments);
   // Jury: "#27 hangt eraan."
   check("#27 zegt niet dat de meetcontrole faalt", !rij(27).comments.includes("faalt") && !rij(27).comments.includes("meetfout"), rij(27).comments);

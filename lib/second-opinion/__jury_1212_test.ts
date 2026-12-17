@@ -347,7 +347,7 @@ async function main() {
   // Review 17 december 2026, punt 7: een waarde die maar een deel van het venster gemeten is, is een signaal (Voldoende), geen
   // Onvoldoende; en "geen conversieactie die stopt" zegt erbij dat er wel een actie uit de kolom ging (anders tegenspraak).
   check("R5 #50: waarde alleen deels gemeten is Voldoende, geen Onvoldoende", uit.rij(50).score === "Voldoende", `${uit.rij(50).score}: ${uit.rij(50).comments}`);
-  check("R5 #50 noemt bij 'geen actie die stopt' de actie die uit de kolom ging", uit.rij(50).comments.includes("Meting: geen conversieactie die stopt; wel een actie die uit de conversiekolom ging"), uit.rij(50).comments);
+  check("R5 #50 noemt bij 'geen actie die stopt' de actie die uit de kolom ging", uit.rij(50).comments.includes("Meting: geen conversieactie gevonden die stopt; wel een actie die uit de conversiekolom ging"), uit.rij(50).comments);
 
   console.log(`\n${passed} geslaagd, ${failed} gefaald`);
   process.exit(failed > 0 ? 1 : 0);

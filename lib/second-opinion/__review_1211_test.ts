@@ -334,7 +334,7 @@ async function main() {
     };
     const { rij, result } = await audit(a);
     check("#9: een primaire micro-actie zonder telling in het venster is geen 'Goed'", rij(9).score === "Voldoende" && rij(9).comments.includes("Micro-acties staan in de conversiekolom"), `${rij(9).score}: ${rij(9).comments}`);
-    check("de kopregel noemt micro-acties, niet leads/calls", (result.context?.kopregel ?? "").includes("vooral micro-acties") && !(result.context?.kopregel ?? "").includes("leads/calls"), String(result.context?.kopregel));
+    check("de kopregel noemt micro-acties, niet leads/calls", (result.context?.kopregel ?? "").includes("micro-acties") && !(result.context?.kopregel ?? "").includes("leads/calls"), String(result.context?.kopregel));
   }
   {
     const rijen: MaandRij[] = maanden("2025-12-01", EIND).map((month) => ({ month, cost: 300, conversions: 0, conversions_value: 0 }));

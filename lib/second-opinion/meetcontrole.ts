@@ -27,9 +27,17 @@ import {
   type ActieMaandRij,
   type AccountSoort,
   SOORT_LABEL,
+  type KolomUit,
+  type MicroInKolom,
+  type NiveauStap,
   accountSoort,
   actieveMaanden,
+  kolomUitNaVenster,
+  microInKolom,
+  niveausprongen,
+  overgangNaarFracties,
   actieveMaandenTekst,
+  eenDecimaal,
   mixVan,
   nietAankoopTekst,
   onvergelijkbareActies,
@@ -58,6 +66,12 @@ export const WAARDE_SPREIDING_FACTOR = 3;
 export const WAARDE_AFWIJKENDE_MAANDEN = 3;
 /** Een CPA die met deze factor of meer stijgt (laatste drie maanden tegen de eerste drie). */
 export const CPA_STIJGING_FACTOR = 1.5;
+/** Een ROAS onder deze factor van die van vorig jaar is een signaal (jury 17 december 2026: -30% jaar op jaar en "Goed"). */
+export const ROAS_DALING_FACTOR = 0.8;
+/** Vanaf dit deel micro-acties in de telling van het venster noemt de kopregel de CPA zonder die acties. */
+export const MICRO_KOP_AANDEEL = 0.1;
+/** Vanaf dit deel micro-waarde in de waarde van het venster noemt de kopregel de ROAS zonder die waarde. */
+export const MICRO_KOP_WAARDE_AANDEEL = 0.01;
 
 export interface Meetcontrole {
   score: AuditScore;
@@ -85,7 +99,18 @@ export interface Meetcontrole {
      * Met de ROAS over de maanden waarin hij mat. null als de waarde over het hele venster gemeten is.
      */
     waardeDeels: { naam: string; aandeel: number; maanden: string[]; bereik: string; kosten: number; waarde: number; roas: number | null; uitKolom?: boolean } | null;
+    /**
+     * De CPA over de conversies ZONDER micro-acties (paginabezoek, winkelwagen) als die minstens MICRO_KOP_AANDEEL van de telling
+     * in het venster zijn; null anders (jury 17 december 2026: 554 van 825 "aankopen" waren paginabezoeken, de CPA was drie keer te laag).
+     */
+    cpaZonderMicro?: number | null;
   };
+  /** Micro-acties die in het venster in de conversiekolom telden (altijd gemeld, los van de breukdrempel). */
+  microInKolom?: MicroInKolom[];
+  /** Acties die in de laatste maand van het venster in de kolom telden en er nu niet meer in staan (een breuk na het venster). */
+  kolomUit?: KolomUit[];
+  /** Doorlopende acties die rond een breukmaand van een andere actie van niveau versprongen (deels door de meting). */
+  niveausprongen?: NiveauStap[];
   /**
    * De meetbreuken per conversieactie (conversiemix.ts); leeg zonder cijfers per actie of met te weinig maanden.
    * `stopt`: de actie telt aantoonbaar niet meer (een fout); alleen `begint`: een voorbehoud bij vergelijkingen.
@@ -163,6 +188,17 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   // Met te weinig maanden is er geen meetcontrole, en dus ook geen meetbreuk (review 11 december: #10 nam ze over).
   const genoegMaanden = [...perMaand.keys()].filter((m) => m >= begin12 && m <= eindMaand).length >= MEETCONTROLE_MIN_MAANDEN;
   const breuken = genoegMaanden ? pa?.breuken ?? [] : [];
+  // Wat de kolom zelf doet (jury 17 december 2026): micro-acties die meetelden, een actie die na het venster uit de kolom
+  // ging, een doorlopende actie die verspringt als een andere wisselt, en de overgang naar fractionele conversies.
+  const micro = pa && perActie && genoegMaanden ? microInKolom(pa, perActie.acties) : [];
+  const kolomUit = pa && perActie && genoegMaanden ? kolomUitNaVenster(pa, perActie.acties) : [];
+  const breukMaanden = breuken.filter((b) => b.soort !== "micro").flatMap((b) => [
+    ...(b.begint ? [{ maand: b.begint, actieId: b.actieId, naam: b.naam }] : []),
+    ...(b.stopt ? [{ maand: plusMaanden(b.stopt, 1), actieId: b.actieId, naam: b.naam }] : []),
+    ...(b.uitKolom ? [{ maand: plusMaanden(b.uitKolom, 1), actieId: b.actieId, naam: b.naam }] : []),
+  ]);
+  const stappen = pa && genoegMaanden ? niveausprongen(pa, breukMaanden, kostenPerMaand) : [];
+  const fracties = pa && genoegMaanden ? overgangNaarFracties(pa) : null;
   const stopBreuken = breuken.filter((b) => b.stopt);
   const beginBreuken = breuken.filter((b) => !b.stopt);
   // Is vorig jaar te vergelijken? Niet bij een meetbreuk in het venster zelf (het venster mengt dan maanden met en
@@ -204,27 +240,48 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     }
   }
   const delen12 = [`Laatste ${venster12.length} volle maanden (${bereik12}): kosten ${geld(t12.kosten)}`];
+  // Micro-acties in de kolom (jury 17 december 2026): hun waarde blaast de ROAS op, hun telling drukt de CPA.
+  const microWaarde = micro.reduce((s2, m) => s2 + m.waarde, 0);
+  const roasZonderMicro = microWaarde > 0 ? safeDiv(t12.waarde - microWaarde, t12.kosten) : null;
+  const microWaardeTekst = roasZonderMicro != null && t12.waarde > 0 && microWaarde / t12.waarde >= MICRO_KOP_WAARDE_AANDEEL
+    ? ` (waarvan ${geld(microWaarde)} waarde van micro-acties in de kolom: ${micro.filter((m) => m.waarde > 0).map((m) => `'${m.naam}'`).join(", ")}; zonder die waarde ${formatRoas(roasZonderMicro)})`
+    : "";
+  const dektVenster = !!pa && pa.dataVanaf <= begin12;
+  const zonderMicro = mix12 && dektVenster && mix12.totaalTelling > 0 && mix12.telling.micro / mix12.totaalTelling >= MICRO_KOP_AANDEEL
+    ? mix12.totaalTelling - mix12.telling.micro : null;
+  const cpaZonderMicro = zonderMicro != null && zonderMicro > 0 ? safeDiv(t12.kosten, zonderMicro) : null;
+  const alleenAankoop = !!mix12 && zonderMicro != null && zonderMicro > 0 && mix12.telling.aankoop / zonderMicro >= 0.9;
+  // Vorig jaar op dezelfde voet (anders staat een CPA per aankoop naast een CPA per paginabezoek).
+  const mixVJ = cpaZonderMicro != null && perActie && pa && pa.dataVanaf <= maandenVJ[0] ? mixVan(perActie.rijen, perActie.acties, { maanden: (m) => m >= beginVJ && m <= eindVJ }) : null;
+  const cpaVJZonderMicro = mixVJ && mixVJ.totaalTelling - mixVJ.telling.micro > 0 ? safeDiv(tVJ.kosten, mixVJ.totaalTelling - mixVJ.telling.micro) : null;
   if (ecommerce && waardeDeels) {
     delen12.push(
       `waarde ${geld(t12.waarde)} (${Math.round(waardeDeels.aandeel * 100)}% van '${waardeDeels.naam}', ${waardeDeels.uitKolom ? `alleen in de conversiekolom in ${waardeDeels.bereik}, daarna telt hij als secundaire conversie` : `alleen gemeten in ${waardeDeels.bereik}`})`,
       `ROAS over 12 maanden ${roas12 == null ? "onbekend" : formatRoas(roas12)} mengt maanden met en zonder die meting; in ${waardeDeels.bereik} ${waardeDeels.roas == null ? "onbekend" : formatRoas(waardeDeels.roas)}`,
     );
-  } else if (ecommerce) delen12.push(`waarde ${geld(t12.waarde)}`, `ROAS ${roas12 == null ? "onbekend" : formatRoas(roas12)}`);
+  } else if (ecommerce) {
+    delen12.push(`waarde ${geld(t12.waarde)}`, `ROAS ${roas12 == null ? "onbekend" : formatRoas(roas12)}${microWaardeTekst}`);
+  }
   const nietAankoop = mix12 ? nietAankoopTekst(mix12) : "";
-  delen12.push(`CPA ${cpa12 == null ? "onbekend" : geld(cpa12)}${soort && soort !== "webshop" ? ` (per conversie, vooral ${nietAankoop}, niet per verkoop)` : ""}`);
+  delen12.push(cpaZonderMicro != null && mix12
+    ? `CPA ${geld(cpaZonderMicro)} per ${alleenAankoop ? "aankoop" : "conversie zonder micro-acties"} (de kolom telde ook ${eenDecimaal(mix12.telling.micro)} micro-acties, zoals paginabezoeken of winkelwagens; per conversie ${cpa12 == null ? "onbekend" : geld(cpa12)})`
+    : `CPA ${cpa12 == null ? "onbekend" : geld(cpa12)}${soort && soort !== "webshop" ? ` (per conversie, vooral ${nietAankoop}, niet per verkoop)` : ""}`);
   const vjDeel = !volledigVJ
     ? `Jaar daarvoor: ${vorigJaar.length} van 12 maanden gesynchroniseerd, geen vergelijking.`
     : !vergelijkbaarVJ
       ? breuken.length > 0
         ? `Jaar daarvoor: niet vergelijkbaar, meetbreuk in het venster (${nietVergelijkbaarVJ.map((x) => `'${x}'`).join(", ")}).`
         : `Jaar daarvoor: niet vergelijkbaar, meetbreuk (${nietVergelijkbaarVJ.map((x) => `'${x}'`).join(", ")} telt in maar één van de twee jaren).`
-      : `Jaar daarvoor: ${ecommerce ? `ROAS ${roasVJ == null ? "onbekend" : formatRoas(roasVJ)}, ` : ""}CPA ${cpaVJ == null ? "onbekend" : geld(cpaVJ)}${perActieVJOnbekend ? ` (per actie niet te toetsen: cijfers per actie vanaf ${maandNaam(pa!.dataVanaf)})` : ""}.`;
-  const kopregel = venster12.length > 0 ? `${delen12.join(", ")}. ${vjDeel}` : null;
+      : `Jaar daarvoor: ${ecommerce ? `ROAS ${roasVJ == null ? "onbekend" : formatRoas(roasVJ)}, ` : ""}CPA ${cpaVJZonderMicro != null ? `${geld(cpaVJZonderMicro)} per ${alleenAankoop ? "aankoop" : "conversie zonder micro-acties"} (per conversie ${cpaVJ == null ? "onbekend" : geld(cpaVJ)})` : cpaVJ == null ? "onbekend" : geld(cpaVJ)}${perActieVJOnbekend ? ` (per actie niet te toetsen: cijfers per actie vanaf ${maandNaam(pa!.dataVanaf)})` : ""}.`;
+  const fractieTekst = fracties && fracties.maand > beginVJ && fracties.maand <= eindMaand
+    ? `Voorbehoud: sinds ${maandNaam(fracties.maand)} telt '${fracties.naam}' in delen van conversies (een ander attributiemodel), daarvoor in hele conversies; de tellingen van voor en na die maand zijn niet een-op-een te vergelijken.`
+    : null;
+  const kopregel = venster12.length > 0 ? `${delen12.join(", ")}. ${vjDeel}${fractieTekst && vergelijkbaarVJ ? ` ${fractieTekst}` : ""}` : null;
 
   const cijfers: Meetcontrole["cijfers"] = {
     ...leeg,
     maanden12: venster12.length, kosten12: t12.kosten, waarde12: t12.waarde, conversies12: t12.conversies,
-    roas12, cpa12, maandenVorigJaar: vorigJaar.length, roasVorigJaar: roasVJ, cpaVorigJaar: cpaVJ, waardeDeels,
+    roas12, cpa12, maandenVorigJaar: vorigJaar.length, roasVorigJaar: roasVJ, cpaVorigJaar: cpaVJ, waardeDeels, cpaZonderMicro,
   };
   const meetbreuken = breuken.map((b) => ({ actieId: b.actieId, naam: b.naam, tekst: b.tekst, soort: b.soort, begint: b.begint, stopt: b.stopt, uitKolom: b.uitKolom, waarde12: b.waarde12, aandeelWaarde: b.aandeelWaarde, gemisteWaarde: b.gemisteWaarde }));
 
@@ -255,8 +312,37 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   if (stopBreuken.length > 0) {
     meetFouten.push(`Meetbreuk in de conversieacties: ${stopBreuken.map((b) => `${b.tekst} (${procentTekst(b)})`).join("; ")}. Trends en vergelijkingen over deze acties zeggen niets over de vraag.`);
   }
+  // Wat de kolom zelf doet (jury 17 december 2026). Een micro-actie die NU nog in de kolom staat en in de laatste maand
+  // telde, is een fout in de meting; een die er inmiddels uit is, een actie die na het venster uit de kolom ging, en een
+  // doorlopende actie die verspringt als een andere wisselt, zijn signalen over de meting: geen Onvoldoende, maar ook geen
+  // "geen meetbreuk".
+  const meetSignalen: string[] = [];
+  const eindMaandKort = eindMaand.slice(0, 10);
+  const microNu = micro.filter((m) => m.nogInKolom && m.perMaand.some((x) => x.maand === eindMaandKort));
+  const microTekst = (ms: readonly MicroInKolom[]) => ms.map((m) => {
+    const wanneer = m.perMaand.length <= 4
+      ? m.perMaand.map((x) => `${maandNaam(x.maand)}: ${eenDecimaal(x.telling)}${x.waarde > 0 ? `, ${geld(x.waarde)} waarde` : ""}`).join("; ")
+      : `${maandBereik(m.perMaand[0].maand, m.perMaand[m.perMaand.length - 1].maand)}: ${eenDecimaal(m.telling)} conversies${m.waarde > 0 ? `, ${geld(m.waarde)} waarde` : ""}`;
+    return `'${m.naam}' (${wanneer})`;
+  }).join("; ");
+  if (micro.length > 0) {
+    const zonder = microWaardeTekst && roasZonderMicro != null && ecommerce ? ` Zonder die waarde was de ROAS over ${bereik12} ${formatRoas(roasZonderMicro)} in plaats van ${roas12 == null ? "onbekend" : formatRoas(roas12)}.` : "";
+    const tekst = `Micro-acties (paginabezoek, winkelwagen, begin van de checkout) telden in de conversiekolom als conversie: ${microTekst(micro)}. Zo'n actie is gedrag, geen verkoop: hij drukt de CPA en stuurt de biedingen mee.${zonder}`;
+    if (microNu.length > 0) meetFouten.push(`${tekst} ${microNu.map((m) => `'${m.naam}'`).join(", ")} ${microNu.length === 1 ? "staat" : "staan"} nog in de kolom: zet ${microNu.length === 1 ? "hem" : "ze"} op secundair.`);
+    else meetSignalen.push(`${tekst} ${micro.some((m) => m.nogInKolom) ? "Ze telden in de laatste maand niet meer." : "Ze staan inmiddels op secundair; de maanden waarin ze telden, zijn niet te vergelijken met de maanden erna."}`);
+  }
+  if (kolomUit.length > 0) {
+    const aandeel = kolomUit.reduce((s2, k) => s2 + k.aandeel, 0);
+    const volgende = maandNaam(plusMaanden(eindMaandKort, 1));
+    meetSignalen.push(`Meetbreuk na ${maandNaam(eindMaandKort)}: ${kolomUit.map((k) => `'${k.naam}' (${SOORT_LABEL[k.soort]}, ${eenDecimaal(k.telling)})`).join(", ")} ${kolomUit.length === 1 ? "telde" : "telden"} in ${maandNaam(eindMaandKort)} nog ${Math.round(aandeel * 100)}% van de conversies in de kolom en ${kolomUit.length === 1 ? "staat" : "staan"} nu op secundair. Vanaf ${volgende} telt de kolom ${kolomUit.length === 1 ? "hem" : "ze"} niet meer: het aantal conversies zakt daardoor met ongeveer ${Math.round(aandeel * 100)}% zonder dat de vraag verandert. Vergelijk geen maanden over die grens.`);
+  }
+  for (const st of stappen) {
+    const alle = st.alleVoor != null && st.alleNa != null ? `; alle conversies van die actie, ook buiten de kolom: ${eenDecimaal(st.alleVoor)} naar ${eenDecimaal(st.alleNa)}` : "";
+    meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag), in de maand waarin ${st.oorzaak.map((x) => `'${x}'`).join(" en ")} van de conversiekolom ${st.oorzaak.length === 1 ? "wisselde" : "wisselden"}${alle}: die sprong is deels door de meting, niet alleen door de vraag.`);
+  }
   // Geen fout op zich, wel nodig om de cijfers te lezen: een notitie, geen bevinding.
   const notities: string[] = [];
+  if (fracties) notities.push(fractieTekst ?? `Voorbehoud: sinds ${maandNaam(fracties.maand)} telt '${fracties.naam}' in delen van conversies (een ander attributiemodel), daarvoor in hele conversies.`);
   if (beginBreuken.length > 0) {
     notities.push(`Voorbehoud: ${beginBreuken.map((b) => `${b.tekst} (${procentTekst(b)})`).join("; ")}; trends en vergelijkingen lopen daarom zonder ${beginBreuken.length === 1 ? "die actie" : "die acties"}.`);
   }
@@ -312,20 +398,44 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     const laatste = venster12.slice(-3);
     const se = som(eerste);
     const sl = som(laatste);
+    // Zonder de acties met een breuk, en zonder micro-acties (jury 17 december 2026): die zijn geen conversie die iets kost.
     const metBreuk = pa && breuken.length > 0;
-    const convE = metBreuk ? tellingZonderBreuk(pa!, eerste.map((r) => r.month.slice(0, 10))) : se.conversies;
-    const convL = metBreuk ? tellingZonderBreuk(pa!, laatste.map((r) => r.month.slice(0, 10))) : sl.conversies;
+    const zonderMicroTrend = !!pa && micro.length > 0;
+    const microIds = new Set(micro.filter((m) => !breuken.some((b) => b.actieId === m.actieId)).map((m) => m.actieId));
+    const tel = (ms: readonly string[]) => {
+      const basis = metBreuk ? tellingZonderBreuk(pa!, ms) : pa!.reeksen.reduce((s2, r) => s2 + ms.reduce((t, m) => t + (r.perMaand.get(m)?.telling ?? 0), 0), 0);
+      return basis - pa!.reeksen.filter((r) => microIds.has(r.id)).reduce((s2, r) => s2 + ms.reduce((t, m) => t + (r.perMaand.get(m)?.telling ?? 0), 0), 0);
+    };
+    const eersteM = eerste.map((r) => r.month.slice(0, 10));
+    const laatsteM = laatste.map((r) => r.month.slice(0, 10));
+    const convE = zonderMicroTrend ? tel(eersteM) : metBreuk ? tellingZonderBreuk(pa!, eersteM) : se.conversies;
+    const convL = zonderMicroTrend ? tel(laatsteM) : metBreuk ? tellingZonderBreuk(pa!, laatsteM) : sl.conversies;
     const cpaE = safeDiv(se.kosten, convE);
     const cpaL = safeDiv(sl.kosten, convL);
     cijfers.cpaEerste3 = cpaE;
     cijfers.cpaLaatste3 = cpaL;
     if (cpaE != null && cpaL != null && cpaL >= cpaE * CPA_STIJGING_FACTOR) {
-      const over = metBreuk ? ` over dezelfde acties (zonder ${breuken.map((b) => `'${b.naam}'`).join(", ")}: meetbreuk)` : "";
+      const zonderDelen = [
+        ...(metBreuk ? [`${breuken.map((b) => `'${b.naam}'`).join(", ")}: meetbreuk`] : []),
+        ...(zonderMicroTrend ? ["de micro-acties"] : []),
+      ];
+      const over = zonderDelen.length > 0 ? ` over dezelfde acties (zonder ${zonderDelen.join("; zonder ")})` : "";
       const kostPer = (soort === "gemengd" || soort === "lead") && /^leads/.test(nietAankoop) ? " (een kost per lead)" : "";
-      signalen.push(`De CPA${over}${kostPer} steeg van ${geld(cpaE)} (${maandBereik(eerste[0].month, eerste[2].month)}) naar ${geld(cpaL)} (${maandBereik(laatste[0].month, laatste[2].month)}), ${procent(cpaL / cpaE - 1)}: een signaal over het rendement, geen meetfout. Zoek de oorzaak in biedingen, concurrentie en de mix van campagnes.`);
+      // Nooit "geen meetfout" zonder toets (jury 17 december 2026): met een niveausprong noemt hij de actie.
+      const meting = stappen.length > 0
+        ? `deels door de meting (${[...new Set(stappen.map((st) => `'${st.naam}'`))].join(", ")} sprong mee met een wissel in de kolom, zie hierboven)`
+        : "in de conversieacties is daarvoor geen meetbreuk gevonden";
+      signalen.push(`De CPA${over}${kostPer} steeg van ${geld(cpaE)} (${maandBereik(eerste[0].month, eerste[2].month)}) naar ${geld(cpaL)} (${maandBereik(laatste[0].month, laatste[2].month)}), ${procent(cpaL / cpaE - 1)}: een signaal over het rendement; ${meting}. Zoek de oorzaak in biedingen, concurrentie en de mix van campagnes.`);
     }
   }
 
+  // 4. Het rendement jaar op jaar (jury 17 december 2026: -30% en "Goed"). Alleen als vorig jaar vergelijkbaar is.
+  if (ecommerce && roas12 != null && roasVJ != null && roasVJ > 0 && roas12 < roasVJ * ROAS_DALING_FACTOR) {
+    signalen.push(`De ROAS daalde jaar op jaar van ${formatRoas(roasVJ)} naar ${formatRoas(roas12)} (${procent(roas12 / roasVJ - 1)}; kosten ${procent(tVJ.kosten > 0 ? t12.kosten / tVJ.kosten - 1 : 0)}, waarde ${procent(tVJ.waarde > 0 ? t12.waarde / tVJ.waarde - 1 : 0)}): een signaal over het rendement. Zoek de oorzaak in de mix van campagnes, het aandeel merkverkeer en de biedingen.`);
+  }
+
+  // De signalen over de meting staan vooraan, met "Meting:" ervoor.
+  if (meetSignalen.length > 0) signalen.unshift(`Meting: ${meetSignalen.join(" ")}`);
   const bevindingen = [...meetFouten, ...rendementFouten, ...signalen];
   const metingFout = meetFouten.length > 0;
   // Het rendement in één zin als het WEL te zeggen is en de kosten dekt (jury 17 december 2026: "verdient het account zijn
@@ -339,7 +449,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
       ...(rendementFouten.length > 0 ? [`Rendement: ${rendementFouten.join(" ")}`] : rendementGoed ? [rendementGoed] : []),
       ...signalen,
     ];
-    return { score: "Onvoldoende", comments: [...delen, ...notities].join(" "), confidence: "high", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
+    return { score: "Onvoldoende", comments: [...delen, ...notities].join(" "), confidence: "high", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen };
   }
   if (signalen.length > 0) {
     // Met een actie die uit de kolom ging of er later bij kwam: dat zeggen, anders leest "geen actie die stopt" naast het
@@ -348,14 +458,16 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
       beginBreuken.some((b) => b.uitKolom) ? "een actie die uit de conversiekolom ging" : null,
       beginBreuken.some((b) => !b.uitKolom) ? "een actie die er later bij kwam" : null,
     ].filter(Boolean).join(" en ");
-    const meting = pa ? (beginBreuken.length > 0 ? `Meting: geen conversieactie die stopt; wel ${wel} (zie het voorbehoud), en dat is geen meetfout.` : "Meting: geen meetbreuk in de conversieacties.") : null;
-    return { score: "Voldoende", comments: [meting, rendementGoed, ...signalen, ...notities].filter(Boolean).join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
+    // Nooit "geen meetfout" (jury 17 december 2026): wat niet gevonden is, heet "niet gevonden".
+    const meting = !pa || meetSignalen.length > 0 ? null
+      : beginBreuken.length > 0 ? `Meting: geen conversieactie gevonden die stopt; wel ${wel} (zie het voorbehoud).` : "Meting: geen meetbreuk gevonden in de conversieacties.";
+    return { score: "Voldoende", comments: [meting, rendementGoed, ...signalen, ...notities].filter(Boolean).join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen };
   }
   const goed = [
     ecommerce && roasW != null ? `ROAS over ${bereikW} ${formatRoas(roasW)}` : null,
     ecommerce && cijfers.waardePerConversie ? "waarde per conversie stabiel" : null,
     cijfers.cpaLaatste3 != null ? `CPA-trend binnen factor ${CPA_STIJGING_FACTOR}` : null,
-    pa ? (beginBreuken.length > 0 ? "geen conversieactie die stopt" : "geen meetbreuk in de conversieacties") : null,
+    pa ? (beginBreuken.length > 0 ? "geen conversieactie gevonden die stopt" : "geen meetbreuk gevonden in de conversieacties") : null,
   ].filter(Boolean);
   // Zonder één getoetst onderdeel is er niets beoordeeld (review 11 december: "Geen meetafwijkingen: ." bij een account
   // zonder één conversie in twaalf maanden).
@@ -363,7 +475,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     const reden = t12.conversies <= 0 && t12.waarde <= 0
       ? `Geen enkele conversie in ${bereik12} bij ${geld(t12.kosten)} kosten: er is geen meting om te toetsen. Controleer of de conversieacties bestaan en of de tag laadt.`
       : `Geen onderdeel van de meting was te toetsen over ${bereik12}.`;
-    return { score: "Niet beoordeeld", comments: [reden, ...notities].join(" "), confidence: "low", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
+    return { score: "Niet beoordeeld", comments: [reden, ...notities].join(" "), confidence: "low", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen };
   }
-  return { score: "Goed", comments: [`Geen meetafwijkingen: ${goed.join(", ")}.`, ...notities].join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout };
+  return { score: "Goed", comments: [`Geen meetafwijkingen gevonden: ${goed.join(", ")}.`, ...notities].join(" "), confidence: "medium", kopregel, bevindingen, cijfers, meetbreuken, accountSoort: soort, metingFout, microInKolom: micro, kolomUit, niveausprongen: stappen };
 }
