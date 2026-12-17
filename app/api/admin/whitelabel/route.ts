@@ -8,6 +8,7 @@
 
 import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function GET() {
   const auth = await vereisPlatform();
@@ -17,7 +18,7 @@ export async function GET() {
   if (!admin) return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
 
   const { data, error } = await admin.from("agencies").select("id, name, whitelabel_actief").order("name");
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/whitelabel", error);
   return Response.json({ agencies: data ?? [] });
 }
 
@@ -34,6 +35,6 @@ export async function POST(request: Request) {
   }
 
   const { error } = await admin.from("agencies").update({ whitelabel_actief: body.actief }).eq("id", body.agencyId);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/whitelabel", error);
   return Response.json({ ok: true });
 }

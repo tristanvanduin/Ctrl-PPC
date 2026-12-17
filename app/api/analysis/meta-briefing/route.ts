@@ -15,7 +15,7 @@ import { callNiveau } from "@/lib/analysis/llm-router";
 import { extractGroundedNumbers, gateUngroundedNumbers } from "@/lib/analysis/weekly-number-gate";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
-import { alleRijen, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { alleRijen } from "@/lib/analysis/db-veilig";
 import { addDays } from "@/lib/reporting-date";
 import { isActionable } from "@/lib/learning/hypothesis-status";
 import { selectBriefingPatterns } from "@/lib/meta/briefing/selection";
@@ -27,6 +27,7 @@ import { emptyBrandGuide, brandContextForBriefing, type BrandGuide } from "@/lib
 import { FEATURES_VERSION } from "@/app/api/analysis/meta-creatives/route";
 import { today as vandaag } from "@/lib/reporting-date";
 import { resolveTargets, recordUsage, usageUitRespons, type TargetRow } from "@/lib/analysis/o2-targets-cost";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "meta_briefing_v1";
 const SOP_TYPE = "meta_briefing";
@@ -109,7 +110,7 @@ export async function POST(request: NextRequest) {
     .select("id, client_id, hypothesis, status")
     .eq("id", hypothesisId)
     .maybeSingle();
-  if (gateError) return Response.json({ error: gateError.message }, { status: 500 });
+  if (gateError) return rustigFoutAntwoord("api/analysis/meta-briefing", gateError);
   if (!gateRow) return Response.json({ error: "de opgegeven hypothese bestaat niet" }, { status: 404 });
   if (gateRow.client_id !== clientId) {
     return Response.json({ error: "de hypothese hoort bij een andere klant" }, { status: 400 });
@@ -127,7 +128,7 @@ export async function POST(request: NextRequest) {
     .select("period_start, period_end, attribute, value, metric, n_ads, impressions, conversions, pattern_value, account_avg, lift_pct, evidence_level")
     .eq("client_id", clientId)
     .order("period_start", { ascending: false });
-  if (patternError) return Response.json({ error: `Patronen laden faalde: ${patternError.message}` }, { status: 500 });
+  if (patternError) return rustigFoutAntwoord("api/analysis/meta-briefing (Patronen laden faalde)", patternError);
   if (!patternRows || patternRows.length === 0) {
     return Response.json({ error: "Geen creative-patronen voor deze klant; draai eerst de meta-creatives analyse (analyze plus aggregate)" }, { status: 404 });
   }
@@ -159,7 +160,7 @@ export async function POST(request: NextRequest) {
     .order("date", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (ankerRes.error) return Response.json({ error: `meta_ad_daily: ${ankerRes.error.message}` }, { status: 500 });
+  if (ankerRes.error) return rustigFoutAntwoord("api/analysis/meta-briefing (meta_ad_daily)", ankerRes.error);
   const anker = ankerRes.data?.date ? String(ankerRes.data.date) : vandaag();
   const loadWindow = async (vanTerug: number, totTerug: number): Promise<AdDailyRow[]> => {
     const { rijen } = await alleRijen<Record<string, unknown>>(
@@ -291,11 +292,11 @@ export async function POST(request: NextRequest) {
     supabase,
     row: { client_id: clientId, sop_type: SOP_TYPE, analysis_date: analysisDate, period_start: newestPeriod, period_end: periodEnd, section: SECTION, output: markdown, model_used: laatste?.model ?? "onbekend", tokens_used: laatste?.tokensUsed ?? 0, step_number: 1, step_name: "Creative briefing" },
   });
-  if (saveError) return Response.json({ error: "Opslaan mislukt", detail: saveError }, { status: 500 });
+  if (saveError) return rustigFoutAntwoord("meta-briefing (opslaan)", saveError);
 
   return Response.json({ status: "briefing", markdown, concepten: briefing.concepten.length, replacements: replacements.length, hypothesis_id: hypothesisId });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

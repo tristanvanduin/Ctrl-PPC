@@ -33,6 +33,7 @@ import {
 } from "@/lib/auth/bureaugrens";
 import { maakLidDb, maakUitnodiging } from "@/lib/tenancy/lidmaatschap";
 import { planRolwijziging } from "@/lib/auth/rolwijziging";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 type Admin = NonNullable<ReturnType<typeof getSupabaseAdmin>>;
 
@@ -90,7 +91,7 @@ export async function GET() {
   if (!admin) return adminUnavailable();
 
   const { users: alle, error } = await alleAuthGebruikers(admin);
-  if (error) return Response.json({ error }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/users (auth-gebruikers)", error, 500, { isPlatform: auth.isPlatform });
 
   const [{ data: roleRows }, { data: clientRows }, { data: agencyRows }] = await Promise.all([
     admin.from("user_roles").select("user_id, role"),
@@ -117,7 +118,7 @@ export async function GET() {
   // auth.users is platformbreed en bevat e-mailadressen; filteren gebeurt dus hier, niet in de UI.
   // Een leesfout geeft een 500, geen ongefilterde lijst (zichtbaarInLijst).
   const filter = await zichtbaarInLijst(admin, auth);
-  if (filter.error !== null) return Response.json({ error: filter.error }, { status: 500 });
+  if (filter.error !== null) return rustigFoutAntwoord("api/admin/users", filter.error, 500, { isPlatform: auth.isPlatform });
   const zichtbaar = alle.filter((user) => filter.toon(user.id));
 
   const users = zichtbaar.map((user) => {
@@ -348,7 +349,7 @@ export async function POST(request: Request) {
   // en dus alleen van het platform; hier geldt de uitzondering voor "nieuw" hieronder niet.
   if (!auth.isPlatform) {
     const { users: alle, error: lijstFout } = await alleAuthGebruikers(admin);
-    if (lijstFout) return Response.json({ error: lijstFout }, { status: 500 });
+    if (lijstFout) return rustigFoutAntwoord("api/admin/users", lijstFout, 500, { isPlatform: auth.isPlatform });
     const bestaand = alle.find((u) => (u.email ?? "").trim().toLowerCase() === email.toLowerCase());
     if (bestaand && !(await gebruikerInEigenBureau(admin, auth, bestaand.id))) return weiger();
   }
@@ -357,7 +358,7 @@ export async function POST(request: Request) {
   const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
     redirectTo: `${origin}/auth/reset`,
   });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/users", error, 500, { isPlatform: auth.isPlatform });
 
   const userId = data.user?.id ?? null;
   if (userId) {
@@ -368,13 +369,13 @@ export async function POST(request: Request) {
     const nieuw = !doel.isPlatform && doel.agencyIds.length === 0;
     if (!nieuw && !doelBinnenEigenBureaus(auth, userId, doel)) return weiger();
     const { error: roleError } = await admin.from("user_roles").upsert({ user_id: userId, role });
-    if (roleError) return Response.json({ error: roleError.message }, { status: 500 });
+    if (roleError) return rustigFoutAntwoord("api/admin/users", roleError, 500, { isPlatform: auth.isPlatform });
     const clientError = await replaceClients(admin, userId, clients);
-    if (clientError) return Response.json({ error: clientError }, { status: 500 });
+    if (clientError) return rustigFoutAntwoord("api/admin/users", clientError, 500, { isPlatform: auth.isPlatform });
     const agencyError = agencyId
       ? await setAgency(admin, auth, userId, agencyId, doel.agencyIds)
       : await ensureAgencyLink(admin, userId, auth.agencyIds);
-    if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
+    if (agencyError) return rustigFoutAntwoord("api/admin/users", agencyError, 500, { isPlatform: auth.isPlatform });
   }
   return Response.json({ ok: true, userId });
 }
@@ -404,14 +405,14 @@ export async function PATCH(request: Request) {
   if (body?.clients && !auth.isPlatform) {
     // Alleen wat erbij komt hoeft in de scope te vallen (toegevoegdeKlanten).
     const { data: huidigRows, error: klantFout } = await admin.from("user_clients").select("client_id").eq("user_id", userId);
-    if (klantFout) return Response.json({ error: klantFout.message }, { status: 500 });
+    if (klantFout) return rustigFoutAntwoord("api/admin/users", klantFout, 500, { isPlatform: auth.isPlatform });
     const huidig = (huidigRows ?? []).map((r) => String(r.client_id));
     if (klantenBuitenScope(auth, toegevoegdeKlanten(huidig, body.clients))) return weiger();
   }
 
   // De lidmaatschappen van het doel, met de rol per bureau als migratie 139 er is ("*": zonder 139 geen kolom rol).
   const { data: lidRijen, error: lidFout } = await admin.from("user_agencies").select("*").eq("user_id", userId);
-  if (lidFout) return Response.json({ error: lidFout.message }, { status: 500 });
+  if (lidFout) return rustigFoutAntwoord("api/admin/users", lidFout, 500, { isPlatform: auth.isPlatform });
   const rijen = (lidRijen ?? []) as Array<{ agency_id: unknown; rol?: unknown }>;
   const { data: current } = await admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle();
   const plan = planRolwijziging(auth, { rol: role, agencyId: body?.agencyId, rolBureau: body?.rolBureau }, {
@@ -430,29 +431,29 @@ export async function PATCH(request: Request) {
   if (plan.bureau.soort !== "niets") {
     const naar = plan.bureau.soort === "verplaatsen" ? plan.bureau.naar : plan.bureau.agencyId;
     const agencyError = await setAgency(admin, auth, userId, naar, rijen.map((r) => String(r.agency_id)));
-    if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
+    if (agencyError) return rustigFoutAntwoord("api/admin/users", agencyError, 500, { isPlatform: auth.isPlatform });
   } else if (plan.koppelAanEigen) {
     const agencyError = await ensureAgencyLink(admin, userId, auth.agencyIds.slice(0, 1));
-    if (agencyError) return Response.json({ error: agencyError }, { status: 500 });
+    if (agencyError) return rustigFoutAntwoord("api/admin/users", agencyError, 500, { isPlatform: auth.isPlatform });
   }
 
   // user_roles alleen voor wie (na de wijziging) hoogstens één bureau heeft, of zonder migratie 139: dan is het zijn
   // enige rol. Met meer bureaus staat de rol per bureau in user_agencies.rol en blijft user_roles zoals hij was.
   if (plan.globaal) {
     const { error } = await admin.from("user_roles").upsert({ user_id: userId, role });
-    if (error) return Response.json({ error: error.message }, { status: 500 });
+    if (error) return rustigFoutAntwoord("api/admin/users", error, 500, { isPlatform: auth.isPlatform });
   }
   // De rol per bureau (139): ALLEEN in het rolbureau, nooit in al zijn lidmaatschappen.
   if (plan.lidRolIn) {
     const { error: lidRolFout } = await admin.from("user_agencies").update({ rol: role }).eq("user_id", userId).eq("agency_id", plan.lidRolIn);
-    if (lidRolFout) return Response.json({ error: lidRolFout.message }, { status: 500 });
+    if (lidRolFout) return rustigFoutAntwoord("api/admin/users", lidRolFout, 500, { isPlatform: auth.isPlatform });
   }
 
   // De scope alleen aanraken als hij is meegestuurd: een rolwijziging zonder clients-veld
   // hoort de bestaande beurs-toewijzing niet weg te gooien.
   if (body?.clients) {
     const clientError = await replaceClients(admin, userId, body.clients, (c) => auth.isPlatform || canAccessClient(auth.scope, c));
-    if (clientError) return Response.json({ error: clientError }, { status: 500 });
+    if (clientError) return rustigFoutAntwoord("api/admin/users", clientError, 500, { isPlatform: auth.isPlatform });
   }
   return Response.json({ ok: true });
 }
@@ -476,7 +477,7 @@ export async function DELETE(request: Request) {
   // in een bureau admin, mag dat bureau niet zonder admin achterlaten (tweede controle, 10 december 2026).
   const { data: current } = await admin.from("user_roles").select("role").eq("user_id", userId).maybeSingle();
   const { data: lidRijen, error: lidFout } = await admin.from("user_agencies").select("*").eq("user_id", userId);
-  if (lidFout) return Response.json({ error: lidFout.message }, { status: 500 });
+  if (lidFout) return rustigFoutAntwoord("api/admin/users", lidFout, 500, { isPlatform: auth.isPlatform });
   const adminIn = bureausWaarAdmin((lidRijen ?? []) as Array<{ agency_id: unknown; rol?: unknown }>, current?.role);
   if (current?.role === "admin" || adminIn.length > 0) {
     const fout = await laatsteAdminFout(admin, auth, userId, adminIn, current?.role === "admin", "gedeactiveerd");
@@ -485,6 +486,6 @@ export async function DELETE(request: Request) {
 
   // Deactiveren via een lange ban: omkeerbaar, in tegenstelling tot verwijderen.
   const { error } = await admin.auth.admin.updateUserById(userId, { ban_duration: "876000h" });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/users", error, 500, { isPlatform: auth.isPlatform });
   return Response.json({ ok: true });
 }

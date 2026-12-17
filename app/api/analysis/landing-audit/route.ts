@@ -28,9 +28,10 @@ import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { bronStandenVoorLezer, leesLaagStand, standRegelVoorBron } from "@/lib/sync/wekelijkse-laag";
 import {
-  eis, alleRijen, dataFoutNaarResponse,
+  eis, alleRijen,
   laatsteAfgeslotenMaandStart, afgeslotenMaandenTerugStart, maandStart, maandSleutel,
 } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "landing_audit_v1";
 const SOP_TYPE = "landing_audit";
@@ -347,7 +348,7 @@ export async function POST(request: NextRequest) {
     asset_maand: assetsMaand,
   });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

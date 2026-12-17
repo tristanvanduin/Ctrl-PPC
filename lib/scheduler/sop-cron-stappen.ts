@@ -23,8 +23,19 @@ export function interneHeaders(extra: Record<string, string> = {}): Record<strin
   return { ...extra, ...(process.env.CRON_SECRET ? { Authorization: `Bearer ${process.env.CRON_SECRET}` } : {}) };
 }
 
-function foutUit(data: Record<string, unknown>, standaard: string): string {
-  return typeof data.error === "string" && data.error ? data.error : standaard;
+/**
+ * De reden uit een foutantwoord van een eigen route. Sinds 17 december 2026 is `error` daar een vaste rustige
+ * zin (lib/google-db/rustige-fout.ts); de diagnose staat in `code` (ai_budget, rate_limit, time_out,
+ * google_quotum) en, omdat de cron het CRON_SECRET draagt en dus als het platform telt, in `technisch`. Die
+ * twee komen erbij, zodat het resultaat van trigger-sops zegt WAAROM (review M4: anders stond er bij elke
+ * mislukte analyse alleen "Dit lukte nu even niet").
+ */
+export function foutUit(data: Record<string, unknown>, standaard: string): string {
+  const zin = typeof data.error === "string" && data.error ? data.error : standaard;
+  const code = typeof data.code === "string" && data.code && data.code !== "fout" ? data.code : "";
+  const technisch = typeof data.technisch === "string" && data.technisch ? data.technisch : "";
+  const diagnose = technisch.startsWith(code) ? technisch : [code, technisch].filter(Boolean).join(": ");
+  return diagnose ? `${zin} [${diagnose}]` : zin;
 }
 
 // Volledig deterministisch, geen LLM-aanroep (model_used: "deterministisch", tokens_used: 0 in

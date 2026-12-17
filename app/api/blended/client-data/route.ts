@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { fetchBlendedHistoricalData, geenBlendedDataFout } from "@/lib/api/blended-historical";
-import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /**
  * GET /api/blended/client-data?clientId=xxx
@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
     return Response.json(data);
   } catch (e) {
     // Een kapotte query is een 500 die de bron noemt, geen "geen data"-404.
-    const fout = dataFoutNaarResponse(e);
+    const fout = (await dataFoutAntwoord(e));
     if (fout) return fout;
     throw e;
   }

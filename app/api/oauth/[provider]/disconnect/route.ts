@@ -8,6 +8,7 @@ import { requireCapability } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { OAUTH_PROVIDERS } from "@/lib/tenancy/oauth-providers";
 import { ontkoppelEnTrekIn, type Provider } from "@/lib/tenancy/koppelingen";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export const dynamic = "force-dynamic";
 
@@ -40,13 +41,16 @@ export async function POST(_req: NextRequest, context: { params: Promise<{ provi
     const bijGoogle = result.revoke === "ingetrokken" || result.revoke === "al_ongeldig"
       ? " Het token is wel uit de kluis gewist en bij Google ingetrokken."
       : result.revoke === "niet_geprobeerd" ? "" : " Het token is wel uit de kluis gewist.";
-    return Response.json({ error: `${result.fout ?? "Ontkoppelen mislukt"}.${bijGoogle}`, revoke: result.revoke }, { status: 500 });
+    // result.fout is ruwe kluis- of databasetekst (lib/tenancy/koppelingen.ts): naar de log, niet naar het scherm.
+    return rustigFoutAntwoord(`api/oauth/${provider}/disconnect`, result.fout ?? "Ontkoppelen mislukt", 500, {
+      isPlatform: user.isPlatform, zin: `Ontkoppelen is niet gelukt. Probeer het over een paar minuten opnieuw.${bijGoogle}`, extra: { revoke: result.revoke },
+    });
   }
 
   if (result.revoke === "mislukt") {
     return Response.json({
       ok: true, revoke: result.revoke,
-      waarschuwing: `Ontkoppeld: het token is uit Ctrl PPC verwijderd. Het intrekken bij Google is niet bevestigd (${result.revokeFout}). Verwijder Ctrl PPC zo nodig zelf bij ${MYACCOUNT}.`,
+      waarschuwing: `Ontkoppeld: het token is uit Ctrl PPC verwijderd. Het intrekken bij Google is niet bevestigd. Verwijder Ctrl PPC zo nodig zelf bij ${MYACCOUNT}.`,
     });
   }
   if (result.revoke === "overgeslagen") {

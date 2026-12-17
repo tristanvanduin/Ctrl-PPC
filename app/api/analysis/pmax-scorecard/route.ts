@@ -9,7 +9,8 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { computePmaxScorecard, type PmaxCampaignMonthlyRow, type PmaxPlacementRow } from "@/lib/pmax-scorecard";
 import type { AssetRegel } from "@/lib/pmax/assetdekking";
 import type { NetworkRow } from "@/lib/pmax/network-split";
-import { eis, dataFoutNaarResponse, lopendeMaandStart } from "@/lib/analysis/db-veilig";
+import { eis, lopendeMaandStart } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Zelfde venster als lib/analysis/pmax-expert-layer.ts: twaalf maanden voor asset-/netwerk-/
 // placementdata, zodat deze route niet stilzwijgend afwijkt van de signalen die dezelfde tabellen
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
     .select("campaign_id, campaign_name")
     .eq("client_id", clientId)
     .eq("campaign_type", "PERFORMANCE_MAX");
-  if (metaError) return Response.json({ error: metaError.message }, { status: 500 });
+  if (metaError) return rustigFoutAntwoord("api/analysis/pmax-scorecard", metaError);
 
   const pmaxCampaigns = pmaxMeta ?? [];
   if (pmaxCampaigns.length === 0) {
@@ -100,7 +101,7 @@ export async function GET(request: NextRequest) {
   const health = computePmaxScorecard({ assetRows, networkRows, placementRows, campMonthlyRows, pmaxCampaignNames });
   return Response.json({ health, campaignCount: pmaxCampaigns.length });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

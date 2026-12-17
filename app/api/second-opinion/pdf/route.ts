@@ -11,6 +11,8 @@ import {
 } from "@/lib/progress/server";
 import { GESTART_DOOR_HANDMATIG } from "@/lib/progress/gestart-door";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { rustigeZin, korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 /**
  * GET /api/second-opinion/pdf?run_id=xxx&client_name=yyy
@@ -97,7 +99,7 @@ export async function GET(request: NextRequest) {
       await markProgressCompleted(supabase, {
         jobId,
         message: "Second opinion PDF gereed (niet blijvend opgeslagen: upload mislukt).",
-        metadata: { run_id: runId, storage_error: uploadError.message },
+        metadata: { run_id: runId, storage_error: korteTechnischeRegel(uploadError) },
       });
       return new Response(new Uint8Array(pdfBuffer), {
         headers: {
@@ -155,8 +157,8 @@ export async function GET(request: NextRequest) {
   } catch (err) {
     await markProgressFailed(supabase, {
       jobId,
-      errorMessage: err instanceof Error ? err.message : "PDF generatie mislukt",
+      errorMessage: rustigeZin(err),
     });
-    return Response.json({ error: err instanceof Error ? err.message : "PDF generatie mislukt" }, { status: 500 });
+    return rustigFoutAntwoord("api/second-opinion/pdf", err);
   }
 }

@@ -19,6 +19,7 @@ import { today as vandaag } from "@/lib/reporting-date";
 import { buildVisionPrompt, parseVisionResponse, VISION_PROMPT_VERSION, type CreativeVisionFeatures } from "@/lib/meta/vision/semantic";
 import { analyzeAssetBuffer } from "@/lib/meta/vision/pixel";
 import { aggregatePattern, type AdMetricInput, type PatternMetric } from "@/lib/meta/vision/patterns";
+import { rustigeZin } from "@/lib/google-db/rustige-fout";
 
 export const FEATURES_VERSION = 1;
 const DEFAULT_MAX_NEW = 150; // de kostenrem uit de spec
@@ -103,7 +104,10 @@ async function runAnalyze(supabase: NonNullable<ReturnType<typeof getSupabase>>,
       .eq("client_id", clientId)
       .eq("features_version", FEATURES_VERSION),
   ]);
-  if (creativeError) return { error: `creatives laden faalde: ${creativeError.message}` };
+  if (creativeError) {
+    console.error(`[meta-creatives] creatives laden faalde voor ${clientId}: ${creativeError.message}`);
+    return { error: rustigeZin(creativeError) };
+  }
 
   const done = new Set((existing ?? []).filter((e) => e.prompt_hash === promptHash).map((e) => `${e.creative_id}|${e.asset_key}`));
   const rows = (creatives ?? []) as CreativeRow[];
@@ -309,7 +313,8 @@ async function runAggregate(supabase: NonNullable<ReturnType<typeof getSupabase>
       );
       daily = fetchUitkomst.rijen;
     } catch (e) {
-      output[period.label] = { error: String(e instanceof Error ? e.message : e) };
+      console.error(`[meta-creatives] ${period.label} voor ${clientId}: ${e instanceof Error ? e.message : String(e)}`);
+      output[period.label] = { error: rustigeZin(e) };
       continue;
     }
 
@@ -390,7 +395,8 @@ async function runAggregate(supabase: NonNullable<ReturnType<typeof getSupabase>
     .delete()
     .eq("client_id", clientId)
     .not("period_start", "in", `(${periods.map((p) => `"${p.start}"`).join(",")})`);
-  output.opgeruimd = opruimError ? { error: opruimError.message } : true;
+  if (opruimError) console.error(`[meta-creatives] opruimen voor ${clientId}: ${opruimError.message}`);
+  output.opgeruimd = opruimError ? { error: rustigeZin(opruimError) } : true;
 
   return output;
 }

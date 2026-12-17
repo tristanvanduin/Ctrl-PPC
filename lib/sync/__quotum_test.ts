@@ -244,7 +244,7 @@ async function main() {
     check("cron: syncEenKlant geeft het quotum door (ook bij een throw)", /quotum: result\.quotum/.test(cron) && /quotum: dagquotumOp\(melding\)/.test(cron));
     check("cron: statusrij voor de uitgestelde, één logregel, de zin in het antwoord", /noteerQuotumUitgesteld\(supabase, google\.uitgesteld\.map/.test(cron) && /logger\.warn\(`\[sync-cron\] \$\{melding\}`\)/.test(cron) && /quotum: quotumAntwoord/.test(cron));
     const route = bron("app/api/sync/route.ts");
-    check("knop-route: de quotumzin in plaats van de ruwe fout", /quotumMelding\(result\.quotum\)/.test(route) && /status: quotum \? 429 : 500/.test(route));
+    check("knop-route: de quotumzin in plaats van de ruwe fout", /quotumMelding\(result\.quotum\)/.test(route) && /if \(quotum\) return Response\.json\(\{ error: quotumMelding\(quotum\) \}, \{ status: 429 \}\);/.test(route) && /return rustigFoutAntwoord\("api\/sync", err\);/.test(route));
     const ui = bron("components/settings/google-accounts-sectie.tsx");
     check("de reeks handmatige syncs stopt op een 429 en op een partial met quotum", /if \(await synchroniseer\(lijst\[i\]\.clientId\)\) break;/.test(ui) && /quotumOp = quotumStoptReeks\(res\.status, body\)/.test(ui));
     const orch = bron("lib/sync/orchestrator.ts");

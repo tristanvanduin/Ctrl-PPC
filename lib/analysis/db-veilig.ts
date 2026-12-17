@@ -69,19 +69,9 @@ export async function alleRijen<T>(
   return { rijen, afgekapt: true };
 }
 
-/**
- * DataLaagFout → een 500 die zegt wélke databron faalde; al het andere gooit door.
- * Gebruik in het catch-blok van de route, vóór de generieke afhandeling.
- */
-export function dataFoutNaarResponse(e: unknown): Response | null {
-  if (e instanceof DataLaagFout) {
-    return Response.json(
-      { error: `Databron faalde (${e.context})`, detail: e.oorzaak },
-      { status: 500 }
-    );
-  }
-  return null;
-}
+// DataLaagFout -> een antwoord: dataFoutAntwoord in lib/google-db/rustige-fout-server.ts (serverkant: hij logt,
+// leest of de aanroeper platformbeheerder is en volgt de regels van rustigFoutAntwoord). Niet hier: dit bestand
+// wordt ook in de browser geladen.
 
 // ── Maandhulpjes ────────────────────────────────────────────────────────────
 //

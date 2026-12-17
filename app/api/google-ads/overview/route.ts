@@ -7,6 +7,7 @@ import { toegestaneKlanten } from "@/lib/auth/klanttoegang";
 import { overzichtAccountUitDb } from "@/lib/google-db/overview-uit-db";
 import type { DbMaandRij } from "@/lib/google-db/client-data-uit-db";
 import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { RUSTIGE_MELDING } from "@/lib/google-db/rustige-fout";
 
 /** De periode uit de query, of het oude gedrag (dit jaar tot nu) als hij ontbreekt. */
 function periodeUit(params: URLSearchParams): { start: Month; end: Month; cmpStart: Month; cmpEnd: Month } {
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
   const periode = periodeUit(request.nextUrl.searchParams);
 
   const sb = getSupabaseAdmin();
-  if (!sb) return rustigFoutAntwoord("google-overview", new Error("Supabase niet geconfigureerd"));
+  if (!sb) return rustigFoutAntwoord("google-overview", new Error("Supabase niet geconfigureerd"), 500, { zin: RUSTIGE_MELDING });
 
   try {
     const perKlant = new Map<string, DbMaandRij[]>();
@@ -91,6 +92,6 @@ export async function GET(request: NextRequest) {
     }));
     return Response.json({ accounts, period: { start: periode.start, end: periode.end, compareStart: periode.cmpStart, compareEnd: periode.cmpEnd } });
   } catch (error) {
-    return rustigFoutAntwoord("google-overview", error);
+    return rustigFoutAntwoord("google-overview", error, 500, { zin: RUSTIGE_MELDING });
   }
 }

@@ -15,6 +15,7 @@
 
 import { NextRequest } from "next/server";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 interface EventRow {
   hypothesis_id: string | null;
@@ -44,8 +45,8 @@ export async function GET(request: NextRequest) {
     supabase.from("sprint_hypotheses").select("id, source, hypothesis").eq("client_id", clientId),
   ]);
 
-  if (eventsRes.error) return Response.json({ error: eventsRes.error.message }, { status: 500 });
-  if (hypothesesRes.error) return Response.json({ error: hypothesesRes.error.message }, { status: 500 });
+  if (eventsRes.error) return rustigFoutAntwoord("api/insights/trackrecord", eventsRes.error);
+  if (hypothesesRes.error) return rustigFoutAntwoord("api/insights/trackrecord", hypothesesRes.error);
 
   const events = (eventsRes.data ?? []) as EventRow[];
   const sourceByHypothesisId = new Map<string, string>();

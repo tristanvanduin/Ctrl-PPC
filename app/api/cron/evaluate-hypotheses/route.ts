@@ -70,6 +70,7 @@ import { alleRijen } from "@/lib/analysis/db-veilig";
 // hoort te houden: autoriseren, lezen, schrijven.
 import { evaluateHypothesisRow, type HypothesisRow } from "@/lib/learning/evaluate-hypothesis-row";
 import { recordMemoryEvent, memoryEventsForVerdict } from "@/lib/memory/agency-memory-events";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export const maxDuration = 300;
 
@@ -100,7 +101,7 @@ export async function GET(request: NextRequest) {
     .is("evaluated_at", null);
   if (clientFilter) query = query.eq("client_id", clientFilter);
   const { data: candidates, error: readError } = await query.limit(200);
-  if (readError) return Response.json({ error: readError.message }, { status: 500 });
+  if (readError) return rustigFoutAntwoord("api/cron/evaluate-hypotheses", readError);
 
   const rows = (candidates ?? []) as HypothesisRow[];
   const now = new Date();

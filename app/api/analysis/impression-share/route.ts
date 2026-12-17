@@ -29,9 +29,10 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { verbruikCredit, controleerSaldo } from "@/lib/analysis/credit-costs";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import {
-  eis, alleRijen, dataFoutNaarResponse,
+  eis, alleRijen,
   laatsteAfgeslotenMaandStart, afgeslotenMaandenTerugStart, maandStart, maandSleutel,
 } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "impression_share_v1";
 const SOP_TYPE = "impression_share";
@@ -196,7 +197,7 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

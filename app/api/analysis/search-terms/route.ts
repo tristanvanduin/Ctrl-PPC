@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
     .order("id", { ascending: true })
     .limit(GET_MAX_RIJEN);
   if (resultatenFout) {
-    return Response.json({ error: "Databron faalde (search_term_analysis)", detail: resultatenFout.message }, { status: 500 });
+    return rustigFoutAntwoord("search-terms (search_term_analysis)", resultatenFout);
   }
 
   const rijen = results ?? [];

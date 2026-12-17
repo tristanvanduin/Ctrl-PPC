@@ -18,13 +18,15 @@ import { registratieOverzicht, beslisOverzicht } from "@/lib/analysis/model-regi
 import { haalSleutelStand } from "@/lib/analysis/openrouter-client";
 import { sleutelStand, type SleutelStand } from "@/lib/analysis/openrouter-sleutel";
 import { getOpenRouterKey } from "@/lib/analysis/helpers";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 // De stand van de OpenRouter-sleutel; een fout hier mag het kostenoverzicht niet breken.
 async function sleutel(): Promise<SleutelStand | { fout: string }> {
   const key = getOpenRouterKey();
   if (!key) return { fout: "Geen OpenRouter-sleutel gezet." };
   try { return sleutelStand(await haalSleutelStand(key)); }
-  catch (e) { return { fout: e instanceof Error ? e.message : String(e) }; }
+  catch (e) { console.error(`[admin/llm-kosten] sleutelstand: ${e instanceof Error ? e.message : String(e)}`); return { fout: korteTechnischeRegel(e) }; }
 }
 
 export async function GET() {
@@ -45,7 +47,7 @@ export async function GET() {
       admin.from("agencies").select("*"),
       sleutel(),
     ]);
-    if (bureaus.error) return Response.json({ error: bureaus.error.message }, { status: 500 });
+    if (bureaus.error) return rustigFoutAntwoord("api/admin/llm-kosten", bureaus.error, 500, { isPlatform: true });
     const beleid = actiefDatabeleid();
     return Response.json({
       ...bouwKostenOverzicht(rijen, (bureaus.data ?? []) as BureauRij[], nu),
@@ -57,6 +59,6 @@ export async function GET() {
       sleutel: sleutelstand,
     });
   } catch (e) {
-    return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+    return rustigFoutAntwoord("api/admin/llm-kosten", e, 500, { isPlatform: true });
   }
 }

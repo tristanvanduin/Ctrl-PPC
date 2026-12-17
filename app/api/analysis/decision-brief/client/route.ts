@@ -2,14 +2,13 @@
 // intern bij het bureau -- gaat niet ongefilterd naar de eindklant (die krijgt de bestaande
 // maandrapportage). Losse route van het bureaudocument, met eigen toegangscontrole per klant.
 //
-// Een falende databron is hier een 500 die de bron noemt (dataFoutNaarResponse), geen 404
+// Een falende databron is hier een 500 die de bron noemt (dataFoutAntwoord), geen 404
 // "geen analyse": die twee zagen er eerder hetzelfde uit, en dan blijft een kapotte kolom
 // maandenlang onzichtbaar achter een geloofwaardige melding.
 
 import { NextRequest } from "next/server";
 import { requireClientAccess } from "@/lib/auth/server";
 import { getSupabase } from "@/lib/analysis/helpers";
-import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import { opsomming } from "@/lib/util/tekst";
 import {
   GECONTROLEERDE_KANALEN,
@@ -18,6 +17,7 @@ import {
   type ClientDecisionBrief,
 } from "@/lib/analysis/decision-brief";
 import { renderClientDecisionBriefPdf } from "@/lib/analysis/decision-brief-pdf-renderer";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /** GET /api/analysis/decision-brief/client?client_id=xxx&format=pdf|md (default pdf) */
 export async function GET(request: NextRequest) {
@@ -38,12 +38,9 @@ export async function GET(request: NextRequest) {
   try {
     brief = await generateClientDecisionBrief(supabase, clientId);
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
-    return Response.json(
-      { error: "Decision brief kon niet worden opgebouwd", detail: e instanceof Error ? e.message : String(e) },
-      { status: 500 }
-    );
+    return rustigFoutAntwoord("decision-brief client", e);
   }
   if (!brief) {
     return Response.json(

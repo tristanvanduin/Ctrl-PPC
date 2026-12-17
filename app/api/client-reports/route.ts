@@ -28,6 +28,8 @@ import { aiWeigering } from "@/lib/tenancy/ai-vrijgave";
 import { vereisKlantToegangVoorRij } from "@/lib/auth/klanttoegang";
 import { RAPPORT_NIET_GEVONDEN, RAPPORT_NIET_TE_OPENEN } from "@/lib/data-access/open-melding";
 import { WEBSITE_SOP_TYPE } from "@/lib/website/opslag";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { rustigeZin } from "@/lib/google-db/rustige-fout";
 
 export const maxDuration = 120;
 
@@ -1104,7 +1106,7 @@ Retourneer ALLEEN valid JSON:
       logger.error("[client-reports] Insert failed:", insertErr.message);
       await markProgressFailed(supabase, {
         jobId,
-        errorMessage: insertErr.message,
+        errorMessage: rustigeZin(insertErr),
         partialOutputExists: true,
       });
       return Response.json({ ...reportData, reportId: null, saved: false });
@@ -1128,9 +1130,9 @@ Retourneer ALLEEN valid JSON:
     logger.error("[client-reports] Generation failed:", err);
     await markProgressFailed(supabase, {
       jobId,
-      errorMessage: err instanceof Error ? err.message : "Rapport generatie mislukt",
+      errorMessage: rustigeZin(err),
     });
-    return Response.json({ error: err instanceof Error ? err.message : "Rapport generatie mislukt" }, { status: 500 });
+    return rustigFoutAntwoord("api/client-reports", err);
   }
 }
 
@@ -1171,7 +1173,7 @@ export async function GET(request: NextRequest) {
     .order("report_date", { ascending: false })
     .limit(24);
 
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/client-reports", error);
   return Response.json({ reports: data ?? [] });
 }
 
@@ -1206,6 +1208,6 @@ export async function PATCH(request: NextRequest) {
   if (status) updates.status = status;
 
   const { error } = await supabase.from("client_reports").update(updates).eq("id", reportId);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/client-reports", error);
   return Response.json({ ok: true });
 }

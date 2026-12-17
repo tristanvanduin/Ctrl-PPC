@@ -15,6 +15,8 @@ import { leesRapportOpbouw } from "@/lib/client-reports/rapport-indeling";
 import { leesRapportMerk, merkMeldingNodig, merkMeldingVoorGebruiker } from "@/lib/client-reports/rapport-merk";
 import { pdfPropsUitRapport, rapportInhoudUit } from "@/lib/client-reports/rapport-opbouw";
 import { today } from "@/lib/reporting-date";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { rustigeZin, korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 /**
  * GET /api/client-reports/pdf?report_id=xxx&client_name=yyy
@@ -104,11 +106,10 @@ export async function GET(request: NextRequest) {
     ]);
     if (!indeling.ok) {
       logger.warn("[client-reports/pdf] indeling niet te lezen, geen PDF", { clientId, fout: indeling.fout });
-      await markProgressFailed(supabase, { jobId, errorMessage: `Indeling niet te lezen: ${indeling.fout}` });
-      return Response.json(
-        { error: `De rapportindeling van deze klant is nu niet te lezen (${indeling.fout}). Probeer het over een minuut opnieuw.` },
-        { status: 503 },
-      );
+      // indeling.fout kan ruwe databasetekst zijn (rapport-indeling.ts): alleen in de log.
+      const zin = "De rapportindeling van deze klant is nu niet te lezen. Probeer het over een minuut opnieuw.";
+      await markProgressFailed(supabase, { jobId, errorMessage: zin });
+      return rustigFoutAntwoord("api/client-reports/pdf (indeling)", indeling.fout, 503, { zin });
     }
     const { opbouw, verslag } = indeling;
     const merkVerslag = merk.verslag;
@@ -166,7 +167,7 @@ export async function GET(request: NextRequest) {
       await markProgressCompleted(supabase, {
         jobId,
         message: gereed("Rapport PDF gereed (niet blijvend opgeslagen: upload mislukt)."),
-        metadata: { report_id: reportId, storage_error: uploadError.message, indeling: verslag, merk: merkVerslag },
+        metadata: { report_id: reportId, storage_error: korteTechnischeRegel(uploadError), indeling: verslag, merk: merkVerslag },
       });
       return new Response(new Uint8Array(pdfBuffer), {
         headers: {
@@ -214,8 +215,8 @@ export async function GET(request: NextRequest) {
     logger.error("[client-reports/pdf] Failed:", err);
     await markProgressFailed(supabase, {
       jobId,
-      errorMessage: err instanceof Error ? err.message : "PDF mislukt",
+      errorMessage: rustigeZin(err),
     });
-    return Response.json({ error: err instanceof Error ? err.message : "PDF mislukt" }, { status: 500 });
+    return rustigFoutAntwoord("api/client-reports/pdf", err);
   }
 }

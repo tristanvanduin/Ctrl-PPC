@@ -59,6 +59,13 @@ const GEDEELD = {
   // Welke rij van ads_campaign_metadata nog ingeschakeld is (17 december 2026): de regel van zes uur stond twee keer, in
   // de Second Opinion en in de maandanalyse, met twee markeringen voor hetzelfde begrip. Eén huis voor de regel.
   verseMetadata: "lib/sync/campagne-metadata-stand.ts",
+  // Een fout in een antwoord (17 december 2026): de maandanalyse gaf de ruwe OpenRouter-tekst met guardrail-id en
+  // dashboardlink door. Eén huis voor de herkenning, de korte regel en het antwoord, zodat geen route er een eigen
+  // variant van maakt die net iets anders doorlaat (lib/google-db/__geen_ruwe_fout_test.ts).
+  herkenFout: "lib/google-db/rustige-fout.ts",
+  korteTechnischeRegel: "lib/google-db/rustige-fout.ts",
+  rustigFoutLichaam: "lib/google-db/rustige-fout.ts",
+  rustigFoutAntwoord: "lib/google-db/rustige-fout-server.ts",
   // Beslisbomen pakket 2 (eigenaar, vraag 5 en 15): één bewijslat ("kost geld, levert niets op") en één definitie van
   // onbenut budget. De vier oude latten (0,5x, 1,5x, 2x de CPA en 50 euro) waren precies vier kopieën van één begrip.
   bewijsZonderOpbrengst: "lib/signals/toeval.ts",

@@ -5,7 +5,7 @@
 // ook achter zitten.
 //
 // EEN BRON DIE NIET TE LEZEN IS, HOUDT DE REST NIET TEGEN. Elders in deze app is een kapotte query
-// een 500 die de tabel noemt (dataFoutNaarResponse), en dat is goed voor cijfers: een half totaal
+// een 500 die de tabel noemt (dataFoutAntwoord), en dat is goed voor cijfers: een half totaal
 // is een onwaar totaal. Een logboek is een lijst van losse gebeurtenissen. Ontbreekt
 // code_rood_meldingen (migratie 073 is nog niet overal toegepast), dan zijn de syncs en de
 // analyses nog steeds waar. De bron komt dan terug als `ok: false` met de reden, en het scherm

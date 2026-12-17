@@ -37,6 +37,7 @@ import { bureausVanKlanten, kiesBureau } from "./keuze-opslag";
 import { weigeringVoorKeuzes } from "./rechten";
 import { INSTELLING_KOLOMMEN, somPerKlant, type MaandRij } from "./voorstel-bronnen";
 import type { Weergave } from "./catalogus";
+import { ALGEMENE_MELDING, rustigFoutLichaam } from "@/lib/google-db/rustige-fout";
 import {
   BLOKKEN_MAX_TOKENS, INDELING_AI_DAGPLAFOND, SJABLOON_POGINGEN, SJABLOON_VRAAG, herstartTijd, indelingAiAan, kenmerkenUitInvoer, leesClaim,
   magIndelingAiVoorKlant, sjabloonState, sjabloonVraag, stelIndelingVoorMetAi, type AiVoorstelParams, type Claim,
@@ -123,6 +124,12 @@ export interface AiVoorstelDeps {
   blokkenBudgetMs?: number;
 }
 
+/** Een fout uit de database: nooit de ruwe tekst in het antwoord (lib/google-db/rustige-fout.ts); de melding naar de log. */
+function rustigeUitkomst(bron: string, fout: unknown, user: Pick<AuthUser, "isPlatform"> | null | undefined): Uitkomst {
+  console.error(`[indeling-ai] ${bron} niet te lezen: ${typeof fout === "string" ? fout : JSON.stringify(fout)}`);
+  return { status: 500, body: rustigFoutLichaam(fout, user?.isPlatform === true, ALGEMENE_MELDING) };
+}
+
 /** De toetsen 1-5 en 8-19 (zie de kop). Gooit nooit. */
 export async function behandelAiVoorstel(body: unknown, deps: AiVoorstelDeps): Promise<Uitkomst> {
   const vooraf = voorafToetsen(body, deps.env);
@@ -135,7 +142,7 @@ export async function behandelAiVoorstel(body: unknown, deps: AiVoorstelDeps): P
   const db = deps.db;
   if (!db) return { status: 503, body: { error: "Opslag niet ingericht (SUPABASE_SERVICE_ROLE_KEY ontbreekt)" } };
   const { bureaus, error } = await bureausVanKlanten(db, [clientId]);
-  if (error) return { status: 500, body: { error: `Bureaus niet te lezen: ${error}` } };
+  if (error) return rustigeUitkomst("bureaus", error, user);
   // Zoals de sjabloonroute: met een gebruiker het eerste bureau dat niet van hem is (dan weigert de
   // bureaugrens), anders kiesBureau.
   const lijst = bureaus.get(clientId) ?? [];
@@ -148,14 +155,14 @@ export async function behandelAiVoorstel(body: unknown, deps: AiVoorstelDeps): P
   }
 
   const lic = await db.from("agencies").select("licentie").eq("id", bureau).maybeSingle();
-  if (lic.error) return { status: 500, body: { error: `Pakket niet te lezen: ${lic.error.message}` } };
+  if (lic.error) return rustigeUitkomst("pakket", lic.error, user);
   const licentie = (lic.data as { licentie?: unknown } | null)?.licentie;
   if (!magEigenIndeling(typeof licentie === "string" ? licentie : null)) return { status: 403, body: { error: GEEN_EIGEN_INDELING_TEKST, code: "pakket" } };
   if (!deps.apiKey) return { status: 503, body: { error: "LLM-sleutel niet geconfigureerd" } };
 
   const vandaag = deps.nu.toISOString().slice(0, 10);
   const geladen = await laadAiInvoer(db, clientId, vandaag);
-  if ("fout" in geladen) return { status: 500, body: { error: `Klantkenmerken niet te lezen: ${geladen.fout}` } };
+  if ("fout" in geladen) return rustigeUitkomst("klantkenmerken", geladen.fout, user);
   const kenmerken = kenmerkenUitInvoer(geladen.invoer, geladen.kanalen);
 
   // Het maandplafond. De schatting telt de pogingen mee: stap 1 hooguit SJABLOON_POGINGEN, stap 2 hooguit
@@ -172,7 +179,8 @@ export async function behandelAiVoorstel(body: unknown, deps: AiVoorstelDeps): P
   const runKey = `indeling-ai-${clientId}-${deps.nu.getTime()}-${crypto.randomUUID().slice(0, 8)}`;
   const claim = await claimDagplafond(db, { agencyId: bureau, clientId, gebruiker: user?.id ?? null, runKey });
   if (claim.soort === "onbekend") {
-    return { status: 503, body: { error: "Het dagplafond is niet te tellen (migratie 121 niet gedraaid of niet bereikbaar); er wordt geen model aangeroepen.", code: "plafond_onbekend", detail: claim.reden } };
+    console.error(`[indeling-ai] dagplafond niet te tellen: ${claim.reden}`);
+    return { status: 503, body: { error: "Het dagplafond is niet te tellen (migratie 121 niet gedraaid of niet bereikbaar); er wordt geen model aangeroepen.", code: "plafond_onbekend" } };
   }
   if (claim.soort === "vol") {
     return { status: 429, body: { error: `Het dagplafond van ${INDELING_AI_DAGPLAFOND} AI-voorstellen voor dit bureau is bereikt. Het telt opnieuw vanaf ${herstartTijd(deps.nu)} (Nederlandse tijd).`, code: "dagplafond" } };

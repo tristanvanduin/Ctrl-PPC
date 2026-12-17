@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { KlantSyncRegel } from "@/lib/sync/platform-datastand";
+import { aiBudgetMelding } from "@/lib/google-db/ai-budget-melding";
 
 const KANAAL: Record<KlantSyncRegel["kanaal"], string> = { google: "Google Ads", meta: "Meta", linkedin: "LinkedIn", microsoft: "Microsoft Ads" };
 
@@ -61,13 +62,14 @@ export function DatastandTabel({ regels }: { regels: readonly KlantSyncRegel[] }
 export function DatastandPerKlant() {
   const [regels, setRegels] = useState<KlantSyncRegel[] | null>(null);
   const [fout, setFout] = useState<string | null>(null);
+  const [aiBudget, setAiBudget] = useState<string | null>(null);
   useEffect(() => {
     let actief = true;
     fetch("/api/admin/datastand")
       .then(async (r) => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => null) }))
       .then(({ ok, status, body }) => {
         if (!actief) return;
-        if (ok) setRegels((body?.regels ?? []) as KlantSyncRegel[]);
+        if (ok) { setRegels((body?.regels ?? []) as KlantSyncRegel[]); setAiBudget(typeof body?.aiBudget === "string" ? body.aiBudget : null); }
         else setFout(typeof body?.error === "string" ? body.error : `HTTP ${status}`);
       })
       .catch((e) => { if (actief) setFout(e instanceof Error ? e.message : "Geen verbinding"); });
@@ -81,6 +83,10 @@ export function DatastandPerKlant() {
         Google-sync, meer dan 36 uur geen geslaagde sync, of een kanaalkoppeling waarvan de advertenties volgens de
         wekelijkse domeincontrole naar een ander domein gaan dan dat van de klant. Gebruikers zien dit niet.
       </p>
+      {(() => {
+        const budget = aiBudgetMelding(aiBudget);
+        return budget ? <p data-ai-budget className="mb-3 text-body font-semibold text-destructive">{budget.message}</p> : null;
+      })()}
       {fout ? <p className="text-body text-red-700">Niet te lezen: {fout}</p>
         : regels === null ? <p className="text-body text-muted-foreground">Laden...</p>
         : <DatastandTabel regels={regels} />}

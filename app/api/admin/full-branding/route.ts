@@ -16,6 +16,7 @@
 import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { requireClientAccess } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function GET(request: Request) {
   const platform = await vereisPlatform();
@@ -34,7 +35,7 @@ export async function GET(request: Request) {
     .select("full_branding_enabled")
     .eq("client_id", clientId)
     .maybeSingle();
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/full-branding", error);
   return Response.json({ fullBrandingEnabled: data?.full_branding_enabled ?? false });
 }
 
@@ -55,6 +56,6 @@ export async function POST(request: Request) {
   const { error } = await admin
     .from("client_settings")
     .upsert({ client_id: body.clientId, full_branding_enabled: body.actief });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/full-branding", error);
   return Response.json({ ok: true });
 }

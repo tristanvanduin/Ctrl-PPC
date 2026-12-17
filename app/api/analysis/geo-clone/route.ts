@@ -20,6 +20,7 @@ import { today } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { alleRijen, DataLaagFout } from "@/lib/analysis/db-veilig";
+import { rustigeZin } from "@/lib/google-db/rustige-fout";
 
 const SOP_TYPE = "geo_clone";
 const sectionFor = (geoClone: string) => `geo_clone_${geoClone.toLowerCase()}_v1`;
@@ -65,7 +66,11 @@ async function runGeoCloneAnalysis(
     supabase.from("linkedin_campaign_daily").select("entity_urn, date, one_click_leads, external_website_conversions, post_click_conversions").eq("client_id", clientId),
   ]);
 
-  if (rowsRes.fout) return { error: `Campagne-maanddata niet te lezen: ${rowsRes.fout}`, status: 500 };
+  if (rowsRes.fout) {
+    // Geen ruwe databasetekst in het antwoord (lib/google-db/rustige-fout.ts); de melding naar de log.
+    console.error(`[geo-clone] campagne-maanddata ${clientId}: ${rowsRes.fout}`);
+    return { error: rustigeZin(rowsRes.fout), status: 500 };
+  }
   if (rowsRes.afgekapt) return { error: "Te veel campagne-maandrijen om volledig te lezen; de analyse zou de nieuwste maanden missen", status: 500 };
   const rows = rowsRes.rijen;
   if (rows.length === 0) return { error: "Geen campagne-maanddata voor deze klant", status: 404 };

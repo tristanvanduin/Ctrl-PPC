@@ -17,6 +17,7 @@ import { requireCapability } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { ALL_CLIENTS } from "@/lib/auth/roles";
 import { monthsAgo } from "@/lib/reporting-date";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export interface GodModeRow {
   clientId: string;
@@ -48,7 +49,7 @@ export async function GET() {
       .eq("month", month),
     admin.from("accounts").select("client_id, agency_id, name"),
   ]);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/platform/god-mode", error);
 
   const namePerKlant = new Map((accounts ?? []).map((a) => [String(a.client_id), a.name ? String(a.name) : a.client_id]));
   const agencyPerKlant = new Map((accounts ?? []).map((a) => [String(a.client_id), a.agency_id ? String(a.agency_id) : null]));

@@ -18,6 +18,7 @@ import { sopsSchakelBesluit } from "@/lib/auth/betaalschakelaars";
 import { requireCapability } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { controleerDekking } from "@/lib/tenancy/sop-dekking";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function GET() {
   const auth = await requireCapability("settings:write");
@@ -57,6 +58,6 @@ export async function POST(request: Request) {
   if (!besluit.ok) return Response.json({ error: besluit.error }, { status: besluit.status });
 
   const { error } = await admin.from("accounts").update({ sops_enabled: body.enabled }).eq("id", body.accountId);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/tenancy/sop-dekking", error);
   return Response.json({ ok: true });
 }

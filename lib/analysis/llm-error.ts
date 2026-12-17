@@ -46,6 +46,13 @@ const MESSAGES: Record<LLMErrorType, string> = {
   unknown: "Er ging iets mis bij de AI-analyse.",
 };
 
+/**
+ * Woorden waaraan een weigering op het budget te herkennen is (een guardrail, het maandbudget, het tegoed of de
+ * limiet van een sleutel). Eén lijst, ook voor lib/google-db/rustige-fout.ts (herkenFout gebruikt
+ * classifyLLMError). Niet "insufficient" los: "insufficient permissions for this model" is een rechtenkwestie.
+ */
+export const BUDGET_WOORDEN = /budget|guardrail|credits?\b|tegoed|limit exceeded|spend(?:ing)? limit|key limit|insufficient (?:credits|funds|balance)/i;
+
 function build(type: LLMErrorType, retryable: boolean): LLMErrorClassification {
   return { type, retryable, userMessage: MESSAGES[type] };
 }
@@ -76,6 +83,9 @@ export function classifyLLMError(error: unknown): LLMErrorClassification {
     const status = Number(statusMatch[1]);
     if (status === 401) return build("auth", false);
     if (status === 402) return build("credits", false);
+    // Een 403 op het budget (een guardrail of het maandbudget van het platform, 17 december 2026) is een leeg
+    // budget, geen rechtenkwestie: niet retrybaar, en herkend als zodanig (lib/google-db/rustige-fout.ts, herkenFout).
+    if (status === 403 && BUDGET_WOORDEN.test(msg)) return build("credits", false);
     if (status === 403) return build("permission", false);
     if (status === 429) return build("rate_limit", true);
     if (status === 400 || status === 422) return build("bad_request", false);

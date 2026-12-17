@@ -2,7 +2,7 @@
 // toont alle klanten van het bureau naast elkaar. Losse route van het klantdocument: dit mag
 // meerdere accounts tonen, het klantdocument mag dat nooit.
 //
-// Een falende databron is een 500 die de bron noemt (dataFoutNaarResponse); een 404 betekent
+// Een falende databron is een 500 die de bron noemt (dataFoutAntwoord); een 404 betekent
 // alleen nog "bureau onbekend of geen klant met SOP's aan". Klanten zonder analyse staan in
 // het document zelf, onder "Zonder analyse".
 
@@ -10,7 +10,6 @@ import { NextRequest } from "next/server";
 import { requireCapability } from "@/lib/auth/server";
 import { zietHeleBureau } from "@/lib/auth/roles";
 import { getSupabase } from "@/lib/analysis/helpers";
-import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import { opsomming } from "@/lib/util/tekst";
 import {
   GECONTROLEERDE_KANALEN,
@@ -19,6 +18,7 @@ import {
   type AgencyPortfolioBrief,
 } from "@/lib/analysis/decision-brief";
 import { renderAgencyPortfolioBriefPdf } from "@/lib/analysis/decision-brief-pdf-renderer";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /** GET /api/analysis/decision-brief/agency?agency_id=xxx&format=pdf|md (default pdf) */
 export async function GET(request: NextRequest) {
@@ -41,12 +41,9 @@ export async function GET(request: NextRequest) {
   try {
     brief = await generateAgencyPortfolioBrief(supabase, agencyId);
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
-    return Response.json(
-      { error: "Agency portfolio brief kon niet worden opgebouwd", detail: e instanceof Error ? e.message : String(e) },
-      { status: 500 }
-    );
+    return rustigFoutAntwoord("decision-brief agency", e);
   }
   if (!brief) {
     return Response.json(

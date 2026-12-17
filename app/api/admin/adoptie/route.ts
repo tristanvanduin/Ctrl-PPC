@@ -9,6 +9,7 @@
 // zit in elke pagina.
 
 import { vereisPlatform } from "@/lib/auth/bureaugrens";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
 /** Standaardvenster. 30 dagen: kort genoeg om een terugval te zien, lang genoeg om vakantie te overleven. */
@@ -35,8 +36,9 @@ export async function GET(request: Request) {
 
   // Beide fouten melden en niet alleen de eerste: als de migratie half gedraaid is, wil je weten
   // welke van de twee functies ontbreekt.
-  const fout = bureaus.error?.message ?? gebruikers.error?.message;
-  if (fout) return Response.json({ error: fout }, { status: 500 });
+  const fout = bureaus.error ?? gebruikers.error;
+  if (bureaus.error && gebruikers.error) console.error(`[admin/adoptie] ook gebruiker_activiteit: ${gebruikers.error.message}`);
+  if (fout) return rustigFoutAntwoord("api/admin/adoptie", fout, 500, { isPlatform: true });
 
   return Response.json({
     dagen,

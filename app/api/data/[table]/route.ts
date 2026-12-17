@@ -20,6 +20,7 @@ import { leesFoutAntwoord } from "@/lib/data-access/lees-fout";
 import { beslisserVan, stempelBeslissing, type HuidigeStand } from "@/lib/learning/beslis-stempel";
 import { authAfgedwongen } from "@/lib/auth/afdwingen";
 import { kanaalFilterPostgrest } from "@/lib/insights/channel-of";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /** De stand van precies een sprint_hypotheses-rij, of undefined als dat niet vast te stellen is. */
 async function huidigeHypotheseStand(match: Record<string, unknown> | undefined): Promise<HuidigeStand | undefined> {
@@ -118,7 +119,7 @@ export async function POST(request: Request, context: { params: Promise<{ table:
           ? await filtered(from.update(check.values)).select()
           : await filtered(from.delete()).select();
 
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/data/table", error);
   return Response.json({ ok: true, data: data ?? [] });
 }
 
@@ -145,9 +146,11 @@ export async function GET(request: Request, context: { params: Promise<{ table: 
   if (!body?.select) return Response.json({ error: "q met minstens select is verplicht" }, { status: 400 });
 
   let inScope = true;
+  let isPlatform = false;
   if (authEnforced()) {
     const user = await getAuthUser();
     if (!user) return Response.json({ error: "Niet ingelogd" }, { status: 401 });
+    isPlatform = user.isPlatform === true;
     const policy = readPolicyFor(table);
     if (!policy) return Response.json({ error: `tabel ${table} is niet leesbaar` }, { status: 400 });
     if (!can(user.role, policy.capability)) {
@@ -197,7 +200,7 @@ export async function GET(request: Request, context: { params: Promise<{ table: 
 
   if (error) {
     // Een ontbrekende tabel (een klaargezette migratie) is geen 500: zie lib/data-access/lees-fout.ts.
-    const { body, status } = leesFoutAntwoord(error);
+    const { body, status } = leesFoutAntwoord(error, isPlatform);
     return Response.json(body, { status });
   }
   return Response.json({ ok: true, data: data ?? (check.single ? null : []) });

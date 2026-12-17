@@ -10,19 +10,19 @@
 //
 // Recht: connection:manage (zelfde als de bureaukoppelingen; zie lib/auth/roles.ts). De
 // orkestratie woont in lib/sync/kanaal-koppeling.ts en lib/sync/kanaal-accounts.ts; dit is de
-// dunne HTTP-laag. Een DataLaagFout wordt een 500 met de tabel erbij (dataFoutNaarResponse).
+// dunne HTTP-laag. Een DataLaagFout wordt een 500 met de tabel erbij (dataFoutAntwoord).
 // =====================================================================
 
 import { NextRequest } from "next/server";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { realServerClient, supabaseForClient, isDemoRequest } from "@/lib/demo/server-supabase";
-import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
 import {
   leesKanaalKoppelingen, bureauKoppelingStand, valideerKoppelVerzoek, koppelKanaal, ontkoppelKanaal,
   isKoppelKanaal, KANAAL_LABEL, KOPPEL_KANALEN, AccountBezetFout, accountInLijstBesluit,
 } from "@/lib/sync/kanaal-koppeling";
 import { oudeWegGeblokkeerd } from "@/lib/kanaal-koppelen/opslag";
 import { kanaalAccounts } from "@/lib/sync/kanaal-accounts";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export const maxDuration = 60;
 
@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
     const [kanalen, bureau] = await Promise.all([leesKanaalKoppelingen(supabase, clientId), bureauKoppelingStand(supabase, clientId)]);
     return Response.json({ client_id: clientId, demo: isDemoRequest(clientId), bureau, kanalen });
   } catch (e) {
-    return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Onbekende fout" }, { status: 500 });
+    return (await dataFoutAntwoord(e)) ?? rustigFoutAntwoord("api/kanaal-koppeling", e);
   }
 }
 
@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ ok: true, client_id: verzoek.clientId, kanaal: verzoek.kanaal, account_id: verzoek.accountId, customer_id: verzoek.customerId, credential_bron: stand.bron });
   } catch (e) {
     if (e instanceof AccountBezetFout) return Response.json({ error: e.message }, { status: 409 });
-    return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Koppelen mislukt" }, { status: 500 });
+    return (await dataFoutAntwoord(e)) ?? rustigFoutAntwoord("api/kanaal-koppeling", e);
   }
 }
 
@@ -132,6 +132,6 @@ export async function DELETE(request: NextRequest) {
     if (!gevonden) return Response.json({ error: `Geen ${KANAAL_LABEL[kanaal]}-koppeling voor deze klant` }, { status: 404 });
     return Response.json({ ok: true, client_id: clientId, kanaal });
   } catch (e) {
-    return dataFoutNaarResponse(e) ?? Response.json({ error: e instanceof Error ? e.message : "Ontkoppelen mislukt" }, { status: 500 });
+    return (await dataFoutAntwoord(e)) ?? rustigFoutAntwoord("api/kanaal-koppeling", e);
   }
 }

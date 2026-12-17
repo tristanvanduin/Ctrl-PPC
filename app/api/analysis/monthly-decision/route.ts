@@ -18,7 +18,8 @@ import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody, weigerDemoAnalyseZonderSessie } from "@/lib/auth/server";
 import { klantVanId } from "@/lib/tenancy/klanten";
 import { today } from "@/lib/reporting-date";
-import { eis, dataFoutNaarResponse, laatsteAfgeslotenMaandGrenzen, afgeslotenMaandenTerugStart } from "@/lib/analysis/db-veilig";
+import { eis, laatsteAfgeslotenMaandGrenzen, afgeslotenMaandenTerugStart } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import { runMasterSynthesis } from "@/lib/decision/master-synthesis";
 import { saveMasterSynthesis, MASTER_SYNTHESIS_SECTION, MASTER_SYNTHESIS_SOP_TYPE } from "@/lib/decision/master-synthesis-storage";
 
@@ -51,7 +52,7 @@ export async function GET(request: NextRequest) {
     );
     return Response.json({ analysis: rijen[0] ?? null });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }
@@ -159,7 +160,7 @@ export async function POST(request: NextRequest) {
       dekking,
     });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

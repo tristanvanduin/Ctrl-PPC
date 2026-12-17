@@ -22,6 +22,8 @@ import { bureauVanKlant } from "@/lib/analysis/o2-targets-cost";
 import { SECOND_OPINION_DEMO, SECOND_OPINION_VRIJGESTELD, controleerSecondOpinionTrial, trialVrijgesteld, verbruikSecondOpinionTrial } from "@/lib/analysis/second-opinion-trial";
 import { draagtCronGeheim } from "@/lib/sync/sync-recht";
 import { zorgVoorVerseWebsiteMeting } from "@/lib/website/so-start";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { rustigeZin } from "@/lib/google-db/rustige-fout";
 
 // De audit zelf, plus (zonder verse meting) de website-analyse via een interne aanroep van hoogstens 255 s
 // (lib/website/so-start.ts). Hier stond geen maxDuration: dan gold de standaard van het platform.
@@ -105,9 +107,9 @@ export async function POST(request: NextRequest) {
     if (insertErr || !runRow) {
       await markProgressFailed(supabase, {
         jobId,
-        errorMessage: `Kon run niet aanmaken: ${insertErr?.message}`,
+        errorMessage: rustigeZin(insertErr),
       });
-      return Response.json({ error: `Kon run niet aanmaken: ${insertErr?.message}` }, { status: 500 });
+      return rustigFoutAntwoord("api/second-opinion (Kon run niet aanmaken)", insertErr);
     }
 
     const runId = runRow.id;
@@ -246,9 +248,9 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     await markProgressFailed(supabase, {
       jobId,
-      errorMessage: err instanceof Error ? err.message : "Onbekende fout",
+      errorMessage: rustigeZin(err),
     });
-    return Response.json({ error: err instanceof Error ? err.message : "Onbekende fout" }, { status: 500 });
+    return rustigFoutAntwoord("api/second-opinion", err);
   }
 }
 
@@ -288,7 +290,7 @@ export async function GET(request: NextRequest) {
     .order("created_at", { ascending: false })
     .limit(10);
 
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/second-opinion", error);
 
   // Toegangsstaat meegeven zodat de UI de knoppen en de teller kan tonen zonder een tweede
   // round-trip; zelfde oordeel als de POST-poort hierboven, hier alleen lezend.
@@ -364,7 +366,7 @@ export async function PATCH(request: NextRequest) {
       })
       .eq("id", runId);
 
-    if (updateErr) return Response.json({ error: updateErr.message }, { status: 500 });
+    if (updateErr) return rustigFoutAntwoord("api/second-opinion", updateErr);
 
     return Response.json({
       runId,
@@ -372,6 +374,6 @@ export async function PATCH(request: NextRequest) {
       sectionSummaries: finalSummaries,
     });
   } catch (err) {
-    return Response.json({ error: err instanceof Error ? err.message : "Onbekende fout" }, { status: 500 });
+    return rustigFoutAntwoord("api/second-opinion", err);
   }
 }

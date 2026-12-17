@@ -246,7 +246,7 @@ const code = route.replace(/^\s*\/\/.*$/gm, "");
     /const syncKanaal = channel === "google_ads" \? null : SOPCHANNEL_NAAR_SYNCKANAAL\[channel\];/.test(code)
       && /const fout = syncKanaal \? kanaalStand\.fout : nacht\.fout;/.test(code));
   check("V6 een onleesbare stand start niets van dat kanaal (nachtstand_onleesbaar), negeer_venster alleen met de hand",
-    /if \(fout\) \{[\s\S]{0,120}nachtstand_onleesbaar[\s\S]{0,40}continue;/.test(code) && /searchParams\.get\("negeer_venster"\) === "true"/.test(code)
+    /if \(fout\) \{[\s\S]{0,120}nachtstand_onleesbaar[\s\S]{0,80}continue;/.test(code) && /searchParams\.get\("negeer_venster"\) === "true"/.test(code)
       && /const nacht = negeerVenster \? null : await leesNachtStand/.test(code) && /const kanaalStand = negeerVenster \? null : await leesKanaalStand/.test(code));
   check("V6 beide vensters komen vóór het starten van een analyse (vóór verwerkDueItem) en vóór dry_run",
     code.indexOf("analyseVensterBesluit(") > 0 && code.indexOf("analyseVensterBesluit(") < code.indexOf("verwerkDueItem({")

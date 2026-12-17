@@ -30,7 +30,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isDemoRequest, supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
 import { klantVanId } from "@/lib/tenancy/klanten";
-import { dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 import { registerProvider } from "./channel-provider";
 import { googleProvider } from "./providers/google-provider";
 import { metaProvider } from "./providers/meta-provider";
@@ -120,7 +120,7 @@ export async function handleDecisionSkeleton(request: NextRequest, runType: Deci
       note: "Vers berekend, niet opgeslagen, geen LLM-aanroep.",
     });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

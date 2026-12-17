@@ -7,6 +7,7 @@
 
 import { getAuthUser } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 export async function GET(request: Request) {
   const user = await getAuthUser();
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
     .select("whitelabel_actief, brand_guide")
     .eq("id", agencyId)
     .maybeSingle();
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/agency/branding", error);
   if (!data?.whitelabel_actief) return Response.json({ error: "Whitelabel staat niet aan voor dit bureau" }, { status: 403 });
   return Response.json({ brandGuide: data.brand_guide ?? {} });
 }
@@ -52,6 +53,6 @@ export async function PATCH(request: Request) {
   if (!agency?.whitelabel_actief) return Response.json({ error: "Whitelabel staat niet aan voor dit bureau" }, { status: 403 });
 
   const { error } = await admin.from("agencies").update({ brand_guide: body.brandGuide }).eq("id", body.agencyId);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/agency/branding", error);
   return Response.json({ ok: true });
 }

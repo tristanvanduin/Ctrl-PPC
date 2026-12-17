@@ -35,7 +35,8 @@ import { saveSignalHypotheses } from "@/lib/analysis/signals-to-hypotheses";
 import { today, addDays } from "@/lib/reporting-date";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { vereisKlantToegangUitBody } from "@/lib/auth/server";
-import { eis, alleRijen, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { eis, alleRijen } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 const SECTION = "meta_signals_v1";
 const SOP_TYPE = "meta_signals";
@@ -255,7 +256,7 @@ export async function POST(request: NextRequest) {
     },
   });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

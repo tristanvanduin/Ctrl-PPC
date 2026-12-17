@@ -16,6 +16,7 @@ import { requireCapability } from "@/lib/auth/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { zietHeleBureau, canAccessClient, ALL_CLIENTS } from "@/lib/auth/roles";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 interface MeldingRij {
   id: string;
@@ -62,7 +63,7 @@ export async function GET() {
 
   if (error) {
     if (isTabelOntbreekt(error)) return Response.json({ ok: true, magReageren: false, meldingen: [] });
-    return Response.json({ error: error.message }, { status: 500 });
+    return rustigFoutAntwoord("api/adoptie/code-rood", error);
   }
 
   const rijen = (data ?? []) as MeldingRij[];
@@ -107,7 +108,7 @@ export async function POST(request: Request) {
     .from("code_rood_meldingen").select("client_id, status").eq("id", id).maybeSingle();
   if (leesFout) {
     if (isTabelOntbreekt(leesFout)) return Response.json({ error: "Migratie 073 is nog niet toegepast" }, { status: 500 });
-    return Response.json({ error: leesFout.message }, { status: 500 });
+    return rustigFoutAntwoord("api/adoptie/code-rood", leesFout);
   }
   if (!melding) return Response.json({ error: "Melding niet gevonden" }, { status: 404 });
   if (!canAccessClient(auth.scope, melding.client_id)) {
@@ -122,7 +123,7 @@ export async function POST(request: Request) {
     .from("code_rood_meldingen")
     .update({ status, gereageerd_door: auth.id, gereageerd_op: new Date().toISOString() })
     .eq("id", id);
-  if (schrijfFout) return Response.json({ error: schrijfFout.message }, { status: 500 });
+  if (schrijfFout) return rustigFoutAntwoord("api/adoptie/code-rood", schrijfFout);
 
   return Response.json({ ok: true, status });
 }

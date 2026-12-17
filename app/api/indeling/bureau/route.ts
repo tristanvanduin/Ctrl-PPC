@@ -13,6 +13,7 @@ import { magEigenIndeling, GEEN_EIGEN_INDELING_TEKST } from "@/lib/chat/toegang"
 import { bureausVanKlanten, kiesBureau, leesBureaustandaarden, leesKeuzes, schrijfBureaustandaard, schrijfKeuzes, volgKeuze } from "@/lib/indeling/keuze-opslag";
 import { telProefrun } from "@/lib/indeling/bureaustandaard";
 import { valideerIndeling } from "@/lib/indeling/valideer";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 /**
  * De bulklijst "Indelingen" (fase 2): alle klanten van één bureau met hun voorstel, de reden en
@@ -53,7 +54,7 @@ export async function GET(request: NextRequest) {
 
   if (!agencyId) {
     const { data, error } = await db.from("agencies").select("id, name").order("name");
-    if (error) return Response.json({ error: error.message }, { status: 500 });
+    if (error) return rustigFoutAntwoord("api/indeling/bureau", error);
     const alle = (data ?? []) as Array<{ id: string; name: string }>;
     const mag = user ? eigenBureaus(user, alle).filter((b) => magBureauIndelen(user, String(b.id))) : alle;
     return Response.json({ bureaus: mag.map((b) => ({ id: String(b.id), naam: b.name })) });
@@ -62,7 +63,7 @@ export async function GET(request: NextRequest) {
   if (user && !magBureauIndelen(user, agencyId)) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
 
   const { data, error } = await db.from("accounts").select("client_id, name, agency_id, is_primary").eq("agency_id", agencyId);
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/indeling/bureau", error);
   const klanten = klantenUitAccounts((data ?? []) as Array<{ client_id: unknown; name: unknown; agency_id: unknown; is_primary: unknown }>)
     .filter((k) => !user || canAccessClient(user.scope, k.clientId));
   try {
@@ -78,7 +79,7 @@ export async function GET(request: NextRequest) {
       eigenIndeling: !lic.error && magEigenIndeling((lic.data as { licentie?: string } | null)?.licentie),
     });
   } catch (e) {
-    return Response.json({ error: (e as Error).message }, { status: 500 });
+    return rustigFoutAntwoord("api/indeling/bureau", e);
   }
 }
 
@@ -102,7 +103,7 @@ export async function POST(request: Request) {
     const clientId = body.clientId.trim();
     if (user && !canAccessClient(user.scope, clientId)) return Response.json({ error: "Onvoldoende rechten" }, { status: 403 });
     const b = await bureausVanKlanten(db, [clientId]);
-    if (b.error) return Response.json({ error: `Bureau niet te lezen: ${b.error}` }, { status: 500 });
+    if (b.error) return rustigFoutAntwoord("api/indeling/bureau (bureau niet te lezen)", b.error);
     agencyId = kiesBureau(b.bureaus.get(clientId)) ?? "";
   }
   if (!agencyId) return Response.json({ error: "Een bureaustandaard hoort bij een bureau" }, { status: 400 });
@@ -111,20 +112,20 @@ export async function POST(request: Request) {
     if (weigering) return Response.json({ error: weigering.error }, { status: weigering.status });
   }
   const { data: lic, error: licFout } = await db.from("agencies").select("licentie").eq("id", agencyId).maybeSingle();
-  if (licFout) return Response.json({ error: `Pakket niet te lezen: ${licFout.message}` }, { status: 500 });
+  if (licFout) return rustigFoutAntwoord("api/indeling/bureau (Pakket niet te lezen)", licFout);
   if (!magEigenIndeling((lic as { licentie?: string } | null)?.licentie)) return Response.json({ error: GEEN_EIGEN_INDELING_TEKST }, { status: 403 });
 
   const klanten = await klantenVanBureau(db, agencyId, user ? user.scope : null);
-  if (klanten.error) return Response.json({ error: `Klanten niet te lezen: ${klanten.error}` }, { status: 500 });
+  if (klanten.error) return rustigFoutAntwoord("api/indeling/bureau (klanten niet te lezen)", klanten.error);
   const huidig = await leesKeuzes(db, klanten.ids);
-  if (huidig.error) return Response.json({ error: `Keuzes niet te lezen: ${huidig.error}` }, { status: 500 });
+  if (huidig.error) return rustigFoutAntwoord("api/indeling/bureau (keuzes niet te lezen)", huidig.error);
   const ookEigen = body.ookEigen === true;
   const telling = telProefrun(klanten.ids, huidig.keuzes, v.indeling.sjabloon, ookEigen);
   if (body.proef === true) return Response.json({ proef: true, agencyId, ...telling });
 
   const fout = await schrijfBureaustandaard(db, { agencyId, sjabloon: v.indeling.sjabloon, blokken: v.indeling.blokken, door: user?.id ?? null });
   if (fout?.soort === "kan_niet") return Response.json({ error: fout.melding }, { status: 409 });
-  if (fout) return Response.json({ error: `Opslaan mislukt: ${fout.melding}` }, { status: 500 });
+  if (fout) return rustigFoutAntwoord("api/indeling/bureau (opslaan)", fout.melding);
   if (telling.teOverschrijven.length > 0) {
     // Dezelfde opslag als de voorstelbalk: een nieuwe versie per klant, de vorige blijft bewaard.
     const bureauVan = new Map(telling.teOverschrijven.map((id) => [id, agencyId] as const));
@@ -132,7 +133,10 @@ export async function POST(request: Request) {
     // met een ander sjabloon weer mis.
     const f = await schrijfKeuzes(db, telling.teOverschrijven.map(volgKeuze), { bureauVan, door: user?.id ?? null });
     // De standaard staat er al; zeg eerlijk dat de klanten niet meegingen, in plaats van alles te weigeren.
-    if (f) return Response.json({ opgeslagen: true, agencyId, ...telling, overschreven: 0, error: `De standaard is opgeslagen, de klanten met een eigen indeling niet: ${f.melding}` }, { status: f.soort === "kan_niet" ? 409 : 500 });
+    // "kan_niet" is een eigen tekst van de opslag (welke migratie ontbreekt); "opslag" is ruwe databasetekst.
+    const deels = { opgeslagen: true, agencyId, ...telling, overschreven: 0 };
+    if (f?.soort === "kan_niet") return Response.json({ ...deels, error: `De standaard is opgeslagen, de klanten met een eigen indeling niet: ${f.melding}` }, { status: 409 });
+    if (f) return rustigFoutAntwoord("api/indeling/bureau (klanten overschrijven)", f.melding, 500, { zin: "De standaard is opgeslagen, de klanten met een eigen indeling niet. Probeer het over een paar minuten opnieuw.", extra: deels });
   }
   return Response.json({ opgeslagen: true, agencyId, ...telling, overschreven: telling.teOverschrijven.length });
 }

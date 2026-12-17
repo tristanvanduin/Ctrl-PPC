@@ -27,6 +27,8 @@ import { beslisMislukkingsactie } from "@/lib/analysis/action-queue";
 import { updateProgressPhase, markProgressCompleted, markProgressFailed } from "@/lib/progress/server";
 import type { GenerationJobRow, GenerationJobType } from "@/lib/progress/types";
 
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { rustigeZin } from "@/lib/google-db/rustige-fout";
 export const maxDuration = 300;
 
 // Zelfde beleid als vastgelegd in migratie 004's commentaar op generation_jobs.attempts:
@@ -109,7 +111,7 @@ export async function GET(request: NextRequest) {
       .rpc("claim_generation_job", { p_job_types: jobTypes })
       .maybeSingle();
     if (claimError) {
-      return Response.json({ error: `claim mislukt: ${claimError.message}`, verwerkt }, { status: 500 });
+      return rustigFoutAntwoord("api/cron/process-action-queue (claim)", claimError, 500, { extra: { verwerkt } });
     }
     const claimed = claimedRaw as GenerationJobRow | null;
     // Tweede, onafhankelijke check naast de setof-fix in de RPC zelf (migratie 090): een
@@ -147,7 +149,9 @@ export async function GET(request: NextRequest) {
       await markProgressCompleted(supabase, { jobId: job.job_id, message: result.message, metadata: result.metadata });
       verwerkt.push({ job_id: job.job_id, job_type: job.job_type, uitkomst: "voltooid" });
     } catch (e) {
-      const errorMessage = e instanceof Error ? e.message : String(e);
+      // De job is zichtbaar voor de gebruiker (generation_jobs): de rustige zin; de melding naar de log.
+      console.error(`[process-action-queue] ${job.job_type} ${job.job_id}: ${e instanceof Error ? e.message : String(e)}`);
+      const errorMessage = rustigeZin(e);
       const beslissing = beslisMislukkingsactie(job.attempts, errorMessage, BACKOFF_MINUTEN_NA_EERSTE_MISLUKKING);
       if (beslissing.actie === "opnieuw_inplannen") {
         await supabase

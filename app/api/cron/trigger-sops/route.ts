@@ -209,6 +209,8 @@ import { leesNachtStand } from "@/lib/sync/nacht-stand-lezen";
 import { leesKanaalStand } from "@/lib/sync/kanaal-stand-lezen";
 import type { SyncKanaal } from "@/lib/sync/kanaal-runs";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 // 800 s: het maximum van Vercel Pro met Fluid Compute. Moet een letterlijk getal zijn (Next leest de
 // route-config statisch uit). Waarom 800 en niet 300: zie "TIJD" in de kop hierboven en
@@ -293,7 +295,7 @@ export async function GET(request: NextRequest) {
   if (clientFilter) vraag = vraag.eq("client_id", clientFilter);
   if (agencyFilter) vraag = vraag.eq("agency_id", agencyFilter);
   const { data: accounts, error: accountsError } = await vraag;
-  if (accountsError) return Response.json({ error: accountsError.message }, { status: 500 });
+  if (accountsError) return rustigFoutAntwoord("api/cron/trigger-sops", accountsError);
 
   const klanten = ((accounts ?? []) as AccountRij[])
     .map((r) => r.client_id)
@@ -350,7 +352,7 @@ export async function GET(request: NextRequest) {
       if (nacht && kanaalStand) {
         const fout = syncKanaal ? kanaalStand.fout : nacht.fout;
         if (fout) {
-          resultaten.push({ clientId, channel, status: "nachtstand_onleesbaar", error: fout });
+          resultaten.push({ clientId, channel, status: "nachtstand_onleesbaar", error: korteTechnischeRegel(fout) });
           continue;
         }
         // Het uur van het venster per kanaal; de datum van de kanaalrun hangt aan de cadans en volgt hieronder.

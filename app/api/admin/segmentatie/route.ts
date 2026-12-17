@@ -38,6 +38,7 @@ import { vereisPlatform } from "@/lib/auth/bureaugrens";
 import { canAccessClient } from "@/lib/auth/roles";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { BEDRIJFSMODELLEN, normaliseerNiche, type Bedrijfsmodel } from "@/lib/benchmark/segment";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 function adminUnavailable(): Response {
   return Response.json({ error: "SUPABASE_SERVICE_ROLE_KEY ontbreekt server-side" }, { status: 500 });
@@ -56,7 +57,7 @@ export async function GET() {
     admin.from("agencies").select("id, name"),
     admin.from("client_settings").select("client_id, bedrijfsmodel, niche"),
   ]);
-  if (accountsError) return Response.json({ error: accountsError.message }, { status: 500 });
+  if (accountsError) return rustigFoutAntwoord("api/admin/segmentatie", accountsError);
 
   const agencyNaam = new Map((agencies ?? []).map((a) => [String(a.id), String(a.name)]));
   const perKlant = new Map(
@@ -121,7 +122,7 @@ export async function POST(request: Request) {
   const { error } = await admin
     .from("client_settings")
     .upsert(upsertRijen, { onConflict: "client_id" });
-  if (error) return Response.json({ error: error.message }, { status: 500 });
+  if (error) return rustigFoutAntwoord("api/admin/segmentatie", error);
 
   return Response.json({ ok: true, aantal: upsertRijen.length });
 }

@@ -174,6 +174,8 @@ import { googleToegangVoorKlant } from "@/lib/tenancy/credentials";
 import { triggerCrossChannelSynthesisIfReady } from "@/lib/analysis/auto-cross-channel-trigger";
 import { triggerPortfolioSynthesisIfReady } from "@/lib/analysis/auto-portfolio-synthesis-trigger";
 import { laadUitsluitingenInventaris, type UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
+import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
+import { rustigeZin } from "@/lib/google-db/rustige-fout";
 
 // Zonder dit valt de route terug op Vercel's platformdefault (veel korter dan wat deze route
 // nodig heeft) en breekt Vercel de functie halverwege af met een platte foutpagina in plaats van
@@ -2294,7 +2296,7 @@ export async function POST(request: NextRequest) {
       const freshness = await checkDataFreshness(supabase, clientId);
       await markProgressFailed(supabase, {
         jobId,
-        errorMessage: freshness.message,
+        errorMessage: rustigeZin(freshness),
       });
       return Response.json({
         error: freshness.message,
@@ -4687,9 +4689,9 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
   } catch (err) {
     await markProgressFailed(supabase, {
       jobId,
-      errorMessage: err instanceof Error ? err.message : "Onbekende fout",
+      errorMessage: rustigeZin(err),
     });
-    return Response.json({ error: err instanceof Error ? err.message : "Onbekende fout" }, { status: 500 });
+    return rustigFoutAntwoord("api/analysis/monthly", err);
   }
   };
 

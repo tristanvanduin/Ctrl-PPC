@@ -8,7 +8,8 @@
 import { NextRequest } from "next/server";
 import { supabaseForClient } from "@/lib/demo/server-supabase";
 import { computeShoppingScorecard, type ShoppingCampaignMonthlyRow, type ShoppingProductRow } from "@/lib/shopping-scorecard";
-import { eis, dataFoutNaarResponse } from "@/lib/analysis/db-veilig";
+import { eis } from "@/lib/analysis/db-veilig";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Zelfde venster als de andere scorecards: twaalf maanden voor de trend-factoren.
 function vensterStart(): string {
@@ -30,7 +31,7 @@ export async function GET(request: NextRequest) {
     .select("campaign_id, campaign_name")
     .eq("client_id", clientId)
     .eq("campaign_type", "SHOPPING");
-  if (metaError) return Response.json({ error: metaError.message }, { status: 500 });
+  if (metaError) return rustigFoutAntwoord("api/analysis/shopping-scorecard", metaError);
 
   const shoppingCampaigns = shoppingMeta ?? [];
   if (shoppingCampaigns.length === 0) {
@@ -77,7 +78,7 @@ export async function GET(request: NextRequest) {
   const health = computeShoppingScorecard(campMonthlyRows, productRows);
   return Response.json({ health, campaignCount: shoppingCampaigns.length });
   } catch (e) {
-    const dataFout = dataFoutNaarResponse(e);
+    const dataFout = (await dataFoutAntwoord(e));
     if (dataFout) return dataFout;
     throw e;
   }

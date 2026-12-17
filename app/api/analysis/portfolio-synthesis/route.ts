@@ -18,8 +18,9 @@ import { heeftTenminste } from "@/lib/chat/toegang";
 import { lijstAccountsMetSops } from "@/lib/tenancy/sop-dekking";
 import { runPortfolioSynthesis, SECTION } from "@/lib/analysis/portfolio-synthesis";
 import { getOpenRouterKey } from "@/lib/analysis/helpers";
-import { eis, dataFoutNaarResponse, laatsteAfgeslotenMaandGrenzen } from "@/lib/analysis/db-veilig";
+import { eis, laatsteAfgeslotenMaandGrenzen } from "@/lib/analysis/db-veilig";
 import { today } from "@/lib/reporting-date";
+import { dataFoutAntwoord, rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
 
 // Zelfde reden als app/api/analysis/monthly/route.ts: zonder dit valt de route terug op Vercel's
 // (veel kortere) platformdefault en breekt een lange analyse af met een platte foutpagina i.p.v.
@@ -63,7 +64,7 @@ export async function GET(request: NextRequest) {
       return Response.json({ synthesis: null, analysisDate: rij.analysis_date, onleesbaar: true });
     }
   } catch (e) {
-    const f = dataFoutNaarResponse(e);
+    const f = (await dataFoutAntwoord(e));
     if (f) return f;
     throw e;
   }
@@ -130,9 +131,9 @@ export async function POST(request: NextRequest) {
       dekking: result.dekking,
     });
   } catch (e) {
-    const f = dataFoutNaarResponse(e);
+    const f = (await dataFoutAntwoord(e));
     if (f) return f;
     // JSON en geen doorgooi: de aanroeper leest `error` uit de body (zie de maxDuration-toelichting).
-    return Response.json({ error: e instanceof Error ? e.message : "Portfolio-synthese mislukt" }, { status: 500 });
+    return rustigFoutAntwoord("api/analysis/portfolio-synthesis", e);
   }
 }
