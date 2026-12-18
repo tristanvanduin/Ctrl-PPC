@@ -4,6 +4,26 @@
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
 
+# Schaal: bouw voor 100 bureaus, 2000 accounts, 500 specialisten
+
+Besluit eigenaar (18 december 2026), letterlijk: "alles moet altijd goed schaalbaar zijn. We bouwen niet voor 1 account
+of voor 1 bureau met 10 klanten. We bouwen met het doel van 100 bureaus met wel 2000 accounts erin en 500 specialisten
+die inloggen en gebruik maken van de tool."
+
+Dat is de ontwerpmaat voor ELK onderdeel, ook als er vandaag 26 klanten zijn. Rekenregel vóór je bouwt: wat doet dit bij
+2000 accounts, 100 bureaus en 500 gelijktijdige gebruikers, per nacht en per paginaweergave? Concreet:
+
+- **Geen werk dat lineair met het aantal accounts in één aanroep groeit.** Een cron die alle klanten in één invocatie
+  afloopt, een lijst die alle accounts in de browser laadt, een lus met een query per klant (N+1): niet bouwen. Wel: een
+  wachtrij met claimen en een plafond, paginering op een unieke volgorde, aggregaten in de database.
+- **Elke externe grens heeft een eigen rem in onze code**, ingesteld onder de grens van de aanbieder: Google Ads-operaties
+  per dag, OpenRouter (budget en 429), Supabase (verbindingen, statement time-out), Vercel (duur, gelijktijdigheid). Een
+  grens van de aanbieder is nooit de plek waar het misgaat; onze rem stelt uit, met een reden, en niets faalt halverwege.
+- **Onder last uitstellen, nooit inleveren op kwaliteit**: zelfde model, zelfde stappen, zelfde poorten.
+- **Reken het door en zet het erbij.** Een nieuw onderdeel dat per account of per gebruiker werk doet, noemt in zijn kop
+  (of in de doc) de rekensom voor 2000 accounts en 500 gebruikers, met de grens die het eerst bereikt wordt. Een getal
+  dat alleen voor de huidige 26 klanten klopt (zoals "4 analyses per nacht") is een open punt, geen ontwerp.
+
 # Poorten draaien
 
 Gebruik `scripts/gates.sh` en niet los `npx tsc` / `node scripts/run-tests.mjs` / `npm run build`.
