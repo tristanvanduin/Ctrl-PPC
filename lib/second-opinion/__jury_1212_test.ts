@@ -325,7 +325,12 @@ async function main() {
   // Sinds de jury van 17 december 2026 zet #34 alleen een bedrag in de top 5 met bewijs; dan telt #36 het niet nog eens, en
   // anders wel (en noemt #36 #34 niet).
   // Beide takken apart (review 17 december 2026, punt 9: een of-of slaagde in elke tak).
-  check("R3a onder de bewijsdrempel: #34 zet geen bedrag, #36 wel (US$60) en noemt #34 niet", rij(34).geldwaarde == null && rij(36).geldwaarde === 60 && !rij(36).comments.includes("#34"), `${rij(36).geldwaarde} / ${rij(34).geldwaarde}: ${rij(36).comments}`);
+  // Sinds de derde ronde (17 december 2026) toetst #34 ook over drie maanden: met 800 per maand en 0 conversies sinds
+  // september is dat bewijs. Onder de drempel dus ook over drie maanden: september en oktober goedkoop.
+  const rmGoedkoop = await run({ metVerkoop: true }, (sb) => {
+    for (const r of sb.tables.ads_campaign_monthly) if (r.campaign_name === RM2 && (r.month === "2026-09-01" || r.month === "2026-10-01")) r.cost = 50;
+  });
+  check("R3a onder de bewijsdrempel: #34 zet geen bedrag, #36 wel (US$60) en noemt #34 niet", rmGoedkoop.rij(34).geldwaarde == null && rmGoedkoop.rij(36).geldwaarde === 60 && !rmGoedkoop.rij(36).comments.includes("#34"), `${rmGoedkoop.rij(36).geldwaarde} / ${rmGoedkoop.rij(34).geldwaarde}: ${rmGoedkoop.rij(36).comments}`);
   const rmDuur = await run({ metVerkoop: true }, (sb) => {
     for (const r of sb.tables.ads_campaign_monthly) if (r.campaign_name === RM2 && r.month === NOV) r.cost = 6000;
   });

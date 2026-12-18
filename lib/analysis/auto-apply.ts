@@ -63,6 +63,12 @@ export interface AutoApplyGeschiedenis {
   volledig: boolean;
   /** Aantal wijzigingen die onder de twee toegestane vallen. */
   toegestaan: number;
+  /**
+   * De toegestane wijzigingen per campagne, dag en soort (jury 17 december 2026, derde ronde: vijf verwijderde
+   * uitsluitingen in een merkcampagne stonden nergens, terwijl ze het zoekverkeer van die campagne veranderden). Toegestaan
+   * is geen bevinding, maar wel iets om na te kijken. Ontbreekt in oudere aanroepen.
+   */
+  toegestaanDetail?: Array<{ datum: string; campagne: string | null; soort: string; aantal: number; voorbeelden: string[] }>;
   /** De andere wijzigingen, per soort: de bevinding. */
   ongewenst: AutoApplyWijziging[];
   /** Of de lezing op de limiet stuitte (de aantallen zijn dan een ondergrens). */
@@ -290,12 +296,24 @@ export function autoApplyGeschiedenisUitRijen(
   const dagen = Math.round((nu.getTime() - vanaf) / 86_400_000);
   const volledig = opties.gedektVanaf === undefined ? true : opties.gedektVanaf !== null && opties.gedektVanaf.getTime() <= vanaf;
   let toegestaan = 0;
+  const toegestaanPer = new Map<string, { datum: string; campagne: string | null; soort: string; aantal: number; voorbeelden: string[] }>();
   const groepen = new Map<string, AutoApplyWijziging>();
   for (const r of rijen) {
     if (String(r.client_type ?? "").toUpperCase() !== AUTO_APPLY_CLIENT_TYPE) continue;
     const t = Date.parse(String(r.change_datetime ?? ""));
     if (!Number.isFinite(t) || t < vanaf || t > nu.getTime()) continue;
-    if (isToegestaneAutoApplyWijziging(r)) { toegestaan += 1; continue; }
+    if (isToegestaneAutoApplyWijziging(r)) {
+      toegestaan += 1;
+      const { soort, voorbeeld } = autoApplyWijzigingSoort(r);
+      const datum = new Date(t).toISOString().slice(0, 10);
+      const campagne = typeof r.campaign_name === "string" && r.campaign_name.trim() ? r.campaign_name : null;
+      const k = `${datum}|${campagne ?? ""}|${soort}`;
+      const g = toegestaanPer.get(k) ?? { datum, campagne, soort, aantal: 0, voorbeelden: [] };
+      g.aantal += 1;
+      if (voorbeeld && g.voorbeelden.length < 3 && !g.voorbeelden.includes(voorbeeld)) g.voorbeelden.push(voorbeeld);
+      toegestaanPer.set(k, g);
+      continue;
+    }
     const { soort, voorbeeld } = autoApplyWijzigingSoort(r);
     const g = groepen.get(soort) ?? { soort, aantal: 0, voorbeeld };
     g.aantal += 1;
@@ -304,6 +322,7 @@ export function autoApplyGeschiedenisUitRijen(
   const ongewenst = [...groepen.values()].sort((a, b) => b.aantal - a.aantal || a.soort.localeCompare(b.soort));
   return {
     dagen, vanaf: new Date(vanaf).toISOString(), tot: nu.toISOString(), volledig, toegestaan, ongewenst, afgekapt: opties.afgekapt === true,
+    toegestaanDetail: [...toegestaanPer.values()].sort((a, b) => b.aantal - a.aantal || a.datum.localeCompare(b.datum)),
   };
 }
 

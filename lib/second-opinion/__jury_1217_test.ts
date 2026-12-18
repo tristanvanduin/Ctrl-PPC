@@ -60,6 +60,8 @@ const ACTIES = [
 interface Opties {
   /** Remarketing A in november (0 conversies); 3.000 haalt de bewijsdrempel, 900 niet. */
   rmKosten?: number;
+  /** De kosten van Remarketing A in september en oktober (standaard 900): laag houdt ook drie maanden onder de bewijsdrempel. */
+  rmEerder?: number;
   /** De metadata van Remarketing A is niet bijgewerkt bij de laatste sync (gepauzeerd). */
   rmVerouderd?: boolean;
   /** Het moment van de laatste sync voor alle metadatarijen (standaard VERS, vandaag). */
@@ -74,7 +76,7 @@ function kosten(c: string, m: string, o: Opties): number {
   if (c === S1) return laat ? 12000 : 6000;
   if (c === S2) return laat ? 5000 : 3000;
   if (c === SH) return 2000;
-  if (c === RMA) return m >= "2026-09-01" ? (m === NOV ? (o.rmKosten ?? 900) : 900) : 0;
+  if (c === RMA) return m >= "2026-09-01" ? (m === NOV ? (o.rmKosten ?? 900) : (o.rmEerder ?? 900)) : 0;
   return 0;
 }
 
@@ -200,9 +202,11 @@ async function main() {
   // venster (#34-#37); alleen het advies over haar vervalt. Tot deze reparatie gaf #34 "Geen remarketingcampagne die in
   // november al bestond", terwijl ze in november kosten maakte zonder conversie.
   const v34 = verouderd.rij(34);
-  check("audit: de gepauzeerde remarketing met kosten in het venster blijft in het oordeel van #34", v34.score === "Voldoende" && v34.comments.includes(`(${RMA}), samen US$900 kosten en 0 conversies`) && !v34.comments.includes("Geen remarketingcampagne die"), `${v34.score}: ${v34.comments}`);
+  // Sinds de derde ronde (17 december 2026) toetst #34 ook over drie maanden: 900 per maand sinds september met 0
+  // conversies is daar bewijs (Onvoldoende). Het punt van deze check blijft: de gepauzeerde campagne zit in het oordeel.
+  check("audit: de gepauzeerde remarketing met kosten in het venster blijft in het oordeel van #34", v34.score === "Onvoldoende" && v34.comments.includes(RMA) && v34.comments.includes("US$2.700 kosten en 0 conversies") && !v34.comments.includes("Geen remarketingcampagne die"), `${v34.score}: ${v34.comments}`);
   check("audit: #34 zegt dat hij niet meer aan staat en geeft geen advies over hem", v34.comments.includes(`Inmiddels niet meer ingeschakeld (stand bij de laatste sync, vandaag): ${RMA}.`) && !v34.comments.includes("volg ze") && !v34.comments.includes("Toets doelgroepen"), v34.comments);
-  check("audit: #35, #36 en #37 oordelen ook over hem (geen Niet beoordeeld/N.v.t. op 'bestond niet')", [35, 36, 37].every((id) => !verouderd.rij(id).comments.includes("die in november 2026 al bestond")) && verouderd.rij(37).score === "Voldoende" && verouderd.rij(35).comments.includes("op 1 remarketingcampagne(s)") && verouderd.rij(36).score !== "Niet van toepassing",
+  check("audit: #35, #36 en #37 oordelen ook over hem (geen Niet beoordeeld/N.v.t. op 'bestond niet')", [35, 36, 37].every((id) => !verouderd.rij(id).comments.includes("die in november 2026 al bestond")) && verouderd.rij(37).score === verouderd.rij(34).score && verouderd.rij(35).comments.includes("op 1 remarketingcampagne(s)") && verouderd.rij(36).score !== "Niet van toepassing",
     [35, 36, 37].map((id) => `${id} ${verouderd.rij(id).score}: ${verouderd.rij(id).comments}`).join(" || "));
   check("audit: #40 telt hem niet als ingeschakeld en zegt dat", verouderd.rij(40).comments.includes("1 campagne(s) uit eerdere syncs zijn niet meer ingeschakeld") && verouderd.rij(40).comments.includes("bij de laatste sync (vandaag)"), verouderd.rij(40).comments);
   // Sinds de derde ronde van 17 december 2026 noemt #42 de campagne waarop de plaatsingen in het venster liepen, met de stand
@@ -222,7 +226,7 @@ async function main() {
   const { rij } = await run();
   console.log("2. Het venster: alleen campagnes met kosten in het venster of gestart uiterlijk op de laatste dag");
   // Jury: "Remarketing #3 startte op 2026-12-08, maar staat in #34 bij '2 campagnes ... 0 conversies in november'".
-  check("#34 telt alleen Remarketing A, niet de campagne die in december startte", rij(34).comments.includes(`1 remarketing campagne(s) met kosten of gestart in november 2026 (${RMA})`), rij(34).comments);
+  check("#34 telt alleen Remarketing A, niet de campagne die in december startte", rij(34).comments.includes(`1 remarketing campagne(s) actief: ${RMA}.`), rij(34).comments);
   check("#34 noemt de campagne van na het venster apart", rij(34).comments.includes(`Gestart na november 2026`) && rij(34).comments.includes(`${RMB} (Demand Gen, start 2026-12-08)`), rij(34).comments);
   // Jury: "#36 noemt '2 Video/Demand Gen-campagne(s)' terwijl alle plaatsingen van #2 zijn. Oorzaak: gedekt.length."
   check("#36 telt de campagnes MET plaatsingscijfers", rij(36).comments.includes("op 1 Video/Demand Gen-campagne(s)"), rij(36).comments);
@@ -256,7 +260,10 @@ async function main() {
   // Jury: "'een micro-actie als secundair doel': secundaire acties sturen het bieden niet. 'een strategie op bereik': voor
   // Demand Gen bestaat die niet. #34 geeft op exact hetzelfde feit 'Voldoende'."
   check("#37 adviseert geen secundair doel en geen bereikstrategie voor Demand Gen", !rij(37).comments.includes("als secundair doel") && !rij(37).comments.includes("of een strategie op bereik") && rij(37).comments.includes("campagnespecifiek"), rij(37).comments);
-  check("onder de bewijsdrempel: #34 en #37 hetzelfde oordeel (Voldoende)", rij(34).score === "Voldoende" && rij(37).score === "Voldoende", `${rij(34).score} / ${rij(37).score}`);
+  // Onder de drempel ook over drie maanden (derde ronde): september en oktober goedkoop.
+  const goedkoop = await run({ rmEerder: 50 });
+  check("onder de bewijsdrempel: #34 en #37 hetzelfde oordeel (Voldoende)", goedkoop.rij(34).score === "Voldoende" && goedkoop.rij(37).score === "Voldoende", `${goedkoop.rij(34).score} / ${goedkoop.rij(37).score}`);
+  check("over drie maanden boven de drempel: #34 en #37 hetzelfde oordeel (Onvoldoende)", rij(34).score === "Onvoldoende" && rij(37).score === "Onvoldoende", `${rij(34).score} / ${rij(37).score}`);
   const duur = await run({ rmKosten: 3000 });
   check("boven de bewijsdrempel: #34 en #37 allebei Onvoldoende", duur.rij(34).score === "Onvoldoende" && duur.rij(37).score === "Onvoldoende", `${duur.rij(34).score} / ${duur.rij(37).score}: ${duur.rij(34).comments}`);
 
@@ -290,6 +297,8 @@ async function main() {
   // Review punt 6: geen implementatiedetail in de klanttekst.
   check("#40 noemt geen synchronisatiedetail", !rij(40).comments.includes("gesynchroniseerd"), rij(40).comments);
   // Jury: "#35 trekt een conclusie op 38% dekking ... Een lege lijstnaam verschijnt als 'REMARKETING'."
+  // De derde ronde (17 december 2026) zwakte dit af tot "geen Goed"; de review van die ronde (punt 2) zette het terug: de
+  // namen staan in de tekst, maar onder 80% dekking is er geen oordeel.
   check("#35 trekt geen conclusie onder 80% dekking", rij(35).score === "Niet beoordeeld" && rij(35).comments.includes("De lijsten dekken 40%"), `${rij(35).score}: ${rij(35).comments}`);
   check("#35 noemt een lijst zonder naam niet naar zijn type", rij(35).comments.includes("lijst zonder naam (type remarketing)") && !rij(35).comments.includes("REMARKETING ("), rij(35).comments);
   // Jury: "Device, uurschema, regio ... De tabellen zijn gevuld, maar [nergens gelezen]."

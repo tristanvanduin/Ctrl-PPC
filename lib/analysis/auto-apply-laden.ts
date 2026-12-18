@@ -103,7 +103,7 @@ export async function laadAutoApplyBewijs(
     const marge = AUTO_APPLY_SYNC_MARGE_UUR * 3_600_000;
     const [res, runsRes] = await Promise.all([
       supabase.from("ads_change_history")
-        .select("change_datetime, resource_type, change_type, old_value, new_value, changed_fields, client_type")
+        .select("change_datetime, resource_type, change_type, old_value, new_value, changed_fields, client_type, campaign_name")
         .eq("client_id", clientId).eq("client_type", AUTO_APPLY_CLIENT_TYPE).gte("change_datetime", vanaf.toISOString()).lte("change_datetime", nu.toISOString())
         .order("change_datetime").order("id").limit(MAX_AUTO_APPLY_WIJZIGINGEN),
       supabase.from("sync_runs").select("started_at, dataset_results").eq("client_id", clientId)
