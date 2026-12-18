@@ -10,6 +10,10 @@ Besluit eigenaar (18 december 2026), letterlijk: "alles moet altijd goed schaalb
 of voor 1 bureau met 10 klanten. We bouwen met het doel van 100 bureaus met wel 2000 accounts erin en 500 specialisten
 die inloggen en gebruik maken van de tool."
 
+Aanvulling dezelfde dag: "Deze schaal kan altijd groter worden. Maar het is een indicatie." De getallen zijn dus een
+ondergrens om mee te rekenen, geen plafond: een ontwerp dat bij 2000 precies past maar bij 5000 opnieuw moet, schaalt
+niet. Liever een ontwerp dat met een instelling (plafond, aantal werkers, venster) of horizontaal meegroeit.
+
 Dat is de ontwerpmaat voor ELK onderdeel, ook als er vandaag 26 klanten zijn. Rekenregel vóór je bouwt: wat doet dit bij
 2000 accounts, 100 bureaus en 500 gelijktijdige gebruikers, per nacht en per paginaweergave? Concreet:
 
