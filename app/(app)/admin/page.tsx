@@ -20,6 +20,7 @@ import { IndelingenBulk } from "@/components/dashboard/indelingen-bulk";
 import { MacroTrendsPreview } from "@/components/dashboard/macrotrends-preview";
 import { Uitleg } from "@/components/ui/uitleg";
 import { DatastandPerKlant } from "@/components/beheer/datastand-per-klant";
+import { AnalyseWachtrij } from "@/components/beheer/analyse-wachtrij";
 import { UitnodigingenSectie } from "@/components/beheer/uitnodigingen-sectie";
 
 interface AdminUser {
@@ -785,6 +786,7 @@ export default function AdminPage() {
         <>
           <DatastandPerKlant />
           <InhaalSectie />
+          <AnalyseWachtrij />
           <AdoptieSectie />
           <AiKostenSectie />
           <WhitelabelSectie />

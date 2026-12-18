@@ -1,4 +1,5 @@
-import { NextRequest, after } from "next/server";
+import { NextRequest } from "next/server";
+import { metWachtrijModusVoorVerzoek, vervolgNaRespons } from "@/lib/analysis/wachtrij-route";
 import { metVastlegging, vastleggingUitVerzoek, type Vastlegging } from "@/lib/eval/vastlegging";
 import { buildWeeklyStep1Prompt, buildWeeklyStep2Prompt, buildWeeklyStep3Prompt, WEEKLY_FINDINGS_SYSTEM, WEEKLY_RECS_SYSTEM, WEEKLY_RECS_FEITEN_AANVULLING, bepaalNormBron } from "@/lib/prompts/sop-prompts";
 import {
@@ -469,7 +470,7 @@ ${step3.output}`),
   // Niet in een terugtest (lib/terugtest/): de synthese is een extra modelaanroep (kosten), en na de
   // respons is de klok van de terugtest niet gegarandeerd.
   if (!actieveTerugtest()) {
-    after(async () => {
+    vervolgNaRespons(async () => {
       await triggerLiteCrossChannelSynthesisIfReady(supabase, clientId, "weekly", periodStart, periodEnd);
     });
   }
@@ -735,7 +736,7 @@ ${step3.output}`),
   // Via after(): draait NA het versturen van de respons, telt dus niet meer mee in de tijd die de
   // client op dit fetch-antwoord wacht -- zelfde reden als de after()-wijziging in
   // app/api/analysis/monthly/route.ts.
-  after(async () => {
+  vervolgNaRespons(async () => {
     await triggerLiteCrossChannelSynthesisIfReady(supabase, clientId, "weekly", periodStart, periodEnd);
   });
 
@@ -1016,7 +1017,7 @@ ${step3.output}`),
   // Via after(): draait NA het versturen van de respons, telt dus niet meer mee in de tijd die de
   // client op dit fetch-antwoord wacht -- zelfde reden als de after()-wijziging in
   // app/api/analysis/monthly/route.ts.
-  after(async () => {
+  vervolgNaRespons(async () => {
     await triggerLiteCrossChannelSynthesisIfReady(supabase, clientId, "weekly", periodStart, periodEnd);
   });
 
@@ -1274,7 +1275,7 @@ ${step3.output}`),
   const afgebroken = await rondExtractieAf(supabase, { jobId, result, extraction, gereedTekst: "Wekelijkse Microsoft SOP-analyse gereed." });
   if (afgebroken) return afgebroken;
 
-  after(async () => {
+  vervolgNaRespons(async () => {
     await triggerLiteCrossChannelSynthesisIfReady(supabase, clientId, "weekly", periodStart, periodEnd);
   });
 
@@ -1293,7 +1294,13 @@ ${step3.output}`),
   });
 }
 
+// De wachtrijmodus (lib/analysis/wachtrij-route.ts): alleen voor de werker van de analysewachtrij (CRON_SECRET met
+// `wachtrij: true`); voor de knop en het oude cronpad verandert er niets.
 export async function POST(request: NextRequest) {
+  return metWachtrijModusVoorVerzoek(request, () => postAnalyse(request));
+}
+
+async function postAnalyse(request: NextRequest) {
   const supabase = getSupabase();
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
 
@@ -1367,7 +1374,9 @@ export async function POST(request: NextRequest) {
   // meerdere calls, en de duurste plek om een plafond te ontdekken is halverwege. Geteld
   // per bureau (zie leesMaandverbruik); zonder ingesteld plafond blokkeert dit nooit.
   const plafond = await controleerPlafond(supabase, schatSopRunKosten("weekly"), new Date(), (await klantVanId(supabase, clientId))?.agencyId ?? null);
-  if (plafond.blokkeert) return Response.json({ error: plafond.tekst }, { status: 429 });
+  // code en bron: de wachtrij (lib/scheduler/wachtrij-kern.ts, beslisUitkomst) leest hieraan dat het plafond van dit
+  // bureau dicht is (wachten, geen poging), los van een 429 van OpenRouter (overbelasting).
+  if (plafond.blokkeert) return Response.json({ error: plafond.tekst, code: "ai_budget", bron: "plafond" }, { status: 429 });
   if (plafond.toestand === "bijna") logger.warn(`[plafond] ${plafond.tekst}`);
 
   if (automatisch && !(await magSopDraaien(supabase, clientId))) {

@@ -17,7 +17,8 @@ import {
   ZOEKTERMEN_VORIG_JAAR, ECHT_NIET_BESCHIKBAAR, type VolledigheidInvoer, type Bereik, type DatasetOordeel,
 } from "../../sync/volledigheid";
 import { metExtraOordeel } from "../../sync/volledigheid-lezen";
-import { LIVE_LEZING_EVENT, LIVE_PLAFOND_PER_QUOTUMDAG } from "../../sync/quotum";
+// Sinds 18 december 2026 telt de maandanalyse onder een eigen teller (LIVE_ANALYSE_EVENT, lib/sync/quotum.ts).
+import { LIVE_ANALYSE_EVENT as LIVE_LEZING_EVENT, LIVE_ANALYSE_PER_QUOTUMDAG as LIVE_PLAFOND_PER_QUOTUMDAG } from "../../sync/quotum";
 import { operatiesUitSleutel, tellerSleutel } from "../../sync/live-plafond";
 import type { GoogleToegang } from "../../tenancy/credentials";
 

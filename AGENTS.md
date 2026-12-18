@@ -665,7 +665,7 @@ daarna per account het analysevenster 03:00-07:00 voor Google (Meta, LinkedIn en
   "vandaag" (de einddatum, `getDateRange13Months`) in die tijdzone; de eerste sync van een account nog in UTC.
 - **Quotum per quotumdag van Google** (middernacht Pacific, `quotumDagStart`): na een 429 op het dagquotum deze quotumdag
   start er tot de reset geen Google-klant (`quotumOpDezeQuotumdag`), en de cron start niet meer dan
-  `NACHTSYNC_OPERATIES_PER_QUOTUMDAG` (15.000 - overdag - ontdekking - live plafond = 12.632, sinds 12 december 2026 met tot 25 maandvragen voor de PMax-plaatsingen op een volle nacht; geschat uit de cronruns
+  `NACHTSYNC_OPERATIES_PER_QUOTUMDAG` (15.000 - overdag - ontdekking - live plafond - live analyses = 12.432, sinds 18 december 2026; 12.632 daarvoor; sinds 12 december 2026 met tot 25 maandvragen voor de PMax-plaatsingen op een volle nacht; geschat uit de cronruns
   sinds de reset, `begrensOpQuotumdag`). `MAX_EERSTE_SYNCS_PER_NACHT` geldt per quotumdag.
 - **De kanaalronde** (Meta, LinkedIn, Microsoft) één keer per dag, in de uurrun van 10:07 UTC (`KANAAL_UUR_UTC`). De
   niet-gekoppelden krijgen hun statusrij ook alleen dan.
@@ -1040,6 +1040,26 @@ gaan via `interneAanroep` (`lib/scheduler/interne-aanroep.ts`, node:http met een
 de oude cron daar zou afbreken is een verwachting, want hij was nooit gepland. Een analyse start alleen
 als zijn volle 600 s plus upload nog in de invocatie past (`lib/scheduler/sop-tijdbudget.ts`); wat niet
 past komt terug als `due_deferred` met een `uitstelreden`.
+
+**Met de analysewachtrij** (18 december 2026, klaargezet, NIET aan: migratie 145 niet gedraaid, `ANALYSE_WACHTRIJ` niet
+"aan"). Doel eigenaar: ~150 maandanalyses per nacht, "slim en veilig, zonder dat Vercel, Supabase of OpenRouter overvraagd
+wordt en de kwaliteit afneemt". Met de vlag en 145 verdeelt trigger-sops alleen (geen wachten): vullen, budget verversen en
+werkers starten (`/api/cron/sop-werker`, elk één analyse in after(), maxDuration 800, claim van 900 s). De database dwingt een
+plafond op gelijktijdige analyses af (`claim_analyse`, rijlock op `analyse_capaciteit`; standaard 8, 0-32, 0 = pauze; knop-runs
+tellen mee), het budget per bureau (`LLM_MAAND_PLAFOND_EUR`) en de sleutel zitten IN de claim (reservering per run), een 429 of
+overbelasting halveert de rem en de analyse wacht op HETZELFDE model (`lib/analysis/wachtrij-modus.ts`; nooit de terugval, nooit
+minder stappen), een fout krijgt één herkansing en daarna de volgende nacht, en maandanalyses spreiden over de 1e-3e (vaste dag
+per klant). Capaciteit met 8 tegelijk (alles in Amsterdam): ~1.800 plaats-minuten per nacht; gespreid ~470 nodig (klaar rond
+04:05), ongespreid ~1.140 (rond 05:30), en met de rem op 4 past ongespreid niet. Het plafond stelt de platformbeheerder in
+Beheer, "Analysewachtrij" (`PATCH /api/admin/analyse-wachtrij`, betaalschakelaar `analyse-plafond`); daar en in de bel staan
+lopend, wachtend en waarom, de rem, het budget en de kwaliteit onder last. De analyses lezen Google live onder een eigen teller
+(`LIVE_ANALYSE_PER_QUOTUMDAG` 200; de nachtsync heeft er 200 minder, 12.432). Zonder vlag of 145 verandert er niets. Het
+schema met de wachtrij is `"5,20,35,50 * * * *"` (`ANALYSE_WACHTRIJ_CRON_SCHEMA`), ook niet in vercel.json. Aanzetten in
+zeven stappen (GET /key nakijken, rookproef after() 700 s, 145 na `bash scripts/proef-145/proef.sh`, quotum, plafond in euro,
+vlag met plafond 2 en één nacht met de hand, dan 4 en 8 en pas na betaling de cronregel) en de open punten: de kop van
+`app/api/cron/trigger-sops/route.ts`, WACHTRIJ. Bewijs: `lib/scheduler/__wachtrij_simulatie_test.ts` (150 maandruns, nepklok,
+nep-OpenRouter achter de echte router) en de SQL-proef met 40 parallelle claims en een zelftest zonder de lock. Kwaliteit onder
+last per nacht: `node scripts/check-analyse-belasting.mjs` (alleen lezen, niet in de poorten; 0, 1 of 3).
 
 Reken op twee pieken. Bij het aanzetten is alles due (de laatste runs zijn van augustus en september):
 ongeveer 33 items (~24 Google in de vier nachtinvocaties, ~9 kanaal in de vier middaginvocaties: ~6 nachten

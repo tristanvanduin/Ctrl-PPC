@@ -237,20 +237,24 @@ const code = route.replace(/^\s*\/\/.*$/gm, "");
 
 // ── V6: route, AGENTS.md, vercel.json ────────────────────────────────────────
 {
-  check("V6 de route leest de nachtstand en de kanaalstand en beslist PER KANAAL",
-    /leesNachtStand\(supabase, klanten, budget\.startMs\)/.test(code) && /leesKanaalStand\(supabase, klanten, budget\.startMs\)/.test(code)
-      && /for \(const channel of sopKanalen\) \{[\s\S]{0,1200}analyseVensterBesluit\(Date\.now\(\), nacht\.standen\.get\(clientId\)\)/.test(code)
-      && /kanaalVensterBesluit\(Date\.now\(\), laatsteKanaalRun, cadence as SopCadence\)/.test(code)
-      && !/heeftGoogle/.test(code));
+  // Sinds 18 december 2026 staat de beoordeling in lib/scheduler/due-lezen.ts (de route en de analysewachtrij gebruiken
+  // hem allebei; lib/scheduler/__wachtrij_terugval_test.ts legt hem tegen de oude lus). De route roept hem aan.
+  const due = readFileSync("lib/scheduler/due-lezen.ts", "utf8");
+  check("V6 de route beoordeelt via leesDue, met negeer_venster alleen met de hand",
+    /await leesDue\(dueLezers\(supabase\), \{[\s\S]{0,200}negeerVenster/.test(code) && /searchParams\.get\("negeer_venster"\) === "true"/.test(code));
+  check("V6 leesDue leest de nachtstand en de kanaalstand en beslist PER KANAAL",
+    /const nacht = o\.negeerVenster \? null : await lezers\.nacht\(klanten, o\.nuMs\)/.test(due) && /const kanaalStand = o\.negeerVenster \? null : await lezers\.kanaalStand\(klanten, o\.nuMs\)/.test(due)
+      && /for \(const channel of kanalen\) \{[\s\S]{0,1200}analyseVensterBesluit\(o\.nuMs, nacht\.standen\.get\(clientId\)\)/.test(due)
+      && /kanaalVensterBesluit\(o\.nuMs, laatsteKanaalRun, cadence as SopCadence\)/.test(due)
+      && !/heeftGoogle/.test(due));
   check("V6 Google volgt de nachtstand, de andere kanalen hun eigen kanaalrun (syncKanaal)",
-    /const syncKanaal = channel === "google_ads" \? null : SOPCHANNEL_NAAR_SYNCKANAAL\[channel\];/.test(code)
-      && /const fout = syncKanaal \? kanaalStand\.fout : nacht\.fout;/.test(code));
-  check("V6 een onleesbare stand start niets van dat kanaal (nachtstand_onleesbaar), negeer_venster alleen met de hand",
-    /if \(fout\) \{[\s\S]{0,120}nachtstand_onleesbaar[\s\S]{0,80}continue;/.test(code) && /searchParams\.get\("negeer_venster"\) === "true"/.test(code)
-      && /const nacht = negeerVenster \? null : await leesNachtStand/.test(code) && /const kanaalStand = negeerVenster \? null : await leesKanaalStand/.test(code));
-  check("V6 beide vensters komen vóór het starten van een analyse (vóór verwerkDueItem) en vóór dry_run",
-    code.indexOf("analyseVensterBesluit(") > 0 && code.indexOf("analyseVensterBesluit(") < code.indexOf("verwerkDueItem({")
-      && code.indexOf("kanaalVensterBesluit(Date.now(), laatsteKanaalRun, cadence") < code.indexOf("if (dryRun) {"));
+    /const syncKanaal = channel === "google_ads" \? null : SOPCHANNEL_NAAR_SYNCKANAAL\[channel\];/.test(due)
+      && /const f = syncKanaal \? kanaalStand\.fout : nacht\.fout;/.test(due));
+  check("V6 een onleesbare stand start niets van dat kanaal (nachtstand_onleesbaar)",
+    /if \(f\) \{[\s\S]{0,140}nachtstand_onleesbaar[\s\S]{0,80}continue;/.test(due));
+  check("V6 beide vensters komen vóór het starten van een analyse (de route start alleen status due) en vóór dry_run",
+    /if \(b\.status !== "due" \|\| !b\.channel \|\| !b\.cadence\) \{/.test(code) && code.indexOf('b.status !== "due"') < code.indexOf("if (dryRun) {")
+      && code.indexOf("if (dryRun) {", code.indexOf('b.status !== "due"')) < code.indexOf("verwerkDueItem({"));
   const regel = '{ "path": "/api/cron/trigger-sops", "schedule": "45 * * * *" }';
   check("V6 het voorstel in de kop van de route en in AGENTS.md is elk uur (was 45 8-11)",
     route.includes(regel) && readFileSync("AGENTS.md", "utf8").includes(regel) && !readFileSync("AGENTS.md", "utf8").includes('"schedule": "45 8-11 * * *" }\n```'));

@@ -47,6 +47,7 @@ import {
   type StapInstelling,
 } from "./model-registratie";
 import { logger } from "@/lib/logger";
+import { actieveWachtrijModus, isOverbelastFout } from "./wachtrij-modus";
 
 export type { Niveau, Databeleid, StapInstelling } from "./model-registratie";
 
@@ -135,9 +136,18 @@ async function loopKeten<K extends { model: string }>(
       if (e instanceof LLMConfigFout) throw e;
       eerder = telVerbruik(eerder, verbruikVanFout(e));
       const fout = e instanceof Error ? e : new Error(String(e));
-      mislukt.push({ model: keuze.model, fout, soort: classifyLLMError(fout) });
+      const soort = classifyLLMError(fout);
+      // De wachtrijmodus (lib/analysis/wachtrij-modus.ts): overbelasting gaat NIET naar de terugval. Hetzelfde model is
+      // al herhaald met wachten; lukt dat niet, dan stopt de run en zet de wachtrij hem terug. Een kleiner of ander model
+      // onder last is precies de stille kwaliteitsdaling die de wachtrij moet voorkomen.
+      const modus = actieveWachtrijModus();
+      if (modus && (isOverbelastFout(e) || soort.type === "rate_limit" || soort.type === "provider")) throw metVerbruik(fout, eerder);
+      mislukt.push({ model: keuze.model, fout, soort });
       const volgende = keten[i + 1];
-      if (volgende) logger.warn(`[llm-router] ${label}: ${keuze.model} faalde, over op ${volgende.model}. ${fout.message.slice(0, 300)}`);
+      if (volgende) {
+        if (modus) modus.terugvallen += 1;
+        logger.warn(`[llm-router] ${label}: ${keuze.model} faalde, over op ${volgende.model}. ${fout.message.slice(0, 300)}`);
+      }
     }
   }
   if (mislukt.length === 0) throw new Error(leeg);

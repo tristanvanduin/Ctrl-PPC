@@ -68,21 +68,16 @@ export async function triggerCrossChannelSynthesis(origin: string, clientId: str
   if (!res.ok && res.status !== 409) throw new Error(foutUit(res.data, `cross-channel-synthesis gaf ${res.status}`));
 }
 
-// Draait de analyse zoals de handmatige knop (runSop in sop-trigger-buttons.tsx): het endpoint
-// aanroepen met client_id/job_id/channel. Het bestand in Bestanden > SOP's schrijft de analyse-route
-// zelf (lib/analysis/sop-bestand.ts, sinds 16 december 2026); hier stond eerst een eigen kopie van die
-// upload. Een mislukte opslag laat de analyse een succes en staat in de log. Geeft de analysisDate
-// terug voor het resultaatoverzicht.
-export async function voerSopUit(
+/** De POST naar een analyse-route, zonder het antwoord te duiden (de wachtrij duidt zelf, beslisUitkomst). */
+export async function roepAnalyseRouteAan(
   origin: string,
   clientId: string,
   channel: SopChannel,
   cadence: SopType,
   timeoutMs: number,
-): Promise<string> {
-  const endpoint = `${origin}/api/analysis/${cadence}`;
-  const jobId = crypto.randomUUID();
-  const res = await interneAanroep(endpoint, {
+  opties: { jobId?: string | null; wachtrij?: boolean } = {},
+): Promise<{ status: number; ok: boolean; data: Record<string, unknown> }> {
+  return interneAanroep(`${origin}/api/analysis/${cadence}`, {
     method: "POST",
     // Ruimer dan de maxDuration van de analyse-route (beslisDueItem eist dat), dus in de praktijk
     // breekt het platform de analyse eerder af dan deze timeout. Hij is er zodat de cronroute nooit
@@ -94,8 +89,30 @@ export async function voerSopUit(
     // telt de run als gepland in generation_jobs.triggered_by (lib/progress/gestart-door.ts). De
     // handmatige knop laat de vlag weg en blijft dus altijd werken, ook voor accounts die buiten de
     // dekking zijn gezet.
-    body: JSON.stringify({ client_id: clientId, job_id: jobId, channel, automatisch: true }),
+    body: JSON.stringify({
+      client_id: clientId, job_id: opties.jobId || crypto.randomUUID(), channel, automatisch: true,
+      ...(opties.wachtrij ? { wachtrij: true } : {}),
+    }),
   });
+}
+
+// Draait de analyse zoals de handmatige knop (runSop in sop-trigger-buttons.tsx): het endpoint
+// aanroepen met client_id/job_id/channel. Het bestand in Bestanden > SOP's schrijft de analyse-route
+// zelf (lib/analysis/sop-bestand.ts, sinds 16 december 2026); hier stond eerst een eigen kopie van die
+// upload. Een mislukte opslag laat de analyse een succes en staat in de log. Geeft de analysisDate
+// terug voor het resultaatoverzicht.
+export async function voerSopUit(
+  origin: string,
+  clientId: string,
+  channel: SopChannel,
+  cadence: SopType,
+  timeoutMs: number,
+  /** De analysewachtrij (lib/scheduler/wachtrij-werker.ts): het job-id van de claim en `wachtrij: true` (de route draait
+   *  dan in de wachtrijmodus en start geen synthese of portfolio in zijn after(); lib/analysis/wachtrij-route.ts). */
+  opties: { jobId?: string | null; wachtrij?: boolean } = {},
+): Promise<string> {
+  const endpoint = `${origin}/api/analysis/${cadence}`;
+  const res = await roepAnalyseRouteAan(origin, clientId, channel, cadence, timeoutMs, opties);
   const data = res.data as Record<string, unknown> & { analysisDate?: string; bestandOpgeslagen?: boolean; bestandFout?: string };
   // 409 met `uitgesteld`: de data is nog niet compleet (poortVoorAnalyse in lib/sync/volledigheid-lezen.ts). Geen
   // mislukking: verwerkDueItem boekt hem als due_deferred met de reden (review 11 december 2026).

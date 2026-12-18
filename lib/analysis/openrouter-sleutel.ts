@@ -17,6 +17,9 @@ export interface SleutelAntwoord {
   /** null = de limiet reset niet ("total"); anders "daily", "weekly", "monthly". */
   limit_reset?: string | null;
   usage_monthly?: number | null;
+  /** Wat er volgens OpenRouter effectief over is (ook een workspace-guardrail). NIET nagekeken tegen een echt
+   *  antwoord van GET /key (18 december 2026): de analysewachtrij leest het als het er is (lib/scheduler/wachtrij-budget.ts). */
+  effective_budget?: { remaining_usd?: number | null } | null;
 }
 
 export type SleutelSignaal = "geen_limiet" | "ruim" | "bijna" | "op";

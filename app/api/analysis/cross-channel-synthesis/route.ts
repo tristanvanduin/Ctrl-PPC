@@ -12,6 +12,7 @@
 // POST-route die een LLM aanroept. Queries via eis(): een kapotte query is een 500 die zegt welke
 // bron faalde, geen "wachten op Meta".
 
+import { metWachtrijModusVoorVerzoek } from "@/lib/analysis/wachtrij-route";
 import { NextRequest } from "next/server";
 import { getOpenRouterKey } from "@/lib/analysis/helpers";
 import { runCrossChannelSynthesis, SOP_TYPE, SECTION } from "@/lib/analysis/cross-channel-synthesis";
@@ -69,7 +70,12 @@ export async function GET(request: NextRequest) {
   }
 }
 
+// De wachtrijmodus (lib/analysis/wachtrij-route.ts): alleen voor de werker van de analysewachtrij (een synthese-rij).
 export async function POST(request: NextRequest) {
+  return metWachtrijModusVoorVerzoek(request, () => postSynthese(request));
+}
+
+async function postSynthese(request: NextRequest) {
   let clientId: string;
   let vastlegging: Vastlegging | null = null;
   let vastlegFout: string | null = null;

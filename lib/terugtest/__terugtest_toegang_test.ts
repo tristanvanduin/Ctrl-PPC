@@ -52,7 +52,8 @@ async function main() {
   };
   for (const [cadans, { bestand, google }] of Object.entries(routes)) {
     const code = lees(bestand);
-    const post = blok(code, "export async function POST", /\n}\n/);
+    // Sinds de analysewachtrij (18 december 2026) is POST een omhulling (metWachtrijModusVoorVerzoek); de handler is postAnalyse.
+    const post = blok(code, "async function postAnalyse", /\n}\n/);
     check(`${cadans}: leesPeildatum( vóór vereisKlantToegangUitBody(`, post.indexOf("leesPeildatum(") > 0 && post.indexOf("leesPeildatum(") < post.indexOf("vereisKlantToegangUitBody("));
     const tak = blok(post, "if (peildatum) {", /\n  }\n/);
     check(`${cadans}: in de tak vereisTerugtestToegang(request) vóór terugtestWeigering(`,
@@ -67,9 +68,10 @@ async function main() {
     check(`${cadans}: ruimVastgelopenRunsOp( niet in de terugtesttak`, ruim.length === 1 && ruim.every((p) =>
       post.slice(Math.max(0, p - 40), p).includes("if (!peildatum) await") || p > terugtestReturn));
     const googlePad = cadans === "monthly" ? blok(code, google, /\n  \};\n/) : blok(code, google, /\n(async )?function /);
-    const afters = [...googlePad.matchAll(/\bafter\(/g)].map((m) => m.index!);
+    // vervolgNaRespons is after() behalve in de wachtrijmodus (lib/analysis/wachtrij-route.ts).
+    const afters = [...googlePad.matchAll(/\b(?:after|vervolgNaRespons)\(/g)].map((m) => m.index!);
     check(`${cadans}: elke after( in het Google-pad achter !actieveTerugtest()`, afters.length >= 1 && afters.every((p) => /if \(!actieveTerugtest\(\)\) \{\s*$/.test(googlePad.slice(Math.max(0, p - 60), p))), `${afters.length}`);
-    check(`${cadans}: geen synthese buiten after()`, [...googlePad.matchAll(/trigger\w*SynthesisIfReady\(/g)].every((m) => /after\(async \(\) => \{\s*(await \w+\([^)]*\);\s*)?await\s*$/.test(googlePad.slice(Math.max(0, m.index! - 200), m.index!))));
+    check(`${cadans}: geen synthese buiten after()`, [...googlePad.matchAll(/trigger\w*SynthesisIfReady\(/g)].every((m) => /(?:after|vervolgNaRespons)\(async \(\) => \{\s*(await \w+\([^)]*\);\s*)?await\s*$/.test(googlePad.slice(Math.max(0, m.index! - 200), m.index!))));
     check(`${cadans}: de vensters rekenen met analyseNu()`, /const now = analyseNu\(\);/.test(googlePad) && (cadans === "monthly" || /const periodEnd = fmt\(analyseNu\(\)\);/.test(googlePad)));
     if (cadans === "monthly") {
       check("monthly: recordGateObservations alleen buiten een terugtest", /if \(!actieveTerugtest\(\)\) void bureauVanKlant\(supabase, clientId\)\.then/.test(googlePad) && (googlePad.match(/recordGateObservations\(/g) ?? []).length === 1);
