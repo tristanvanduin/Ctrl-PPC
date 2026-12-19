@@ -452,8 +452,11 @@ export function feedProblemenPerType(producten: readonly FeedProduct[]): Array<{
       per.set(c, t);
     }
   }
+  // Een not_eligible_*-code (uitverkocht, afgekeurd, ...) houdt het product altijd uit de advertenties: dat is een fout, ook als
+  // het product nog een ander issue heeft (jury 19 december 2026: "ernst per issue onbekend" bij een uitverkocht product dat
+  // net de op één na hoogste kosten had).
   return [...per.entries()]
-    .map(([code, t]) => ({ code, aantal: t.aantal, ernst: (t.fout === t.aantal ? "fout" : t.waarschuwing === t.aantal ? "waarschuwing" : "onbekend") as "fout" | "waarschuwing" | "onbekend" }))
+    .map(([code, t]) => ({ code, aantal: t.aantal, ernst: (code.startsWith("not_eligible_") || t.fout === t.aantal ? "fout" : t.waarschuwing === t.aantal ? "waarschuwing" : "onbekend") as "fout" | "waarschuwing" | "onbekend" }))
     .sort((a, b) => b.aantal - a.aantal || a.code.localeCompare(b.code));
 }
 
@@ -464,6 +467,7 @@ export const FEEDCODE_UITLEG: Record<string, string> = {
   missing_shipping: "verzendkosten ontbreken",
   image_too_small: "afbeelding te klein",
   price_mismatch: "prijs wijkt af van de site",
+  not_eligible_out_of_stock: "uitverkocht, wordt niet vertoond",
   availability_mismatch: "voorraad wijkt af van de site",
 };
 

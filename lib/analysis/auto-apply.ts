@@ -40,6 +40,11 @@ export interface AutoApplyStand {
   actief: string[];
   /** Wanneer de sync de stand ophaalde (ISO), of null. */
   opgehaaldOp: string | null;
+  /**
+   * Hoeveel ACTIEVE abonnementen een type hebben dat Google in de API niet benoemt (UNKNOWN, UNSPECIFIED). `actief` telt elk
+   * type één keer; twee onbenoemde typen zijn er twee (jury 19 december 2026: "een type" terwijl er twee aan stonden).
+   */
+  onbenoemdAantal?: number;
 }
 
 /** Een soort Auto-Apply-wijziging uit de wijzigingsgeschiedenis, met hoe vaak en één voorbeeld (zoekwoordtekst). */
@@ -209,12 +214,14 @@ export function autoApplyStandUitRij(rij: Record<string, unknown> | null | undef
   if (t - nu.getTime() > AUTO_APPLY_SYNC_MARGE_UUR * 3_600_000) return null;
   const abonnementen = rij.abonnementen;
   if (!Array.isArray(abonnementen)) return null;
-  const actief = [...new Set(abonnementen
+  const aan = abonnementen
     .map((a) => (a && typeof a === "object" ? a as Record<string, unknown> : {}))
     .filter((a) => String(a.status ?? "").toUpperCase() === "ENABLED")
     .map((a) => String(a.type ?? "").trim().toUpperCase())
-    .filter(Boolean))].sort();
-  return { actief, opgehaaldOp: op };
+    .filter(Boolean);
+  const actief = [...new Set(aan)].sort();
+  const onbenoemdAantal = aan.filter((t) => t === "UNKNOWN" || t === "UNSPECIFIED").length;
+  return { actief, opgehaaldOp: op, ...(onbenoemdAantal > 1 ? { onbenoemdAantal } : {}) };
 }
 
 /** Wat de sync bewaart: alle abonnementen en de actieve typen. Puur. */
@@ -380,11 +387,18 @@ export function bewijsUitAbonnementen(stand: AutoApplyStand | null): AutoApplyBe
 }
 
 /** De typen in woorden, als opsomming met de code erbij (de code is wat de specialist in Google Ads terugvindt). */
-export function autoApplyLijst(typen: readonly string[]): string {
-  return typen.map((t) => {
+export function autoApplyLijst(typen: readonly string[], onbenoemdAantal = 1): string {
+  // UNKNOWN en UNSPECIFIED samen één regel, met het aantal (jury 19 december 2026: "een type" bij twee onbenoemde typen).
+  let onbenoemdGenoemd = false;
+  return typen.flatMap((t) => {
     const tekst = autoApplyTypeTekst(t);
+    if (tekst === AUTO_APPLY_ONBENOEMD) {
+      if (onbenoemdGenoemd) return [];
+      onbenoemdGenoemd = true;
+      return [onbenoemdAantal > 1 ? `${onbenoemdAantal} typen die Google in de API niet benoemt (kijk ze na in Google Ads, Aanbevelingen, Automatisch toepassen)` : tekst];
+    }
     // Geen ruwe code achter een onbenoemd type (UNKNOWN).
-    return tekst === t || tekst === AUTO_APPLY_ONBENOEMD ? tekst : `${tekst} (${t})`;
+    return [tekst === t ? tekst : `${tekst} (${t})`];
   }).join("; ");
 }
 

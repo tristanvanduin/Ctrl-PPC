@@ -122,6 +122,17 @@ export interface JsonLdFeiten {
   productAfbeeldingen?: number;
   /** Lengte van de description in de Product-JSON-LD (tekens). */
   productBeschrijving?: number;
+  /**
+   * De naam, categorie en het begin van de description van het Product (samen hoogstens 1.500 tekens, zonder HTML). Sinds 19
+   * december 2026 (jury): een USP-blok uit een sjabloon van een ander product ("100% katoen" bij een stalen beker) werd als
+   * sterke belofte geprezen; de controle legt materiaalclaims tegen deze tekst. Ontbreekt bij oudere metingen.
+   */
+  productTekst?: string | null;
+  /**
+   * De adressen van de organisatie in de JSON-LD (PostalAddress: plaats, regio, land; hoogstens 5). Een herkomstclaim met een
+   * plaats die hier niet in staat, krijgt een waarschuwing (jury 19 december 2026). Ontbreekt bij oudere metingen.
+   */
+  adressen?: string[];
   breadcrumb: boolean;
   itemList: boolean;
   organisatie: boolean;
@@ -150,7 +161,11 @@ export interface PaginaFeiten {
   menuknop: { zichtbaar: boolean; y: number; elementId: string } | null;
   zoekveld: { zichtbaar: boolean; elementId: string } | null;
   logoNaarHome: boolean;
-  broodkruimels: { elementId: string | null; tekst: string } | null;
+  /**
+   * De broodkruimels. `alleenJsonLd`: alleen een BreadcrumbList in de JSON-LD, niets zichtbaars (sinds 19 december 2026; bij
+   * oudere metingen staat dan de tekst "BreadcrumbList (JSON-LD)").
+   */
+  broodkruimels: { elementId: string | null; tekst: string; alleenJsonLd?: boolean } | null;
   formulieren: Array<{ velden: number; verplicht: number; y: number; elementId: string }>;
   overlays: Array<{ aandeel: number; cmp: boolean; tekst: string; elementId: string }>;
   /** De herkende cookiebanner (CMP), of null. */
@@ -261,6 +276,8 @@ export interface KlantKenmerken {
    * 52%" bij 49% desktop en 4% tablet).
    */
   desktopAandeel?: number | null;
+  /** Over welke maanden die aandelen gaan ("sep t/m nov 2026"), voor de tekst van #3 en #4 (jury 19 december 2026). */
+  aandeelVenster?: string | null;
   /** De markt van het account (land, valuta, locale) waarin de renderer de site opent (signalen.ts, marktVan). */
   markt?: { land: string | null; valuta: string | null; locale: string } | null;
   /**
@@ -268,7 +285,25 @@ export interface KlantKenmerken {
    * hoort bij een van deze, en de prijscontrole in #5 gebruikt het product dat bij de gemeten pagina past.
    */
   topProducten?: Array<{ titel: string; id: string | null; prijs: number | null; valuta: string | null; prijsProbleem: boolean }>;
+  /**
+   * De prijzen uit de feed van de producten die geadverteerd worden (vertoningen in de laatste 30 dagen; zonder genoeg zulke
+   * producten de hele feed), oplopend, hoogstens FEEDPRIJZEN_MAX. Voor de drempel van gratis verzending in #8: de mediaan
+   * van de gemeten pagina's was de prijs van één duur product (jury 19 december 2026: "elke bestelling haalt hem" bij een
+   * drempel waar meer dan honderd producten onder lagen).
+   */
+  feedPrijzen?: { prijzen: number[]; bron: "geadverteerd" | "feed"; valuta: string | null } | null;
+  /**
+   * Het aandeel van de conversiewaarde (in de conversiekolom, drie afgesloten maanden) dat via de telefoon komt: belacties,
+   * geïmporteerde telefonische verkopen. Boven TELEFOON_PRIMAIR_AANDEEL is de telefoon het hoofdpad en gaat het advies in #3
+   * en #4 over een belbalk, niet over een koopknop (jury 19 december 2026). null of ontbrekend: onbekend.
+   */
+  telefoonAandeel?: number | null;
 }
+
+/** Hoogstens zoveel feedprijzen in de klantkenmerken (alleen in het geheugen, één meting tegelijk). */
+export const FEEDPRIJZEN_MAX = 20_000;
+/** Vanaf dit aandeel van de conversiewaarde via de telefoon is de telefoon het hoofdpad (#3, #4). */
+export const TELEFOON_PRIMAIR_AANDEEL = 0.5;
 
 export const WEBSITE_AUDIT_VERSIE = 1;
 

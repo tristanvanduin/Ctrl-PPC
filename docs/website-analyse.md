@@ -203,6 +203,37 @@ tegen de lat.
 - **De PDP.** De tegel (op de PLP of de homepage) die sterk past (60% van de woorden) bij een van de drie producten met de
   meeste kosten; anders de oude regel.
 
+### Bijgesteld na de jury van 19 december 2026 (claims aan de context)
+
+- **Doorgestreepte prijs (#8).** Een promotie (een tijdelijke prijsactie), geen vaste en geen concrete USP: hij staat apart in
+  de toelichting ("Promotie, geen vaste USP") en telt niet in de USP's (`GevondenUsp.promotie`).
+- **Verkeerde claim (#8).** Een USP op een pagina met productgegevens (`jsonLd.productTekst`: naam, categorie en begin van de
+  description) die een materiaal uit een andere groep noemt dan die gegevens (`MATERIAAL_GROEPEN`: textiel, metaal, leer,
+  hout, glas, keramiek, steen, kunststof; een ontkend materiaal, "plastic free", telt niet), terwijl de productgegevens zelf
+  een materiaal noemen: "Verkeerde claim op de productpagina", vooraan in de toelichting, nooit Goed. Zonder productgegevens
+  (oudere meting) of zonder materiaal in die gegevens: geen oordeel.
+- **Herkomst (#8).** Een herkomstclaim met een plaats ("Designed and made in X, Y") waarvan geen deel in de adressen van de
+  JSON-LD staat (`jsonLd.adressen`, PostalAddress): "Herkomstclaim om te controleren", telt niet als USP. Een claim op
+  landniveau en een site zonder adressen in de JSON-LD: geen oordeel (de herkomst blijft concreet).
+- **Voorraad (#5).** "Made to order" (of "op bestelling gemaakt") in de hoofdinhoud: InStock uit de JSON-LD is geen bewijs;
+  voorraad is "Niet vastgesteld", met een opmerking over de beschikbaarheid in de feed (backorder met een leverdatum).
+- **Broodkruimels (#1).** Alleen een BreadcrumbList in de JSON-LD is niet zichtbaar (`zichtbareBroodkruimels`): een
+  afwijking, geen bewijs.
+- **Drempel gratis verzending (#8).** Tegen de feedprijzen van de producten met vertoningen in de laatste 30 dagen
+  (`KlantKenmerken.feedPrijzen`, de hele feed als dat er minder dan `FEEDPRIJZEN_MIN` zijn): "n van m producten kosten
+  minder dan de drempel (mediane feedprijs ...)". Liggen de meeste eronder: een tweede product of een bundel is de hefboom.
+  Alleen onder 10% van de feedmediaan EN met minder dan 5% van de producten eronder is hij geen onderscheid. Zonder feed de
+  gemeten pagina's, met die bron erbij. Nooit "elke bestelling".
+- **De telefoon als hoofdpad (#3, #4).** Komt minstens `TELEFOON_PRIMAIR_AANDEEL` (50%) van de conversiewaarde in de kolom
+  via de telefoon (`KlantKenmerken.telefoonAandeel`: belacties en geïmporteerde telefonische verkopen, drie afgesloten
+  maanden), dan is de tel-link de primaire CTA naast de knop, meet #3 of het nummer op mobiel klikbaar en minstens 44 px hoog
+  boven de vouw staat, en is het advies een vaste belbalk, geen vaste koopknop.
+- **Kostenaandeel (#3, #4).** Het venster van het aandeel staat erbij (`aandeelVenster`, "sep t/m nov 2026"); weegt desktop en
+  staat de knop daar onder de vouw, dan staat er ook een advies voor desktop.
+- **Niet gebouwd:** termijnen (garantie, retour, verzending) uit de beleidspagina's halen (dat zijn extra pagina's binnen het
+  tijdbudget van de renderer) en de paginakeuze op de productkosten met de valuta van het advertentieland (jury punt 7,
+  tweede deel; `paginakeuze.ts` en de renderer).
+
 ## Concurrenten en website-adres (migratie 144, GEDRAAID op 17 december 2026)
 
 `scripts/migrations/144_klantfeiten_website_concurrent.sql` voegt de klantfeiten `website` (sleutel "1") en `concurrent`
