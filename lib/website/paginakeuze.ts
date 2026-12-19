@@ -345,14 +345,35 @@ function woorden(s: string): Set<string> {
   return new Set(s.toLowerCase().split(/[^a-z0-9à-ÿ]+/i).filter((w) => w.length >= 3));
 }
 
-/** De tegel op de PLP die het best bij een producttitel past; zonder titel of zonder overlap de eerste tegel. */
-export function kandidaatPdp(plp: PaginaFeiten, hoofddomein: string, producttitel: string | null): string | null {
+/** Een "sterke" overeenkomst: minstens dit deel van de woorden van de producttitel staat in de tegel. */
+const STERK_PASSEND = 0.6;
+
+/**
+ * De tegel op de PLP die het best past bij de producten met de meeste kosten (`producttitels`, de duurste eerst; één titel
+ * mag ook). Eerst een STERKE overeenkomst (minstens 60% van de woorden van de titel in de tekst of het adres van de tegel),
+ * in de volgorde van de kosten; dan, zoals vóór 18 december 2026, de tegel met de meeste gedeelde woorden met nummer 1;
+ * anders de eerste tegel. Jury 18 december 2026: een tegel met twee gedeelde woorden met nummer 1 won van een tegel die
+ * volledig bij nummer 2 paste, en zo werd een product met een paar euro kosten gemeten.
+ */
+export function kandidaatPdp(plp: PaginaFeiten, hoofddomein: string, producttitels: string | readonly string[] | null): string | null {
   const tegels = (plp.tegels?.links ?? [])
     .map((t) => ({ ...t, url: normaliseerUrl(t.href) }))
     .filter((t): t is typeof t & { url: string } => !!t.url && geregistreerdDomein(t.url) === hoofddomein && !isOverslaanPad(t.url));
   if (tegels.length === 0) return null;
-  if (producttitel) {
-    const doel = woorden(producttitel);
+  const titels = (typeof producttitels === "string" ? [producttitels] : [...(producttitels ?? [])]).filter((t) => t && t.trim());
+  for (const titel of titels) {
+    const doel = woorden(titel);
+    if (doel.size === 0) continue;
+    let beste: { url: string; aandeel: number } | null = null;
+    for (const t of tegels) {
+      const w = woorden(`${t.tekst} ${t.url.replace(/[-/_]+/g, " ")}`);
+      const aandeel = [...doel].filter((x) => w.has(x)).length / doel.size;
+      if (aandeel >= STERK_PASSEND && (!beste || aandeel > beste.aandeel)) beste = { url: t.url, aandeel };
+    }
+    if (beste) return beste.url;
+  }
+  if (titels[0]) {
+    const doel = woorden(titels[0]);
     let beste: { url: string; score: number } | null = null;
     for (const t of tegels) {
       const w = woorden(t.tekst);

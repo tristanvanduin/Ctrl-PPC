@@ -80,7 +80,11 @@ export interface ElementFeit {
   hoogte: number;
   bovenVouw: boolean;
   zichtbaar: boolean;
-  /** Wat het element is volgens de extractie: cta, nav, menuknop, zoek, logo, usp, vinklijst, review, keurmerk, prijs, formulier, overlay, tegel, filter, sorteren. */
+  /**
+   * Wat het element is volgens de extractie: cta, nav, menuknop, zoek, logo, usp, vinklijst, review, keurmerk, prijs, formulier,
+   * overlay, tegel, filter, sorteren; sinds 18 december 2026 ook kiezer (een variant- of maatkeuze), upsell (een blok met
+   * aanvullende producten, "Complete your set") en doorgestreept (een doorgestreepte vergelijkingsprijs).
+   */
   soorten: string[];
   /** Alleen bij een CTA-kandidaat: heeft hij een eigen achtergrond (knopachtig)? */
   knopachtig?: boolean;
@@ -138,7 +142,11 @@ export interface PaginaFeiten {
   jsonLd: JsonLdFeiten;
   ogType: string | null;
   elementen: ElementFeit[];
-  nav: { aanwezig: boolean; zichtbaar: boolean; topItems: number; links: Array<{ tekst: string; href: string; zichtbaar: boolean }> };
+  /**
+   * De navigatie. `menuItems`: de teksten van de bovenste items van het gekozen hoofdmenu (de lijst met de meeste
+   * categorielinks of submenu's, niet de servicebalk erboven); ontbreekt bij metingen van vóór 18 december 2026.
+   */
+  nav: { aanwezig: boolean; zichtbaar: boolean; topItems: number; links: Array<{ tekst: string; href: string; zichtbaar: boolean }>; menuItems?: string[] };
   menuknop: { zichtbaar: boolean; y: number; elementId: string } | null;
   zoekveld: { zichtbaar: boolean; elementId: string } | null;
   logoNaarHome: boolean;
@@ -149,7 +157,11 @@ export interface PaginaFeiten {
   cmp: string | null;
   /** Hosts van scripts, iframes en afbeeldingen. */
   hosts: string[];
-  afbeeldingen: { groot: number; altSrc: string[] };
+  /**
+   * `groot`: zichtbare afbeeldingen van minstens 300 px. `galerij`: het aantal verschillende beelden in de productgalerij,
+   * ook lui geladen (data-src, srcset) en verborgen dia's; null of afwezig als er geen galerij herkend is.
+   */
+  afbeeldingen: { groot: number; altSrc: string[]; galerij?: number | null };
   horizontaleScroll: boolean;
   tegels: { aantal: number; metPrijs: number; metAfbeelding: number; eersteY: number | null; elementId: string | null; links: Array<{ tekst: string; href: string }> } | null;
   filters: string | null;
@@ -157,6 +169,8 @@ export interface PaginaFeiten {
   productTelling: string | null;
   paginering: boolean;
   telLink: string | null;
+  /** Alle tel-links van de pagina (hoogstens 10), zichtbare eerst; telLink is de eerste zichtbare. */
+  telLinks?: string[];
   contactLink: string | null;
   /** Gevonden klassen of id's die op een reviewwidget wijzen (Trustpilot, Kiyoh, ...). */
   reviewMarkup: string[];
@@ -165,6 +179,12 @@ export interface PaginaFeiten {
    * main heeft. Een linkje "Shipping & Returns" in de footer is geen belofte op de productpagina.
    */
   hoofdTekst?: string | null;
+  /**
+   * De valuta waarin de winkel de pagina toonde (Shopify: Shopify.currency.active), of null. Met landinstellingen kiest de
+   * winkel die vaak op het IP-adres van de bezoeker; wijkt hij af van de valuta van het account, dan is de zichtbare prijs
+   * niet die van de markt van het account.
+   */
+  weergaveValuta?: string | null;
   /** De variant die het productformulier nu toont (Shopify: input name="id", of ?variant= in het adres). */
   geselecteerdeVariant?: string | null;
   /** Er staat een menulade (details/drawer met menulinks) in de pagina: zonder gevonden knop is #1 dan niet te beoordelen. */
@@ -229,6 +249,19 @@ export interface KlantKenmerken {
   feedPrijsProbleem?: boolean;
   /** De koppen van de advertenties voor de LP (message match in #5), als bekend. */
   advertentieKoppen?: string[];
+  /**
+   * Het aandeel van mobiel in de advertentiekosten (0-1, de laatste drie afgesloten maanden), of null als onbekend. Het
+   * scherm met het grootste aandeel weegt in #3 en #4 (jury 18 december 2026: "Goed" op desktop terwijl het grootste deel van de
+   * kosten mobiel was).
+   */
+  mobielAandeel?: number | null;
+  /** De markt van het account (land, valuta, locale) waarin de renderer de site opent (signalen.ts, marktVan). */
+  markt?: { land: string | null; valuta: string | null; locale: string } | null;
+  /**
+   * De producten met de meeste advertentiekosten (hoogstens drie, de duurste eerst), met hun feedgegevens: de gemeten PDP
+   * hoort bij een van deze, en de prijscontrole in #5 gebruikt het product dat bij de gemeten pagina past.
+   */
+  topProducten?: Array<{ titel: string; id: string | null; prijs: number | null; valuta: string | null; prijsProbleem: boolean }>;
 }
 
 export const WEBSITE_AUDIT_VERSIE = 1;

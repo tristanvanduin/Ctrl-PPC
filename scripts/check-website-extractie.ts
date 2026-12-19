@@ -16,8 +16,10 @@
 // en het detectiescript van Cloudflare (gerenderd, geen botblokkade), een kale 403 (geweigerd) en een verzoek dat
 // zonder antwoord afbreekt (netwerk, niet "de server gaf een foutcode"); en (review 17 december 2026) doorverwijzingen
 // binnen het domein (kaal naar www, oude naar nieuwe collectie) die gerenderd worden, en een korte pagina met de
-// captcha-tekenreeksen van Shopify die geen botblokkade is. De zelftest maakt de reviewdetector en de prijsdetector
-// kapot en eist dat de controle dan faalt.
+// captcha-tekenreeksen van Shopify die geen botblokkade is; en (jury 18 december 2026) een Amerikaanse winkel: het megamenu
+// onder een servicebalk, een rating en BBB in tekst, de eerste zichtbare tel-link, en op de PDP een lui geladen galerij,
+// een doorgestreepte prijs, een trustblok en de keuzes en "Complete Your Set" vóór de knop. De zelftest maakt de
+// reviewdetector, de prijsdetector en de ratingdetector kapot en eist dat de controle dan faalt.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,6 +37,7 @@ const PAGINAS: Record<string, string> = {
   "/": "home.html", "/vijgenboom": "pdp.html", "/planten": "plp.html", "/offerte": "lp.html", "/cookie": "cookie.html",
   "/cloudflare": "cloudflare.html", "/leeg": "leeg.html", "/geheim": "home.html",
   "/shopify-captcha": "shopify-captcha.html", "/verboden": "verboden.html", "/kussens": "shopify-kort.html",
+  "/us": "us-home.html", "/us-vuurtafel": "us-pdp.html",
 };
 
 function onderschep(url: string): ReturnType<NonNullable<PlaywrightOpties["onderschep"]>> {
@@ -110,6 +113,30 @@ const EISEN: Record<string, { desktop: Eis[]; mobiel: Eis[] }> = {
     desktop: [{ naam: "korte pagina met captcha-bootstrap gerenderd", ok: (f) => f.tekstLengte > 200 && f.tekstLengte < 2000 }],
     mobiel: [{ naam: "korte pagina met captcha-bootstrap gerenderd", ok: (f) => f.tekstLengte > 200 }],
   },
+  // Jury 18 december 2026: een Amerikaanse winkel. Servicebalk (Live Chat, telefoon, inloggen) boven het megamenu; in de
+  // hero een rating in tekst, BBB en een telefoonnummer; de eerste tel-link staat in een verborgen lade.
+  "/us": {
+    desktop: [
+      { naam: "hoofdmenu is het megamenu, niet de servicebalk", ok: (f) => f.nav.topItems === 5 && (f.nav.menuItems ?? [])[0] === "Fire Tables" && !(f.nav.menuItems ?? []).includes("Live Chat") },
+      { naam: "rating in tekst als review boven de vouw", ok: (f) => soort(f, "review").some((e) => e.bovenVouw && /212 Google reviews/.test(e.tekst)) },
+      { naam: "BBB als keurmerk", ok: (f) => soort(f, "keurmerk").some((e) => /BBB/.test(e.tekst)) },
+      { naam: "eerste ZICHTBARE tel-link", ok: (f) => f.telLink === "tel:+18005550100" && (f.telLinks ?? []).includes("tel:+18005550199") },
+    ],
+    mobiel: [{ naam: "rating in tekst als review", ok: (f) => soort(f, "review").some((e) => /212 Google reviews/.test(e.tekst)) }],
+  },
+  // Een PDP met een doorgestreepte prijs, een trustblok, twee keuzes en "Complete Your Set" vóór de knop, en een galerij met
+  // lui geladen beelden (data-src) die buiten beeld schuiven.
+  "/us-vuurtafel": {
+    desktop: [
+      { naam: "galerij van 5 beelden, ook lui geladen", ok: (f) => f.afbeeldingen.galerij === 5 },
+      { naam: "doorgestreepte prijs", ok: (f) => soort(f, "doorgestreept").some((e) => /1,450/.test(e.tekst)) },
+      { naam: "trustblok als USP's", ok: (f) => ["Trusted by over 50,000", "Lifetime warranty", "Live Chat with"].every((t) => soort(f, "usp").some((e) => e.tekst.includes(t))) },
+      { naam: "twee keuzes", ok: (f) => soort(f, "kiezer").length === 2 && soort(f, "kiezer").some((e) => /Size: 42 in/.test(e.tekst)) },
+      { naam: "upsellblok Complete Your Set", ok: (f) => soort(f, "upsell").some((e) => e.tekst === "Complete Your Set") },
+      { naam: "upsell staat tussen prijs en knop", ok: (f) => { const u = soort(f, "upsell")[0]; const k = soort(f, "cta").find((e) => e.tekst === "ADD TO CART"); const p = soort(f, "prijs").find((e) => /1,200/.test(e.tekst)); return !!u && !!k && !!p && p.y < u.y && u.y < k.y; } },
+    ],
+    mobiel: [{ naam: "upsellblok", ok: (f) => soort(f, "upsell").length > 0 }],
+  },
   "/cookie": {
     desktop: [
       { naam: "cookielaag over meer dan de helft, herkend als CMP", ok: (f) => f.overlays.some((o) => o.cmp && o.aandeel > 0.5) },
@@ -170,10 +197,10 @@ async function main() {
   }
   if (zelftest) {
     // Kapotte detectoren terugzetten: een reviewpatroon en een prijspatroon die nooit iets vinden.
-    const kapot = await startPlaywrightRenderer({ ...basis, configAanpassen: (c) => ({ ...c, review: "^nooit-iets$", prijs: "^nooit-iets$" }) });
+    const kapot = await startPlaywrightRenderer({ ...basis, configAanpassen: (c) => ({ ...c, review: "^nooit-iets$", prijs: "^nooit-iets$", rating: "^nooit-iets$" }) });
     let kapotFouten: string[] = [];
     try { kapotFouten = await controle(kapot); } finally { await kapot.sluit(); }
-    const gevonden = kapotFouten.some((f) => /reviewmarkup/.test(f)) && kapotFouten.some((f) => /tegels met prijs|prijselement/.test(f));
+    const gevonden = kapotFouten.some((f) => /reviewmarkup/.test(f)) && kapotFouten.some((f) => /tegels met prijs|prijselement/.test(f)) && kapotFouten.some((f) => /rating in tekst/.test(f));
     if (!gevonden) {
       console.error("ZELFTEST GEFAALD: met kapotte detectoren keurde de controle de pagina's goed:", kapotFouten);
       process.exit(1);

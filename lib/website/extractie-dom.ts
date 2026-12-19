@@ -11,8 +11,8 @@
 // Gedrag getoetst in een echte browser door scripts/check-website-extractie.ts (niet in de poorten).
 
 import {
-  BREADCRUMB_BRON, CHAT_BRON, CMP_PATRONEN, FILTER_BRON, KEURMERK_BRON, MENU_BRON, MENUKNOP_BOVEN_FRACTIE, MENUKNOP_BOVEN_PX, PRIJS_BRON, REVIEW_HOSTS,
-  REVIEW_KLASSE_BRON, SORTEER_BRON, ZOEK_BRON,
+  BREADCRUMB_BRON, CHAT_BRON, CMP_PATRONEN, FILTER_BRON, KEURMERK_BRON, KEURMERK_TEKST_BRON, MENU_BRON, MENUKNOP_BOVEN_FRACTIE, MENUKNOP_BOVEN_PX, PRIJS_BRON,
+  RATING_TEKST_BRON, REVIEW_HOSTS, REVIEW_KLASSE_BRON, SORTEER_BRON, USP_CATEGORIEEN, ZOEK_BRON,
 } from "./signalen";
 import type { PaginaFeiten, Viewport } from "./types";
 
@@ -33,6 +33,12 @@ export interface ExtractieConfig {
   /** De grens "bovenaan" voor de menuknop (signalen.ts, menuknopBovenaan): dezelfde als in de controle. */
   menuknopPx: number;
   menuknopFractie: number;
+  /** Een beoordeling in tekst ("4.8 from 212 Google reviews"), buiten een reviewwidget (signalen.ts, RATING_TEKST_BRON). */
+  rating: string;
+  /** Een keurmerk in tekst ("BBB A+ accredited", "Certified Australian Made"). */
+  keurmerkTekst: string;
+  /** De beloften van de USP-categorieën, voor korte regels in een trust- of voordelenblok. */
+  belofte: string;
 }
 
 export function extractieConfig(viewport: Viewport, url: string): ExtractieConfig {
@@ -41,6 +47,7 @@ export function extractieConfig(viewport: Viewport, url: string): ExtractieConfi
     review: REVIEW_KLASSE_BRON, keurmerk: KEURMERK_BRON, cmp: [...CMP_PATRONEN], breadcrumb: BREADCRUMB_BRON,
     filter: FILTER_BRON, sorteer: SORTEER_BRON, zoek: ZOEK_BRON, menu: MENU_BRON, chat: CHAT_BRON, prijs: PRIJS_BRON,
     reviewHosts: [...REVIEW_HOSTS], menuknopPx: MENUKNOP_BOVEN_PX, menuknopFractie: MENUKNOP_BOVEN_FRACTIE,
+    rating: RATING_TEKST_BRON, keurmerkTekst: KEURMERK_TEKST_BRON, belofte: USP_CATEGORIEEN.map((c) => c.patroon.source).join("|"),
   };
 }
 
@@ -212,9 +219,31 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     .sort(function (a, b) { return b.querySelectorAll("a").length - a.querySelectorAll("a").length; })[0] || null;
   var navLinks = [];
   var topItems = 0;
+  var menuItems = [];
   if (hoofdnav) {
-    var lijst = hoofdnav.querySelector("ul");
-    if (lijst) topItems = Array.prototype.filter.call(lijst.children, function (li) { return li.tagName === "LI" && li.querySelector("a,button"); }).length;
+    // Het hoofdmenu is de lijst met de meeste items, submenu's en categorielinks, niet de eerste lijst in de header (jury 18
+    // december 2026: de servicebalk erboven, met "Live Chat" en een telefoonnummer, gold als menu). Een lijst met een
+    // tel:-, mailto-, account- of loginlink is een service- of accountbalk; een lijst binnen een menu-item is een submenu.
+    var lijstItems = function (ul) { return Array.prototype.filter.call(ul.children, function (li) { return li.tagName === "LI" && li.querySelector("a,button,summary"); }); };
+    var lijstScore = function (ul) {
+      var lis = lijstItems(ul);
+      if (lis.length === 0) return -1;
+      var hrefs = Array.prototype.map.call(ul.querySelectorAll("a[href]"), function (a) { return a.getAttribute("href") || ""; });
+      if (hrefs.some(function (h) { return /^(tel|mailto):/i.test(h) || /\/(account|login|inloggen)(\/|$|\?)/i.test(h); })) return 0;
+      var categorie = hrefs.filter(function (h) { return /collect|categor|shop|product/i.test(h); }).length;
+      var sub = lis.filter(function (li) { return li.querySelector("ul, details, [class*='submenu' i], [class*='mega' i], [class*='dropdown' i]"); }).length;
+      return lis.length + 2 * sub + Math.min(categorie, 40);
+    };
+    var lijst = Array.prototype.filter.call(hoofdnav.querySelectorAll("ul"), function (ul) {
+      var li = ul.parentElement ? ul.parentElement.closest("li") : null;
+      return !(li && hoofdnav.contains(li));
+    }).map(function (ul) { return { ul: ul, score: lijstScore(ul) }; }).sort(function (a, b) { return b.score - a.score; })[0];
+    if (lijst && lijst.score > 0) {
+      var items = lijstItems(lijst.ul);
+      topItems = items.length;
+      menuItems = items.map(function (li) { var a = li.querySelector("a,button,summary"); return kort(a ? (a.innerText || a.getAttribute("aria-label") || "") : "", 40); })
+        .filter(function (t) { return !!t; }).slice(0, 15);
+    }
     hoofdnav.querySelectorAll("a[href]").forEach(function (a) {
       if (navLinks.length >= 150) return;
       var z = zichtbaar(a);
@@ -346,6 +375,27 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   reviewKandidaten.filter(function (n) { return !reviewKandidaten.some(function (x) { return x !== n && n.contains(x); }); })
     .sort(function (a, b) { return absY(a) - absY(b); }).slice(0, 4).forEach(function (n) { registreer(n, "review"); });
 
+  // Een beoordeling of keurmerk in gewone TEKST, buiten een reviewwidget (jury 18 december 2026: "4.8 from 212 Google
+  // reviews" en "BBB A+ accredited" in de hero werden niet gezien). Alleen korte, zichtbare elementen, het diepste; eerst
+  // textContent (goedkoop), dan pas innerText.
+  var RATING_T = re(cfg.rating), KEUR_T = re(cfg.keurmerkTekst);
+  var tekstReview = [], tekstKeur = [];
+  Array.prototype.forEach.call(document.querySelectorAll("p, span, div, li, a, strong, small, b, em, h2, h3, h4, h5, h6"), function (n) {
+    if (tekstReview.length >= 40 && tekstKeur.length >= 40) return;
+    if (n.children.length > 6) return;
+    var tc = n.textContent || "";
+    if (tc.length < 3 || tc.length > 300) return;
+    var t = kort(n.innerText, 200);
+    if (!t || t.length > 120) return;
+    var isR = RATING_T.test(t), isK = !isR && KEUR_T.test(t);
+    if (!isR && !isK) return;
+    if (!zichtbaar(n) || n.getBoundingClientRect().height > 0.4 * H) return;
+    (isR ? tekstReview : tekstKeur).push(n);
+  });
+  var diepste = function (lijst) { return lijst.filter(function (n) { return !lijst.some(function (x) { return x !== n && n.contains(x); }); }); };
+  diepste(tekstReview).sort(function (a, b) { return absY(a) - absY(b); }).slice(0, 4).forEach(function (n) { registreer(n, "review"); });
+  diepste(tekstKeur).sort(function (a, b) { return absY(a) - absY(b); }).slice(0, 4).forEach(function (n) { registreer(n, "keurmerk"); });
+
   // Tegels: >= 8 broers met dezelfde klassen en een link
   var tegels = null;
   Array.prototype.forEach.call(document.querySelectorAll("ul, ol, div, section"), function (ouder) {
@@ -457,6 +507,93 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     if (t && t.length <= 80 && n.children.length <= 3 && zichtbaar(n)) registreer(n, "usp");
   });
 
+  // Beloften in een trust-, voordelen- of garantieblok (geen balk bovenaan, geen vinklijst): korte regels met een
+  // USP-categorie, alleen binnen zo'n blok, of met een vertrouwensclaim ("Trusted by over 50,000"). Jury 18 december 2026:
+  // vertrouwen, garantie, chat en experts op de productpagina werden gemist. Niet in menu, footer of mandje.
+  var BELOFTE = re(cfg.belofte);
+  var BLOK = /trust|benefit|feature|guarantee|warranty|promise|value-?prop|reason|why-|icon-?(text|list|row)|badge|perk|usp|highlight|assurance/i;
+  var VERTROUWEN = /trusted by|happy customers|satisfied customers|tevreden klanten/i;
+  var beloften = [];
+  // Wat al als USP (balk, vinklijst, usp-klasse) geregistreerd is, telt niet nog een keer in stukken.
+  var alUsp = [];
+  gezien.forEach(function (id, el) { var e = elementen.find(function (x) { return x.id === id; }); if (e && (e.soorten.indexOf("usp") >= 0 || e.soorten.indexOf("vinklijst") >= 0)) alUsp.push(el); });
+  Array.prototype.forEach.call(document.querySelectorAll("main li, main p, main span, main div, main a, main h3, main h4, header p, header span, header div"), function (n) {
+    if (beloften.length >= 30 || n.children.length > 4 || n.closest("nav, footer")) return;
+    var tc = n.textContent || "";
+    if (tc.length < 6 || tc.length > 200) return;
+    var t = kort(n.innerText, 200);
+    if (!t || t.length < 6 || t.length > 100 || !BELOFTE.test(t)) return;
+    // Een prijsregel ("Regular price ... Sale price ...") is geen belofte; de doorgestreepte prijs telt apart.
+    if (RE.prijs.test(t) && /price|prijs/i.test(t)) return;
+    var inBlok = false, a = n;
+    for (var i = 0; i < 4 && a && a !== document.body; i++) { if (BLOK.test(klassen(a))) { inBlok = true; break; } a = a.parentElement; }
+    if (!inBlok && !VERTROUWEN.test(t)) return;
+    if (!zichtbaar(n) || contextVan(n).indexOf("mandje") >= 0) return;
+    if (alUsp.some(function (x) { return x.contains(n) || n.contains(x); })) return;
+    beloften.push(n);
+  });
+  diepste(beloften).slice(0, 20).forEach(function (n) { registreer(n, "usp"); });
+
+  // Een doorgestreepte vergelijkingsprijs (s, del, strike, compare-at): een korting die de bezoeker ziet.
+  Array.prototype.forEach.call(document.querySelectorAll('s, del, strike, [class*="compare-at" i], [class*="compare_at" i], [class*="was-price" i], [class*="old-price" i], [class*="price--old" i], [class*="price-old" i], [class*="price--compare" i]'), function (n) {
+    if (n.children.length > 3) return;
+    var t = (n.innerText || "").trim();
+    if (!t || t.length > 30 || !RE.prijs.test(t) || !zichtbaar(n)) return;
+    var c = contextVan(n);
+    if (c.indexOf("mandje") >= 0 || c.indexOf("header") >= 0) return;
+    if (elementen.filter(function (e) { return e.soorten.indexOf("doorgestreept") >= 0; }).length >= 5) return;
+    registreer(n, "doorgestreept");
+  });
+
+  // Keuzes vóór de koopknop (variant, maat, kleur) en upsellblokken ("Complete your set"): #3 noemt wat er tussen prijs en
+  // knop staat (jury 18 december 2026).
+  var kiezers = 0;
+  Array.prototype.forEach.call(document.querySelectorAll('form[action*="/cart/add" i] fieldset, form[action*="/cart/add" i] select, variant-selects, variant-radios, [class*="variant-picker" i], [class*="product-form__input" i], [class*="product-option" i], [class*="swatch-wrapper" i]'), function (n) {
+    if (kiezers >= 6 || !zichtbaar(n)) return;
+    if (elementen.some(function (e) { return e.soorten.indexOf("kiezer") >= 0 && gezien.get(n) === e.id; })) return;
+    var ouder = n.parentElement && n.parentElement.closest('fieldset, variant-selects, variant-radios, [class*="variant-picker" i], [class*="product-form__input" i]');
+    if (ouder && gezien.has(ouder)) return;
+    var leg = n.querySelector && n.querySelector("legend, label");
+    var t = kort((leg && leg.innerText) || n.getAttribute("aria-label") || n.getAttribute("name") || (n.innerText || "").split("\n")[0], 40);
+    if (!t) return;
+    kiezers += 1;
+    registreer(n, "kiezer", { tekst: t });
+  });
+  var UPSELL_KLASSE = /upsell|cross-?sell|complete-?(the|your)-?(look|set)|bundle|frequently|accessor|add-?ons?\b|complementary|product-?addon/i;
+  var UPSELL_KOP = /complete (your|the) (set|look)|frequently bought|bought together|you('ll| will)? (may )?also need|add (an )?accessor|pair it with|maak (je|het) (set|compleet)|vaak samen gekocht|accessoires/i;
+  var upsells = 0;
+  Array.prototype.forEach.call(document.querySelectorAll("main section, main div, main aside, main h2, main h3, main h4, main h5, main p, main legend, main span, main strong, main label"), function (n) {
+    if (upsells >= 4 || n.closest("footer, nav")) return;
+    // Een kop: een kopelement, of een kort tekstelement (hoogstens twee kinderen) met de tekst van een upsellblok.
+    var kop = /^H[2-5]$|^P$|^LEGEND$|^SPAN$|^STRONG$|^LABEL$/.test(n.tagName) || (n.tagName === "DIV" && n.children.length <= 2 && (n.textContent || "").length <= 60 && UPSELL_KOP.test(n.textContent || ""));
+    var t = kop ? kort(n.innerText, 60) : "";
+    var opKlasse = !kop && UPSELL_KLASSE.test(klassen(n));
+    if (!(kop ? UPSELL_KOP.test(t) : opKlasse)) return;
+    if (!zichtbaar(n)) return;
+    var blok = kop ? (n.parentElement || n) : n;
+    var titel = t || kort(((n.querySelector("h2, h3, h4, legend, p") || n).innerText || "").split("\n")[0], 60);
+    if (!titel) return;
+    if (elementen.some(function (e) { return e.soorten.indexOf("upsell") >= 0 && (gezien.get(blok) === e.id || e.tekst === titel); })) return;
+    upsells += 1;
+    registreer(blok, "upsell", { tekst: titel });
+  });
+
+  // De productgalerij: verschillende beelden, ook lui geladen (data-src, srcset) en verborgen dia's.
+  var galerij = null;
+  Array.prototype.forEach.call(document.querySelectorAll('[class*="gallery" i], [class*="product__media" i], [class*="product-media" i], [class*="product-images" i], [class*="product-photos" i], [class*="product-gallery" i], [class*="media-gallery" i], [class*="product-slider" i], [class*="product__thumbnails" i], [data-product-media], media-gallery'), function (g) {
+    if (g.closest("footer, nav, header") || /recommend|related|upsell|cross|collection/i.test(klassen(g))) return;
+    var bronnen = new Set();
+    g.querySelectorAll("img, source").forEach(function (img) {
+      var src = img.getAttribute("data-src") || img.getAttribute("src") || ((img.getAttribute("srcset") || img.getAttribute("data-srcset") || "").split(",")[0] || "").trim().split(" ")[0];
+      if (!src || /^data:/.test(src)) return;
+      var w = Number(img.getAttribute("width") || 0);
+      if (w && w < 60) return;
+      var naam = src.split("?")[0].split("/").pop().replace(/_(\d+x\d*|\d*x\d+|small|thumb|medium|large|grande|compact|master)(?=\.)/i, "");
+      if (naam) bronnen.add(naam);
+    });
+    if (bronnen.size > 0 && (galerij === null || bronnen.size > galerij)) galerij = Math.min(bronnen.size, 60);
+  });
+
   // Het hoofdgedeelte zonder header, menu en footer, en de getoonde variant.
   var mainEl = Array.prototype.find.call(document.querySelectorAll('main, [role="main"], #MainContent'), zichtbaar) || null;
   var hoofdTekst = mainEl ? (mainEl.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 30000) : null;
@@ -465,9 +602,19 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   if (!geselecteerdeVariant) { try { geselecteerdeVariant = new URL(location.href).searchParams.get("variant"); } catch (e) { /* geen adres */ } }
 
   // Contact
-  var telA = document.querySelector('a[href^="tel:"]');
+  // Alle tel-links, de zichtbare eerst (jury 18 december 2026: de eerste stond in een verborgen menu, en het nummer in de
+  // hero werd niet gezien).
+  var telAlle = Array.prototype.slice.call(document.querySelectorAll('a[href^="tel:"]'));
+  var telZichtbaar = telAlle.filter(zichtbaar);
+  var telA = telZichtbaar[0] || telAlle[0] || null;
+  var telLinks = telZichtbaar.concat(telAlle.filter(function (a) { return telZichtbaar.indexOf(a) < 0; }))
+    .map(function (a) { return a.getAttribute("href"); }).filter(function (h, i, l) { return h && l.indexOf(h) === i; }).slice(0, 10);
   var contactA = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) { return /contact|klantenservice|customer-?service/i.test(a.getAttribute("href") + " " + a.innerText); });
-  if (telA && zichtbaar(telA)) registreer(telA, "contact");
+  if (telZichtbaar[0]) registreer(telZichtbaar[0], "contact");
+
+  // De valuta waarin de winkel de pagina toont (Shopify Markets: het land volgt vaak het IP-adres van de meting).
+  var weergaveValuta = null;
+  try { var sc = window.Shopify && window.Shopify.currency; if (sc && typeof sc.active === "string" && /^[A-Z]{3}$/.test(sc.active)) weergaveValuta = sc.active; } catch (e) { /* geen Shopify */ }
 
   // LCP, alleen ter informatie
   var lcp = null;
@@ -479,15 +626,16 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     tekst: tekst.slice(0, 30000), tekstLengte: tekst.length,
     jsonLd: ld, ogType: og ? og.getAttribute("content") : null,
     elementen: elementen,
-    nav: { aanwezig: !!hoofdnav && navLinks.length > 0, zichtbaar: navZichtbaar, topItems: topItems, links: navLinks },
+    nav: { aanwezig: !!hoofdnav && navLinks.length > 0, zichtbaar: navZichtbaar, topItems: topItems, links: navLinks, menuItems: menuItems },
     menuknop: menuknop, zoekveld: zoekveld, logoNaarHome: logoNaarHome, broodkruimels: bk,
     formulieren: formulieren, overlays: overlays, cmp: cmp, hosts: hosts,
-    afbeeldingen: { groot: groot, altSrc: altSrc },
+    afbeeldingen: { groot: groot, altSrc: altSrc, galerij: galerij },
     horizontaleScroll: document.documentElement.scrollWidth > W + 2,
     tegels: tegels, filters: filters, sorteren: sorteren, productTelling: tel ? tel[0] : null, paginering: paginering,
-    telLink: telA ? telA.getAttribute("href") : null, contactLink: contactA ? contactA.href : null,
+    telLink: telA ? telA.getAttribute("href") : null, telLinks: telLinks, contactLink: contactA ? contactA.href : null,
     reviewMarkup: reviewMarkup, lcpMs: lcp,
-    hoofdTekst: hoofdTekst, geselecteerdeVariant: geselecteerdeVariant, menuLade: menuLade
+    hoofdTekst: hoofdTekst, geselecteerdeVariant: geselecteerdeVariant, menuLade: menuLade,
+    weergaveValuta: weergaveValuta
   };
 })`;
 
