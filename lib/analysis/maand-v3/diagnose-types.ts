@@ -33,7 +33,9 @@ export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix
   | "autoapply"
   // Jury maandrun 18 december 2026 (detectoren-rendement.ts): het rendement van een opschaling (MR-01) en waardebieden
   // zonder doel (WD-01).
-  | "rendement";
+  | "rendement"
+  // Jury maandrun 19 december 2026 (detector-segmenten.ts): apparaten als eigen rij met een conclusie (SG-01).
+  | "segment";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 

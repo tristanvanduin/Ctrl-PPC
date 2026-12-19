@@ -28,6 +28,7 @@ import {
   onbekendDoelenBlok,
 } from "@/lib/prompts/monthly-v2";
 import { bouwFeitenblad } from "@/lib/analysis/maand-v3/feitenblad";
+import { leesWebsiteFeitenOfNull } from "@/lib/website/invoer";
 import { laadSyncStand } from "@/lib/analysis/maand-v3/sync-stand";
 import { markeerGetargeteLijsten, pmaxKostenOverlap } from "@/lib/analysis/maand-v3/diagnose-feiten";
 import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stand";
@@ -169,7 +170,9 @@ import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen, haalBreuktaalWeg, breuktaalWegMelding, breukInModelvelden, breukModelveldenMelding, geblokkeerdeTekst } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadActieMaandenEerder, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadNetwerkenMaanden, netwerkRijenVoorPrompt, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadActieMaandenEerder, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadNetwerkenMaanden, netwerkRijenVoorPrompt, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, laadMerkUitsluitingen, VANGCAMPAGNE, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { merkWoorden } from "@/lib/analysis/maand-v3/detector-catch";
+import { codecijfersUitBlad } from "@/lib/analysis/maand-v3/stapzinnen";
 import { apparatenPerCampagneSectie, feedKoppelingSectie, plaatsingenSectie, rsaAssetsSectie } from "@/lib/analysis/maand-v3/bronnen-blokken";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, batchWekenVan, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
@@ -2209,6 +2212,15 @@ async function postAnalyse(request: NextRequest) {
       vanaf: new Date(dagBeginInAmsterdam(`${periodEnd.slice(0, 7)}-01`)), nu: analyseNu(),
     });
     if (syncStand.fouten.length > 0) logger.warn("[monthly] standen van pakket 1 deels niet gelezen; die bronnen zijn niet gemeten", { clientId, fouten: syncStand.fouten });
+    // Jury maandrun 19 december 2026, verbeterpunt 10: het eigen merk (de website uit de klantfeiten, anders de accountnaam),
+    // zodat het merk van een fabrikant in de merkcampagne niet als eigen merk telt (diagnose-feiten.ts, merkwoordenUit).
+    // Eén rij per klant; een leesfout is "onbekend", geen afgebroken run.
+    const eigenMerk = await (async () => {
+      const web = await leesWebsiteFeitenOfNull(supabase, clientId).catch(() => null);
+      if (web?.website) return web.website;
+      const { data } = await supabase.from("accounts").select("name").eq("client_id", clientId).limit(1);
+      return (data?.[0] as { name?: string } | undefined)?.name ?? null;
+    })().catch(() => null);
 
     // Nieuw: de PMax-zoekcategorieën. Faalt deze query, dan blijft de lijst leeg en zegt de
     // kannibalisatie-check dat er iets ontbreekt -- geen reden om de hele analyse te laten vallen.
@@ -2605,6 +2617,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       advertentieStatus: syncStand.advertentieStatus,
       pmaxAssetStatus: syncStand.pmaxAssetStatus,
       zoekwoordInventaris: syncStand.zoekwoordInventaris,
+      eigenMerk,
       doelgroeplijsten,
       pmaxZoektermen: syncStand.pmaxZoektermen,
       // Auto-Apply (migratie 141): de actieve abonnementen als feit; null = niet gemeten, geen feit.
@@ -2637,7 +2650,13 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     const goalsConfig = (clientCtx.goalsConfig ?? {}) as Record<string, unknown>;
     const doelIngesteldVoorStatus = doelenIngesteld
       || ["conversionsAbsolute", "conversionsGrowthPct", "revenueAbsolute", "revenueGrowthPct"].some((k) => Number(goalsConfig[k] ?? 0) > 0);
+    // Jury maandrun 19 december 2026, verbeterpunt 10: merkuitsluitingen in de vangcampagnes (Catch, non-brand) maken een
+    // Catch-opzet met een laag bod tot waarschijnlijk bewuste sculpting (detector-catch.ts). Hooguit 6 campagnes maal 3 woorden.
+    const vangcampagnes = (campaignMetaData as Record<string, unknown>[]).map((r) => String(r.campaign_name ?? "").trim())
+      .filter((n, i, a) => n && VANGCAMPAGNE.test(n) && a.indexOf(n) === i).map((naam) => ({ naam, woorden: merkWoorden(naam) })).filter((c) => c.woorden.length > 0);
+    const merkUitsluitingen = vangcampagnes.length > 0 ? await laadMerkUitsluitingen(supabase, clientId, vangcampagnes) : null;
     const diagnoseUitslag = stelDiagnoses(feitenblad, {
+      merkUitsluitingen,
       accounttypeIngesteld,
       doelenIngesteld,
       conversieactiesBekend,
@@ -4251,7 +4270,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const technischBreuk = haalBreuktaalWeg(nabewerkMaandrapport([STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"), nabewerking), { ...k9Ctx, vrijeBlokken: ["samenvatting", "beursedities"] });
     const technischMarkdown = technischBreuk.tekst;
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [berekendBovenaan([googleDekking ? zonderDatabasis(googleDekking) : googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort, verboden: new Set(diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden)) })].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking ? zonderDatabasis(googleDekking) : googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort, verboden: new Set(diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden)), codecijfers: codecijfersUitBlad(feitenblad) })].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.

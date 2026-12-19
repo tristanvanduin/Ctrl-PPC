@@ -213,3 +213,78 @@ export function pauzeTegenAfspraak(
   }
   return uit.sort((a, b) => b.datum.localeCompare(a.datum));
 }
+
+// ── De budgetketen per campagne (jury maandrun 19 december 2026, verbeterpunt 6) ─────────────────────────────────────
+//
+// Op een echt account stond in de geschiedenis "A: 140 -> 360" (dag 1) en daarna "A: 140 -> 180" (dag 8): tussen die
+// twee is het budget van 360 naar 140 gegaan zonder dat de geschiedenis het toont (Google bewaart niet elke
+// wijziging, of een gedeeld budget veranderde via een andere campagne). Dat gat hoort gemeld, niet stil overgeslagen:
+// een evaluatie "sinds dag 1" rekent anders met een budget dat er niet meer was.
+
+/** Een budgetrij (CAMPAIGN_BUDGET CREATE of UPDATE) met haar bedragen; null voor alles anders. Zuiver. */
+export function budgetBedragen(r: Rij): { van: number | null; naar: number } | null {
+  const resource = s(r.resource_type).toUpperCase(), type = s(r.change_type).toUpperCase();
+  if (resource !== "CAMPAIGN_BUDGET" || (type !== "UPDATE" && type !== "CREATE")) return null;
+  const kaal = (v: unknown) => { const n = Number(s(v).trim()); return s(v).trim() !== "" && Number.isFinite(n) ? n : null; };
+  const naar = kaal(r.new_value) ?? microsNaar(obj(r.new_value).amountMicros);
+  if (naar === null) return null;
+  const van = type === "CREATE" ? null : kaal(r.old_value) ?? microsNaar(obj(r.old_value).amountMicros);
+  return { van, naar };
+}
+
+export interface KetenGat {
+  campagne: string;
+  /** De vorige rij in de geschiedenis: het bedrag waar het budget op uitkwam, en wanneer. */
+  eerderNaar: number;
+  eerderDatum: string;
+  /** De volgende rij: het bedrag waar het budget vandaan kwam (volgens Google), en wanneer. */
+  laterVan: number;
+  laterDatum: string;
+}
+
+/**
+ * De gaten in de budgetketen: per campagne de budgetrijen op tijd, en waar de oude waarde van een rij niet gelijk is aan de
+ * nieuwe waarde van de rij ervoor, is het budget daartussen buiten de geschiedenis gewijzigd. Hooguit `max` gaten, de
+ * nieuwste eerst (de rijen zijn de geladen geschiedenis van hooguit 30 dagen; per account begrensd). Zuiver.
+ */
+export function budgetKetenGaten(rijen: readonly Rij[], max = 6): KetenGat[] {
+  const perCampagne = new Map<string, Array<{ tijd: string; van: number | null; naar: number }>>();
+  for (const r of rijen) {
+    const b = budgetBedragen(r);
+    const campagne = s(r.campaign_name).trim();
+    const tijd = s(r.change_datetime);
+    if (!b || !campagne || !/^\d{4}-\d{2}-\d{2}/.test(tijd)) continue;
+    const lijst = perCampagne.get(campagne) ?? [];
+    lijst.push({ tijd, ...b });
+    perCampagne.set(campagne, lijst);
+  }
+  const gaten: KetenGat[] = [];
+  for (const [campagne, lijst] of perCampagne) {
+    lijst.sort((a, b) => a.tijd.localeCompare(b.tijd));
+    for (let i = 1; i < lijst.length; i++) {
+      const vorige = lijst[i - 1], deze = lijst[i];
+      if (deze.van === null || Math.abs(deze.van - vorige.naar) < 0.005) continue;
+      gaten.push({ campagne, eerderNaar: vorige.naar, eerderDatum: vorige.tijd.slice(0, 10), laterVan: deze.van, laterDatum: deze.tijd.slice(0, 10) });
+    }
+  }
+  return gaten.sort((a, b) => b.laterDatum.localeCompare(a.laterDatum) || a.campagne.localeCompare(b.campagne)).slice(0, max);
+}
+
+export interface Opschaling { campagne: string; datum: string; van: number; naar: number }
+
+/**
+ * De budgetverhogingen van een maand (YYYY-MM) uit de geladen geschiedenis, per campagne de laatste verhoging van die
+ * maand, de grootste stap eerst. Voor de marginale ROAS (MR-01): welke opschaling de extra kosten bracht. Zuiver.
+ */
+export function budgetVerhogingenIn(rijen: readonly Rij[], maand: string, max = 6): Opschaling[] {
+  const per = new Map<string, Opschaling>();
+  for (const r of rijen) {
+    const b = budgetBedragen(r);
+    const datum = s(r.change_datetime).slice(0, 10);
+    const campagne = s(r.campaign_name).trim();
+    if (!b || b.van === null || b.naar <= b.van || !campagne || datum.slice(0, 7) !== maand) continue;
+    const eerder = per.get(campagne);
+    if (!eerder || datum > eerder.datum || (datum === eerder.datum && b.naar > eerder.naar)) per.set(campagne, { campagne, datum, van: eerder && eerder.datum === datum ? Math.min(eerder.van, b.van) : b.van, naar: b.naar });
+  }
+  return [...per.values()].sort((a, b) => (b.naar - b.van) - (a.naar - a.van) || a.campagne.localeCompare(b.campagne)).slice(0, max);
+}

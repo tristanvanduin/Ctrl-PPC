@@ -42,6 +42,7 @@
 //
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__format_test.ts en __blok_c_regels_test.ts.
 
+import { zinTegenCode, type Codecijfers } from "./stapzinnen";
 import { KLANTVERSIE_KOP_RAPPORT, MAX_SAMENVATTING_REGELS, STAP_ZONDER_VASTSTELLING } from "@/lib/analysis/maandrapport";
 import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
 import { uitgesteldeAfspraak, verbodenActie, zodraAfspraak } from "@/lib/analysis/actiepoort";
@@ -51,11 +52,13 @@ import { maandTekst, type FeitenBlad } from "./feitenblad";
 import type { Diagnose, KandidaatActie, MeetLichten, PoortRegelId } from "./diagnose-types";
 import { meetLichtenUit } from "./meting-lichten";
 import { VRAAG_VERDWENEN_KERN } from "./detectoren-blok-c-data";
-import { BASIS_YOY_GELIJKE_DEFINITIE } from "./diagnose-feiten";
+import { BASIS_AANKOPEN, BASIS_AANKOOP_ROAS, BASIS_AANKOOP_WAARDE, BASIS_YOY_GELIJKE_DEFINITIE } from "./diagnose-feiten";
+import { maandPlus } from "@/lib/eval/cijfercontrole";
+import { formatBedrag } from "@/lib/format/bedrag";
 import { CATCH_VRAAG_KERN } from "./detector-catch";
 import { genoemdeCampagnes, isPortfolio, keurBiedOverstap, stapOverOpSlimBieden, strengsteBand } from "./biedlat";
 import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
-import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
+import { DOELVRAGEN, UITKOMST_LABEL } from "./diagnose";
 import { diagnoseVoorLaag, legLangsEigenRegels, stapzinMetStap, wanneerVolgtStand } from "./actieregels";
 import { toetsActieOpStand, type AccountStand } from "./accountstand";
 import { AUTO_APPLY_OBJECT } from "./detectoren-sync-stand";
@@ -767,13 +770,16 @@ const APPARAAT_OF_ROAS = /\b(?:desktop|mobiel\w*|mobile|tablet\w*|apparaat\w*|ap
  * in de actietabel, langs de actiepoort), en bij een rode meting zonder apparaat- of ROAS-oordeel. Leeg als er niets
  * overblijft.
  */
-export function stapAlineaTekst(t: string, opties: { metingRood?: boolean; verboden?: ReadonlySet<string> } = {}): string {
+export function stapAlineaTekst(t: string, opties: { metingRood?: boolean; verboden?: ReadonlySet<string>; codecijfers?: Codecijfers } = {}): string {
   let tekst = klantTekst(t);
   for (const [patroon, woord] of KLANTWOORDEN) tekst = tekst.replace(patroon, woord);
   const zinnen = tekst.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/).filter((z) => z.trim() !== "");
   return zinnen
     .filter((z) => !ADVIESZIN.test(z))
     .filter((z) => !(opties.metingRood && APPARAAT_OF_ROAS.test(z)))
+    // Jury maandrun 19 december 2026, verbeterpunt 7: een zin die de eigen cijfers tegenspreekt (stapzinnen.ts).
+    .map((z) => (opties.codecijfers ? zinTegenCode(z, opties.codecijfers).zin : z))
+    .filter((z): z is string => z !== null)
     .map((z) => zinZonderBewustNiet(z, opties.verboden))
     .filter((z): z is string => z !== null)
     .join(" ")
@@ -853,7 +859,7 @@ const STAP_NAAM_NL: Record<number, string> = {
  * Per stap één Nederlandse alinea voor het klantdocument: de conclusie van de stap (al door de cijferpoort), of bij een
  * stap zonder data dat er geen data was. Geen Engelse sjabloonkoppen, geen "null", geen sleutels (klantTekst).
  */
-export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepName: string; step_conclusion?: string | null; narrative?: string | null; zonderData?: boolean }>, opties: { metingRood?: boolean; verboden?: ReadonlySet<string> } = {}): string {
+export function stapAlineas(stappen: ReadonlyArray<{ stepNumber: number; stepName: string; step_conclusion?: string | null; narrative?: string | null; zonderData?: boolean }>, opties: { metingRood?: boolean; verboden?: ReadonlySet<string>; codecijfers?: Codecijfers } = {}): string {
   const regels = stappen.filter((s) => s.stepNumber !== 13).map((s) => {
     const naam = STAP_NAAM_NL[s.stepNumber] ?? s.stepName;
     // Zonder conclusie de eerste twee zinnen van het verhaal van de stap (ook al door de cijferpoort). Advies en, bij een
@@ -1108,7 +1114,26 @@ export function aankoopRegel(meting: Diagnose | undefined, blad: FeitenBlad): st
   if (a.vervuilers.length === 0 && aandeel >= 99.95) return null;
   const w = (id: string | null) => (id ? vulVerwijzingenIn(`{${id}:waarde}`, blad).tekst : null);
   const delen = [`aankopen ${w(a.aankopen)}`, `aankoopwaarde ${w(a.waarde)}`, a.roas ? `ROAS op aankopen ${w(a.roas)}` : "", a.cpa ? `kosten per aankoop ${w(a.cpa)}` : ""].filter(Boolean);
-  return `- Op aankopen (${w(a.aandeelWaarde)} van de conversiewaarde): ${delen.join(", ")}${a.vervuilers.length > 0 ? `; de kolom Conversies telt daarnaast ${a.vervuilers.slice(0, 2).map((x) => `"${x}"`).join(" en ")}` : ""}.`;
+  return `- Op aankopen (${w(a.aandeelWaarde)} van de conversiewaarde): ${delen.join(", ")}${a.vervuilers.length > 0 ? `; de kolom Conversies telt daarnaast ${a.vervuilers.slice(0, 2).map((x) => `"${x}"`).join(" en ")}` : ""}.${a.vervuilers.length > 0 ? aankoopJaarOpJaar(blad) : ""}`;
+}
+
+/**
+ * Jury maandrun 19 december 2026, verbeterpunt 7 (webshop met flessen): "Tegen <maand vorig jaar>: conversies -<x>%" rekende op de
+ * gemengde kolom (tussenstappen tellen mee). Bij een gemengde telling staat jaar op jaar ook op de aankopen: aantal, orderwaarde
+ * en ROAS op aankopen, uit de aankoopfeiten van de focusmaand en dezelfde maand vorig jaar. Leeg zonder die feiten. Zuiver.
+ */
+export function aankoopJaarOpJaar(blad: FeitenBlad): string {
+  const vorig = maandPlus(blad.focusMaand, -12);
+  const f = (basis: string, periode: string) => blad.feiten.find((x) => x.basis === basis && x.niveau === "account" && x.periode === periode)?.waarde ?? null;
+  const [an, av] = [f(BASIS_AANKOPEN, blad.focusMaand), f(BASIS_AANKOPEN, vorig)];
+  const [wn, wv] = [f(BASIS_AANKOOP_WAARDE, blad.focusMaand), f(BASIS_AANKOOP_WAARDE, vorig)];
+  if (!an || !av || !wn || !wv) return "";
+  const [rn, rv] = [f(BASIS_AANKOOP_ROAS, blad.focusMaand), f(BASIS_AANKOOP_ROAS, vorig)];
+  const nl = (x: number, d: number) => x.toLocaleString("nl-NL", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = (nu: number, toen: number) => { const p = (nu / toen - 1) * 100; return `${p > 0 ? "+" : ""}${nl(p, 1)}%`; };
+  const b = (x: number) => formatBedrag(x, blad.valuta, { decimalen: 2 });
+  const [own, owv] = [wn / an, wv / av];
+  return `\n- Tegen ${maandTekst(vorig)} op aankopen: aankopen ${pct(an, av)} (${nl(av, 1)} naar ${nl(an, 1)}), orderwaarde ${pct(own, owv)} (${b(owv)} naar ${b(own)})${rn && rv ? `, ROAS op aankopen ${nl(rv, 2)} naar ${nl(rn, 2)}` : ""}.`;
 }
 export function cijferregelsVoorMeting(regels: readonly string[], metingRood: boolean, lichten?: MeetLichten | null): string[] {
   if (!waardeVerborgen(metingRood, lichten)) return [...regels];
@@ -1157,10 +1182,10 @@ export const MAX_MEETVRAGEN_VOORAAN = 2;
  */
 export function kiesVragen(diagnoses: readonly Diagnose[], vasteVragen: readonly string[]): { vragen: string[]; overloop: string[] } {
   const MEET = new Set<Diagnose["detector"]>(["meting", "breuk", "accounttype"]);
-  const uit = (meet: boolean) => diagnoses.filter((d) => MEET.has(d.detector) === meet).flatMap((d) => d.gevolgen.vragen).filter((q) => q !== DOELVRAAG);
+  const uit = (meet: boolean) => diagnoses.filter((d) => MEET.has(d.detector) === meet).flatMap((d) => d.gevolgen.vragen).filter((q) => !DOELVRAGEN.has(q));
   // Een verdwenen verkoopactie (de maand is niet te lezen tot de import binnen is) gaat vóór elke andere vraag.
   const meet = [...new Set(uit(true))].sort((a, b) => Number(b.includes(VRAAG_VERDWENEN_KERN)) - Number(a.includes(VRAAG_VERDWENEN_KERN)));
-  const doel = diagnoses.some((d) => d.gevolgen.vragen.includes(DOELVRAAG)) ? [DOELVRAAG] : [];
+  const doel = [...new Set(diagnoses.flatMap((d) => d.gevolgen.vragen).filter((q) => DOELVRAGEN.has(q)))].slice(0, 1);
   // Jury 12 december, verbeterpunt 4: een vastgesteld Catch-mechanisme is een harde vraag in de top drie, na de eerste meetvraag.
   const hard = uit(false).filter((q) => q.includes(CATCH_VRAAG_KERN));
   const volgorde = [...new Set([...meet.slice(0, 1), ...hard, ...meet.slice(1, MAX_MEETVRAGEN_VOORAAN), ...doel, ...vasteVragen, ...meet.slice(MAX_MEETVRAGEN_VOORAAN), ...uit(false)])];

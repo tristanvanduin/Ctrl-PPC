@@ -302,6 +302,8 @@ export interface FeitenInvoer {
   autoApply?: AutoApplyBewijs | null;
   /** Merktermen van de klant (beslisbomen vraag 16); weggelaten: alleen de zoekwoorden van de merkcampagnes. */
   merkTermen?: readonly string[] | null;
+  /** Het eigen merk (accountnaam of website); merkwoordenUit laat daarmee fabrikanten en generieke woorden uit het merk. */
+  eigenMerk?: string | null;
   /**
    * Per bron die niet elke nacht ververst wordt (lib/sync/wekelijkse-laag.ts, bronStanden): wanneer laatst volledig
    * opgehaald. Elk wordt een B-feit met de datum, zodat de analyse nooit stilletjes een oude stand leest. Weggelaten:
@@ -777,7 +779,7 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
       conversieactieMaanden: invoer.conversieactieMaanden, productLabels: invoer.productLabels, productLabelsAfgekapt: invoer.productLabelsAfgekapt,
       margeKlant: marge?.soort === "marge" ? marge.fractie : null,
       catalogus: invoer.catalogus, advertentieStatus: invoer.advertentieStatus, pmaxAssetStatus: invoer.pmaxAssetStatus,
-      zoekwoordInventaris: invoer.zoekwoordInventaris, doelgroeplijsten: invoer.doelgroeplijsten, pmaxZoektermen: invoer.pmaxZoektermen, merkTermen: invoer.merkTermen, autoApply: invoer.autoApply,
+      zoekwoordInventaris: invoer.zoekwoordInventaris, doelgroeplijsten: invoer.doelgroeplijsten, pmaxZoektermen: invoer.pmaxZoektermen, merkTermen: invoer.merkTermen, eigenMerk: invoer.eigenMerk, autoApply: invoer.autoApply,
       // Jury maandrun 18 december 2026: de aankopen uit de categorieën, en de ROAS per campagne per week.
       conversieactieCategorieen: invoer.conversieactieCategorieen ?? null, weekCampagnes: invoer.weekCampagnes ?? null,
       actieveCampagnes: invoer.biedstrategieen && invoer.biedstrategieen.length > 0 ? new Set(invoer.biedstrategieen.filter((c) => c.actief).map((c) => c.naam)) : null,

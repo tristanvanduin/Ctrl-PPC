@@ -24,6 +24,7 @@ import { median } from "@/lib/util/stats";
 import { losPerMatch, lijstKoppelingen, UITSLUITING_MATCHTYPES, type UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
 import { DREMPELS } from "./drempels";
 import { isMerkCampagne } from "@/lib/second-opinion/zoektermen";
+import { compact, eigenMerken } from "@/lib/second-opinion/kansen";
 import { weekNaam } from "./weekverdeling";
 
 export const BASIS_LEADRIJEN = "van de conversies, in zoekwoordrijen met een lage of geen waarde per conversie (leads)";
@@ -168,6 +169,8 @@ export const BASIS_AANKOOP_AANDEEL_WAARDE = "van de conversiewaarde, uit aankoop
 export const BASIS_AANKOOP_AANDEEL_CONVERSIES = "van de conversies in de kolom Conversies, uit aankoopacties";
 export const BASIS_AANKOOP_ROAS = "ROAS op aankopen: de conversiewaarde uit aankoopacties gedeeld door de kosten";
 export const BASIS_AANKOOP_CPA = "kosten per aankoop: de kosten gedeeld door de conversies uit aankoopacties";
+/** Jury maandrun 19 december 2026, verbeterpunt 7: de orderwaarde uit aankopen (D10 rekent daarop bij een gemengde telling). */
+export const BASIS_AANKOOP_ORDERWAARDE = "orderwaarde uit aankopen: de conversiewaarde uit aankoopacties gedeeld door de conversies uit aankoopacties";
 /**
  * De lat voor opschalen zonder doel (budgetlat.ts, latVoor, bron "band"): de bovenkant van de afgeleide CPA-band min
  * DREMPELS.latBandMarge. Een eigen feit, zodat de diagnose het getal afdrukt waarmee gerekend wordt (jury maandrun 18
@@ -206,7 +209,7 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_YOY_GELIJKE_DEFINITIE, BASIS_CA_AANTAL,
   // Jury maandrun 18 december 2026.
   BASIS_MARGINAAL_ROAS, BASIS_MARGINAAL_ROAS_AANKOOP, BASIS_BREAKEVEN_AANNAME, BASIS_BREAKEVEN_KLANT, BASIS_BREAKEVEN_BAND_ONDER,
-  BASIS_AANKOPEN, BASIS_AANKOOP_WAARDE, BASIS_AANKOOP_AANDEEL_WAARDE, BASIS_AANKOOP_AANDEEL_CONVERSIES, BASIS_AANKOOP_ROAS, BASIS_AANKOOP_CPA,
+  BASIS_AANKOPEN, BASIS_AANKOOP_WAARDE, BASIS_AANKOOP_AANDEEL_WAARDE, BASIS_AANKOOP_AANDEEL_CONVERSIES, BASIS_AANKOOP_ROAS, BASIS_AANKOOP_CPA, BASIS_AANKOOP_ORDERWAARDE,
   BASIS_WEEK_ROAS_CAMPAGNE, BASIS_LAT_BAND,
 ]);
 
@@ -261,6 +264,8 @@ export interface DiagnoseFeitInvoer {
    * aparte bron).
    */
   merkTermen?: readonly string[] | null;
+  /** Het eigen merk (de accountnaam of de website; merkSleutel). Weggelaten: onbekend (merkwoordenUit). */
+  eigenMerk?: string | null;
   /**
    * ads_conversion_actions als ruwe rijen (name, conversion_action_id, category): welke actie een aankoop is (jury maandrun
    * 18 december 2026, punt 6). Weggelaten of leeg: geen aankoopfeiten.
@@ -976,17 +981,100 @@ function pmaxOverlapFeiten(inv: DiagnoseFeitInvoer, search: ReadonlySet<string>)
 }
 
 /**
+ * Een naam of domein als sleutel ("Meubelhuis.com" -> "meubelhuis"): de eigen-merkregel van de Second Opinion
+ * (eigenMerken, lib/second-opinion/kansen.ts), zodat beide analyses hetzelfde merk zien. Een zoekwoord of een kort woord
+ * (onder de minimumlengte van een merk) gaat letterlijk compact. Puur.
+ */
+export function merkSleutel(naam: string | null | undefined): string {
+  return eigenMerken([s(naam)])[0] ?? compact(s(naam));
+}
+
+/**
+ * Een zoekwoord in de merkcampagne "is" het eigen merk als zijn sleutel het merk bevat, of een stuk ervan het merk benadert
+ * met hooguit een paar tikfouten (de merkcampagnes bieden bewust op varianten: "tuin plezir", "tuinplezier com",
+ * "de tuin plezier"). Zoveel bewerkingen (invoegen, weglaten, vervangen) per letter van het merk mogen; minstens één.
+ * Eigen afleiding: een kwart houdt de varianten van een lang merk en laat generieke woorden ("flessen", "schoonmaak") buiten
+ * een kort merk.
+ */
+export const MERK_TIKFOUT_PER_LETTER = 0.25;
+
+/**
+ * De kleinste bewerkingsafstand tussen `merk` en een aaneengesloten stuk van `tekst` (benaderend zoeken, Sellers). Zuiver;
+ * O(lengte maal lengte), alleen op zoekwoorden van de merkcampagnes (per account begrensd door de inventaris).
+ */
+export function merkAfstand(tekst: string, merk: string): number {
+  if (!merk) return 0;
+  let vorige = new Array<number>(merk.length + 1);
+  for (let j = 0; j <= merk.length; j++) vorige[j] = j;
+  let beste = vorige[merk.length];
+  for (let i = 1; i <= tekst.length; i++) {
+    const deze = new Array<number>(merk.length + 1);
+    deze[0] = 0;
+    for (let j = 1; j <= merk.length; j++) {
+      deze[j] = Math.min(vorige[j] + 1, deze[j - 1] + 1, vorige[j - 1] + (tekst[i - 1] === merk[j - 1] ? 0 : 1));
+    }
+    beste = Math.min(beste, deze[merk.length]);
+    vorige = deze;
+  }
+  return beste;
+}
+
+/** Benadert de sleutel van een zoekwoord het eigen merk (MERK_TIKFOUT_PER_LETTER)? Zuiver. */
+export function lijktOpMerk(sleutel: string, eigen: string): boolean {
+  if (!eigen || !sleutel) return false;
+  if (sleutel.includes(eigen)) return true;
+  return merkAfstand(sleutel, eigen) <= Math.max(1, Math.floor(eigen.length * MERK_TIKFOUT_PER_LETTER));
+}
+
+/** Eén merk in een productfeed telt als "het hele aanbod" vanaf dit aandeel van de catalogus (een merkwinkel). */
+export const MERKWINKEL_MIN_AANDEEL = 0.5;
+
+export interface MerkOpties {
+  /** Het eigen merk (accountnaam, website of klantfeit; merkSleutel). Weggelaten of leeg: onbekend. */
+  eigenMerk?: string | null;
+  /** De catalogus (ads_shopping_products, kolom brand): de merken van de producten die de klant verkoopt. */
+  catalogus?: readonly Rij[] | null;
+}
+
+/**
  * De merkwoorden van een account (vraag 16): de tekst van de actieve zoekwoorden in de merkcampagnes (isMerkCampagne, één
  * huis in lib/second-opinion/zoektermen.ts), plus opgegeven merktermen, in kleine letters, zonder dubbele. Puur.
+ *
+ * Jury maandrun 19 december 2026, verbeterpunt 10 (webshop met vuurtafels): in de merkcampagne stond ook het merk van een
+ * FABRIKANT die de klant verkoopt (product_brand in de feed), en een generieke opruimingsterm; D15 rekende zo
+ * zoekopdrachten naar die fabrikant tot het eigen merk en adviseerde ze uit de PMax van die fabrikant te halen. En bij de webshop
+ * met flessen stonden in de merkcampagnes duizenden generieke woorden. Nu:
+ *   - een zoekwoord met het merk van een product in de catalogus telt niet, tenzij dat merk het eigen merk is;
+ *   - is het eigen merk bekend, dan telt alleen een zoekwoord dat het eigen merk bevat (los of aan elkaar geschreven) of het
+ *     met een paar tikfouten benadert (lijktOpMerk: de merkcampagne biedt bewust op varianten), en het eigen merk zelf;
+ *   - zonder eigen merk telt een catalogusmerk alleen als eigen merk als het het grootste deel van de catalogus is (een
+ *     merkwinkel, MERKWINKEL_MIN_AANDEEL); de merken van een wederverkoper tellen niet.
  */
-export function merkwoordenUit(inventaris: readonly Rij[] | null | undefined, extra: readonly string[] | null | undefined = null): string[] {
+export function merkwoordenUit(inventaris: readonly Rij[] | null | undefined, extra: readonly string[] | null | undefined = null, opties: MerkOpties = {}): string[] {
+  const eigen = merkSleutel(opties.eigenMerk);
+  const telling = new Map<string, number>();
+  for (const r of opties.catalogus ?? []) { const b = s(r.brand).toLowerCase().trim(); if (b) telling.set(b, (telling.get(b) ?? 0) + 1); }
+  const totaal = [...telling.values()].reduce((x, y) => x + y, 0);
+  const isEigen = (merk: string) => {
+    const k = merkSleutel(merk);
+    if (!k) return false;
+    if (eigen) return k === eigen || eigen.includes(k) || k.includes(eigen);
+    return totaal > 0 && (telling.get(merk) ?? 0) / totaal >= MERKWINKEL_MIN_AANDEEL;
+  };
+  const vreemd = [...telling.keys()].filter((m) => !isEigen(m));
+  const heeft = (t: string, merk: string) => ` ${t.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `.includes(` ${merk.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `);
   const uit = new Set<string>();
   for (const r of inventaris ?? []) {
     if (!isMerkCampagne(s(r.campaign_name))) continue;
     if (s(r.status) && s(r.status).toUpperCase() !== "ENABLED") continue;
     const t = s(r.keyword_text).toLowerCase().replace(/[[\]"+]/g, "").trim();
-    if (t) uit.add(t);
+    if (!t) continue;
+    // Een catalogusmerk dat niet het eigen merk is (de fabrikant), telt nooit, ook niet met een eigen merk erbij bekend.
+    if (vreemd.some((m) => heeft(t, m)) && !(eigen && merkSleutel(t).includes(eigen))) continue;
+    if (eigen && !lijktOpMerk(merkSleutel(t), eigen)) continue;
+    uit.add(t);
   }
+  if (eigen) uit.add(eigen);
   for (const t of extra ?? []) if (s(t)) uit.add(s(t).toLowerCase());
   return [...uit];
 }
@@ -1018,7 +1106,7 @@ function pmaxKansEnMerkFeiten(inv: DiagnoseFeitInvoer): Feit[] {
     uit.push({ ...basis, soort: "aantal", metriek: "conversies", waarde: Math.round(kansen.reduce((x, [, c]) => x + c, 0) * 100) / 100, basis: BASIS_PMAX_KANS_CONVERSIES });
   }
   // Vraag 16: PMax altijd met en zonder merk. Alleen met merkwoorden; anders onbekend (de diagnose vraagt de merknaam).
-  const merk = merkwoordenUit(inv.zoekwoordInventaris, inv.merkTermen);
+  const merk = merkwoordenUit(inv.zoekwoordInventaris, inv.merkTermen, { eigenMerk: inv.eigenMerk, catalogus: inv.catalogus });
   const focusRijen = inv.pmaxZoektermen.filter((r) => maandVan(r.month) === focus);
   const kosten = focusRijen.reduce((x, r) => x + n(r.cost), 0);
   if (merk.length > 0 && kosten > 0) {
@@ -1117,6 +1205,7 @@ function aankoopFeiten(maanden: readonly Rij[], categorieen: readonly Rij[] | nu
       uit.push({ ...b, soort: "ratio", metriek: "roas", relatie: "waarde", waarde: w / kosten, basis: BASIS_AANKOOP_ROAS });
       uit.push({ ...b, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: kosten / c, basis: BASIS_AANKOOP_CPA });
     }
+    uit.push({ ...b, soort: "bedrag", metriek: "aov", relatie: "waarde", waarde: w / c, basis: BASIS_AANKOOP_ORDERWAARDE });
   }
   // Review van 19 december 2026, punt 4: de marginale ROAS op de AANKOOPWAARDE (zelfde voorwaarde als op de hele waarde), voor
   // een account waar de waarde ook leads of tussenstappen bevat: MR-01 rekent dan op verkopen, niet op de leadwaarde.
