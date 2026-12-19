@@ -84,7 +84,7 @@ async function main(): Promise<void> {
   await geval("verkeerde claim", () => {
     const pdp = bekerPdp();
     const o8 = C.controleerUsps(m(pagina(`${D}/products/thermobeker`, "pdp", pdp, null)), shop);
-    assert(/Verkeerde claim op de productpagina: "[^"]*Cotton/.test(o8.toelichting) && /textiel/.test(o8.toelichting) && /metaal/.test(o8.toelichting), `de katoenclaim staat als verkeerde claim, met materiaal tegen materiaal (${o8.toelichting})`);
+    assert(/Materiaalclaim om te controleren op de productpagina: "[^"]*Cotton/.test(o8.toelichting) && /textiel/.test(o8.toelichting) && /metaal/.test(o8.toelichting), `de katoenclaim staat als verkeerde claim, met materiaal tegen materiaal (${o8.toelichting})`);
     assert(/Herkomstclaim om te controleren: "Designed and made in Kalkwijk, Westerland"/.test(o8.toelichting) && /Zandhoven/.test(o8.toelichting), `de herkomstplaats buiten de adressen staat als te controleren (${o8.toelichting})`);
     assert(!/concreet: [^;]*Kalkwijk/.test(o8.toelichting) && !/o\.a\.[^;]*Kalkwijk/.test(o8.toelichting), `de herkomstclaim telt niet als USP (${o8.toelichting})`);
     assert(/Certified Kustland Made & Owned/.test(o8.toelichting), `een claim op landniveau blijft gewoon een USP (${o8.toelichting})`);
@@ -95,11 +95,11 @@ async function main(): Promise<void> {
     // Een katoenen product met dezelfde katoenclaim: geen probleem.
     const katoen = bekerPdp({ productTekst: "Rompertje van biologisch katoen (organic cotton), zacht voor de babyhuid. Natuurlijke vezels, op 40 graden te wassen, gemaakt in Zandhoven." });
     const ok = C.controleerUsps(m(pagina(`${D}/products/rompertje`, "pdp", katoen, null)), shop);
-    assert(!/Verkeerde claim/.test(ok.toelichting), `katoen bij een katoenen product is geen verkeerde claim (${ok.toelichting})`);
+    assert(!/Materiaalclaim om te controleren/.test(ok.toelichting), `katoen bij een katoenen product is geen verkeerde claim (${ok.toelichting})`);
     // Zonder productgegevens (oudere meting): nooit een verkeerde claim.
     const oud = bekerPdp({ productTekst: null, adressen: [] });
     const o = C.controleerUsps(m(pagina(`${D}/products/thermobeker`, "pdp", oud, null)), shop);
-    assert(!/Verkeerde claim|Herkomstclaim/.test(o.toelichting), `zonder productgegevens en adressen geen claimoordeel (${o.toelichting})`);
+    assert(!/Materiaalclaim|Herkomstclaim/.test(o.toelichting), `zonder productgegevens en adressen geen claimoordeel (${o.toelichting})`);
     // Een ontkend materiaal ("plastic free") is geen claim over het materiaal.
     assert(C.claimProbleem("Plastic free packaging", bekerPdp({ productTekst: "Rompertje van biologisch katoen, zacht voor de babyhuid, met natuurlijke vezels en drukknoopjes zonder nikkel." })) === null, "'plastic free' op een katoenen product is geen verkeerde claim");
     // Een herkomstplaats die wel in de adressen staat: concreet.

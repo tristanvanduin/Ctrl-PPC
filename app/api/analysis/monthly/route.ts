@@ -2092,7 +2092,7 @@ async function postAnalyse(request: NextRequest) {
       // Dimensional data for new steps
       // Alle advertentierijen (gepagineerd), niet de 100 met de meeste vertoningen (besluit eigenaar 13 december 2026).
       laadAdvertentiesMaanden(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("advertenties")),
-      supabase.from("ads_audience_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
+      supabase.from("ads_audience_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).order("id").limit(100),
       // Alleen het account (level = 'account'): de tabel heeft per maand ook een rij per campagne en apparaat, en de tabel
       // in de prompt van stap 10 telde het account zo twee keer (oktober 2026: 5 accountrijen plus 38 campagnerijen).
       laadApparatenAccount(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("apparaten")),
@@ -4444,6 +4444,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       // die in het venster niets uitgaf, is geen bron waarover stap 8 iets had moeten zeggen.
       nietBeschikbaar: nietBeschikbaarMaarWelRijen(ac22Teksten(structured.deliverable_markdown, steps, GEEN_DATA_MODEL), curatedFindings, {
         doelgroeplijsten: telDoelgroeplijsten(doelgroeplijstData), assetgroepen: assetSectie ? assetgroepData.length + pmaxAssetData.length : 0, pmaxZoektermen: pmaxZoektermData.length,
+        pmaxZonderConversie: pmaxStand?.zonderConversie ?? 0,
       }),
     });
     const qualityGate = buildMonthlyQualityGate({

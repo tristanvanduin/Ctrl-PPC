@@ -32,18 +32,29 @@ const DATUM_ISO = /\b(\d{4})-(\d{2})-(\d{2})\b/;
 export const DAGEN_ZONDER_DATUM_NU = 7;
 export const DAGEN_ZONDER_DATUM_LATER = 14;
 
-/** De datum in "wanneer" (de eerste die genoemd wordt), als "YYYY-MM-DD", of null. Zuiver. */
+/**
+ * De datum in "wanneer" (de eerste die genoemd wordt), als "YYYY-MM-DD", of null. Een datum na "sinds" is een stand in het
+ * verleden, geen moment van de actie (review ronde 12: "niet nu: eerst de stilstand sinds 11 december oplossen"), en telt niet.
+ * Zuiver.
+ */
 export function datumUitWanneer(wanneer: string): string | null {
-  const nl = DATUM_NL.exec(wanneer);
-  if (nl) return `${nl[3]}-${String(MAANDNUMMER[nl[2].toLowerCase()]).padStart(2, "0")}-${nl[1].padStart(2, "0")}`;
-  const iso = DATUM_ISO.exec(wanneer);
-  return iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : null;
+  const telt = (m: RegExpExecArray) => !/\bsinds\s*$/i.test(wanneer.slice(0, m.index));
+  for (const nl of wanneer.matchAll(new RegExp(DATUM_NL.source, "gi"))) {
+    if (telt(nl)) return `${nl[3]}-${String(MAANDNUMMER[nl[2].toLowerCase()]).padStart(2, "0")}-${nl[1].padStart(2, "0")}`;
+  }
+  for (const iso of wanneer.matchAll(new RegExp(DATUM_ISO.source, "g"))) if (telt(iso)) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  return null;
 }
+
+/** "niet nu: ...": de actie wacht op iets anders (de stilstand, metStilstand in lopende-maand.ts). */
+const NIET_NU = /^\s*niet\s+nu\b/i;
 
 const plusDagen = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 /** De vervaldatum van een actie: de datum uit "wanneer", anders een vaste termijn na vandaag. Nooit vóór vandaag. Zuiver. */
 export function vervaldatum(wanneer: string, vandaag: string): string {
+  // Een actie die wacht, valt na de termijn van een actie voor nu (de stilstand zelf staat op nu), nooit vandaag.
+  if (NIET_NU.test(wanneer)) return plusDagen(vandaag, DAGEN_ZONDER_DATUM_LATER);
   const d = datumUitWanneer(wanneer);
   if (d) return d < vandaag ? vandaag : d;
   return plusDagen(vandaag, /^\s*(?:nu|direct|meteen|deze\s+week)\b/i.test(wanneer) || !wanneer.trim() ? DAGEN_ZONDER_DATUM_NU : DAGEN_ZONDER_DATUM_LATER);
@@ -69,7 +80,7 @@ export function taaksoort(r: Pick<Actierij, "laag" | "ingreep" | "campagne">): A
 }
 
 /** Een object dat geen campagne is ("Conversiemeting (account)", "Account (Auto-Apply)"): geen affected_campaign. */
-const GEEN_CAMPAGNE = /^(?:conversiemeting|account)\b/i;
+const GEEN_CAMPAGNE = /^(?:conversiemeting|account|het hele account|doelgroeplijsten op)\b/i;
 
 /** Wat de opslag (persistMonthlyStructuredData) van een aanbeveling en een taak leest. */
 export type ActieAanbeveling = Pick<ThreadRecommendation, "cluster_id" | "thread_id" | "phase" | "hypothesis" | "expected_result" | "measurement_metric" | "timeframe" | "rationale" | "ice_impact" | "ice_confidence" | "ice_ease" | "ice_total">;
@@ -115,7 +126,8 @@ export function opslagUitActietabel(rijen: readonly Actierij[], opts: { vandaag:
       rationale: `Actie ${nr} van de actietabel (laag ${LAAG_NAAM[r.laag]}, ${r.campagne}). Waarom: ${r.waarom.replace(/\s+/g, " ").trim()}.`.replace(/\.\.$/, "."),
       ice_impact: impact, ice_confidence: zekerheid, ice_ease: gemak, ice_total: Math.round(((impact + zekerheid + gemak) / 3) * 10) / 10,
     });
-    const prioriteit: Priority = i === 0 ? (r.laag === "meting" ? "critical" : "high") : i === 1 ? "high" : "medium";
+    const wacht = NIET_NU.test(r.wanneer);
+    const prioriteit: Priority = wacht ? "low" : i === 0 ? (r.laag === "meting" ? "critical" : "high") : i === 1 ? "high" : "medium";
     tasks.push({
       recommendation_index: i, cluster_id: ACTIETABEL_CLUSTER, thread_id: null, phase: nu ? "immediate" : "short_term",
       title: kapAfOpWoord(taal(`${nr}. ${kortZin}`), TAAKTITEL_MAX),

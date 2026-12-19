@@ -114,9 +114,11 @@ export const RLSA_VRAAG = REMARKETING_VRAAG_RLSA;
  * terwijl het account lijsten heeft die op Zoeken kunnen leveren. Oranje met een vraag en een kandidaat "als dat nog niet
  * zo is: als observatie toevoegen" (kost niets en stuurt het bieden niet). NOOIT "er draait geen RLSA": lijsten op
  * campagneniveau worden niet gesynct (zie de kop). Null: geen lijsten gemeten, geen bruikbare lijst op Zoeken, geen
- * Search met kosten, of elke Search-campagne heeft al doelgroepcijfers. Puur.
+ * Search met kosten, elke Search-campagne heeft al doelgroepcijfers, of de doelgroepbron is afgekapt. Puur.
  */
 export function diagnoseRlsa(blad: FeitenBlad, opts: { lijsten: readonly Rij[] | null | undefined }): Concept | null {
+  // Review ronde 12: op een afgekapte doelgroepbron is "zonder één doelgroeprij" niet vast te stellen.
+  if (blad.afgekapt?.doelgroep) return null;
   const lijsten = doelgroeplijstenUit(opts.lijsten);
   if (!lijsten) return null;
   // Op leden op ZOEKEN, niet op de grootste van Zoeken en Display (naspel 19 december: een lijst met ~800 op Zoeken en
@@ -462,21 +464,30 @@ export interface AndereBronnen {
   assetgroepen: number;
   /** PMax-zoektermen in de focusmaand. */
   pmaxZoektermen: number;
+  /**
+   * Kosten op PMax-termen zonder één conversie in de focusmaand (pmaxTermStand.zonderConversie). Gegeven: "Wasteful Spend 0"
+   * telt alleen als dit boven nul is (review ronde 12: rijen zonder verspilling maken een 0 waar). Weggelaten: alleen de rijen.
+   */
+  pmaxZonderConversie?: number;
 }
 
-const PATRONEN: Array<{ bron: keyof AndereBronnen; naam: string; tabel: string; re: RegExp }> = [
+const PATRONEN: Array<{ bron: Exclude<keyof AndereBronnen, "pmaxZonderConversie">; naam: string; tabel: string; re: RegExp }> = [
   // "Niveau 1 (Audience): data niet beschikbaar", "Audience-data ontbreekt", "doelgroepdata ontbreekt". Alleen met "data" of
   // "gegevens" erbij: "de uitsluiting van kopers als doelgroep ontbreekt" is geen claim over de data. NIET: "geen cijfers per
   // doelgroep", "geen doelgroepcijfers" (de code schrijft die zelf).
-  { bron: "doelgroeplijsten", naam: "doelgroepen", tabel: "ads_user_lists", re: /\b(?:audience\b[\s():-]*(?:data\b)?|doelgroep(?:data|gegevens|segmentatiegegevens|segmentatiedata)\b|doelgroep\w*[\s():-]+data\b)[\s():-]*(?:is\s+|zijn\s+)?(?:volledig\s+)?(?:niet beschikbaar|ontbre\w+)/i },
-  // Het Engelse woord staat alleen in modeltekst ("audience signals ontbreken", "Audience segmentatiedata ... ontbreekt").
-  { bron: "doelgroeplijsten", naam: "doelgroepen", tabel: "ads_user_lists", re: /\baudience\b(?! network)[^.!?\n|]{0,60}\b(?:ontbre\w+|niet beschikbaar)/i },
+  // Review ronde 12: "audience" zonder "data" alleen met "niet beschikbaar"; "een Customer Match-audience ontbreekt" en "de
+  // remarketing-audience ... ontbreekt nog" zijn bevindingen over het account, geen claim over de data.
+  { bron: "doelgroeplijsten", naam: "doelgroepen", tabel: "ads_user_lists", re: /\b(?:audience\b[\s():-]*(?:data\b[\s():-]*)?(?:is\s+|zijn\s+)?(?:volledig\s+)?niet beschikbaar|(?:audience\b[\s():-]*data\b|doelgroep(?:data|gegevens|segmentatiegegevens|segmentatiedata)\b|doelgroep\w*[\s():-]+data\b)[\s():-]*(?:is\s+|zijn\s+)?(?:volledig\s+)?(?:niet beschikbaar|ontbre\w+))/i },
+  // Het Engelse woord staat alleen in modeltekst ("Audience segmentatiedata ... ontbreekt"). Alleen met data of gegevens
+  // ertussen (review ronde 12: "in assetgroep X ontbreekt een audience signal" is een terecht advies, geen claim over de data).
+  { bron: "doelgroeplijsten", naam: "doelgroepen", tabel: "ads_user_lists", re: /\baudience\b(?! network)[^.!?\n|]{0,60}?\b(?:data|gegevens|\w*segmentatie\w*)\b[^.!?\n|]{0,30}\b(?:ontbre\w+|niet beschikbaar)/i },
   // "zodra audience data beschikbaar is".
   { bron: "doelgroeplijsten", naam: "doelgroepen", tabel: "ads_user_lists", re: /\bzodra\b[^.!?\n|]{0,40}\b(?:audience|doelgroep\w*)\b[^.!?\n|]{0,30}\bbeschikbaar/i },
   // "ontbreken demografische en doelgroepsegmentatiegegevens", "geen doelgroepdata".
   { bron: "doelgroeplijsten", naam: "doelgroepen", tabel: "ads_user_lists", re: /\b(?:ontbre\w+|geen)\b[^.!?\n|]{0,60}\b(?:audience[- ]?data|doelgroep(?:data|gegevens|segmentatiegegevens|segmentatiedata))\b/i },
   // Stap 8: de vaste zin van de terugval, en elke "creative ... niet beschikbaar".
-  { bron: "assetgroepen", naam: "advertenties en assets", tabel: "ads_asset_group_performance_monthly/ads_pmax_asset_performance", re: /\b(?:geen creative performance data|creative[\w -]{0,30}\b(?:niet beschikbaar|niet uitvoerbaar|ontbre\w+))/i },
+  // "Ontbreekt" alleen met data of gegevens erbij (review ronde 12: "creative-variatie ontbreekt in de RSA's" is een bevinding).
+  { bron: "assetgroepen", naam: "advertenties en assets", tabel: "ads_asset_group_performance_monthly/ads_pmax_asset_performance", re: /\b(?:geen creative performance data|creative[\w -]{0,30}\b(?:niet beschikbaar|niet uitvoerbaar)|creative[\w -]{0,30}\b(?:data|gegevens)\b[\w -]{0,20}\bontbre\w+)/i },
   // Stap 7: "Wasteful Spend 0", "geen wasteful search terms".
   { bron: "pmaxZoektermen", naam: "zoektermen", tabel: "ads_pmax_search_terms_monthly", re: /\bwasteful spend\b\W{0,5}(?:[A-Z]{2,3}\$?\s?|€\s?)?0(?:[.,]0+)?(?![\d.,])|\bgeen wasteful search terms\b/i },
 ];
@@ -510,10 +521,13 @@ export function nietBeschikbaarMaarWelRijen(
     gezien.add(sleutel);
     uit.push(`${naam}: "${fragment}" terwijl ${tabel} ${aantal} rijen heeft`);
   };
+  // "Wasteful Spend 0" is alleen onwaar als er PMax-kosten zonder conversie zijn (rijen alleen bewijzen dat niet).
+  const wastefulTelt = bronnen.pmaxZonderConversie === undefined || bronnen.pmaxZonderConversie > 0;
   for (const tekst of teksten) {
     for (const p of PATRONEN) {
       const aantal = bronnen[p.bron];
       if (!(aantal > 0)) continue;
+      if (p.bron === "pmaxZoektermen" && !wastefulTelt) continue;
       const m = new RegExp(p.re.source, `${p.re.flags.replace("g", "")}g`);
       for (const treffer of tekst.matchAll(m)) {
         const i = treffer.index ?? 0;
@@ -521,7 +535,7 @@ export function nietBeschikbaarMaarWelRijen(
       }
     }
   }
-  if (bronnen.pmaxZoektermen > 0) {
+  if (bronnen.pmaxZoektermen > 0 && wastefulTelt) {
     for (const b of bevindingen) {
       const metric = s(b.metric ?? b.canonical_metric);
       if (/wasteful/i.test(metric) && b.current_value !== null && b.current_value !== undefined && Number(b.current_value) === 0) {

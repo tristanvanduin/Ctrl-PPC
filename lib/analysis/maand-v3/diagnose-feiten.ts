@@ -1061,7 +1061,7 @@ export interface MerkOpties {
  *     merkwinkel, MERKWINKEL_MIN_AANDEEL); de merken van een wederverkoper tellen niet.
  */
 export function merkwoordenUit(inventaris: readonly Rij[] | null | undefined, extra: readonly string[] | null | undefined = null, opties: MerkOpties = {}): string[] {
-  const eigen = merkSleutel(opties.eigenMerk);
+  const eigen = bevestigdEigenMerk(inventaris, opties.eigenMerk);
   const telling = new Map<string, number>();
   for (const r of opties.catalogus ?? []) { const b = s(r.brand).toLowerCase().trim(); if (b) telling.set(b, (telling.get(b) ?? 0) + 1); }
   const totaal = [...telling.values()].reduce((x, y) => x + y, 0);
@@ -1087,6 +1087,26 @@ export function merkwoordenUit(inventaris: readonly Rij[] | null | undefined, ex
   if (eigen) uit.add(eigen);
   for (const t of extra ?? []) if (s(t)) uit.add(s(t).toLowerCase());
   return [...uit];
+}
+
+/**
+ * Het eigen merk telt alleen als de merkcampagne het bevestigt: minstens één actief zoekwoord in een merkcampagne benadert het
+ * (lijktOpMerk). Anders leeg (onbekend: het gedrag zonder eigen merk). Puur.
+ *
+ * Review ronde 12 (19 december 2026): de route valt zonder website terug op accounts.name, en die is vaak geen merk
+ * ("<merk> Google Ads account", een klantnummer, "Staged for Upsell", een persoonsnaam). Met zo'n naam als eigen merk viel elk
+ * zoekwoord van de merkcampagne weg en werd "PMax op merk" een vals 0% in plaats van onbekend.
+ */
+export function bevestigdEigenMerk(inventaris: readonly Rij[] | null | undefined, eigenMerk: string | null | undefined): string {
+  const eigen = merkSleutel(eigenMerk);
+  if (!eigen) return "";
+  for (const r of inventaris ?? []) {
+    if (!isMerkCampagne(s(r.campaign_name))) continue;
+    if (s(r.status) && s(r.status).toUpperCase() !== "ENABLED") continue;
+    const t = s(r.keyword_text).toLowerCase().replace(/[[\]"+]/g, "").trim();
+    if (t && lijktOpMerk(merkSleutel(t), eigen)) return eigen;
+  }
+  return "";
 }
 
 /** Bevat de zoekterm een merkwoord als geheel (geen deel van een ander woord)? Puur. */

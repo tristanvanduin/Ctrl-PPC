@@ -110,6 +110,8 @@ function rlsaInvoer(over: Partial<FeitenInvoer> = {}, typen: Record<string, stri
   check("a7 het blad draagt het aantal lijsten op Zoeken", !!feit && feit.waarde === 6, String(feit?.waarde));
   const d = diagnoseRlsa(blad, { lijsten: LIJSTEN_VEEL });
   check("a8 Search met kosten, geen doelgroeprij, lijsten op Zoeken: RLSA oranje", d?.uitkomst === "oranje" && d.regel === "R13-RLSA", JSON.stringify(d?.label));
+  // Review ronde 12: op een afgekapte doelgroepbron (100 rijen op kosten) is "zonder één doelgroeprij" niet vast te stellen.
+  check("a8b tegen: afgekapte doelgroepbron geeft geen RLSA", diagnoseRlsa({ ...blad, afgekapt: { ...blad.afgekapt, doelgroep: { bron: "ads_audience_performance_monthly", geladen: 100, limiet: 100 } } }, { lijsten: LIJSTEN_VEEL }) === null);
   check("a8 noemt de lijsten en de campagnes", !!d && /"Alle bezoekers webwinkel\.example - GA4"/.test(d.toelichting) && d.toelichting.includes(`"${SEARCH_A}"`));
   check("a9 de kandidaat is 'als dat nog niet zo is' en observatie, laag doelgroepen, nu", !!d && /^Als dat op campagneniveau nog niet zo is/.test(d.gevolgen.kandidaatActies[0].ingreep) && /observatie/.test(d.gevolgen.kandidaatActies[0].ingreep)
     && d.gevolgen.kandidaatActies[0].laag === "doelgroepen" && /^nu/.test(d.gevolgen.kandidaatActies[0].wanneer));
@@ -370,6 +372,19 @@ async function lezerToets(): Promise<void> {
   // Tegenvoorbeeld: een stap zonder data (de vaste terugvaltekst van de route) zegt terecht "niet beschikbaar" over zijn eigen
   // bron; die telt niet.
   const terugval = { model: GEEN_DATA_MODEL, output: "Geen creative performance data beschikbaar. Creative-analyse niet uitvoerbaar door ontbrekende data." };
+  // Review ronde 12: bevindingen over het account zijn geen claim over de data, en zonder verspilling is "Wasteful Spend 0" waar.
+  const terecht = [
+    "Een Customer Match-audience ontbreekt in het account: upload de klantenlijst.",
+    "De remarketing-audience voor winkelwagenverlaters ontbreekt nog.",
+    "Creative-variatie ontbreekt in de RSA's van Generic: slechts twee koppen.",
+    "In assetgroep 'Saunas' ontbreekt een audience signal; voeg de klantenlijst toe als signaal.",
+  ];
+  for (const zin of terecht) check(`e9 tegen (review r12): geen vondst in: ${zin.slice(0, 50)}`, nietBeschikbaarMaarWelRijen([zin], [], bronnen).length === 0, JSON.stringify(nietBeschikbaarMaarWelRijen([zin], [], bronnen)));
+  check("e10 tegen (review r12): 'Wasteful Spend' 0 zonder PMax-kosten zonder conversie is geen vondst",
+    nietBeschikbaarMaarWelRijen(["Wasteful Spend 0 deze maand."], [{ metric: "Wasteful Spend", current_value: 0 }], { ...bronnen, pmaxZonderConversie: 0 }).length === 0);
+  check("e10 met PMax-kosten zonder conversie blijft het een vondst",
+    nietBeschikbaarMaarWelRijen([], [{ metric: "Wasteful Spend", current_value: 0 }], { ...bronnen, pmaxZonderConversie: 120 }).length === 1);
+  check("e10 de route geeft de verspilling mee", /pmaxZonderConversie: pmaxStand\?\.zonderConversie \?\? 0/.test(readFileSync("app/api/analysis/monthly/route.ts", "utf8")));
   check("e8 tegen: de terugvaltekst van een stap zonder data telt niet", nietBeschikbaarMaarWelRijen(ac22Teksten("", [terugval], GEEN_DATA_MODEL), [], bronnen).length === 0);
 }
 

@@ -116,6 +116,11 @@ export interface Actierij {
    * maakt hem uit de ingreep (klantKortVan), en valt nooit terug op een verwijzing naar de tabel.
    */
   klantKort?: string;
+  /**
+   * Gaat bij het afkappen niet verloren (de meting, een beschermde of voorrangsactie uit kiesActies). Gezet door kiesActies;
+   * metStilstand (lopende-maand.ts) laat bij het afkappen eerst een rij zonder deze vlag vallen (review ronde 12).
+   */
+  beschermd?: boolean;
 }
 
 /** Een actie die de actiepoort als verboden actie weigerde (C10), met de reden. */
@@ -729,7 +734,8 @@ export function kiesActies(opts: {
     const catchWacht = samenvoegenWachtOpCatch(r, opts.diagnoses);
     if (catchWacht) conflicten.push(catchWacht.conflict);
     const wanneer = na && !/\bna actie\b/i.test(r.wanneer) ? `${na}; ${r.wanneer}` : r.wanneer;
-    return { ...r, wanneer: catchWacht ? `${catchWacht.wanneer}; ${wanneer}` : wanneer, conflicten: [...new Set(conflicten)] };
+    const vast = beschermd.has(r) || voorrang.has(r) || r.laag === "meting";
+    return { ...r, wanneer: catchWacht ? `${catchWacht.wanneer}; ${wanneer}` : wanneer, conflicten: [...new Set(conflicten)], ...(vast ? { beschermd: true } : {}) };
   });
   return { rijen: uit, lot, geweigerd, vragen: [...new Set(biedVragen)], geschrapt };
 }
@@ -972,12 +978,17 @@ const APPARAAT_OF_ROAS = /\b(?:desktop|mobiel\w*|mobile|tablet\w*|apparaat\w*|ap
 export function stapAlineaTekst(t: string, opties: { metingRood?: boolean; verboden?: ReadonlySet<string>; codecijfers?: Codecijfers } = {}): string {
   let tekst = klantTekst(t);
   for (const [patroon, woord] of KLANTWOORDEN) tekst = tekst.replace(patroon, woord);
+  const geenRoas = [...(opties.verboden ?? [])].some((v) => v.startsWith("geen_roas"));
   const zinnen = tekst.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/).filter((z) => z.trim() !== "");
   return zinnen
     .filter((z) => !ADVIESZIN.test(z))
     .filter((z) => !(opties.metingRood && APPARAAT_OF_ROAS.test(z)))
     // Jury maandrun 19 december 2026, verbeterpunt 7: een zin die de eigen cijfers tegenspreekt (stapzinnen.ts).
-    .map((z) => (opties.codecijfers ? zinTegenCode(z, opties.codecijfers).zin : z))
+    // Review ronde 12: de vervangzin van de code noemt ROAS als rendement; waar dat verboden is (L-01, A-01), valt hij weg.
+    .map((z) => {
+      const nieuw = opties.codecijfers ? zinTegenCode(z, opties.codecijfers).zin : z;
+      return nieuw !== null && nieuw !== z && geenRoas && ROASMAAT.test(nieuw) ? null : nieuw;
+    })
     .filter((z): z is string => z !== null)
     .map((z) => zinZonderBewustNiet(z, opties.verboden))
     .filter((z): z is string => z !== null)
@@ -1665,11 +1676,24 @@ const NAAMRIJ = new RegExp(String.raw`(${CITAAT})((?:\s*,\s*${CITAAT})+\s+en\s+$
 export function klantKortVan(r: Pick<Actierij, "ingreep" | "laag"> & { klantKort?: string }, namen: readonly string[] = []): string {
   // Merge r12: het product (de regel zet "(product: X)" achter de ingreep) valt bij het inkorten weg; dan staat het er
   // achter, zodat de klant ziet welk product het is (jury 19 december, punt 1b).
-  const product = /\(product: [^)]+\)/.exec(r.ingreep)?.[0];
+  // Review ronde 12: gebalanceerd, want het product heet "Naam (id)" (productUitTekst): "(product: Bank Alfa (id))".
+  const product = productTag(r.ingreep);
   const k = klantKortZonderProduct(r, namen);
   if (!product || k.includes(product)) return k;
   const met = `${k.replace(/[.!?]$/, "")} ${product}.`;
   return met.length <= KLANTKORT_MAX + product.length + 2 ? met : k;
+}
+
+/** "(product: ...)" in een ingreep, met geneste haakjes gebalanceerd; null zonder (of onaf). Zuiver. */
+export function productTag(tekst: string): string | null {
+  const begin = tekst.indexOf("(product: ");
+  if (begin < 0) return null;
+  let diepte = 0;
+  for (let i = begin; i < tekst.length; i++) {
+    if (tekst[i] === "(") diepte += 1;
+    else if (tekst[i] === ")" && --diepte === 0) return tekst.slice(begin, i + 1);
+  }
+  return null;
 }
 
 function klantKortZonderProduct(r: Pick<Actierij, "ingreep" | "laag"> & { klantKort?: string }, namen: readonly string[]): string {

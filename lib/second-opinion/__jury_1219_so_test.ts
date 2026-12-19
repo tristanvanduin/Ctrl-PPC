@@ -117,7 +117,9 @@ function blokMerkLekPuur() {
   const alleenMerk = [{ tekst: "allestuinvuur", groep: "Algemeen", match: "EXACT" }];
   const o = rs.merkLek(invoer({ eigenZoekwoorden: alleenMerk }));
   const ot = o ? rs.merkLekTekst(o, invoer({ eigenZoekwoorden: alleenMerk }), geld, null) : "";
-  check("M7 TEGENVOORBEELD: zonder botsend eigen zoekwoord staat 'zet ... terug' er wel, en de couponterm is een lek", /Zet de 5 verwijderde uitsluitingen die met geen eigen zoekwoord botsen \([^)]*\) terug/.test(ot) && ot.includes("coupontermen: 'allestuinvuur coupons'"), ot);
+  // Review ronde 12: Auto-Apply verwijdert alleen botsende uitsluitingen, dus eerst nakijken welk zoekwoord ze blokkeerden; het
+  // terugzetten blijft, als tweede stap.
+  check("M7 TEGENVOORBEELD: zonder botsend eigen zoekwoord: eerst nakijken, dan 'zet ze dan terug', en de couponterm is een lek", /Kijk na welk zoekwoord de 5 verwijderde uitsluitingen die met geen eigen actief zoekwoord botsen \([^)]*\) blokkeerden[^.]*zet ze dan terug/.test(ot) && ot.includes("coupontermen: 'allestuinvuur coupons'"), ot);
   // Tegenvoorbeeld van de vorige ronde: niet gelezen zoekwoorden zijn niet "geen botsing": eerst nakijken.
   const n = rs.merkLek(invoer({ eigenZoekwoorden: null }));
   const nt = n ? rs.merkLekTekst(n, invoer({ eigenZoekwoorden: null }), geld, null) : "";
@@ -273,7 +275,7 @@ async function blokMerkLekAudit() {
   // Tegenvoorbeeld: dezelfde verwijderde uitsluitingen in een merkcampagne zonder die zoekwoorden: dan wel terugzetten.
   const z = await run(tuinvuur({ botsing: false }));
   const z12 = z(12).comments, z13 = z(13).comments;
-  check("A9 TEGENVOORBEELD: zonder botsende eigen zoekwoorden blijft het advies 'zet ... terug', en de couponterm is een lek", /Zet de 5 verwijderde uitsluitingen die met geen eigen zoekwoord botsen/.test(z12) && z12.includes("coupontermen: 'allestuinvuur coupons'") && /zet die terug als ze bewust stonden/.test(z13), `${z12}\n${z13}`);
+  check("A9 TEGENVOORBEELD: zonder botsende eigen zoekwoorden blijft het advies 'zet ... terug', en de couponterm is een lek", /Kijk na welk zoekwoord de 5 verwijderde uitsluitingen die met geen eigen actief zoekwoord botsen[^.]*zet ze dan terug/.test(z12) && z12.includes("coupontermen: 'allestuinvuur coupons'") && /kijk na welk zoekwoord ze blokkeerden[^.]*zet ze dan terug als ze bewust stonden/.test(z13), `${z12}\n${z13}`);
 }
 
 async function blokGroei() {
@@ -300,7 +302,7 @@ async function blokDoel11() {
 
 const SH = "Shopping | Leerbank | 2020";
 const CA = "Shopping | Leerbank | Catch generiek";
-const leerbank = (o: { dagenDec?: number; budgetDec?: number; verkopen?: number; catch?: boolean; vertoond?: boolean } = {}): Account => {
+const leerbank = (o: { dagenDec?: number; budgetDec?: number; verkopen?: number; catch?: boolean; vertoond?: boolean; productMerk?: string } = {}): Account => {
   const v = o.verkopen ?? 2;
   return {
     klant: "gads-9990002219", naam: "Leerbank",
@@ -313,7 +315,7 @@ const leerbank = (o: { dagenDec?: number; budgetDec?: number; verkopen?: number;
         maand: (m: string) => m >= OKT ? { kosten: 0.65, conversies: 0, waarde: 0 } : null, is: { [NOV]: { budget: 0, rank: 0.85 } } }]),
     ],
     leads: (c, m) => (c === SH ? (m >= OKT ? 12 : 18) : 0),
-    producten: Array.from({ length: 20 }, (_, i) => ({ title: `Leerbank model ${i}`, brand: "leerbank meubel", price: 2500, availability: "IN_STOCK", issues: "low_manual_bids", impressions: o.vertoond === false ? 0 : i === 0 ? 0 : 60 })),
+    producten: Array.from({ length: 20 }, (_, i) => ({ title: `Leerbank model ${i}`, brand: o.productMerk ?? "leerbank meubel", price: 2500, availability: "IN_STOCK", issues: "low_manual_bids", impressions: o.vertoond === false ? 0 : i === 0 ? 0 : 60 })),
   };
 };
 
@@ -341,6 +343,10 @@ async function blokCatch() {
   const veel = (await run(leerbank({ verkopen: 20 })))(31).comments;
   check("C5 TEGENVOORBEELD: 40 tegen 40 verkopen: 'Houd hem' blijft", /Houd hem/.test(veel), veel);
   const zonder = (await run(leerbank({ catch: false, vertoond: false })))(33);
+  // Review ronde 12: het merk van de producten staat in geen Catch-naam (geen koppeling product-campagne): dan geen "bewuste
+  // Catch-biedingen", maar het advies per product.
+  const anderMerk = (await run(leerbank({ productMerk: "zitcomfort" })))(33).comments;
+  check("C7 producten van een merk buiten de Catch-namen krijgen geen 'bewuste Catch-biedingen: niet verhogen'", !/bewuste Catch-biedingen/.test(anderMerk) && /het lage bod kost die producten alleen een deel van de veilingen|verhoog het bod van/.test(anderMerk), anderMerk);
   check("C6 TEGENVOORBEELD: zonder Catch en zonder vertoningen: verhoog het bod van de 20 producten zonder één vertoning, hoogstens Voldoende", /verhoog het bod van de 20 producten zonder één vertoning/.test(zonder.comments) && zonder.score !== "Goed", `${zonder.score}: ${zonder.comments}`);
 }
 

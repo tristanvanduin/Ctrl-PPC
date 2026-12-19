@@ -1926,7 +1926,8 @@ function autoApplyVerwijderdIn(ctx: AccountContext, campagnes: readonly string[]
   const kop = `Auto-Apply verwijderde in ${namenLijst([...new Set(hier.map((d) => d.campagne!))], 2)} ${getal(aantal)} uitsluiting(en) (${namenLijst([...new Set(hier.map((d) => korteDatum(d.datum)))], 3)}${voorbeelden.length > 0 ? `, o.a. ${voorbeelden.map((v) => `'${v}'`).join(", ")}` : ""}; zie #41)`;
   const bots = botsendZin(botsend, aantal);
   const rest = open.length > 0 && onbekend === 0
-    ? `${open.length === 1 ? `'${open[0]}' botst` : `${getal(open.length)} ervan (${open.slice(0, 3).map((x) => `'${x}'`).join(", ")}) botsen`} met geen eigen actief zoekwoord: zet die terug als ${open.length === 1 ? "hij" : "ze"} bewust ${open.length === 1 ? "stond" : "stonden"}`
+    // Review ronde 12: geen botsing gezien is niet "geen botsing" (een gepauzeerd zoekwoord, een andere groep); eerst nakijken.
+    ? `${open.length === 1 ? `'${open[0]}' botst` : `${getal(open.length)} ervan (${open.slice(0, 3).map((x) => `'${x}'`).join(", ")}) botsen`} met geen eigen actief zoekwoord van de campagne: kijk na welk zoekwoord ${open.length === 1 ? "hij" : "ze"} blokkeerde${open.length === 1 ? "" : "n"} (ook een gepauzeerd zoekwoord of een in een andere groep); ${open.length === 1 ? "blokkeerde hij er geen, zet hem dan terug als hij bewust stond" : "blokkeerden ze er geen, zet ze dan terug als ze bewust stonden"}`
     : open.length + onbekend > 0
       ? `kijk na of ${bots ? "de overige" : "ze"} een eigen zoekwoord blokkeerden (dan was verwijderen terecht); zo niet, zet ze terug als ze bewust stonden`
       : null;
@@ -3510,10 +3511,11 @@ function nergensMerkZin(producten: readonly ShoppingProduct[]): string {
  * in de kosten van de feed (jury 19 december 2026: een uitverkochte topverkoper, de op één na duurste van de feed, stond er niet
  * bij). Leeg zonder zulke producten.
  */
+/** Review ronde 12: "verkochten" alleen als minstens één product waarde had; anders "kosten maakten". */
 function afgekeurdZin(ctx: AccountContext): string {
   const a = afgekeurdMetKosten(ctx.shoppingProducten ?? [], 3);
   if (a.length === 0) return "";
-  return ` Nu niet vertoond, maar met kosten in de laatste 30 dagen: ${a.map((p) => `'${p.titel}' (${bedrag(ctx, p.kosten)} kosten${p.waarde > 0 ? `, ${bedrag(ctx, p.waarde)} waarde` : ""}, nummer ${getal(p.rang)} op kosten in de feed; ${p.issues})`).join("; ")}. Dat zijn producten die verkochten en nu wegvallen: ${a.some((p) => /out_of_stock/.test(p.issues)) ? "vul de voorraad aan of zet een vervanger in de campagne" : "los het probleem in Merchant Center op"}.`;
+  return ` Nu niet vertoond, maar met kosten in de laatste 30 dagen: ${a.map((p) => `'${p.titel}' (${bedrag(ctx, p.kosten)} kosten${p.waarde > 0 ? `, ${bedrag(ctx, p.waarde)} waarde` : ""}, nummer ${getal(p.rang)} op kosten in de feed; ${p.issues})`).join("; ")}. Dat zijn producten die ${a.some((p) => p.waarde > 0) ? "verkochten" : "kosten maakten"} en nu wegvallen: ${a.some((p) => /out_of_stock/.test(p.issues)) ? "vul de voorraad aan of zet een vervanger in de campagne" : "los het probleem in Merchant Center op"}.`;
 }
 
 /**
@@ -4170,7 +4172,9 @@ function laagBodOordeel(ctx: AccountContext, o: Oordeel, aantal: number): Oordee
   // De Catch-campagnes van de merken van deze producten, als de namen dat zeggen; anders alle.
   const merkWoorden = [...new Set(producten.map((p) => compact(String(p.brand ?? "").split(/\s+/)[0] ?? "")).filter((w) => w.length >= 4))];
   const vanMerk = alleVang.filter((v) => merkWoorden.some((w) => compact(v.naam).includes(w)));
-  const vang = vanMerk.length > 0 ? vanMerk : alleVang;
+  // Review ronde 12: zonder koppeling product-campagne alleen de Catch-campagnes van hun merk; komt hun merk in geen Catch-naam
+  // voor, dan staan ze mogelijk in een gewone handmatige campagne en geldt het advies per product.
+  const vang = vanMerk;
   if (vang.length > 0) {
     const cpcs = vang.map((v) => v.cpc!);
     const bereik = Math.min(...cpcs) === Math.max(...cpcs) ? bedragMetCenten(ctx, cpcs[0]) : `${bedragMetCenten(ctx, Math.min(...cpcs))}-${bedragMetCenten(ctx, Math.max(...cpcs))}`;

@@ -568,8 +568,8 @@ export interface EigenZoekwoord {
 const enkelWoord = (w: string) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w);
 
 /**
- * Botst deze uitsluiting met een eigen actief zoekwoord: staan haar woorden, in deze volgorde en aaneengesloten (zoals een
- * uitsluiting op woordgroep), in het zoekwoord? Dan blokkeerde de uitsluiting dat zoekwoord, en is het verwijderen ervan
+ * Botst deze uitsluiting met een eigen actief zoekwoord: staan al haar woorden, in welke volgorde ook (zoals een brede
+ * uitsluiting), in het zoekwoord? Dan blokkeerde de uitsluiting dat zoekwoord, en is het verwijderen ervan
  * precies het type dat Auto-Apply mag doen ("conflicterende uitsluitingen verwijderen"). Het eerste zoekwoord, of null. Puur.
  */
 export function botstMetEigenZoekwoord(uitsluiting: string, eigen: readonly EigenZoekwoord[]): EigenZoekwoord | null {
@@ -580,8 +580,11 @@ export function botstMetEigenZoekwoord(uitsluiting: string, eigen: readonly Eige
   const rang = (z: EigenZoekwoord) => (z.tekst.includes("+") ? 1000 : 0) + z.tekst.length;
   for (const z of eigen) {
     const w = woordenVan(z.tekst).map(enkelWoord);
-    let raak = false;
-    for (let i = 0; i + u.length <= w.length && !raak; i++) if (u.every((x, j) => w[i + j] === x)) raak = true;
+    // Review ronde 12: alle woorden, in elke volgorde. De tekst van een verwijderde uitsluiting komt zonder matchtype binnen, en
+    // een brede uitsluiting blokkeert elke zoekopdracht met al haar woorden ('code promo' tegen 'merknaam promo code'); op
+    // woordgroep alleen zag deze toets die botsing niet en volgde "zet terug", wat het eigen zoekwoord uitzet. Een woordgroep- of
+    // exacte uitsluiting die zo botst, botst ook als brede: liever een botsing te veel dan een eigen zoekwoord uit.
+    const raak = u.every((x) => w.includes(x));
     if (raak && (!beste || rang(z) < rang(beste))) beste = z;
   }
   return beste;
@@ -865,7 +868,9 @@ export function merkLekTekst(l: MerkLek, i: Pick<MerkLekInvoer, "roasVenster" | 
   if (l.heropend.length > 0) delen.push(`termen die de verwijderde uitsluitingen weer binnenlaten: ${lijst(l.heropend)}`);
   // Terug alleen wat met geen eigen zoekwoord botst; niet te toetsen: eerst nakijken (jury 19 december 2026).
   const terugStap = l.open.length > 0 && l.onbekend === 0
-    ? `zet ${l.open.length === 1 ? `de verwijderde uitsluiting '${l.open[0]}'` : `de ${l.open.length} verwijderde uitsluitingen die met geen eigen zoekwoord botsen (${l.open.slice(0, 3).map((x) => `'${x}'`).join(", ")})`} terug`
+    // Review ronde 12: Auto-Apply verwijdert alleen botsende uitsluitingen; "open" is dus vaker een botsing die hier niet te zien is
+    // (een gepauzeerd zoekwoord, een andere groep) dan een vergissing. Eerst nakijken, dan pas terug.
+    ? `kijk na welk zoekwoord ${l.open.length === 1 ? `de verwijderde uitsluiting '${l.open[0]}' blokkeerde` : `de ${l.open.length} verwijderde uitsluitingen die met geen eigen actief zoekwoord botsen (${l.open.slice(0, 3).map((x) => `'${x}'`).join(", ")}) blokkeerden`} (Auto-Apply verwijdert alleen uitsluitingen die een zoekwoord tegenhouden, ook een gepauzeerd zoekwoord of een in een andere groep); ${l.open.length === 1 ? "blokkeerde hij er geen, zet hem dan terug" : "blokkeerden ze er geen, zet ze dan terug"}`
     : nTerug > 0
       ? "kijk na of de verwijderde uitsluitingen een eigen zoekwoord blokkeerden (dan was verwijderen terecht); zo niet, zet ze terug"
       : null;

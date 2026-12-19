@@ -56,6 +56,27 @@ export const MIN_CONVERSIES_PER_DAG_NULDAG = 3;
 export const MIN_KOSTEN_AANDEEL_NULDAG = 0.5;
 /** Zoveel dagen zonder kosten aan het eind van de lopende maand zijn een stilstand (jury 19 december 2026: één dag kan een betaling of een feestdag zijn, twee op rij niet meer). */
 export const STILSTAND_MIN_DAGEN = 2;
+/**
+ * Zoveel dagen zonder kosten zijn altijd een stilstand, ook als de focusmaand een even lang gat had (een week zonder één
+ * uitgave is geen advertentieschema meer). Eigen afleiding.
+ */
+export const STILSTAND_ALTIJD_DAGEN = 7;
+
+/**
+ * Het langste aaneengesloten gat zonder kosten TUSSEN twee dagen met kosten in de focusmaand (een dag zonder rij telt als 0).
+ * Review ronde 12: een account met een advertentieschema op werkdagen, of feestdagen, heeft zulke gaten gewoon; de analyses op
+ * de 1e-3e lezen dan een lopende maand van twee weekenddagen als stilstand. Zuiver.
+ */
+export function langsteNulGat(focusMaand: string, perDatum: ReadonlyMap<string, Rij>): number {
+  const dagen: number[] = [];
+  for (let d = `${focusMaand}-01`; d.slice(0, 7) === focusMaand; d = addDays(d, 1)) dagen.push(n(perDatum.get(d)?.cost));
+  const eerste = dagen.findIndex((k) => k > 0.005);
+  let laatste = -1;
+  for (let i = dagen.length - 1; i >= 0; i--) if (dagen[i] > 0.005) { laatste = i; break; }
+  let langste = 0, nu = 0;
+  for (let i = eerste; eerste >= 0 && i <= laatste; i++) { if (dagen[i] > 0.005) nu = 0; else { nu += 1; if (nu > langste) langste = nu; } }
+  return langste;
+}
 /** Een pauze staat alleen naast de cijfers in de kop als die campagne minstens dit aandeel (procent) van de conversies van de focusmaand had. */
 export const PAUZE_MIN_AANDEEL = 10;
 /** Kwam er na de oudste dagrij meer dan dit aandeel (procent) van de maandwaarde bij, dan is de hele focusmaand voorlopig. Herkomst: eigen afleiding, boven de afronding en de gewone naloop van een dag of twee. */
@@ -171,7 +192,8 @@ export function lopendeMaandBlok(inv: LopendeMaandInvoer): LopendeMaand {
   let staart = 0;
   for (let i = reeks.length - 1; i >= 0 && n(reeks[i].cost) <= 0.005; i--) staart += 1;
   const eerderUitgaven = reeks.slice(0, reeks.length - staart).some((r) => n(r.cost) > 0) || focus.some((r) => n(r.cost) > 0);
-  const stil = staart >= STILSTAND_MIN_DAGEN && eerderUitgaven;
+  // Review ronde 12: langer dan het langste gat van de focusmaand (advertentieschema, feestdagen), of minstens een week.
+  const stil = eerderUitgaven && staart >= STILSTAND_MIN_DAGEN && (staart > langsteNulGat(inv.focusMaand, perDatum) || staart >= STILSTAND_ALTIJD_DAGEN);
   const actief = stil ? reeks.slice(0, reeks.length - staart) : reeks;
   // Een halve laatste dag (de stop midden op de dag, of gisteren nog niet af): niet in het gemiddelde.
   let halve: Rij | null = null;
@@ -336,10 +358,37 @@ export function metStilstand(keuze: ActieKeuze, lm: LopendeMaand | null | undefi
     lot.push(`"${r.ingreep.slice(0, 80)}" (${r.campagne}): niet nu, het account geeft sinds ${dag} niets uit`);
     return { ...r, wanneer: `niet nu: eerst de stilstand sinds ${dag} oplossen` };
   });
-  const rijen = [eerst, ...rest];
-  for (const r of rijen.slice(MAX_ACTIES)) lot.push(`"${r.ingreep.slice(0, 80)}" (${r.campagne}): niet opgenomen, de stilstand gaat voor (al ${MAX_ACTIES} acties)`);
+  // Review ronde 12: past het niet, dan valt eerst de laatste rij zonder bescherming (de bescherming van kiesActies), en de
+  // verwijzingen "actie N" in wanneer en de conflicten schuiven mee (de stilstand staat vooraan). Een verwijzing naar een rij
+  // die wegviel, gaat eruit (het conflict, of dat deel van wanneer).
+  const over = [...rest];
+  while (over.length + 1 > MAX_ACTIES) {
+    let i = over.length - 1;
+    while (i >= 0 && over[i].beschermd) i--;
+    if (i < 0) i = over.length - 1;
+    const [weg] = over.splice(i, 1);
+    lot.push(`"${weg.ingreep.slice(0, 80)}" (${weg.campagne}): niet opgenomen, de stilstand gaat voor (al ${MAX_ACTIES} acties)`);
+  }
+  const nummer = new Map<number, number>();
+  over.forEach((r) => nummer.set(rest.indexOf(r) + 1, over.indexOf(r) + 2));
+  const rijen = [eerst, ...over.map((r) => ({
+    ...r,
+    wanneer: r.wanneer.split("; ").map((deel) => hernummerActies(deel, nummer)).filter((d): d is string => d !== null).join("; ") || "nu",
+    conflicten: r.conflicten.map((c) => hernummerActies(c, nummer)).filter((c): c is string => c !== null),
+  }))];
   lot.push(`stilstand sinds ${dag}: toegevoegd als actie 1`);
-  return { ...keuze, rijen: rijen.slice(0, MAX_ACTIES), lot };
+  return { ...keuze, rijen, lot };
+}
+
+/**
+ * "actie 3", "actie 1 en 2", "acties 1, 2 en 4" met de nieuwe nummers uit `nummer`; null als een genoemde actie er niet meer
+ * staat. Zuiver.
+ */
+export function hernummerActies(tekst: string, nummer: ReadonlyMap<number, number>): string | null {
+  let weg = false;
+  const uit = tekst.replace(/\b(acties?)\s+(\d+(?:(?:,\s*|\s+en\s+)\d+)*)\b/gi, (_m, woord: string, lijst: string) =>
+    `${woord} ${lijst.replace(/\d+/g, (d) => { const nu = nummer.get(Number(d)); if (nu === undefined) { weg = true; return d; } return String(nu); })}`);
+  return weg ? null : uit;
 }
 
 /**

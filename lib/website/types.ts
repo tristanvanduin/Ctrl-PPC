@@ -300,8 +300,11 @@ export interface KlantKenmerken {
   telefoonAandeel?: number | null;
 }
 
-/** Hoogstens zoveel feedprijzen in de klantkenmerken (alleen in het geheugen, één meting tegelijk). */
-export const FEEDPRIJZEN_MAX = 20_000;
+/**
+ * Hoogstens zoveel feedrijen gelezen en feedprijzen in de klantkenmerken (alleen in het geheugen, één meting tegelijk); meer is
+ * "niet gemeten", nooit een deel (review ronde 12). 100.000 is het plafond van de feedlezing van de Second Opinion.
+ */
+export const FEEDPRIJZEN_MAX = 100_000;
 /** Vanaf dit aandeel van de conversiewaarde via de telefoon is de telefoon het hoofdpad (#3, #4). */
 export const TELEFOON_PRIMAIR_AANDEEL = 0.5;
 

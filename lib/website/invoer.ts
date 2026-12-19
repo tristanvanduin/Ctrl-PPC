@@ -69,7 +69,10 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
     alleRijen<CreatieKostenRij & { month: string }>((a, b) => supabase.from("ads_creative_performance").select("final_urls, cost, month, campaign_name").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_creative_performance", { max: 50_000 }),
     alleRijen<CampagneKostenRij>((a, b) => supabase.from("ads_campaign_monthly").select("campaign_name, cost").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_campaign_monthly", { max: 20_000 }),
     alleRijen<{ product_id: string | null; product_title: string | null; cost: number | null }>((a, b) => supabase.from("ads_product_performance_monthly").select("product_id, product_title, cost").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b), "ads_product_performance_monthly", { max: 50_000 }),
-    supabase.from("ads_shopping_products").select("item_id, title, price, currency_code, issues, impressions").eq("client_id", clientId).limit(50_000),
+    // Review ronde 12: gepagineerd op de unieke sleutel (zoals de Second Opinion, evaluator.ts); met .limit kapte PostgREST
+    // stil af op 1.000 rijen en kreeg #8 verzonnen aantallen en een verkeerde mediaan. Afgekapt of een leesfout: geen feedprijzen.
+    alleRijen<{ item_id: string; title: string | null; price: number | null; currency_code?: string | null; issues?: string | null; impressions?: number | null }>((a, b) => supabase.from("ads_shopping_products").select("item_id, title, price, currency_code, issues, impressions").eq("client_id", clientId).order("item_id").order("feed_label").order("merchant_center_id").range(a, b), "ads_shopping_products", { max: FEEDPRIJZEN_MAX })
+      .catch((e: unknown) => { console.warn(`[website] ${clientId}: feed niet gelezen (${e instanceof Error ? e.message : String(e)})`); return { rijen: [], afgekapt: false, fout: true }; }),
     supabase.from("ads_conversion_actions").select("conversion_action_id, name, category, type, status, include_in_conversions_metric").eq("client_id", clientId).limit(1000),
     supabase.from("ads_campaign_metadata").select("campaign_name, serving_status, primary_status").eq("client_id", clientId).limit(5000),
     // De kosten per apparaat (accountniveau, de laatste drie afgesloten maanden): het scherm dat weegt in #3 en #4.
@@ -97,7 +100,8 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
   }
   const opKosten = [...kostenPerProduct.entries()].filter(([, v]) => v.kosten > 0).sort((a, b) => b[1].kosten - a[1].kosten || a[0].localeCompare(b[0]));
   const duurste = opKosten[0];
-  const feedRijen = (feed.error ? [] : (feed.data ?? [])) as Array<{ item_id: string; title: string | null; price: number | null; currency_code?: string | null; issues?: string | null }>;
+  const feedRijen = feed.rijen;
+  if (feed.afgekapt) console.warn(`[website] ${clientId}: feed afgekapt op ${FEEDPRIJZEN_MAX} rijen; geen feedprijzen voor #8`);
   const feedVan = (id: string) => feedRijen.find((r) => r.item_id === id || r.item_id?.toLowerCase() === id.toLowerCase());
   const feedItem = duurste ? feedVan(duurste[0]) : undefined;
   // De drie producten met de meeste kosten (jury 18 december 2026: de gemeten PDP hoort bij een van deze).
@@ -139,7 +143,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
       aandeelVenster: kostenTotaal > 0 ? maandBereikKort(van, tot) : null,
       markt: marktVan({ valuta, domein: start.hoofddomein }),
       ...(topProducten.length > 0 ? { topProducten } : {}),
-      feedPrijzen: feedPrijzenUit(feedRijen),
+      feedPrijzen: feed.afgekapt ? null : feedPrijzenUit(feedRijen),
       telefoonAandeel,
     },
     duursteProduct: feedItem?.title ?? duurste?.[1].titel ?? null,
@@ -149,7 +153,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
 /**
  * De feedprijzen voor de drempel van gratis verzending (#8): die van de producten met vertoningen in de metingsperiode van
  * de feed (de laatste 30 dagen), en met minder dan FEEDPRIJZEN_MIN zulke producten de hele feed. Oplopend, hoogstens
- * FEEDPRIJZEN_MAX; null zonder genoeg prijzen. Puur.
+ * FEEDPRIJZEN_MAX (daarboven null: een deel is geen mediaan); null zonder genoeg prijzen. Puur.
  */
 export function feedPrijzenUit(rijen: ReadonlyArray<{ price: number | string | null; currency_code?: string | null; impressions?: number | string | null }>): KlantKenmerken["feedPrijzen"] {
   const metPrijs = rijen.filter((r) => Number(r.price) > 0);
@@ -157,7 +161,9 @@ export function feedPrijzenUit(rijen: ReadonlyArray<{ price: number | string | n
   const bron = geadverteerd.length >= FEEDPRIJZEN_MIN ? "geadverteerd" : "feed";
   const gekozen = bron === "geadverteerd" ? geadverteerd : metPrijs;
   if (gekozen.length < FEEDPRIJZEN_MIN) return null;
-  const prijzen = gekozen.map((r) => Number(r.price)).sort((a, b) => a - b).slice(0, FEEDPRIJZEN_MAX);
+  // Review ronde 12: boven het plafond niet de goedkoopste houden (dan lag de mediaan te laag), maar niet gemeten.
+  if (gekozen.length > FEEDPRIJZEN_MAX) return null;
+  const prijzen = gekozen.map((r) => Number(r.price)).sort((a, b) => a - b);
   const valuta = gekozen.map((r) => String(r.currency_code ?? "").toUpperCase()).find((c) => /^[A-Z]{3}$/.test(c)) ?? null;
   return { prijzen, bron, valuta };
 }

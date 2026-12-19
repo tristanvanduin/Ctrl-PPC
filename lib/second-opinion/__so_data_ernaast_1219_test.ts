@@ -109,7 +109,7 @@ function blokPuur() {
   if (af) {
     const a = af([
       { title: "Kustbeker 1.6L", cost: 284, status: "ELIGIBLE", issues: null },
-      { title: "Kids Bidon - Draak", cost: 139, conversions_value: 543, status: "NOT_ELIGIBLE", issues: "not_eligible_out_of_stock" },
+      { title: "Kids Bidon - Draak", cost: 212, conversions_value: 777, status: "NOT_ELIGIBLE", issues: "not_eligible_out_of_stock" },
       { title: "Nergens", cost: 50, status: "NOT_ELIGIBLE", issues: "not_eligible_in_any_campaign" },
       { title: "Teenslipper", cost: 0.8, status: "NOT_ELIGIBLE", issues: "price_mismatch" },
     ]);
@@ -147,7 +147,7 @@ const ZB = "Zoek | Beton Vuurschalen";
 const PM = "PMax | Alles - Feed Only";
 const PMA = "PMax | Bekers";
 
-async function winkel(o: { lijsten: ReturnType<typeof lijst>[]; aiVerlies: boolean; assets: "cijfers" | "zonder_cijfers" | "geen" }) {
+async function winkel(o: { lijsten: ReturnType<typeof lijst>[]; aiVerlies: boolean; assets: "cijfers" | "zonder_cijfers" | "geen"; afgekeurdWaarde?: number }) {
   const sb = new FakeSupabase();
   sb.seed("accounts", [{ client_id: W, name: "Haardwinkel", source: "google-ads", external_id: "9990011219", agency_id: null, currency: "USD" }]);
   const meta = (naam: string, type: string) => ({
@@ -194,7 +194,7 @@ async function winkel(o: { lijsten: ReturnType<typeof lijst>[]; aiVerlies: boole
   const prod = (i: number, title: string, brand: string, cost: number, status = "ELIGIBLE", issues: string | null = null, value = 0) => ({ client_id: W, item_id: `p${i}`, feed_label: "US", merchant_center_id: "777", title, brand, price: 900, availability: status === "ELIGIBLE" ? "IN_STOCK" : "OUT_OF_STOCK", status, issues, issue_severity: issues ? "ERROR" : null, cost, conversions_value: value });
   sb.seed("ads_shopping_products", [
     prod(1, "Haardmerk Vuurtafel Orion", "haardmerk", 284),
-    prod(2, "Kustbeker Kids - Draak", "kustbeker", 139, "NOT_ELIGIBLE", "not_eligible_out_of_stock", 543),
+    prod(2, "Kustbeker Kids - Draak", "kustbeker", 212, "NOT_ELIGIBLE", "not_eligible_out_of_stock", o.afgekeurdWaarde ?? 777),
     ...Array.from({ length: 12 }, (_, i) => prod(10 + i, `Gloedhaard Vuurtafel ${i}`, "", i < 9 ? 30 : 0)),
     ...Array.from({ length: 20 }, (_, i) => prod(40 + i, `Haardmerk Stoel ${i}`, "haardmerk", 5)),
   ]);
@@ -224,7 +224,11 @@ async function blokAudit() {
   // #48
   check("S11 #48 op de kosten per asset zonder label: niet 'Niet beoordeeld', de zwakke kop bij naam", r48.score !== "Niet beoordeeld" && /'Bekers uit Kustland' \(headline, PMax \| Bekers, US\$\s?98\)/.test(r48.comments) && !/Sterke bekers/.test(r48.comments), `${r48.score}: ${r48.comments}`);
   // #29
-  check("S12 #29 het uitverkochte product met kosten bij naam en bedrag, als fout", /'Kustbeker Kids - Draak' \(US\$\s?139 kosten, US\$\s?543 waarde, nummer 2 op kosten in de feed; not_eligible_out_of_stock\)/.test(r29.comments) && /not_eligible_out_of_stock 1x \(fout/.test(r29.comments) && !/not_eligible_out_of_stock[^;]*ernst per issue onbekend/.test(r29.comments), r29.comments);
+  check("S12 #29 het uitverkochte product met kosten bij naam en bedrag, als fout", /'Kustbeker Kids - Draak' \(US\$\s?212 kosten, US\$\s?777 waarde, nummer 2 op kosten in de feed; not_eligible_out_of_stock\)/.test(r29.comments) && /not_eligible_out_of_stock 1x \(fout/.test(r29.comments) && !/not_eligible_out_of_stock[^;]*ernst per issue onbekend/.test(r29.comments), r29.comments);
+  // Review ronde 12: "producten die verkochten" alleen met waarde; zonder waarde "die kosten maakten".
+  check("S12b #29 met waarde: 'producten die verkochten'", /Dat zijn producten die verkochten en nu wegvallen/.test(r29.comments), r29.comments);
+  const z29 = (await winkel({ lijsten: LIJSTEN_LEEG, aiVerlies: true, assets: "cijfers", afgekeurdWaarde: 0 }))(29).comments;
+  check("S12c #29 zonder waarde: niet 'verkochten' maar 'kosten maakten'", !/verkochten/.test(z29) && /Dat zijn producten die kosten maakten en nu wegvallen/.test(z29), z29);
   check("S13 #29 het merk uit de titel bij een lege brand, met de campagne die het merk draagt", /'gloedhaard' in de titel van 12 producten \(9 met kosten, samen US\$\s?270\), het merk van de campagne Zoek \| Gloedhaard Vuurtafels/.test(r29.comments), r29.comments);
 
   // Tegenvoorbeelden: een account met een eigen winkelwagenlijst met leden, en zonder bewezen AI Max-verlies, zonder assetcijfers.

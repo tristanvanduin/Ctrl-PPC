@@ -1121,6 +1121,12 @@ const MATERIAAL_GROEPEN: ReadonlyArray<{ groep: string; re: RegExp }> = [
   { groep: "kunststof", re: /\b(plastic|kunststof|silicone|siliconen|rubber|resin|acrylic|acryl|polypropylene)\b/gi },
 ];
 
+/**
+ * Een onderdeel of de verpakking: een materiaal daarbij zegt niets over het materiaal van het product zelf (review ronde 12:
+ * een leren bank met stalen veren, een rvs-bidon met een siliconen afdichting of een plastic deksel, een katoenen cadeauzak).
+ */
+const ONDERDEEL = /\b(?:lids?|seals?|caps?|straws?|frames?|springs?|legs?|feet|base|handles?|straps?|zippers?|buckles?|bags?|pouch(?:es)?|box(?:es)?|packag\w*|wrap\w*|gift\w*|cushions?|filling|stitch\w*|threads?|lining|deksels?|dopj?e?s?|rietjes?|veren|vering|poten|onderstel|voet|handvat\w*|hengsels?|rits\w*|gesp\w*|tas|tasje|zak|zakje|zakken|doos|doosje|verpakking\w*|kussens?|vulling|stiksels?|garen|sluiting\w*|afdichting\w*|voering)\b/i;
+
 /** Een materiaal dat ontkend wordt ("plastic free", "BPA-vrij", "no plastic") is geen claim over het materiaal. */
 function ontkend(tekst: string, index: number, lengte: number): boolean {
   const voor = tekst.slice(Math.max(0, index - 8), index).toLowerCase();
@@ -1170,8 +1176,11 @@ export interface ClaimProbleem {
  */
 export function claimProbleem(tekst: string, f: PaginaFeiten): Omit<ClaimProbleem, "tekst" | "bewijs"> | null {
   const product = f.jsonLd.productTekst ?? "";
-  if (f.jsonLd.typen.includes("Product") && product.length >= 80) {
-    const vanProduct = materiaalGroepen(product);
+  // Review ronde 12: een USP over een onderdeel of de verpakking ("silicone seal", "plastic lid", "steel springs", "cotton bag")
+  // gaat niet over het materiaal van het product; een product van meer materialen is gewoon.
+  if (f.jsonLd.typen.includes("Product") && product.length >= 80 && !ONDERDEEL.test(tekst)) {
+    // Naast de productgegevens (de eerste 1.500 tekens) ook de hoofdtekst van de pagina, zonder de USP zelf.
+    const vanProduct = materiaalGroepen(`${product} ${(f.hoofdTekst ?? "").split(tekst).join(" ")}`);
     const vanUsp = materiaalGroepen(tekst);
     const vreemd = [...vanUsp].filter((g) => !vanProduct.has(g));
     if (vanProduct.size > 0 && vreemd.length > 0) {
@@ -1401,7 +1410,8 @@ export function controleerUsps(m: WebsiteMeting, k?: KlantKenmerken | null): Web
   const materiaal = claims.filter((c) => c.soort === "ander_materiaal");
   const herkomst = claims.filter((c) => c.soort === "herkomst");
   const claimZin = [
-    materiaal.length > 0 ? `Verkeerde claim op de productpagina: ${materiaal.slice(0, 2).map((c) => `"${c.tekst.slice(0, 90)}" (${c.reden})`).join("; ")}${materiaal.length > 2 ? ` (+${materiaal.length - 2} meer)` : ""}. Dat is vermoedelijk een tekstblok van een ander product; corrigeer of verwijder het.` : null,
+    // Review ronde 12: "om te controleren", niet "verkeerd": de controle legt woorden naast woorden, niet het product zelf.
+    materiaal.length > 0 ? `Materiaalclaim om te controleren op de productpagina: ${materiaal.slice(0, 2).map((c) => `"${c.tekst.slice(0, 90)}" (${c.reden})`).join("; ")}${materiaal.length > 2 ? ` (+${materiaal.length - 2} meer)` : ""}. Mogelijk een tekstblok van een ander product; kijk het na en corrigeer of verwijder het als het niet klopt. Telt niet als USP tot hij klopt.` : null,
     herkomst.length > 0 ? `Herkomstclaim om te controleren: ${herkomst.slice(0, 2).map((c) => `"${c.tekst.slice(0, 90)}" ${c.reden}`).join("; ")}. Telt niet als USP tot hij klopt.` : null,
   ].filter(Boolean).join(" ");
   const claimBewijs = claims.slice(0, 2).map((c) => c.bewijs);
