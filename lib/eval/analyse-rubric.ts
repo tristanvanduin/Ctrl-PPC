@@ -233,7 +233,10 @@ export const HOOFDDIAGNOSE_TERMEN: Readonly<Record<string, RegExp>> = {
 export const SAMENVATTING_KOP = /^##\s+(?:Samenvatting|In het kort|Wat er speelt|Primary thread|Root cause|Supporting evidence)\b/i;
 export function samenvattingVan(tekst: string): string {
   const secties = tekst.split(/^(?=##\s)/m);
-  const kop = secties.filter((d) => SAMENVATTING_KOP.test(d));
+  // Review r11, punt 10: van "In het kort" alleen de kern, niet de acties en vragen eronder ("Wat we gaan doen": een actie met
+  // "samenvoegen" telde anders als een samenvatting die de structuurdiagnose noemt).
+  const kop = secties.filter((d) => SAMENVATTING_KOP.test(d))
+    .map((d) => (/^##\s+In het kort\b/i.test(d) ? d.split(/^\*\*(?:Wat we gaan doen|Wat we van u willen weten)\*\*/m)[0] : d));
   if (kop.length > 0) return [secties[0].startsWith("##") ? "" : secties[0], ...kop].join("\n");
   return secties.filter((d) => !/^##\s+Wat we nu bewust niet doen\b/i.test(d)).join("");
 }

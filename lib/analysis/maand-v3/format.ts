@@ -56,7 +56,7 @@ import { CATCH_VRAAG_KERN } from "./detector-catch";
 import { genoemdeCampagnes, isPortfolio, keurBiedOverstap, stapOverOpSlimBieden, strengsteBand } from "./biedlat";
 import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
-import { diagnoseVoorLaag, legLangsEigenRegels, stapzinVoorObject, wanneerVolgtStand } from "./actieregels";
+import { diagnoseVoorLaag, legLangsEigenRegels, stapzinMetStap, wanneerVolgtStand } from "./actieregels";
 import { toetsActieOpStand, type AccountStand } from "./accountstand";
 import { AUTO_APPLY_OBJECT } from "./detectoren-sync-stand";
 import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
@@ -205,6 +205,18 @@ export const bouwtOp = (ingreep: string): boolean => !isAfbouw(ingreep) && OPBOU
  * ze in de volgorde van de lagen (C2), met "na actie N" bij de structuur, en de conflicten
  * die de code ziet (C11).
  */
+/**
+ * De campagnen die volgens de wijzigingsdiagnose net nieuw zijn of weer aan zijn gezet (recent.nieuweCampagnes, en een
+ * eigen wijziging "nieuw: ..." of "status ... naar aan"). Zuiver.
+ */
+export function recentAangezet(diagnoses: readonly Diagnose[]): string[] {
+  const w = diagnoses.filter((d) => d.detector === "wijzigingen" && d.recent);
+  return [...new Set([
+    ...w.flatMap((d) => d.recent?.nieuweCampagnes ?? []),
+    ...w.flatMap((d) => (d.recent?.perCampagne ?? []).filter((p) => p.soorten.some((x) => /^nieuw: |\bnaar aan\b/.test(x))).map((p) => p.campagne)),
+  ])];
+}
+
 export function kiesActies(opts: {
   aanbevelingen: readonly Aanbeveling[];
   diagnoses: readonly Diagnose[];
@@ -241,11 +253,14 @@ export function kiesActies(opts: {
   // De campagnenamen die de diagnoses kennen: voor merk met generiek en de labelstrategie (actiepoort, vraag 16 en 17).
   const campagneNamen = [...new Set([...opts.diagnoses.flatMap((d) => d.campagnes ?? []), ...(bieden?.biedbanden ?? []).map((b) => b.campagne)])];
   const campagneType = (naam: string) => opts.stand?.campagnes.find((c) => gelijk(c.naam, naam))?.type || null;
+  // Review r11, punt 3: wat net nieuw is of weer aan is gezet (de wijzigingsdiagnose), heeft nog geen kosten in de focusmaand.
+  const recentAan = recentAangezet(opts.diagnoses);
   for (const a0 of opts.aanbevelingen) {
     const weg0 = (reden: string) => lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): weg, ${reden}`);
     // Jury maandrun 18 december 2026, verbeterpunt 1: eerst de stand van het account.
-    const stand = toetsActieOpStand({ campagne: a0.object, ingreep: a0.handeling }, opts.stand);
+    const stand = toetsActieOpStand({ campagne: a0.object, ingreep: a0.handeling }, opts.stand, { recentAan });
     if (stand.soort === "weg") { weg0(`de stand van het account (${stand.regel}): ${stand.reden}`); continue; }
+    if (stand.soort === "door" && stand.notitie) lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): blijft, ${stand.notitie}`);
     if (stand.soort === "herschreven") lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): herschreven (${stand.regel}): ${stand.reden}`);
     const a: Aanbeveling = stand.soort === "herschreven" ? { ...a0, handeling: stand.ingreep } : a0;
     const weg = (reden: string) => lot.push(`"${kort(a.handeling, 80)}" (${a.object}): weg, ${reden}`);
@@ -305,11 +320,13 @@ export function kiesActies(opts: {
     const dWaarom = diagnoseVoorLaag(a.object, laag, opts.diagnoses);
     // Verbeterpunt 5 (jury 18 december): zonder diagnose de zin uit de stap die het object noemt, met een getal; zonder die
     // ook niet: geen reden, dus geen actie ("Advies uit de stappen" of "de data zegt het niet" is geen reden).
-    const stapzin = !dWaarom && opts.stapteksten ? stapzinVoorObject(a.object, a.handeling, a.bronstap, opts.stapteksten) : null;
-    if (opts.stapteksten && !dWaarom && !stapzin && !zelfde?.waaromNuZo) { weg("geen reden: geen diagnose voor deze laag en geen zin met een getal over dit object in de stap"); continue; }
+    // Zonder bronstap (review r11, punt 1): in alle stappen.
+    const gevonden = !dWaarom && opts.stapteksten ? stapzinMetStap(a.object, a.handeling, a.bronstap, opts.stapteksten) : null;
+    const stapzin = gevonden?.zin ?? null;
+    if (opts.stapteksten && !dWaarom && !stapzin && !zelfde?.waaromNuZo) { weg("geen reden: geen diagnose voor deze laag en geen zin met een getal over dit object in de stappen"); continue; }
     rijen.push({
       laag,
-      waaromNuZo: zelfde?.waaromNuZo || (stapzin ? `Stap ${a.bronstap}: ${stapzin}` : dWaarom && opts.stapteksten ? `Uit de diagnose ${dWaarom.id}: ${dWaarom.label}` : ""),
+      waaromNuZo: zelfde?.waaromNuZo || (gevonden ? `Stap ${gevonden.stap}: ${gevonden.zin}` : dWaarom && opts.stapteksten ? `Uit de diagnose ${dWaarom.id}: ${dWaarom.label}` : ""),
       conflicten: [...(zelfde?.conflicten ?? [])],
       bijSucces: a.doel || zelfde?.bijSucces || "",
       // De beslisregel van de stap is de terugweg ("Als X niet verbetert, dan terugdraaien").
@@ -1087,11 +1104,11 @@ export function kiesVragen(diagnoses: readonly Diagnose[], vasteVragen: readonly
   const eerst: string[] = [];
   const dubbel: string[] = [];
   for (const q of volgorde) {
-    const o = vraagOnderwerpen(q);
-    // Een vraag met een onderwerp dat al gevraagd is, staat dubbel (ook als ze er een tweede onderwerp bij neemt): naar de
-    // overloop (de bijlage), niet weg.
-    if (o.some((x) => gevraagd.has(x))) { dubbel.push(q); continue; }
-    for (const x of o) gevraagd.add(x);
+    // Een vraag waarvan de HOOFDVRAAG al gevraagd is, staat dubbel (ook als ze er een tweede onderwerp bij neemt): naar de
+    // overloop (de bijlage), niet weg. Wat een vraag ernaast vraagt (", en welke marge ..."), telt daarna als gevraagd, maar
+    // maakt haarzelf niet dubbel (review r11, punt 9).
+    if (vraagOnderwerpen(q).some((x) => gevraagd.has(x))) { dubbel.push(q); continue; }
+    for (const x of vraagOnderwerpenAlle(q)) gevraagd.add(x);
     eerst.push(q);
   }
   return { vragen: eerst.slice(0, MAX_VRAGEN), overloop: [...eerst.slice(MAX_VRAGEN), ...dubbel] };
@@ -1105,8 +1122,22 @@ const VRAAG_ONDERWERPEN: ReadonlyArray<readonly [string, RegExp]> = [
   ["autoapply", /\bautomatisch toegepaste aanbeveling\w*|\bauto-?apply\b/i],
   ["upload", /\bge(?:ü|u)pload\b|\bupload\w*/i],
 ];
+/**
+ * De onderwerpen van de HOOFDVRAAG: de eerste zin, zonder haakjesgroepen, tot een tweede vraag (", en welke ...", " of
+ * welke ..."). Review r11, punt 9: "custom labels (bijvoorbeeld marge, ...)" en "Bevat de gemeten verkoopwaarde alle
+ * verkopen ..., en welke brutomarge geldt echt?" vragen niet naar de marge zelf, en schoven weg zodra de margevraag er stond.
+ * Zuiver.
+ */
 export function vraagOnderwerpen(q: string): string[] {
-  return VRAAG_ONDERWERPEN.filter(([, re]) => re.test(q)).map(([o]) => o);
+  const zin = (q.split(/(?<=[?.!])\s+/)[0] ?? q).replace(/\([^()]*\)/g, " ");
+  const hoofd = zin.split(/,?\s+(?:en|of)\s+(?=(?:welke|welk|wat|hoe|hoeveel|waarom|wanneer)\b)/i)[0] ?? zin;
+  return VRAAG_ONDERWERPEN.filter(([, re]) => re.test(hoofd)).map(([o]) => o);
+}
+
+/** Alle onderwerpen van een vraag, zonder wat tussen haakjes staat (een voorbeeld is geen vraag). Zuiver. */
+export function vraagOnderwerpenAlle(q: string): string[] {
+  const z = q.replace(/\([^()]*\)/g, " ");
+  return VRAAG_ONDERWERPEN.filter(([, re]) => re.test(z)).map(([o]) => o);
 }
 
 export interface KlantFormatInvoer {
@@ -1173,8 +1204,14 @@ const zonderStuk = (t: string, van: number, tot: number) => `${t.slice(0, van).t
  *      deel is van een naam (een `namen`-naam, of een groep met " - " erna: "Merk (Productlijn) - tROAS 4.2");
  *   3. hele zinnen: bij een vraag de zinnen met het vraagteken (de vraag is de kern), anders van voren af;
  *   4. bij één lange zin (geen vraag) de leidende delen tot een puntkomma.
- * Past ook dat niet: null, en de aanroeper laat het hele punt weg. Zuiver.
+ * Past ook dat niet: null, en de aanroeper laat het hele punt weg.
+ *
+ * Review r11, punt 5: een kanttekening (meetbreuk, "niet betrouwbaar", "lees het als richting") gaat NOOIT weg: de eigenaar
+ * eiste op 13 december "het aantal blijft, met de kanttekening". Stap 2 slaat zo'n groep over, en verliest het resultaat
+ * toch een kanttekening (stap 3 of 4), dan null: het hele punt valt weg en staat heel in de Samenvatting. Zuiver.
  */
+export const KANTTEKENING = /kanttekening|niet betrouwbaar|meetbreuk|als richting/i;
+const kanttekeningen = (t: string) => (t.match(new RegExp(KANTTEKENING.source, "gi")) ?? []).length;
 export function klantZin(t: string, max: number, namen: readonly string[] = []): string | null {
   let z = t.replace(/\s+/g, " ").trim();
   for (;;) {
@@ -1182,6 +1219,16 @@ export function klantZin(t: string, max: number, namen: readonly string[] = []):
     if (!g) break;
     z = zonderStuk(z, g.van, g.tot);
   }
+  const nodig = kanttekeningen(z);
+  const uit = klantZinKern(z, max, namen);
+  // Een ingekorte zin met een half haakjespaar ("(kanttekening: ... lees het als richting.") is ook een afgekapte zin.
+  if (uit !== null && uit !== z && !haakjesInBalans(uit)) return null;
+  return uit !== null && kanttekeningen(uit) < nodig ? null : uit;
+}
+const haakjesInBalans = (t: string) => { let d = 0; for (const c of t) { if (c === "(") d++; else if (c === ")" && --d < 0) return false; } return d === 0; };
+
+function klantZinKern(begin: string, max: number, namen: readonly string[]): string | null {
+  let z = begin;
   const inNaam = (h: { van: number; tot: number }) => {
     if (/^\s+-\s/.test(z.slice(h.tot + 1, h.tot + 4))) return true;
     const k = z.toLowerCase();
@@ -1192,7 +1239,7 @@ export function klantZin(t: string, max: number, namen: readonly string[] = []):
     });
   };
   while (z.length > max) {
-    const g = haakjes(z).filter((h) => !inNaam(h) && h.tot - h.van >= 12).sort((a, b) => (b.tot - b.van) - (a.tot - a.van))[0];
+    const g = haakjes(z).filter((h) => !inNaam(h) && h.tot - h.van >= 12 && kanttekeningen(z.slice(h.van, h.tot + 1)) === 0).sort((a, b) => (b.tot - b.van) - (a.tot - a.van))[0];
     if (!g) break;
     z = zonderStuk(z, g.van, g.tot);
   }
@@ -1229,9 +1276,12 @@ export function klantversieMetRegels(opts: { samenvatting: readonly string[]; ac
   const namen = [...new Set([...(opts.namen ?? []), ...opts.acties.flatMap((r) => r.campagne.split(/\s+\+\s+/))])];
   const kern = opts.samenvatting.slice(0, 4).map((r) => ({ bron: r, tekst: klantZin(nlProcent(zonderDatabasis(r.replace(/^-\s*/, ""))), KLANTVERSIE_MAX_REGEL, namen) }))
     .filter((x): x is { bron: string; tekst: string } => x.tekst !== null);
-  const acties = opts.acties.slice(0, 3).map((r) => ({ r, zin: klantZin(nlProcent(zonderDatabasis(zonderRegelcodes(r.ingreep))), KLANTVERSIE_MAX_ACTIE, namen) }))
-    .filter((x) => x.zin !== null)
-    .map((x, i) => `${i + 1}. **${x.r.campagne}**: ${x.zin} (${wanneerCel(x.r.wanneer).replace(` ${MEETVENSTER_MERK}`, "")})`);
+  // Review r11, klein punt: de nummering volgt de actietabel. Een actie die niet in één klantzin past, valt niet weg (dan
+  // schoof "Wat we gaan doen" ten opzichte van de tabel): ze verwijst naar haar rij in de tabel.
+  const acties = opts.acties.slice(0, 3).map((r, i) => {
+    const zin = klantZin(nlProcent(zonderDatabasis(zonderRegelcodes(r.ingreep))), KLANTVERSIE_MAX_ACTIE, namen) ?? `de ingreep staat volledig in de actietabel hieronder (actie ${i + 1})`;
+    return `${i + 1}. **${r.campagne}**: ${zin} (${wanneerCel(r.wanneer).replace(` ${MEETVENSTER_MERK}`, "")})`;
+  });
   const vragen = opts.vragen.slice(0, 3).map((q) => klantZin(nlProcent(zonderDatabasis(q)), KLANTVERSIE_MAX_VRAAG, namen)).filter((q): q is string => q !== null).map((q, i) => `${i + 1}. ${q}`);
   const bouw = (v: string[], a: string[], k: typeof kern) => [
     KLANTVERSIE_KOP, "", ...k.map((x) => `- ${x.tekst}`),

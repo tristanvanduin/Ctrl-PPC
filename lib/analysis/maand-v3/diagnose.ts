@@ -545,7 +545,15 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   // Vraag 7 (C): de meetfix in drie stappen bij een rode uitkomst; bij oranje alleen het nalopen.
   // Een leidende verkoopactie met echte waarde bestaat al (waardeBruikbaar): geen nieuwe aankoopactie naast de oude (stap 2
   // en 3 van de meetfix), alleen de concrete herstelactie.
-  gevolgen.kandidaatActies.push(...(uitkomst === "rood" && !waardeBruikbaar ? meetfixActies(herstel, { naPiek, vandaag: ctx.vandaag ?? `${maandPlus(blad.focusMaand, 1)}-01` }) : [{ ...herstel, wanneer: uitkomst === "rood" && !naPiek ? "nu" : herstel.wanneer }]), ...aanvulling.acties);
+  // Review r11, punt 6: in de meetfix staat stap 1 op "nu" met het risico "verandert niet welke acties primair tellen". Dan
+  // mag stap 1 ook alleen herstellen (de import, "verkeerd ingesteld", de tag nalopen); wat verandert welke acties
+  // meetellen, gaat naar stap 3 (na de piek, met primairWanneer).
+  const herstelKern = (verkeerd.length > 0
+    ? `De conversieacties op "verkeerd ingesteld" herstellen (${opsomming(verkeerd.map((x) => `"${x.actie}"`))}), dan de primaire acties${namen} nalopen; nog niets wijzigen aan welke acties primair tellen`
+    : `Primaire conversieacties${namen} nalopen: welke acties meetellen en of de tag ze goed telt; nog niets wijzigen aan welke acties primair tellen`);
+  const herstelNu = eerstImport ? `${eerstImport}${herstelKern.charAt(0).toLowerCase()}${herstelKern.slice(1)}` : herstelKern;
+  const primairAanvulling = `${leads ? ", met leads en verkopen gescheiden en een leadwaarde die niet 0 is" : ", en acties die geen aankoop zijn (winkelwagen, bekeken pagina's) uit de kolom Conversies"}${buitenWebsite ? `; verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`;
+  gevolgen.kandidaatActies.push(...(uitkomst === "rood" && !waardeBruikbaar ? meetfixActies(herstel, { naPiek, vandaag: ctx.vandaag ?? `${maandPlus(blad.focusMaand, 1)}-01`, herstelIngreep: herstelNu, primairAanvulling }) : [{ ...herstel, wanneer: uitkomst === "rood" && !naPiek ? "nu" : herstel.wanneer }]), ...aanvulling.acties);
   gevolgen.vragen.push(...aanvulling.vragen);
   // Vraag 7 (C) en vraag 1: de uitsluiting van de kapotte periode (bij slim bieden en een afgebakende storing) en de
   // handmatige cijfers bij een kapotte telling, als vraag.
@@ -1092,7 +1100,7 @@ export function wijzigingsfeiten(rijen: readonly Rij[], valuta: string | null = 
   const gekozen = new Set([...alle.filter((g) => g.voorrang), ...alle.filter((g) => !g.voorrang)].slice(0, WIJZIGINGSFEITEN_MAX));
   return alle.filter((g) => gekozen.has(g))
     .map((g, i) => ({
-      id: `W${i + 1}`, datum: g.datum, campagne: g.campagne, soort: g.soort, ...(g.statusNaar ? { statusNaar: g.statusNaar } : {}), ...(g.voorrang ? { voorrang: true } : {}),
+      id: `W${i + 1}`, datum: g.datum, campagne: g.campagne, soort: g.soort, ...(g.statusNaar ? { statusNaar: g.statusNaar } : {}), ...(g.voorrang ? { voorrang: true } : {}), ...(g.auto ? { auto: true } : {}),
       tekst: `${datumTekst(g.datum)}: ${g.soort}${g.campagne ? ` in "${g.campagne}"` : ""}${g.auto ? " (door Auto-Apply)" : ""}`,
     }));
 }
@@ -1192,8 +1200,9 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
       nieuweCampagnes: [...new Set([...nieuwNa, ...wijzigingen.filter((w) => w.campagne && /^nieuw: /.test(w.soort) && /campagne/i.test(w.soort)).map((w) => w.campagne as string)])],
       gewijzigd: [...new Set(wijzigingen.map((w) => w.campagne).filter((c): c is string => !!c))],
       evaluatieVanaf: datumTekst(conversies),
+      // Review r11, klein punt: een wijziging door Auto-Apply is geen eigen wijziging; ze houdt geen actie tegen.
       perCampagne: [...wijzigingen.reduce((m, w) => {
-        if (!w.campagne) return m;
+        if (!w.campagne || w.auto) return m;
         const e = m.get(w.campagne);
         if (!e || w.datum > e.datum) m.set(w.campagne, { campagne: w.campagne, datum: w.datum, soorten: [...new Set([...(e && e.datum === w.datum ? e.soorten : []), w.soort])] });
         else if (w.datum === e.datum) e.soorten = [...new Set([...e.soorten, w.soort])];

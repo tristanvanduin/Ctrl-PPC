@@ -240,4 +240,6 @@ export interface Wijzigingsfeit {
   statusNaar?: string | null;
   /** Een budget- of statuswijziging: gaat voor bij de keuze van de feiten en in de toelichting van D10. */
   voorrang?: boolean;
+  /** Minstens één rij van deze wijziging kwam van Auto-Apply (isAutoApply); geen eigen wijziging. */
+  auto?: boolean;
 }

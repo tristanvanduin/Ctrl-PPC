@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { nummerStapacties, nummerBevindingen, stapactieLijstVoorSynthese, idVooraan, lotRegelsPerStap } from "./stapacties";
 import { aanbevelingenMetLot, aanbevelingenUitStapacties } from "./maand-aanbevelingen";
-import { buildStructuredMonthlyOutput, stappenVoorOudeOpbouw, type ParsedStepOutput } from "./monthly-structured";
+import { aanbevelingenMetBronstap, buildStructuredMonthlyOutput, stappenVoorOudeOpbouw, type ParsedStepOutput } from "./monthly-structured";
 import { campagneStrategieen, keurActie } from "./actiepoort";
 import { canonicalizeFindings, clusterFindings } from "./canonicalize";
 import { enforceSopCoverage } from "./coverage-enforcer";
@@ -97,6 +97,13 @@ console.log("\n3. De bijlage: elke actie met zijn lot");
   // Review fase A: regel-ids en de werking van de pijplijn horen niet in een rapport voor de klant.
   check("geen ids, regel-ids of pijplijntaal in de bijlage", !/\[A\d+\.\d+\]|\bS13\.\d|actiepoort|eindlaag|doel_bestaat_niet|bodaanpassing_smart_bidding/.test(met.appendix_markdown), (met.appendix_markdown.match(/.*(?:\[A\d+\.\d+\]|S13\.|actiepoort|eindlaag).*/) ?? [""])[0]);
   check("de loten met id en regel blijven intern (actie_loten)", lijst.every((a) => met.actie_loten?.some((l) => l.id === a.id)) && zonder.actie_loten === undefined);
+  // Review r11, punt 1: de eindaanbevelingen dragen hun bronstap niet; de uitvoer geeft hem ernaast, zodat kiesActies in de
+  // route een reden uit de stap kan vinden. Zonder stapacties: geen veld (het opgeslagen formaat blijft gelijk).
+  const bron = met.bronstap_per_aanbeveling ?? [];
+  check("r11-1: met stapacties een bronstap per eindaanbeveling, in dezelfde volgorde", bron.length === met.final_sop.recommendations.length && bron.every((n) => n > 0) && zonder.bronstap_per_aanbeveling === undefined, JSON.stringify(bron));
+  const gekoppeld = aanbevelingenMetBronstap(met.final_sop.recommendations, met.bronstap_per_aanbeveling);
+  check("r11-1: aanbevelingenMetBronstap legt hem er weer naast (wat kiesActies krijgt)", gekoppeld.length === met.final_sop.recommendations.length && gekoppeld.every((a, i) => a.bronstap === bron[i] && a.handeling === met.final_sop.recommendations[i].handeling));
+  check("r11-1: geen bronstap in de opgeslagen eindaanbevelingen zelf", met.final_sop.recommendations.every((r) => !("bronstap" in r)));
   const keur = (md: string) => keurMaandrapport(nabewerkMaandrapport(md, { targetsIngesteld: false, weekdataPerEntiteit: false }), { stappenZonderData: [{ nummer: 6, naam: "Product Performance" }], weekdataPerEntiteit: false, targetsIngesteld: false });
   const nieuw = keur(met.deliverable_markdown).filter((f) => !keur(zonder.deliverable_markdown).some((g) => g.slice(0, 3) === f.slice(0, 3)));
   check("het overzicht brengt geen nieuwe keuringsfout (K1, K3, K5, K7, K8, K10)", !nieuw.some((f) => /^K(1|3|5|7|8|10)\b/.test(f)), nieuw.join(" | "));

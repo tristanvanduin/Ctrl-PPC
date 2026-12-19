@@ -243,12 +243,29 @@ function normaal(tekst: string): string {
 // het bieden af (afschalen, containment); "verhoog de tROAS" kreeg het risico "Opschalen op een onbetrouwbare meting".
 const DOEL_ROAS_TEKST = /\bt-?roas\b|\bdoel-?roas\b|\broas-?doel\w*|\btarget[- ]roas\b/i;
 const DOEL_CPA_TEKST = /\bt-?cpa\b|\bdoel-?cpa\b|\bcpa-?doel\w*|\btarget[- ]cpa\b/i;
-function routeVoor(actie: string): FinalSopRoute {
+const OMHOOG = /\b(?:verhoog\w*|verhogen|ophogen|omhoog)\b/i;
+const OMLAAG = /\b(?:verlaag\w*|verlagen|omlaag)\b/i;
+/**
+ * De richting van het werkwoord dat bij de doelterm hoort: in HETZELFDE zinsdeel, anders het laatste werkwoord ervoor
+ * ("verhoog het budget en de tROAS"). Review r11, punt 7: "Verhoog het dagbudget met 20% en verlaag de tROAS naar 4" werd
+ * containment omdat "verhoog" ergens in de zin stond; de doelterm hoort bij "verlaag" (opschalen). Zuiver.
+ */
+export function doelRichting(actie: string, doel: RegExp): "omhoog" | "omlaag" | null {
+  let vorige: "omhoog" | "omlaag" | null = null;
+  for (const deel of actie.split(/;|\.(?!\d)|,?\s+(?:en|maar|terwijl)\s+/i)) {
+    const o = deel.search(OMHOOG), l = deel.search(OMLAAG);
+    const eigen = o < 0 && l < 0 ? null : o < 0 ? "omlaag" : l < 0 ? "omhoog" : o < l ? "omhoog" : "omlaag";
+    if (doel.test(deel)) return eigen ?? vorige;
+    if (eigen) vorige = eigen;
+  }
+  return null;
+}
+export function routeVoor(actie: string): FinalSopRoute {
   if (/\b(?:valideer|controleer|verifieer|check)\b/i.test(actie)) return "validation";
-  const omhoog = /\b(?:verhoog\w*|verhogen|ophogen|omhoog)\b/i.test(actie);
-  const omlaag = /\b(?:verlaag\w*|verlagen|omlaag)\b/i.test(actie);
-  if (DOEL_ROAS_TEKST.test(actie) && (omhoog || omlaag)) return omhoog ? "containment" : "controlled scale";
-  if (DOEL_CPA_TEKST.test(actie) && (omhoog || omlaag)) return omlaag ? "containment" : "controlled scale";
+  const roas = DOEL_ROAS_TEKST.test(actie) ? doelRichting(actie, DOEL_ROAS_TEKST) : null;
+  if (roas) return roas === "omhoog" ? "containment" : "controlled scale";
+  const cpa = DOEL_CPA_TEKST.test(actie) ? doelRichting(actie, DOEL_CPA_TEKST) : null;
+  if (cpa) return cpa === "omlaag" ? "containment" : "controlled scale";
   if (/\b(?:pauzeer|verlaag|sluit\b[^.]*\buit|uitsluit|beperk|stop|zet [^.]*op -)/i.test(actie)) return "containment";
   if (/\b(?:verhoog|verplaats|schaal|vergroot|breid)\b/i.test(actie)) return "controlled scale";
   return "recovery";

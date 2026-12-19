@@ -61,12 +61,25 @@ const kortNaam = (t: string) => (t.length > 80 ? `${t.slice(0, 79).trimEnd()}…
 // ── Uitsluiten van een product ───────────────────────────────────────────────
 
 const PRODUCT = /\bproduct\w*|\bitem\s*id\b|\bartikel\w*|\bSKU\b|\bshopify_/i;
-/** Het product dat een ingreep noemt: een id (shopify_..., "Item ID x", "SKU x") of de eerste naam tussen aanhalingstekens. */
-export function productUitTekst(t: string): string | null {
+/** Het id van het product dat een ingreep noemt: een id (shopify_..., "Item ID x", "SKU x") of de eerste naam tussen aanhalingstekens. */
+export function productIdUitTekst(t: string): string | null {
   const id = /\b(shopify_[\w-]+)/i.exec(t)?.[1]
     ?? /\b(?:item\s*id|SKU|artikel(?:nummer)?)\s+['"‘“]?([\w.-]{2,60})/i.exec(t)?.[1]
     ?? /['"‘“]([^'"’”]{2,60})['"’”]/.exec(t)?.[1];
   return id ? id.trim() : null;
+}
+
+/**
+ * Het product dat een ingreep noemt, voor de klant: de productnaam met het id erachter als de ingreep beide noemt
+ * ("Sluit product Bank Alfa.example (shopify_us_1_2) uit" -> "Bank Alfa.example (shopify_us_1_2)"); anders het id (review
+ * r11, klein punt: in de klantlaag stond alleen "shopify_us_..."). Zuiver.
+ */
+export function productUitTekst(t: string): string | null {
+  const id = productIdUitTekst(t);
+  if (!id) return null;
+  const esc = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const naam = new RegExp(`\\b(?:product|artikel)\\s+(?:['"‘“])?([^()'"‘’“”]{3,80}?)(?:['"’”])?\\s*\\(\\s*(?:item\\s*id\\s*)?${esc}\\s*\\)`, "i").exec(t)?.[1]?.trim();
+  return naam && !/^(?:id|item|sku)$/i.test(naam) ? `${naam} (${id})` : id;
 }
 const UITSLUITEN = /\buitsluit\w*|\bsluit\b[^.;]*\buit\b|\bexclu\w*/i;
 
@@ -326,8 +339,7 @@ export function wanneerVolgtStand<T extends RegelRij>(rij: T, ctx: WanneerContex
 // Twee acties op een van de accounts kregen "niet genoemd: de stap geeft geen reden en de data zegt het niet", terwijl de stap
 // het wel zei (de kosten van een product bij 0 conversies; de CPA op mobiel tegen desktop). Een actie zonder diagnose voor haar laag krijgt
 // hier de zin uit haar stap die het object noemt en een getal heeft; zonder zo'n zin is er geen reden, en dan komt ze niet in
-// de tabel (format.ts). Een aanbeveling zonder bronstap (het oude sjabloon: "Beperk verdere schaal op ...") heeft nooit een
-// stapzin.
+// de tabel (format.ts). Een aanbeveling zonder bronstap zoekt in alle stappen (review r11, punt 1).
 
 const GENERIEK_OBJECT = /^(?:account|het account|account \(.*\)|conversiemeting.*)$/i;
 
@@ -347,18 +359,20 @@ export function stapTekstVoorReden(step: { step_conclusion?: string | null; narr
 
 /**
  * De eerste zin uit de bronstap (daarna de andere stappen) die het object of een genoemde term uit de ingreep noemt en een
- * getal bevat. Null zonder bronstap of zonder zo'n zin. Zuiver.
+ * getal bevat, met de stap waar hij staat. Zonder bronstap: in alle stappen, op volgorde (review r11, punt 1: in productie
+ * droeg geen eindaanbeveling een bronstap, en dan viel elke modelactie zonder diagnose weg). Null zonder zo'n zin. Zuiver.
  */
-export function stapzinVoorObject(object: string, ingreep: string, bronstap: number | undefined, stapteksten: ReadonlyArray<{ stepNumber: number; tekst: string }>): string | null {
-  if (!bronstap) return null;
+export function stapzinMetStap(object: string, ingreep: string, bronstap: number | undefined, stapteksten: ReadonlyArray<{ stepNumber: number; tekst: string }>): { stap: number; zin: string } | null {
   // Eerst wat de ingreep zelf noemt (termen tussen aanhalingstekens, het product), dan het object: een zin over de hele
   // campagne is een zwakkere reden dan een zin over het product dat de actie raakt.
-  const product = productUitTekst(ingreep);
+  const product = productIdUitTekst(ingreep);
   const termen = [...new Set([...[...ingreep.matchAll(/['"‘’“”]([^'"‘’“”]{4,80})['"‘’“”]/g)].map((m) => m[1].trim().toLowerCase()), ...(product ? [product.toLowerCase()] : [])])]
     .filter((n) => n.length >= 4 && !gelijk(n, object));
   const objectNaald = GENERIEK_OBJECT.test(object.trim()) || object === MEETOBJECT ? [] : [object.trim().toLowerCase()];
-  const volgorde = [...stapteksten.filter((s) => s.stepNumber === bronstap), ...stapteksten.filter((s) => s.stepNumber !== bronstap)];
-  const zinnen = volgorde.flatMap((s) => s.tekst.replace(/\[Databasis:[^\]]*\]/g, " ").split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/));
+  const volgorde = bronstap
+    ? [...stapteksten.filter((s) => s.stepNumber === bronstap), ...stapteksten.filter((s) => s.stepNumber !== bronstap)]
+    : [...stapteksten].sort((a, b) => a.stepNumber - b.stepNumber);
+  const zinnen = volgorde.flatMap((s) => s.tekst.replace(/\[Databasis:[^\]]*\]/g, " ").split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/).map((zin) => ({ stap: s.stepNumber, zin })));
   // Een getal telt alleen BUITEN de namen ("tROAS 6.4" in de campagnenaam is geen cijfer over de campagne).
   const metGetal = (z: string, naalden: readonly string[]) => {
     let rest = z.toLowerCase();
@@ -367,8 +381,13 @@ export function stapzinVoorObject(object: string, ingreep: string, bronstap: num
   };
   for (const naalden of [termen, objectNaald]) {
     if (naalden.length === 0) continue;
-    const z = zinnen.find((x) => metGetal(x, naalden));
-    if (z) return z.replace(/\s+/g, " ").trim();
+    const z = zinnen.find((x) => metGetal(x.zin, naalden));
+    if (z) return { stap: z.stap, zin: z.zin.replace(/\s+/g, " ").trim() };
   }
   return null;
+}
+
+/** Alleen de zin (zie stapzinMetStap). Zuiver. */
+export function stapzinVoorObject(object: string, ingreep: string, bronstap: number | undefined, stapteksten: ReadonlyArray<{ stepNumber: number; tekst: string }>): string | null {
+  return stapzinMetStap(object, ingreep, bronstap, stapteksten)?.zin ?? null;
 }

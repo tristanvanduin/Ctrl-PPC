@@ -37,7 +37,7 @@ import { maandPlus } from "@/lib/eval/cijfercontrole";
 import { formatBedrag } from "@/lib/format/bedrag";
 import { addDays } from "@/lib/reporting-date";
 import { DREMPELS } from "./drempels";
-import { accountStandUit } from "./accountstand";
+import { accountStandUit, zonderKostenNietLopend } from "./accountstand";
 import { BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT } from "./diagnose-feiten";
 import type { Diagnose } from "./diagnose-types";
 import type { FeitenBlad } from "./feitenblad";
@@ -330,7 +330,9 @@ const maandTekst = (m: string) => `${MAANDEN[Number(m.slice(5, 7)) - 1]} ${m.sli
 /**
  * Of een campagne nog loopt: met metadata moet ze erin staan als aan (ads_campaign_metadata bevat alleen ingeschakelde
  * campagnes; markeerVerouderdeMeta zet een verouderde rij op niet ingeschakeld), en met maandcijfers van de focusmaand moet
- * ze kosten hebben. Zonder metadata of zonder cijfers van de focusmaand: geen oordeel (loopt). Zuiver.
+ * ze kosten hebben, behalve als ze in de laatste sync aan staat en in de periode niet uit stond (een nieuwe of net
+ * heractiveerde campagne; review r11, punt 3, zonderKostenNietLopend). Zonder metadata of zonder cijfers van de focusmaand:
+ * geen oordeel (loopt). Zuiver.
  */
 export function lopendeCampagnes(invoer: Pick<KansenInvoer, "campagnes" | "campagneMeta" | "focusMaand">): (naam: string) => boolean {
   // Eén regel met de actiepoort (accountstand.ts): niet actief alleen met bewijs (metadata bekend en de campagne staat er
@@ -341,7 +343,8 @@ export function lopendeCampagnes(invoer: Pick<KansenInvoer, "campagnes" | "campa
   return (naam: string) => {
     const c = per.get(naam.trim().toLowerCase());
     if (!c) return true;
-    return c.actief !== false && (c.kostenFocus === null || c.kostenFocus > 0);
+    // Review r11, punt 3: zelfde regel als de actiepoort (zonderKostenNietLopend).
+    return c.actief !== false && !zonderKostenNietLopend(c);
   };
 }
 

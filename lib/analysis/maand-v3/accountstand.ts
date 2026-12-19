@@ -20,7 +20,15 @@
 // conversieacties, de catalogus tot zijn plafond); de merkvergelijking is hoogstens (termen x merken) korte strings, met
 // een plafond op beide (MAX_MERKEN, MAX_TERMEN). Geen IO.
 //
-// Zuiver. Getest in lib/analysis/maand-v3/__accountstand_test.ts.
+// Review r11 (doorschieters van dezelfde soort, met tegenvoorbeelden van alle drie de accounts in de test):
+//   niet actief         kosten 0 weigert alleen als de campagne niet aan staat, of in de periode als laatste uit stond (een
+//                       campagne die aan staat en niets uitgeeft, is een leveringsprobleem; een nieuwe of net heractiveerde
+//                       campagne uit de wijzigingen heeft nog geen kosten: zonderKostenNietLopend);
+//   doel al gelijk      alleen het getal na de doelterm, in hetzelfde zinsdeel, zonder "budget" ertussen;
+//   merk uitsluiten     alleen als de HELE term het merk is (binnen de bewerkingsafstand); merk plus aanvulling ("merk
+//                       onderdelen") gaat door met een notitie; een campagnenaam tussen aanhalingstekens is geen term.
+//
+// Zuiver. Getest in lib/analysis/maand-v3/__jury_1218_maand_acties_test.ts en __r11_review_maand_acties_test.ts.
 
 import { NIET_INGESCHAKELD } from "@/lib/sync/campagne-metadata-stand";
 
@@ -32,8 +40,10 @@ export interface StandCampagne {
   actief: boolean | null;
   /** Het doel (ROAS als factor, CPA in valuta); null = geen of niet gelezen. */
   doel: number | null;
-  /** Kosten in de focusmaand; null = geen maandcijfers voor de focusmaand geladen. */
+  /** Kosten in de focusmaand; null = geen maandcijfers voor de focusmaand geladen, of de lezing kan afgekapt zijn. */
   kostenFocus: number | null;
+  /** De nieuwste maandrij in de periode zegt PAUSED of REMOVED (de campagne stond in de periode uit). */
+  uitInPeriode?: boolean;
 }
 
 export interface StandConversieactie {
@@ -75,6 +85,11 @@ export function accountStandUit(opts: {
   acties?: readonly Rij[] | null;
   actieMaanden?: readonly Rij[] | null;
   catalogus?: readonly Rij[] | null;
+  /**
+   * De lezing van de maandcijfers kan afgekapt zijn (review r11, punt 4: een plafond in de lezing laat de nieuwste maand het
+   * eerst vallen). Dan is "geen kosten in de focusmaand" geen bewijs: kostenFocus null.
+   */
+  campagneMaandenAfgekapt?: boolean;
 }): AccountStand {
   const meta = opts.meta ?? [];
   const metaPer = new Map(meta.map((m) => [klein(s(m.campaign_name)), m] as const));
@@ -108,7 +123,8 @@ export function accountStandUit(opts: {
       actief: !metaBekend ? (/^(?:PAUSED|REMOVED)$/.test(statusUitMaand.get(sleutel)?.status ?? "") ? false : null)
         : !m || status === NIET_INGESCHAKELD ? false : ACTIEF.test(status) ? true : null,
       doel: doel != null && doel > 0 ? doel : null,
-      kostenFocus: maandrijen.length === 0 ? null : kosten.get(sleutel) ?? 0,
+      kostenFocus: maandrijen.length === 0 || opts.campagneMaandenAfgekapt ? null : kosten.get(sleutel) ?? 0,
+      uitInPeriode: /^(?:PAUSED|REMOVED)$/.test(statusUitMaand.get(sleutel)?.status ?? ""),
     };
   });
   const tel = new Map<string, number>();
@@ -128,7 +144,7 @@ export function accountStandUit(opts: {
 }
 
 export type StandUitkomst =
-  | { soort: "door" }
+  | { soort: "door"; notitie?: string }
   | { soort: "weg"; regel: StandRegel; reden: string }
   | { soort: "herschreven"; regel: StandRegel; ingreep: string; reden: string };
 
@@ -150,9 +166,12 @@ const ROUTERING = /\brouter\w*|\bnaar\s+(?:de\s+)?(?:eigen\s+)?(?:merk|brand)\w*
 const GEEN_MERK = new Set([
   "search", "shopping", "pmax", "performance", "display", "video", "youtube", "remarketing", "retargeting", "brand", "merk", "generic",
   "generiek", "feed", "only", "troas", "tcpa", "campaign", "campagne", "smart", "local", "discovery", "demand", "gen", "catch", "non",
-  "exact", "phrase", "broad", "match", "top", "locations", "combined", "high", "conv", "tables", "table", "fire", "pits", "pit",
-  "usa", "international", "sales", "offer", "products", "product", "all", "new", "the", "and", "for", "with", "hidden", "tank",
+  "exact", "phrase", "broad", "match", "top", "locations", "combined", "high", "conv",
+  "usa", "international", "sales", "offer", "products", "product", "all", "new", "the", "and", "for", "with",
 ]);
+// Review r11, punt 2: hier stonden ook woorden uit de campagnenamen van één account (fire, pits, tables, hidden, tank). Die
+// zijn weg: een term telt alleen als merk als de HELE term op het merk lijkt, dus "fire pits" als deel van een naam met meer
+// woorden is nooit een merk (merkenUitNaam neemt alleen delen van één woord).
 
 /** De bewerkingsafstand (Levenshtein) van twee korte strings; boven `max` stopt hij vroeg. Zuiver. */
 export function bewerkingsafstand(a: string, b: string, max = 3): number {
@@ -179,16 +198,43 @@ const lijktOp = (term: string, merk: string) => {
   return n >= 4 && bewerkingsafstand(term, merk, 2) <= toegestaneAfstand(n);
 };
 
-/** De merken waar een uitsluitingsterm op lijkt: uit de catalogus en uit de woorden van de campagnenamen. */
+const normaal = (t: string) => klein(t).replace(/[^a-z0-9à-ÿ ]+/g, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * Het merk waar een uitsluitingsterm op lijkt: de HELE term tegen een merk uit de catalogus of een merk uit een campagnenaam
+ * (review r11, punt 2: "merk italia" of "merk vervangende onderdelen" is het merk plus een aanvulling, geen merk; beide
+ * bronnen behandelen de term nu hetzelfde). Zuiver.
+ */
 export function merkVanTerm(term: string, stand: Pick<AccountStand, "merken" | "campagnes">): string | null {
-  const t = klein(term).replace(/[^a-z0-9à-ÿ ]+/g, " ").replace(/\s+/g, " ").trim();
+  const t = normaal(term);
   if (t.length < 3) return null;
   for (const m of stand.merken) if (lijktOp(t, m)) return m;
-  const woorden = t.split(" ").filter((w) => w.length >= 4 && !GEEN_MERK.has(w));
-  for (const c of stand.campagnes) {
-    for (const w of woorden) if (merkenUitNaam(c.naam).some((x) => lijktOp(w, x))) return c.naam;
-  }
+  for (const c of stand.campagnes) if (merkenUitNaam(c.naam).some((x) => lijktOp(t, x))) return c.naam;
   return null;
+}
+
+/** Een merk dat als los woord IN de term staat (merk plus aanvulling), voor de notitie. Zuiver. */
+export function merkInTerm(term: string, stand: Pick<AccountStand, "merken" | "campagnes">): string | null {
+  const t = ` ${normaal(term)} `;
+  for (const m of stand.merken) if (m.length >= 4 && t.includes(` ${m} `)) return m;
+  for (const c of stand.campagnes) for (const x of merkenUitNaam(c.naam)) if (t.includes(` ${x} `)) return x;
+  return null;
+}
+
+/**
+ * Een term tussen aanhalingstekens die (bijna) een campagnenaam van het account is: dat is geen uitsluitingsterm maar de
+ * campagne waar de actie over gaat (review r11, punt 2: "... uitsluitingszoekwoord in 'Shopping | Merk - USA | Oct 2021'"
+ * werd geknipt tot "... uitsluitingszoekwoord in"). Zuiver.
+ */
+export function isCampagnenaam(term: string, stand: Pick<AccountStand, "campagnes">): boolean {
+  const t = normaal(term);
+  if (t.length < 6) return false;
+  return stand.campagnes.some((c) => {
+    const n = normaal(c.naam);
+    if (n === t) return true;
+    const [kort, lang] = t.length <= n.length ? [t, n] : [n, t];
+    return (lang.includes(kort) && kort.length >= 0.8 * lang.length) || (kort.length >= 12 && bewerkingsafstand(kort, lang, 3) <= 3);
+  });
 }
 
 /**
@@ -212,37 +258,73 @@ export function zonderTerm(tekst: string, term: string): string {
   return tekst;
 }
 
-/** De termen tussen aanhalingstekens in een ingreep (de uitsluitingen). */
-const termen = (t: string) => [...t.matchAll(/['"‘’“”]([^'"‘’“”]{2,60})['"‘’“”]/g)].map((m) => m[1].trim()).slice(0, MAX_TERMEN);
+/** De termen tussen aanhalingstekens in een ingreep (de uitsluitingen), zonder campagnenamen. */
+const termen = (t: string, stand: Pick<AccountStand, "campagnes">) => [...t.matchAll(/['"‘’“”]([^'"‘’“”]{2,120})['"‘’“”]/g)]
+  .map((m) => m[1].trim()).filter((x) => x.length <= 60 && !isCampagnenaam(x, stand)).slice(0, MAX_TERMEN);
+
+/**
+ * De getallen die na een doelterm staan, in hetzelfde zinsdeel en zonder "budget" ertussen (review r11, punt 8: "Verlaag
+ * het dagbudget naar 5% minder en houd de tROAS op 5" pakte de 5 van het budget). Zuiver.
+ */
+function doelGetallen(tekst: string): Array<{ waarde: number; eenheid: string | undefined; ruw: string }> {
+  const uit: Array<{ waarde: number; eenheid: string | undefined; ruw: string }> = [];
+  for (const d of tekst.matchAll(new RegExp(DOEL.source, "gi"))) {
+    const na = tekst.slice((d.index ?? 0) + d[0].length);
+    const grens = /;|\.(?!\d)|\s+en\s+|\s+maar\s+|\s+terwijl\s+/i.exec(na);
+    const deel = grens ? na.slice(0, grens.index) : na;
+    for (const m of deel.matchAll(NAAR_GETAL)) {
+      if (/\bbudget/i.test(deel.slice(0, m.index ?? 0))) break;
+      const ruw = Number(m[1].replace(",", "."));
+      if (Number.isFinite(ruw) && ruw > 0) uit.push({ waarde: ruw, eenheid: m[2], ruw: m[0] });
+    }
+  }
+  return uit;
+}
 
 const vindCampagne = (naam: string, stand: AccountStand) => stand.campagnes.find((c) => klein(c.naam) === klein(naam)) ?? null;
 const nl = (v: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 2 }).format(v);
+const MAANDEN = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
+/** "2026-11" -> "november 2026" (review r11, klein punt: "in 2026-11" in een klanttekst). */
+const maandNaam = (m: string) => (/^\d{4}-\d{2}$/.test(m) ? `${MAANDEN[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}` : m);
+
+/**
+ * Geen kosten in de focusmaand en niet lopend (review r11, punt 3). Kosten 0 is alleen bewijs als de campagne in de laatste
+ * sync NIET aan staat, of aan staat maar in de periode zelf als laatste stand uit stond (PAUSED of REMOVED in de nieuwste
+ * maandrij: hij liep in de focusmaand niet). Wat de wijzigingsdiagnose net nieuw of weer aan zag gaan (`recentAan`), gaat
+ * altijd door: een nieuwe of herstarte campagne heeft nog geen kosten. Een campagne die aan staat en in de periode niet uit
+ * stond, maar niets uitgaf, is een leveringsprobleem om op te lossen: door. Zuiver.
+ */
+export function zonderKostenNietLopend(c: StandCampagne, recentAan: readonly string[] = []): boolean {
+  if (c.kostenFocus === null || c.kostenFocus > 0) return false;
+  if (recentAan.some((n) => klein(n) === klein(c.naam))) return false;
+  return c.actief !== true || c.uitInPeriode === true;
+}
 
 /**
  * Toetst één actie (object + ingreep) tegen de stand. "door" als niets bewezen botst; "weg" met de regel en de reden; of
  * "herschreven" met een nieuwe ingreep (al secundair maar telt mee: het campagnedoel). Zuiver.
  */
-export function toetsActieOpStand(rij: { campagne: string; ingreep: string }, stand: AccountStand | null | undefined): StandUitkomst {
+export function toetsActieOpStand(rij: { campagne: string; ingreep: string }, stand: AccountStand | null | undefined, ctx: { recentAan?: readonly string[] } = {}): StandUitkomst {
   if (!stand) return { soort: "door" };
   const tekst = rij.ingreep;
   const c = vindCampagne(rij.campagne, stand);
 
   // 1. De campagne staat niet aan, of had in de focusmaand geen kosten: geen bijsturing op iets dat niet loopt.
+  // Review r11, punt 3: kosten 0 alleen als de campagne NIET aan staat; een campagne die aan staat (of net nieuw of weer aan
+  // is gezet: ctx.recentAan) en niets uitgeeft, is juist een leveringsprobleem om op te lossen.
   if (c && !AANZETTEN.test(tekst)) {
     if (c.actief === false) return { soort: "weg", regel: "campagne_niet_actief", reden: `"${c.naam}" staat niet (meer) aan in de laatste sync: een ingreep op een campagne die niet loopt, verandert niets` };
-    if (c.kostenFocus !== null && c.kostenFocus <= 0) return { soort: "weg", regel: "geen_kosten_focusmaand", reden: `"${c.naam}" had in ${stand.focusMaand} geen kosten: er is niets om bij te sturen` };
+    if (zonderKostenNietLopend(c, ctx.recentAan)) return { soort: "weg", regel: "geen_kosten_focusmaand", reden: `"${c.naam}" had in ${maandNaam(stand.focusMaand)} geen kosten en ${c.actief === true ? "stond in de periode uit (geen herstart in de wijzigingen)" : "staat in de laatste sync niet aan"}: er is niets om bij te sturen` };
   }
 
   // 2. Een doel wijzigen naar wat het al is. Getoetst zonder de campagnenaam: "tROAS 4.2" in de naam is geen doel.
   const zonderNaam = c ? tekst.split(c.naam).join(" ") : tekst;
   if (c && c.doel !== null && DOEL.test(zonderNaam) && WIJZIG_DOEL.test(zonderNaam)) {
-    for (const m of zonderNaam.matchAll(NAAR_GETAL)) {
-      const ruw = Number(m[1].replace(",", "."));
-      if (!Number.isFinite(ruw) || ruw <= 0) continue;
+    for (const m of doelGetallen(zonderNaam)) {
       // Een ROAS-doel als percentage ("naar 600%") is factor 6.
-      const kandidaten = m[2] === "%" ? [ruw / 100, ruw] : [ruw];
+      const kandidaten = m.eenheid === "%" ? [m.waarde / 100, m.waarde] : [m.waarde];
       if (kandidaten.some((x) => Math.abs(x - c.doel!) <= DOEL_MARGE * c.doel!)) {
-        return { soort: "weg", regel: "doel_al_gelijk", reden: `het doel van "${c.naam}" staat al op ${nl(c.doel)} (de instelling van de campagne, niet de naam): "naar ${m[0].replace(/^naar\s+/i, "").trim()}" verandert niets` };
+        return { soort: "weg", regel: "doel_al_gelijk", reden: `het doel van "${c.naam}" staat al op ${nl(c.doel)} (de instelling van de campagne, niet de naam): "naar ${m.ruw.replace(/^naar\s+/i, "").trim()}" verandert niets` };
       }
     }
   }
@@ -254,13 +336,14 @@ export function toetsActieOpStand(rij: { campagne: string; ingreep: string }, st
     if (al.length > 0 && al.length === genoemd.length) {
       const tellend = al.filter((a) => (a.conversiesFocus ?? 0) > 0);
       if (tellend.length === 0 && al.every((a) => a.conversiesFocus !== null)) {
-        return { soort: "weg", regel: "al_secundair", reden: `${al.map((a) => `"${a.naam}"`).join(", ")} staat al op secundair en telde in ${stand.focusMaand} niet mee: er is niets te doen` };
+        return { soort: "weg", regel: "al_secundair", reden: `${al.map((a) => `"${a.naam}"`).join(", ")} staat al op secundair en telde in ${maandNaam(stand.focusMaand)} niet mee: er is niets te doen` };
       }
       const wie = (tellend.length > 0 ? tellend : al).map((a) => `"${a.naam}"`).join(", ");
-      const aantal = tellend.map((a) => `${nl(a.conversiesFocus ?? 0)}`).join(" en ");
+      // Review r11, klein punt: de maand voluit, het aantal afgerond, en geen "alleen de aankopen" (ook een leadaccount).
+      const aantal = tellend.map((a) => `${nl(Math.round(a.conversiesFocus ?? 0))}`).join(" en ");
       return {
         soort: "herschreven", regel: "al_secundair",
-        ingreep: `${wie} staat in de instellingen al op secundair${tellend.length > 0 ? `, maar telde in ${stand.focusMaand} toch ${aantal} conversies mee` : ""}: het campagnedoel (de doelen per campagne) nalopen en zo aanpassen dat alleen de aankopen meetellen`,
+        ingreep: `${wie} staat in de instellingen al op secundair${tellend.length > 0 ? `, maar telde in ${maandNaam(stand.focusMaand)} toch ${aantal} conversies mee` : ""}: het campagnedoel (de doelen per campagne) nalopen en zo aanpassen dat ${(tellend.length > 0 ? tellend : al).length > 1 ? "ze niet meer meetellen" : "hij niet meer meetelt"} in de kolom Conversies`,
         reden: `${wie} staat al op secundair; de ingreep is het campagnedoel, niet de instelling van de actie`,
       };
     }
@@ -268,16 +351,19 @@ export function toetsActieOpStand(rij: { campagne: string; ingreep: string }, st
 
   // 4. Het eigen merk uitsluiten (geen routering).
   if (UITSLUITING.test(tekst) && !ROUTERING.test(tekst)) {
-    const alle = termen(tekst);
+    const alle = termen(tekst, stand);
     const raak = alle.map((t) => ({ t, merk: merkVanTerm(t, stand) })).filter((x) => x.merk !== null);
     if (raak.length > 0) {
       const reden = `${raak.map((x) => `'${x.t}'`).join(", ")} lijkt op ${raak.map((x) => `"${x.merk}"`).join(", ")}, een merk of campagne van het account zelf: uitsluiten blokkeert kopers van dat merk`;
       // Alleen die termen eruit; de andere uitsluitingen in dezelfde actie blijven (een hele actie weggooien voor één term
       // schoot door). Zonder andere termen gaat de actie weg.
       const rest = raak.reduce((t, x) => zonderTerm(t, x.t), tekst);
-      if (alle.length > raak.length && rest !== tekst && termen(rest).length > 0) return { soort: "herschreven", regel: "merk_uitsluiten", ingreep: rest, reden: `${reden}; die term(en) zijn eruit gehaald, de rest blijft` };
+      if (alle.length > raak.length && rest !== tekst && termen(rest, stand).length > 0) return { soort: "herschreven", regel: "merk_uitsluiten", ingreep: rest, reden: `${reden}; die term(en) zijn eruit gehaald, de rest blijft` };
       return { soort: "weg", regel: "merk_uitsluiten", reden };
     }
+    // Merk plus aanvulling ("merk onderdelen", "merk vacatures"): een legitieme uitsluiting; alleen een notitie.
+    const metMerk = alle.map((t) => ({ t, merk: merkInTerm(t, stand) })).filter((x) => x.merk !== null);
+    if (metMerk.length > 0) return { soort: "door", notitie: `${metMerk.map((x) => `'${x.t}'`).join(", ")} bevat het eigen merk ${[...new Set(metMerk.map((x) => `"${x.merk}"`))].join(", ")} met een aanvulling: blijft staan, maar controleer of de match (phrase of exact) geen kopers van het merk blokkeert` };
   }
   return { soort: "door" };
 }
