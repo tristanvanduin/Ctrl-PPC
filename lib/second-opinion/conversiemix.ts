@@ -795,6 +795,13 @@ export interface CampagneDoelBreuk {
   /** De eerste maand (binnen de gelezen maanden) met het patroon, en de laatste. */
   van: string;
   tot: string;
+  /**
+   * De eerste maand NA `tot` (binnen de gelezen maanden) waarin die campagnes de actie weer als conversie tellen (minstens
+   * DOEL_CAMPAGNE_ELDERS_AANDEEL van al haar conversies): het campagnedoel is hersteld, en "zet de campagne terug op de
+   * accountdoelen" is dan verouderd advies (jury 18 december 2026: hersteld sinds september, advies in december). null als het
+   * patroon tot het eind loopt of als er na `tot` niets te zien is.
+   */
+  hersteld: string | null;
   campagnes: Array<{ campagne: string; maanden: string[]; conversies: number; alle: number }>;
   conversies: number;
   alle: number;
@@ -843,10 +850,95 @@ export function campagneDoelBreuken(rijen: readonly ActieMaandRij[], acties: rea
       .sort((a, b) => b.alle - a.alle);
     if (campagnes.length === 0) continue;
     const alleMaanden = campagnes.flatMap((c) => c.maanden).sort();
+    const tot = alleMaanden[alleMaanden.length - 1];
+    // Hersteld: na `tot` telt minstens één van die campagnes de actie weer (bijna) volledig, en geen ervan nog niet.
+    const namen = new Set(campagnes.map((c) => c.campagne));
+    const na = [...maanden.entries()].filter(([m]) => m > tot).sort((a, b) => a[0].localeCompare(b[0]));
+    const hersteld = na.find(([, cs]) => cs.some((c) => namen.has(c.campagne) && c.alle >= 1 && c.conv >= c.alle * DOEL_CAMPAGNE_ELDERS_AANDEEL))?.[0] ?? null;
     uit.push({
-      actieId: id, naam: inKolom.get(id)?.name ?? id, van: alleMaanden[0], tot: alleMaanden[alleMaanden.length - 1], campagnes,
+      actieId: id, naam: inKolom.get(id)?.name ?? id, van: alleMaanden[0], tot, hersteld, campagnes,
       conversies: campagnes.reduce((s, c) => s + c.conversies, 0), alle: campagnes.reduce((s, c) => s + c.alle, 0),
     });
   }
   return uit.sort((a, b) => b.alle - a.alle);
+}
+
+// ── Een importbreuk ────────────────────────────────────────────────────────
+
+/** Een import valt weg als zijn conversies (ook buiten de kolom) per uitgegeven bedrag zoveel dalen, twee maanden tegen twee. */
+export const IMPORT_BREUK_DREMPEL = 0.4;
+/** Alleen bij een import met minstens zoveel conversies per maand ervoor. */
+export const IMPORT_BREUK_MIN_PER_MAAND = 15;
+
+export interface ImportBreuk {
+  actieId: string;
+  naam: string;
+  /** De eerste maand na de breuk. */
+  maand: string;
+  /** All_conversions in de twee maanden ervoor en de twee erna (opgeteld), en de laatste maand van het venster. */
+  voor: number;
+  na: number;
+  laatste: number;
+  /** De verandering per uitgegeven bedrag (negatief). */
+  perBedrag: number;
+  zuster: { naam: string; voor: number; na: number; perBedrag: number };
+}
+
+/** Het kanaal van een actie uit naam, GA4-gebeurtenis en categorie: om een zusteractie te kiezen die hetzelfde meet. */
+function kanaalVan(a: Pick<ActieInfo, "name" | "category" | "ga4EventName"> | undefined, naam: string): string | null {
+  const w = `_${String(a?.ga4EventName ?? "")}_${naam}_`.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  if (/(call|phone|telefo|_bel|_tel_)/.test(w) || a?.category === "PHONE_CALL_LEAD") return "telefoon";
+  if (/_(chat|livechat)_/.test(w)) return "chat";
+  if (/_(form|forms|formulier|quote|offerte)_/.test(w) || a?.category === "SUBMIT_LEAD_FORM") return "formulier";
+  return null;
+}
+
+/**
+ * Een geïmporteerde actie (UPLOAD_..., isImport) waarvan alle conversies (all_conversions, ook buiten de kolom) per uitgegeven
+ * bedrag met minstens IMPORT_BREUK_DREMPEL dalen, de twee maanden vóór een maand tegen die maand en de volgende, en daarna
+ * laag blijven, terwijl een ZUSTERACTIE die niet geïmporteerd wordt (dezelfde soort, bij voorkeur hetzelfde kanaal: telefoon
+ * naast telefoon) per bedrag minder dan half zo hard daalt. Dan haperde of veranderde de import, niet de vraag (jury 18
+ * december 2026: een geïmporteerde belactie halveerde in september terwijl de GA4-belactie stabiel bleef; de audit zag het
+ * niet). Zonder zusteractie of zonder all_conversions geen oordeel. Per actie de zwaarste maand. Puur.
+ */
+export function importBreuken(pa: PerActie, acties: readonly ActieInfo[], kosten: ReadonlyMap<string, number>): ImportBreuk[] {
+  const info = new Map(acties.map((a) => [String(a.id), a]));
+  const v = pa.venster;
+  const eind = v[v.length - 1];
+  const alle = (r: ActieReeks, ms: readonly string[]) => {
+    const xs = ms.map((m) => r.perMaand.get(m)?.alle);
+    return xs.every((x) => x != null) ? (xs as number[]).reduce((s, x) => s + x, 0) : null;
+  };
+  const k = (ms: readonly string[]) => ms.reduce((s, m) => s + (kosten.get(m) ?? 0), 0);
+  const uit: ImportBreuk[] = [];
+  for (const r of pa.reeksen) {
+    if (!r.import || r.soort === "micro") continue;
+    const kanaal = kanaalVan(info.get(r.id), r.naam);
+    const zussen = pa.reeksen.filter((z) => z.id !== r.id && !z.import && z.soort === r.soort);
+    const voorkeur = kanaal ? zussen.filter((z) => kanaalVan(info.get(z.id), z.naam) === kanaal) : [];
+    const kandidaten = voorkeur.length > 0 ? voorkeur : zussen;
+    let beste: ImportBreuk | null = null;
+    for (let i = 2; i + 1 < v.length; i++) {
+      const voorM = [v[i - 2], v[i - 1]], naM = [v[i], v[i + 1]], restM = v.slice(i);
+      const aV = alle(r, voorM), aN = alle(r, naM), aR = alle(r, restM);
+      const kV = k(voorM), kN = k(naM), kR = k(restM);
+      if (aV == null || aN == null || aR == null || !(kV > 0) || !(kN > 0) || !(kR > 0) || aV / 2 < IMPORT_BREUK_MIN_PER_MAAND) continue;
+      const perBedrag = (aN / kN) / (aV / kV) - 1;
+      const rest = (aR / kR) / (aV / kV) - 1;
+      if (perBedrag > -IMPORT_BREUK_DREMPEL || rest > -IMPORT_BREUK_DREMPEL) continue;
+      // De zuster met het meeste volume ervoor.
+      const z = kandidaten
+        .map((x) => ({ x, voor: alle(x, voorM), na: alle(x, naM) }))
+        .filter((y): y is { x: ActieReeks; voor: number; na: number } => y.voor != null && y.na != null && y.voor > 0)
+        .sort((a, b) => b.voor - a.voor)[0];
+      if (!z) continue;
+      const zPerBedrag = (z.na / kN) / (z.voor / kV) - 1;
+      if (zPerBedrag <= perBedrag / 2) continue;
+      if (!beste || perBedrag < beste.perBedrag) {
+        beste = { actieId: r.id, naam: r.naam, maand: v[i], voor: aV, na: aN, laatste: r.perMaand.get(eind)?.alle ?? 0, perBedrag, zuster: { naam: z.x.naam, voor: z.voor, na: z.na, perBedrag: zPerBedrag } };
+      }
+    }
+    if (beste) uit.push(beste);
+  }
+  return uit;
 }

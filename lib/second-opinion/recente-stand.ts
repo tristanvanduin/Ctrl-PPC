@@ -1,0 +1,462 @@
+/**
+ * De RECENTE STAND van een account voor de Second Opinion: levert het account nog, hoe staat de venstermaand naast dezelfde
+ * maand vorig jaar, de lopende maand naast de seizoensnorm, en lekt een merkcampagne. Alles hier is puur; de lezer staat in
+ * evaluator.ts (loadFromSupabase).
+ *
+ * WAAROM (jury 18 december 2026, ronde 5)
+ *
+ * De audit keek naar de venstermaand en naar twaalf maanden, niet naar de laatste weken:
+ *   - een account dat sinds een week niets meer leverde (en op de drukste koopdag van november een handvol vertoningen had), kreeg
+ *     #51 "beperkt door budget" en in #12 "verlaag de doel-ROAS". De benutting van de lopende maand deelde door alle
+ *     verstreken dagen, ook die zonder levering, en zakte zo onder de drempel waarboven het budget de rem is;
+ *   - november stond niet naast november vorig jaar (veel lagere ROAS bij veel meer kosten), december niet naast de seizoensnorm;
+ *   - een merkcampagne waarvan de ROAS in december op een fractie van het venster stond, na door Auto-Apply verwijderde uitsluitingen en met
+ *     brede merkzoekwoorden, kreeg "verlaag het doel": dat trekt nog meer generiek verkeer binnen.
+ *
+ * SCHAAL (AGENTS.md: 2000 accounts, 500 gebruikers)
+ *
+ * Per audit, per account, vaste kleine lezingen, nooit per campagne in een lus: ads_account_daily over LEVERING_LEES_DAGEN
+ * (86 rijen), google_dag_stand (2 rijen), ads_campaign_daily van de lopende maand (campagnes x hoogstens 31 dagen,
+ * gepagineerd met een plafond), ads_conversion_action_monthly van de lopende maand (gepagineerd), ads_campaign_monthly van
+ * twee maanden, en de zoektermen van de lopende maand alleen voor merkcampagnes (gepagineerd, plafond). Bij 2000 accounts
+ * met elk een audit per nacht zijn dat ~12.000 kleine lezingen extra over de nacht, verspreid over de wachtrij van de
+ * analyses; de eerste grens die dat raakt is de statement time-out van een gepagineerde lezing bij een account met tienduizenden
+ * zoektermen in de lopende maand, en die is begrensd op ZOEKTERM_LOPEND_MAX rijen (een afgekapte lezing telt als niet gelezen,
+ * niet als "geen lek"). Geen modelaanroep, geen Google-aanroep.
+ */
+
+import { median } from "../util/stats";
+import { formatRoas } from "../forecast-format";
+import { maandNaam } from "./venster";
+import { isMerkterm } from "./kansen";
+
+// ── Levering ────────────────────────────────────────────────────────────────
+
+/** Vanaf zoveel dagen achter elkaar zonder levering, tot en met de laatste gesynchroniseerde dag, staat het account stil. */
+export const STIL_MIN_DAGEN = 2;
+/** Een dag levert niet als zijn kosten onder dit deel van de norm liggen (jury 18 december 2026: 10% van de mediaan). */
+export const UITVAL_FACTOR = 0.1;
+/** Over zoveel dagen vóór de stilval worden losse uitvaldagen gemeld. */
+export const UITVAL_VENSTER_DAGEN = 30;
+/** De norm van een dag: de mediaan van dezelfde weekdag over zoveel weken ervoor (een advertentieschema is geen uitval). */
+export const NORM_WEKEN = 8;
+/** Zoveel dagen terug leest de evaluator ads_account_daily. */
+export const LEVERING_LEES_DAGEN = UITVAL_VENSTER_DAGEN + NORM_WEKEN * 7;
+
+export interface DagRij {
+  date: string;
+  cost: number | string | null;
+  impressions?: number | string | null;
+}
+
+export interface Leverdag {
+  datum: string;
+  kosten: number;
+  vertoningen: number;
+  /** De mediaan van dezelfde weekdag in de weken ervoor. */
+  norm: number;
+}
+
+export interface Levering {
+  /** De laatste gesynchroniseerde dag (google_dag_stand.tot). */
+  tot: string;
+  /** Stilval: minstens STIL_MIN_DAGEN dagen tot en met `tot` zonder levering. null als het account levert. */
+  stil: { sinds: string; dagen: number; laatste: Leverdag | null } | null;
+  /** Losse dagen zonder levering in de UITVAL_VENSTER_DAGEN vóór de stilval (of vóór `tot`). */
+  uitval: Leverdag[];
+  /** De mediaan van de dagkosten met levering over de 28 dagen vóór de stilval (of vóór `tot`). */
+  normDag: number;
+}
+
+const getal = (v: unknown): number => {
+  const x = Number(v ?? 0);
+  return Number.isFinite(x) ? x : 0;
+};
+
+function plusDagen(datum: string, n: number): string {
+  return new Date(Date.parse(`${datum.slice(0, 10)}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * Levert het account? Uit ads_account_daily tot en met `tot` (google_dag_stand.tot van die tabel): een dag zonder rij is een
+ * dag zonder kosten (de sync schrijft alleen dagen met verkeer), maar alleen binnen de gesynchroniseerde stand. Een dag
+ * levert niet als zijn kosten onder UITVAL_FACTOR van zijn norm liggen: de mediaan van dezelfde weekdag in de NORM_WEKEN
+ * weken ervoor (een account dat elk weekend uit staat, valt in het weekend niet uit). De stilval is de staart van zulke
+ * dagen tot en met `tot`, minstens STIL_MIN_DAGEN lang; de norm daarvan komt van vóór de staart, zodat een lange stilval zijn
+ * eigen norm niet naar nul trekt. null zonder stand of zonder één dag met kosten. Puur.
+ */
+export function leveringsStand(rijen: readonly DagRij[], tot: string | null | undefined): Levering | null {
+  if (!tot) return null;
+  const eind = tot.slice(0, 10);
+  const begin = plusDagen(eind, -(LEVERING_LEES_DAGEN - 1));
+  const kosten = new Map<string, { kosten: number; vertoningen: number }>();
+  for (const r of rijen) {
+    const d = String(r.date).slice(0, 10);
+    if (d < begin || d > eind) continue;
+    const x = kosten.get(d) ?? { kosten: 0, vertoningen: 0 };
+    x.kosten += getal(r.cost);
+    x.vertoningen += getal(r.impressions);
+    kosten.set(d, x);
+  }
+  if (![...kosten.values()].some((x) => x.kosten > 0)) return null;
+  const dag = (d: string) => kosten.get(d) ?? { kosten: 0, vertoningen: 0 };
+  /** De mediaan van dezelfde weekdag vóór `grens` (hoogstens NORM_WEKEN weken, minstens 3), of null. */
+  const weekNorm = (d: string, grens: string): number | null => {
+    const xs: number[] = [];
+    for (let k = 1; xs.length < NORM_WEKEN; k++) {
+      const v = plusDagen(d, -7 * k);
+      if (v < begin) break;
+      if (v >= grens) continue;
+      xs.push(dag(v).kosten);
+    }
+    return xs.length >= 3 ? median(xs) : null;
+  };
+  const uit = (d: string, grens: string) => {
+    const norm = weekNorm(d, grens);
+    return norm != null && norm > 0 && dag(d).kosten < norm * UITVAL_FACTOR;
+  };
+  // De staart: eerst ruim, terug vanaf `tot` zolang een dag onder UITVAL_FACTOR van de mediaan van alle dagen met kosten
+  // ligt; dan per dag tegen de norm van zijn weekdag van VÓÓR de staart (een lange stilval trekt zo zijn eigen norm niet naar
+  // nul). Krimpt hij (een dag levert wel, zoals een weekend bij een schema op werkdagen), dan opnieuw met de kortere staart.
+  const alleDagen = median([...kosten.values()].filter((x) => x.kosten > 0).map((x) => x.kosten)) ?? 0;
+  let start = plusDagen(eind, 1);
+  for (let d = eind; d >= begin; d = plusDagen(d, -1)) {
+    if (!(dag(d).kosten < alleDagen * UITVAL_FACTOR)) break;
+    start = d;
+  }
+  for (let ronde = 0; ronde < 10 && start <= eind; ronde++) {
+    let nieuw = start;
+    for (let d = start; d <= eind; d = plusDagen(d, 1)) {
+      if (!uit(d, start)) nieuw = plusDagen(d, 1);
+    }
+    if (nieuw === start) break;
+    start = nieuw;
+  }
+  const staart = start <= eind ? Math.round((Date.parse(`${eind}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1 : 0;
+  const grens = staart >= STIL_MIN_DAGEN ? start : plusDagen(eind, 1);
+  const leverdag = (d: string): Leverdag => ({ datum: d, kosten: dag(d).kosten, vertoningen: dag(d).vertoningen, norm: weekNorm(d, d) ?? 0 });
+  const uitval: Leverdag[] = [];
+  for (let d = plusDagen(grens, -UITVAL_VENSTER_DAGEN); d < grens; d = plusDagen(d, 1)) {
+    if (d >= begin && uit(d, d)) uitval.push(leverdag(d));
+  }
+  const recent: number[] = [];
+  for (let d = plusDagen(grens, -28); d < grens; d = plusDagen(d, 1)) if (dag(d).kosten > 0) recent.push(dag(d).kosten);
+  const laatste = (() => {
+    for (let d = plusDagen(grens, -1); d >= begin; d = plusDagen(d, -1)) if (dag(d).kosten > 0) return leverdag(d);
+    return null;
+  })();
+  return {
+    tot: eind,
+    stil: staart >= STIL_MIN_DAGEN ? { sinds: start, dagen: staart, laatste } : null,
+    uitval,
+    normDag: median(recent) ?? 0,
+  };
+}
+
+/** "11 december 2026". */
+export function datumTekst(d: string): string {
+  return `${Number(d.slice(8, 10))} ${maandNaam(`${d.slice(0, 7)}-01`).replace(/ \d{4}$/, "")} ${d.slice(0, 4)}`;
+}
+
+const WEEKDAG = ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
+const weekdag = (d: string) => WEEKDAG[new Date(`${d}T00:00:00Z`).getUTCDay()];
+
+/**
+ * De zin over de levering voor #51 (en de verwijzing in #12), of null als het account gewoon levert. Met de stilval: sinds
+ * wanneer niets, de laatste dag met kosten, en wat eerder al uitviel; zonder stilval alleen de losse uitvaldagen. Puur.
+ */
+export function leveringZin(l: Levering, geld: (n: number) => string): string | null {
+  const uitvalTekst = l.uitval.length > 0
+    ? `${l.stil ? "Eerder al " : ""}${l.uitval.length === 1 ? "een dag" : `${l.uitval.length} dagen`} zonder levering: ${l.uitval.slice(0, 3).map((u) => `${datumTekst(u.datum)} (${geld(u.kosten)} kosten, ${Math.round(u.vertoningen)} vertoningen, tegen normaal ${geld(u.norm)} op een ${weekdag(u.datum)})`).join(", ")}${l.uitval.length > 3 ? ` (+${l.uitval.length - 3} meer)` : ""}.`
+    : "";
+  if (!l.stil) return uitvalTekst ? `Levering: ${uitvalTekst} Kijk na of er toen een betaling, budget of planning stilstond.` : null;
+  const s = l.stil;
+  const laatste = s.laatste
+    ? `De laatste dag met kosten was ${datumTekst(s.laatste.datum)} (${geld(s.laatste.kosten)}${s.laatste.norm > 0 ? `, ${Math.round((s.laatste.kosten / s.laatste.norm) * 100)}% van een normale ${weekdag(s.laatste.datum)}` : ""}); `
+    : "";
+  return `Levering: het account levert niet meer. ${laatste}van ${datumTekst(s.sinds)} tot en met ${datumTekst(l.tot)} (de laatste gesynchroniseerde dag) geen kosten en geen vertoningen, tegen normaal ${geld(l.normDag)} per dag. ${uitvalTekst}${uitvalTekst ? " " : ""}Controleer vandaag de betaling (facturering), de accountstatus en of de campagnes gepauzeerd zijn: zolang niets levert, zegt geen ander punt iets over het budget of het doel.`;
+}
+
+/**
+ * De benutting van het dagbudget in de lopende maand over de dagen MET levering van de campagne (kosten boven 0), in plaats
+ * van over alle verstreken dagen (lib/sync/budget-stand.ts deelt door de dag van de einddatum): een campagne die tot de 11e
+ * haar budget opmaakte en daarna door een stilval niets leverde, had anders een benutting ver onder de drempel en heette "budget niet
+ * opgemaakt" (jury 18 december 2026). `budgetOp` geeft het budget dat op een dag gold (de wijzigingsgeschiedenis), of null
+ * als dat niet bekend is; vandaag zelf telt niet mee (een halve dag). null zonder dag met levering. Puur.
+ */
+export function benuttingOpLeverdagen(dagen: ReadonlyArray<{ date: string; cost: number | string | null }>, budgetOp: (datum: string) => number | null, vandaag: string): number | null {
+  const perDag = new Map<string, number>();
+  for (const r of dagen) {
+    const d = String(r.date).slice(0, 10);
+    if (d >= vandaag.slice(0, 10)) continue;
+    perDag.set(d, (perDag.get(d) ?? 0) + getal(r.cost));
+  }
+  let kosten = 0, budget = 0;
+  for (const [d, k] of perDag) {
+    if (!(k > 0)) continue;
+    const b = budgetOp(d);
+    if (b == null || !(b > 0)) return null;
+    kosten += k;
+    budget += b;
+  }
+  return budget > 0 ? kosten / budget : null;
+}
+
+// ── De venstermaand tegen vorig jaar, de lopende maand tegen de seizoensnorm ──
+
+/** Een ROAS onder deze factor van dezelfde maand vorig jaar, bij ... */
+export const MAAND_ROAS_FACTOR = 0.8;
+/** ... meer dan dit deel extra kosten, is een signaal (hoogstens Voldoende; jury 18 december 2026). */
+export const MAAND_KOSTEN_STIJGING = 0.2;
+/** De lopende maand telt pas mee vanaf zoveel gesynchroniseerde dagen. */
+export const LOPEND_MIN_DAGEN = 7;
+
+export interface MaandCijfers {
+  kosten: number;
+  waarde: number;
+  /** De telling waarop de CPA rust (in een account met micro-acties de aankopen). null als niet te tellen. */
+  conversies: number | null;
+}
+
+export interface CampagneMaand {
+  campaign_name: string;
+  cost: number | string | null;
+  conversions_value: number | string | null;
+}
+
+export interface MaandVergelijking {
+  venster: { maand: string; c: MaandCijfers };
+  vorigJaar: { maand: string; c: MaandCijfers } | null;
+  vorigeMaand: { maand: string; c: MaandCijfers } | null;
+  lopend: { maand: string; c: MaandCijfers; tot: string; dagen: number; stilSinds: string | null } | null;
+  lopendVorigJaar: { maand: string; c: MaandCijfers } | null;
+  ecommerce: boolean;
+  /** "per aankoop", "per conversie zonder micro-acties" of "per conversie". */
+  cpaLabel: string;
+  /** Waarom conversies en waarde van vorig jaar niet te vergelijken zijn (een meetbreuk), of null. */
+  nietVergelijkbaar: string | null;
+  /** De waarde komt vooral uit een import die achteraf binnenkomt: de lopende maand heeft dan nog geen waarde. */
+  waardeAchteraf: boolean;
+  campagnesVenster: readonly CampagneMaand[];
+  campagnesVorigJaar: readonly CampagneMaand[];
+}
+
+const hoofdletter = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const roasVan = (c: MaandCijfers) => (c.kosten > 0 ? c.waarde / c.kosten : null);
+const cpaVan = (c: MaandCijfers) => (c.conversies != null && c.conversies > 0 ? c.kosten / c.conversies : null);
+const pct = (r: number) => `${r >= 0 ? "+" : ""}${Math.round(r * 100)}%`;
+
+/**
+ * De vaste regel van #50 (jury 18 december 2026): de venstermaand tegen dezelfde maand vorig jaar en tegen de maand ervoor
+ * (kosten, waarde, ROAS, CPA), en de lopende maand tot nu tegen dezelfde maand vorig jaar als seizoensnorm. `daling`: een
+ * ROAS onder MAAND_ROAS_FACTOR van vorig jaar bij meer dan MAAND_KOSTEN_STIJGING extra kosten; dan staan de campagnes erbij
+ * die de verschuiving dragen (het grootste verlies aan waarde min kosten). Puur.
+ */
+export function maandVergelijking(v: MaandVergelijking, geld: (n: number) => string): { tekst: string; daling: boolean; dragers: string[] } {
+  const vm = maandNaam(v.venster.maand);
+  const deel = (c: MaandCijfers, metWaarde: boolean) => [
+    `kosten ${geld(c.kosten)}`,
+    metWaarde && v.ecommerce ? `waarde ${geld(c.waarde)}` : null,
+    metWaarde && v.ecommerce && roasVan(c) != null ? `ROAS ${formatRoas(roasVan(c)!)}` : null,
+    metWaarde && cpaVan(c) != null ? `CPA ${geld(cpaVan(c)!)}${v.cpaLabel !== "per conversie" ? ` ${v.cpaLabel}` : ""}` : null,
+  ].filter(Boolean).join(", ");
+  const zinnen: string[] = [`Recente stand: ${vm} ${deel(v.venster.c, true)}`];
+  let daling = false;
+  let dragers: string[] = [];
+  if (v.vorigJaar) {
+    const vj = v.vorigJaar.c;
+    const kostenRatio = vj.kosten > 0 ? v.venster.c.kosten / vj.kosten - 1 : null;
+    if (v.nietVergelijkbaar) {
+      zinnen.push(`tegen ${maandNaam(v.vorigJaar.maand)} kosten ${geld(vj.kosten)}${kostenRatio != null ? ` (${pct(kostenRatio)})` : ""}; conversies en waarde zijn niet te vergelijken met vorig jaar (${v.nietVergelijkbaar})`);
+    } else {
+      const rN = roasVan(v.venster.c), rV = roasVan(vj);
+      const roasRatio = rN != null && rV != null && rV > 0 ? rN / rV - 1 : null;
+      zinnen.push(`tegen ${maandNaam(v.vorigJaar.maand)} ${deel(vj, true)} (kosten ${kostenRatio != null ? pct(kostenRatio) : "onbekend"}${v.ecommerce && roasRatio != null ? `, ROAS ${pct(roasRatio)}` : ""})`);
+      daling = v.ecommerce && rN != null && rV != null && rV > 0 && rN < rV * MAAND_ROAS_FACTOR && kostenRatio != null && kostenRatio > MAAND_KOSTEN_STIJGING;
+    }
+  }
+  if (v.vorigeMaand) zinnen.push(`de maand ervoor (${maandNaam(v.vorigeMaand.maand)}) ${deel(v.vorigeMaand.c, true)}`);
+  let tekst = `${zinnen.join("; ")}.`;
+  if (v.lopend && v.lopend.dagen >= LOPEND_MIN_DAGEN) {
+    const l = v.lopend;
+    const tot = datumTekst(l.tot);
+    const stil = l.stilSinds ? ` (sinds ${datumTekst(l.stilSinds)} geen levering, zie #51)` : "";
+    const perDag = l.c.kosten / l.dagen;
+    let lopend = `${hoofdletter(maandNaam(l.maand))} tot en met ${tot}: kosten ${geld(l.c.kosten)} (${geld(perDag)} per dag)${stil}`;
+    if (v.ecommerce && !v.waardeAchteraf && roasVan(l.c) != null) {
+      const norm = v.lopendVorigJaar && !v.nietVergelijkbaar ? roasVan(v.lopendVorigJaar.c) : null;
+      lopend += `, ROAS ${formatRoas(roasVan(l.c)!)}${norm != null ? ` tegen ${formatRoas(norm)} in heel ${maandNaam(v.lopendVorigJaar!.maand)} (de seizoensnorm)` : ""}; de laatste dagen missen nog conversies door de conversievertraging`;
+    } else if (v.waardeAchteraf) {
+      lopend += "; de waarde komt uit een import die achteraf binnenkomt, dus over de lopende maand is nog geen ROAS te zeggen";
+    }
+    tekst += ` ${lopend}.`;
+  }
+  if (daling) {
+    dragers = verschuivers(v.campagnesVenster, v.campagnesVorigJaar, 3, roasVan(v.vorigJaar!.c) ?? 0).map((d) => d.tekst(geld));
+    tekst += ` ${hoofdletter(vm)} haalde een ROAS ruim onder dezelfde maand vorig jaar bij meer kosten: een signaal over het rendement${dragers.length > 0 ? `; de verschuiving zit vooral in ${dragers.join("; ")}` : ""}.`;
+  }
+  return { tekst, daling, dragers };
+}
+
+/**
+ * De campagnes die een daling van de ROAS tussen twee maanden dragen: per campagne (op naam) haar waarde min haar kosten maal
+ * `roasNorm` (de ROAS van het account in de oude maand), nu tegen toen. Een campagne die extra kosten maakt onder die ROAS,
+ * drukt de ROAS van het account, ook als ze zelf winst maakt; een campagne die minder waarde haalt, ook. Het grootste
+ * verlies eerst, met kosten en ROAS ervoor en erna (nieuw of gestopt als ze in een van beide ontbreekt). Puur.
+ */
+export function verschuivers(nu: readonly CampagneMaand[], toen: readonly CampagneMaand[], max: number, roasNorm: number): Array<{ naam: string; verschil: number; tekst: (geld: (n: number) => string) => string }> {
+  const som = (rs: readonly CampagneMaand[]) => {
+    const m = new Map<string, { kosten: number; waarde: number }>();
+    for (const r of rs) {
+      const x = m.get(r.campaign_name) ?? { kosten: 0, waarde: 0 };
+      x.kosten += getal(r.cost); x.waarde += getal(r.conversions_value);
+      m.set(r.campaign_name, x);
+    }
+    return m;
+  };
+  const a = som(nu), b = som(toen);
+  const namen = new Set([...a.keys(), ...b.keys()]);
+  return [...namen].map((naam) => {
+    const n = a.get(naam) ?? { kosten: 0, waarde: 0 };
+    const t = b.get(naam) ?? { kosten: 0, waarde: 0 };
+    const verschil = (n.waarde - n.kosten * roasNorm) - (t.waarde - t.kosten * roasNorm);
+    const r = (x: { kosten: number; waarde: number }) => (x.kosten > 0 ? formatRoas(x.waarde / x.kosten) : "n.v.t.");
+    return {
+      naam, verschil,
+      tekst: (geld: (n: number) => string) => t.kosten <= 0
+        ? `${naam} (nieuw: ${geld(n.kosten)} kosten, ROAS ${r(n)})`
+        : n.kosten <= 0
+          ? `${naam} (gestopt: was ${geld(t.kosten)} kosten, ROAS ${r(t)})`
+          : `${naam} (kosten ${geld(t.kosten)} naar ${geld(n.kosten)}, ROAS ${r(t)} naar ${r(n)})`,
+    };
+  }).filter((x) => x.verschil < 0).sort((x, y) => x.verschil - y.verschil).slice(0, max);
+}
+
+// ── Seizoen voor #12 ────────────────────────────────────────────────────────
+
+/** Een komende maand van vorig jaar is een piek vanaf deze factor van de venstermaand van vorig jaar ... */
+export const SEIZOEN_PIEK_FACTOR = 1.25;
+/** ... en de budgetten van nu zijn dan krap als die maand meer dan deze factor van de dagbudgetten maal 30 kostte. */
+export const SEIZOEN_BUDGET_FACTOR = 1.5;
+
+/**
+ * #12: kostte de lopende of de volgende maand vorig jaar veel meer dan de venstermaand van vorig jaar (een seizoenspiek), en
+ * meer dan SEIZOEN_BUDGET_FACTOR keer wat de dagbudgetten van nu in een maand toelaten? Dan één zin (jury 18 december 2026: de
+ * piek van vorig jaar kostte twee tot drie keer wat de budgetten van nu per maand toelaten). Een account zonder
+ * seizoenspatroon krijgt niets. null zonder piek, zonder vorig jaar of zonder bekende budgetten. Puur.
+ */
+export function seizoensZin(
+  maandKosten: ReadonlyMap<string, number>, vensterMaand: string, lopendeMaand: string, dagbudgetten: number | null, geld: (n: number) => string,
+): string | null {
+  if (dagbudgetten == null || !(dagbudgetten > 0)) return null;
+  const vj = (m: string) => `${Number(m.slice(0, 4)) - 1}${m.slice(4, 10)}`;
+  const volgende = (() => { const [j, mm] = lopendeMaand.split("-").map(Number); const d = new Date(Date.UTC(j, mm, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`; })();
+  const basis = maandKosten.get(vj(vensterMaand));
+  if (basis == null || !(basis > 0)) return null;
+  const komend = [lopendeMaand, volgende].map((m) => ({ maand: vj(m), kosten: maandKosten.get(vj(m)) })).filter((x): x is { maand: string; kosten: number } => x.kosten != null && x.kosten > 0);
+  const maandBudget = dagbudgetten * 30;
+  const piek = komend.filter((x) => x.kosten >= basis * SEIZOEN_PIEK_FACTOR && x.kosten >= maandBudget * SEIZOEN_BUDGET_FACTOR);
+  if (piek.length === 0) return null;
+  return `Seizoen: vorig jaar kostte ${komend.map((x) => `${maandNaam(x.maand)} ${geld(x.kosten)}`).join(" en ")}, tegen ${geld(basis)} in ${maandNaam(vj(vensterMaand))}; de dagbudgetten van nu (samen ${geld(dagbudgetten)}) laten hoogstens ongeveer ${geld(maandBudget)} per maand toe. Plan het budget voor die maanden bewust, en volg het rendement van vorig jaar in die maanden.`;
+}
+
+// ── Het lek in een merkcampagne voor #12 ─────────────────────────────────────
+
+/** Generieke en couponterm-kosten vanaf dit deel van de zoektermkosten van de merkcampagne in de lopende maand zijn een lek. */
+export const LEK_GENERIEK_AANDEEL = 0.1;
+/** Een ROAS in de lopende maand onder deze factor van het venster is ook een lek (jury 18 december 2026). */
+export const LEK_ROAS_FACTOR = 0.3;
+/** Hoogstens zoveel zoektermrijen van de lopende maand voor de merkcampagnes. */
+export const ZOEKTERM_LOPEND_MAX = 20_000;
+
+/** Woorden die van een merkterm een couponterm maken ("merk kortingscode"). */
+const COUPON_WOORDEN = ["coupon", "promo", "discount", "code", "voucher", "korting", "actiecode", "kortingscode", "deal"];
+
+export interface MerkLekInvoer {
+  campagne: string;
+  merken: readonly string[];
+  beschrijvend?: ReadonlySet<string>;
+  /** De zoektermen van de campagne in de lopende maand; null als niet gelezen. */
+  termenLopend: ReadonlyArray<{ search_term: string; cost: number | string | null }> | null;
+  /** Uitsluitingen die (door Auto-Apply) uit deze campagne verwijderd zijn, met datum en voorbeelden. */
+  verwijderd: ReadonlyArray<{ datum: string; aantal: number; voorbeelden: readonly string[] }>;
+  /** Het aantal brede merkzoekwoorden in de campagne (BROAD met de merknaam). */
+  bredeMerk: number;
+  roasVenster: number | null;
+  roasLopend: number | null;
+  /** Kosten en waarde in de lopende maand, en hoeveel dagen daarvan gesynchroniseerd zijn. */
+  lopend: { kosten: number; waarde: number; dagen: number; maand: string } | null;
+  vensterKort: string;
+}
+
+export interface MerkLek {
+  campagne: string;
+  generiek: Array<{ term: string; kosten: number }>;
+  coupon: Array<{ term: string; kosten: number }>;
+  aandeel: number;
+  verwijderd: MerkLekInvoer["verwijderd"];
+  bredeMerk: number;
+  roasVal: boolean;
+}
+
+/**
+ * Lekt deze merkcampagne? (jury 18 december 2026): (a) verwijderde uitsluitingen of brede merkzoekwoorden, EN (b) generieke
+ * termen of couponterm-kosten in de lopende maand boven LEK_GENERIEK_AANDEEL van haar zoektermkosten; of een ROAS in de
+ * lopende maand onder LEK_ROAS_FACTOR keer het venster (na minstens LOPEND_MIN_DAGEN dagen). Zolang het lek open is, is
+ * "verlaag het doel" (ruimer bieden) precies verkeerd: dat haalt nog meer generiek verkeer binnen. null zonder lek. Puur.
+ */
+export function merkLek(i: MerkLekInvoer): MerkLek | null {
+  const termen = i.termenLopend ?? [];
+  const totaal = termen.reduce((s, t) => s + getal(t.cost), 0);
+  const generiek: MerkLek["generiek"] = [];
+  const coupon: MerkLek["coupon"] = [];
+  const extra = new Set(i.verwijderd.flatMap((v) => v.voorbeelden.flatMap((x) => x.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4))));
+  for (const t of termen) {
+    const k = getal(t.cost);
+    if (!(k > 0)) continue;
+    const term = String(t.search_term ?? "");
+    // Een deel van een merk van meer woorden ("tuin plezier" bij "allestuinplezier") is geen generieke term.
+    const compactTerm = term.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const deelVanMerk = compactTerm.length >= 6 && i.merken.some((m) => m.includes(compactTerm));
+    if (i.merken.length > 0 && !deelVanMerk && !isMerkterm(term, i.merken, i.beschrijvend ?? new Set())) { generiek.push({ term, kosten: k }); continue; }
+    const w = term.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    if (w.some((x) => COUPON_WOORDEN.some((c) => x.startsWith(c)) || [...extra].some((e) => x.startsWith(e)))) coupon.push({ term, kosten: k });
+  }
+  generiek.sort((a, b) => b.kosten - a.kosten);
+  coupon.sort((a, b) => b.kosten - a.kosten);
+  const aandeel = totaal > 0 ? (generiek.reduce((s, x) => s + x.kosten, 0) + coupon.reduce((s, x) => s + x.kosten, 0)) / totaal : 0;
+  const deur = i.verwijderd.length > 0 || i.bredeMerk > 0;
+  const roasVal = !!i.lopend && i.lopend.dagen >= LOPEND_MIN_DAGEN && i.roasLopend != null && i.roasVenster != null && i.roasVenster > 0 && i.roasLopend < i.roasVenster * LEK_ROAS_FACTOR;
+  if (!((deur && aandeel >= LEK_GENERIEK_AANDEEL) || roasVal)) return null;
+  return { campagne: i.campagne, generiek, coupon, aandeel, verwijderd: i.verwijderd, bredeMerk: i.bredeMerk, roasVal };
+}
+
+/**
+ * Het advies bij een lek (#12): eerst het lek dichten, dan het budget, pas daarna het doel. `budgetTerug`: een verlaging na
+ * het venster terwijl Google budgetbeperking meldt (het budget van vóór de verlaging). Puur.
+ */
+export function merkLekTekst(l: MerkLek, i: Pick<MerkLekInvoer, "roasVenster" | "roasLopend" | "lopend" | "vensterKort">, geld: (n: number) => string, budgetTerug: { van: number; naar: number; datum: string } | null): string {
+  const lijst = (xs: ReadonlyArray<{ term: string; kosten: number }>) => xs.slice(0, 4).map((x) => `'${x.term}' (${geld(x.kosten)})`).join(", ");
+  const delen: string[] = [];
+  if (i.lopend && i.roasLopend != null && i.roasVenster != null) {
+    delen.push(`in ${maandNaam(i.lopend.maand)} tot nu ROAS ${formatRoas(i.roasLopend)} (${geld(i.lopend.kosten)} kosten, ${geld(i.lopend.waarde)} waarde) tegen ${formatRoas(i.roasVenster)} in ${i.vensterKort}`);
+  }
+  if (l.verwijderd.length > 0) {
+    const n = l.verwijderd.reduce((s, v) => s + v.aantal, 0);
+    const voorbeelden = [...new Set(l.verwijderd.flatMap((v) => v.voorbeelden))].slice(0, 3).map((x) => `'${x}'`).join(", ");
+    delen.push(`Auto-Apply verwijderde op ${l.verwijderd.map((v) => datumTekst(v.datum).replace(/ \d{4}$/, "")).join(" en ")} ${n} uitsluitingen${voorbeelden ? ` (${voorbeelden})` : ""}`);
+  }
+  if (l.bredeMerk > 0) delen.push(`${l.bredeMerk} brede merkzoekwoorden laten generieke termen toe`);
+  if (l.generiek.length > 0) delen.push(`duurste termen zonder merk: ${lijst(l.generiek)}`);
+  if (l.coupon.length > 0) delen.push(`couponterm${l.coupon.length === 1 ? "" : "en"}: ${lijst(l.coupon)}`);
+  const stappen = [
+    l.verwijderd.length > 0 ? "zet de verwijderde uitsluitingen terug" : null,
+    l.generiek.length > 0 ? "sluit de generieke termen uit" : null,
+    l.bredeMerk > 0 ? "zet de merkzoekwoorden op exact en phrase" : null,
+    l.verwijderd.length === 0 && l.generiek.length === 0 && l.bredeMerk === 0 ? `zoek in de zoektermen van ${i.lopend ? maandNaam(i.lopend.maand) : "deze maand"} waar het rendement wegvalt` : null,
+  ].filter(Boolean).join(", ");
+  const budget = budgetTerug
+    ? ` Daarna het budget terug naar ${geld(budgetTerug.van)} (op ${datumTekst(budgetTerug.datum).replace(/ \d{4}$/, "")} verlaagd naar ${geld(budgetTerug.naar)}, terwijl Google budgetbeperking meldt).`
+    : " Daarna pas het budget.";
+  return `${l.campagne}: eerst het lek dichten: ${delen.join("; ")}. ${stappen.charAt(0).toUpperCase()}${stappen.slice(1)}.${budget} En het doel pas als het verkeer weer merkverkeer is: een lager doel laat Google ruimer bieden en haalt nog meer generiek verkeer binnen.`;
+}
