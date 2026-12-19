@@ -155,7 +155,10 @@ export function meetSignalen(inp: {
     }
   }
   const nu = opDag(inp.vandaag);
-  const stil = (inp.acties ?? []).filter((a) => a.actief && a.primair && a.inConversies !== false && heeftEigenTag(a)
+  // Jury maandrun 18 december 2026, punt 6: een tag die in twaalf maanden geen enkele conversie in de kolom had (kolom uit de
+  // maandreeks), is een opruimpunt (conversieactieDeel), geen rode telling: hij telde niets, dus zijn stilte verandert niets
+  // aan de kolom. Zonder reeks: zoals het was.
+  const stil = (inp.acties ?? []).filter((a) => a.actief && a.primair && a.inConversies !== false && heeftEigenTag(a) && !(a.kolom && a.kolom.twaalf <= 0 && a.kolom.na <= 0)
     && !!geldigMomentOfNull(a.laatsteVerzoekOp) && !stempelOuderDanConversies(a)
     && Number.isFinite(nu) && Number.isFinite(opDag(a.laatsteVerzoekOp!)) && (nu - opDag(a.laatsteVerzoekOp!)) / DAG_MS > DREMPELS.conversieactieStilDagen);
   if (stil.length > 0) {

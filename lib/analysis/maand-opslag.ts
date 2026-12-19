@@ -23,7 +23,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NormalizedFinding } from "./canonicalize";
 import type { buildStructuredMonthlyOutput } from "./monthly-structured";
-import { normaliseerDoelVeld, MAATSTAF_LABEL } from "@/lib/schema/analysis-schema";
+import { normaliseerDoelVeld, MAATSTAF_LABEL, zonderDoelZonderKlantdoel } from "@/lib/schema/analysis-schema";
 import { analyseNu } from "@/lib/reporting-date";
 import { logger } from "@/lib/logger";
 import { eisOpslag, iceVoorOpslag, voegBijnaGelijkeTakenSamen } from "./sop-opslag";
@@ -69,6 +69,11 @@ export async function persistMonthlyStructuredData(opts: {
   analysisDate: string;
   curatedFindings: NormalizedFinding[];
   structured: MaandStructuur;
+  /**
+   * Is er een doel van de klant (client_targets of een ander ingesteld doel)? Nee (false): geen "maanddoel" in de opslag
+   * (zonderDoelZonderKlantdoel; jury maandrun 18 december 2026, punt 6). Weggelaten: zoals voorheen.
+   */
+  klantdoelIngesteld?: boolean;
 }): Promise<MaandOpslag> {
   const { supabase, clientId, analysisId, sopType, analysisDate, curatedFindings: findings, structured } = opts;
   const leeg: MaandOpslag = { ok: true, fout: null, inzichten: 0, aanbevelingen: 0, taken: 0, samengevoegdeTaken: 0, opgeruimd: null };
@@ -91,7 +96,7 @@ export async function persistMonthlyStructuredData(opts: {
   try {
     // Zelfde scheiding als in de korte cadans (normaliseerDoelVeld): een doel of benchmark in
     // previous_value is geen vorige waarde, en hoort op het scherm niet als "was" te staan.
-    const insightRows = findings.map((f) => normaliseerDoelVeld(f)).map((finding) => ({
+    const insightRows = findings.map((f) => normaliseerDoelVeld(f)).map((f) => (opts.klantdoelIngesteld === false ? zonderDoelZonderKlantdoel(f, false) : f)).map((finding) => ({
       client_id: clientId,
       analysis_id: analysisId,
       sop_type: sopType,

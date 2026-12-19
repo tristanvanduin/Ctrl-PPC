@@ -135,8 +135,8 @@ check("geen kansen: geen sectie", kansenSectie([]) === "");
 {
   const winst = bouwKansen(basis({ marge: { fractie: 0.3, opgegeven: false } }));
   const w = winst.find((x) => x.soort === "winstgevendheid");
-  check("5: winstgevendheid bovenaan, met kosten per verkoop en break-even uit de marge", winst[0]?.soort === "winstgevendheid" && !!w && /ROAS op verkopen 1,99, kosten per verkoop US\$\s3\.579, ONDER break-even bij elke marge in de band \(ROAS 3,33 tot 2,00 bij 30 tot 50% marge\)/.test(w.onderbouwing) && /De marge is niet opgegeven: break-even staat als band/.test(w.onderbouwing), w?.onderbouwing);
-  check("5: elke rendementskans staat tegen break-even", winst.filter((x) => x.soort === "rendement_verkopen").every((x) => /\(ROAS 3,33 tot 2,00 bij 30 tot 50% marge\)/.test(x.onderbouwing)), winst.filter((x) => x.soort === "rendement_verkopen").map((x) => x.onderbouwing).join(" || "));
+  check("5: winstgevendheid bovenaan, met kosten per verkoop en break-even uit de marge", winst[0]?.soort === "winstgevendheid" && !!w && /ROAS op verkopen 1,99, kosten per verkoop US\$\s3\.579, ONDER break-even bij elke marge in de band \(ROAS 2,00 \(bij 50% marge\) tot 3,33 \(bij 30% marge\)\)/.test(w.onderbouwing) && /De marge is niet opgegeven: break-even staat als band/.test(w.onderbouwing), w?.onderbouwing);
+  check("5: elke rendementskans staat tegen break-even", winst.filter((x) => x.soort === "rendement_verkopen").every((x) => /\(ROAS 2,00 \(bij 50% marge\) tot 3,33 \(bij 30% marge\)\)/.test(x.onderbouwing)), winst.filter((x) => x.soort === "rendement_verkopen").map((x) => x.onderbouwing).join(" || "));
   check("5: zonder marge geen oordeel over winst", /Zonder marge is er geen break-even/.test(bouwKansen(basis()).find((x) => x.soort === "winstgevendheid")?.onderbouwing ?? ""));
   const budgetKans = k.find((x) => x.soort === "budgetverlies");
   check("6: de bovenste helft noemt de plaats (1 van 4)", !!budgetKans && /plaats 1 van 4/.test(budgetKans.onderbouwing), budgetKans?.onderbouwing);
@@ -235,12 +235,12 @@ check("klein 3: een budgetactie in de tabel verdringt de budgetkans", !bouwKanse
   // zonder juli 3,25 (in de band), zonder november 4,00: nergens onder, dus het oordeel blijft "boven".
   const inBand = bouwKansen(invoer(vanafJuli((m) => (m === "2026-11" ? 1000 : 4000)), { fractie: 0.3, opgegeven: false }));
   const ib = inBand.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Een");
-  check("17-1c: een variant die in de band valt, maakt van 'boven' geen 'rond break-even'", !!ib && /ROAS op verkopen 3,40/.test(ib.onderbouwing) && /, boven break-even \(ROAS 3,33 tot 2,00/.test(ib.onderbouwing) && !/rond break-even/.test(ib.onderbouwing), ib?.onderbouwing);
+  check("17-1c: een variant die in de band valt, maakt van 'boven' geen 'rond break-even'", !!ib && /ROAS op verkopen 3,40/.test(ib.onderbouwing) && /, boven break-even \(ROAS 2,00 \(bij 50% marge\) tot 3,33/.test(ib.onderbouwing) && !/rond break-even/.test(ib.onderbouwing), ib?.onderbouwing);
 
   // Bandbreedte bij een onbekende marge: ROAS 2,50 ligt tussen 2,00 (50%) en 3,33 (30%): geen vonnis.
   const band = bouwKansen(invoer(vanafJuli(() => 2500), { fractie: 0.3, opgegeven: false }));
   const bb = band.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Een");
-  check("17-1d: bij een aangenomen marge een band (30 tot 50%), en ertussen geen 'verlies'", !!bb && /\(ROAS 3,33 tot 2,00 bij 30 tot 50% marge\)/.test(bb.onderbouwing) && /break-even bij een marge van 40%/.test(bb.onderbouwing) && !/verlies/.test(bb.onderbouwing), bb?.onderbouwing);
+  check("17-1d: bij een aangenomen marge een band (30 tot 50%), en ertussen geen 'verlies'", !!bb && /\(ROAS 2,00 \(bij 50% marge\) tot 3,33 \(bij 30% marge\)\)/.test(bb.onderbouwing) && /break-even bij een marge van 40%/.test(bb.onderbouwing) && !/verlies/.test(bb.onderbouwing), bb?.onderbouwing);
   const twee = band.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Twee");
   check("17-1d: onder de hele band (ROAS 1,50) wel onder break-even, met de grens erbij", !!twee && /ONDER break-even bij elke marge in de band/.test(twee.onderbouwing) && /tenzij de marge hoger is dan 50%/.test(twee.onderbouwing), twee?.onderbouwing);
 }

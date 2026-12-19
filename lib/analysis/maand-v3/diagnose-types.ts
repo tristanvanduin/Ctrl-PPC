@@ -30,7 +30,10 @@ export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix
   // Beslisbomen pakket 3 (detectoren-sync-stand.ts): grenzen van het advies, Video en nieuwe klanten (eigenaar, vraag 25; regel "V25").
   | "grenzen"
   // Auto-Apply (besluit eigenaar 11 december 2026, detectoren-sync-stand.ts; regel "AA-01").
-  | "autoapply";
+  | "autoapply"
+  // Jury maandrun 18 december 2026 (detectoren-rendement.ts): het rendement van een opschaling (MR-01) en waardebieden
+  // zonder doel (WD-01).
+  | "rendement";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 
@@ -50,6 +53,12 @@ export interface MeetLichten {
   waarde: Licht;
   waardeTelt: boolean;
   actiesBekend: boolean;
+  /**
+   * Jury maandrun 18 december 2026, punt 6: de conversiewaarde komt voor minstens DREMPELS.aankoopWaardeMinAandeel uit
+   * aankoopacties. Dan is de waarde (en de ROAS: waarde gedeeld door kosten) schoon, ook als de kolom Conversies vervuild is:
+   * een rode telling maakt de waarde dan niet rood. Weggelaten: niet zo.
+   */
+  waardeSchoon?: boolean;
 }
 
 /**
@@ -108,7 +117,9 @@ export type PoortRegelId =
   | "geen_slim_bieden_zonder_volume"    // C6b/A-06: geen overstap naar slim bieden (Max. conversies, Doel-CPA/ROAS) onder de lat
   // Blok C-d:
   | "geen_cpa_te_hoog_binnen_band"      // C7/8b: een CPA binnen (of onder) de afgeleide CPA-bandbreedte is nooit "te hoog"
-  | "afspraak_klant";                   // klantfeiten: een verboden actie niet voorstellen, een uitgestelde alleen met "zodra"
+  | "afspraak_klant"                    // klantfeiten: een verboden actie niet voorstellen, een uitgestelde alleen met "zodra"
+  // Jury maandrun 18 december 2026:
+  | "geen_afschalen_op_budgetplafond";  // BP-01: niet afschalen of "de schaal beperken" als het budget de grens is en de ROAS boven break-even ligt
 
 /**
  * Een actie die de code voorstelt; het model en het format kiezen eruit (ontwerp sectie 8). De laag
@@ -163,6 +174,11 @@ export interface Diagnose {
   label: string;
   /** Eén of twee zinnen met verwijzingen ({A12}); de code vult de getallen in. */
   toelichting: string;
+  /**
+   * Een korte zin met verwijzingen ({A12}) voor "wat speelt" in de samenvatting, achter het label (jury maandrun 18 december
+   * 2026: de marginale ROAS tegen break-even hoort in In het kort, terwijl het label zonder getallen blijft).
+   */
+  kern?: string;
   /** Ids op het feitenblad (feiten, periodes, ranglijsten, wijzigingen). Leeg alleen bij niet_beoordeeld. */
   bewijs: string[];
   zekerheid: "hoog" | "middel" | "laag";
@@ -194,6 +210,28 @@ export interface Diagnose {
    * waarde is dan bruikbaar als ROAS op verkopen, de telling niet. Weggelaten: niet zo.
    */
   waardeUitVerkopenSinds?: string;
+  /**
+   * Alleen op de diagnose "meting" (review van 19 december 2026, punt 4): de verkopen komen via een import in batches en de
+   * waarde van de focusmaand is nog niet compleet (batchImport). Dan telt de waarde niet als schoon voor het rendement
+   * (MR-01, BP-01, WD-01). Weggelaten: niet zo.
+   */
+  waardeVoorlopig?: boolean;
+  /**
+   * Alleen op de diagnose "mix" (review van 19 december 2026, punt 11): het account is vrijwel één campagnetype en één campagne
+   * (met haar voorganger) draagt het grootste deel van de verandering. Weggelaten: niet zo.
+   */
+  mixDrager?: { campagne: string; richting: "daling" | "stijging"; budgetplafond?: boolean };
+  /**
+   * Alleen op de diagnose "meting" (jury maandrun 18 december 2026, punt 6): de conversiewaarde komt voor minstens
+   * DREMPELS.aankoopWaardeMinAandeel uit aankoopacties. De waarde is dan schoon (ROAS bruikbaar), ook als de kolom
+   * Conversies vervuild is; de samenvatting noemt de aankopen. Weggelaten: niet zo.
+   */
+  waardeUitAankopen?: {
+    /** Ids op het blad (diagnose-feiten.ts, aankoopFeiten): aandeel van de waarde, aankopen, aankoopwaarde, ROAS en kosten per aankoop. */
+    aandeelWaarde: string; aankopen: string; waarde: string; roas: string | null; cpa: string | null;
+    /** Acties zonder aankoopcategorie die in de focusmaand meetelden in de kolom Conversies. */
+    vervuilers: string[];
+  };
   /** Alleen op de diagnose "bieden": elke campagne tegen de lat (8c, vraag 4). */
   biedbanden?: Biedband[];
   /** Alleen op de diagnose "bieden": conversies per maand van het hele account over het venster (vraag 4). */

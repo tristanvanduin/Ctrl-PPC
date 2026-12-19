@@ -276,6 +276,11 @@ export interface FeitenInvoer {
   uitsluitingen?: UitsluitingenInventaris | null;
   /** ads_conversion_action_monthly (blok C6, migratie 127): het aandeel per conversieactie. Weggelaten: niet gesynct. */
   conversieactieMaanden?: readonly Rij[];
+  /**
+   * ads_conversion_actions als ruwe rijen (name, conversion_action_id, category): de aankoopfeiten (jury maandrun 18
+   * december 2026, punt 6: de meting uit de tellingen). Weggelaten of null: geen aankoopfeiten.
+   */
+  conversieactieCategorieen?: readonly Rij[] | null;
   /** google_ads_product_performance (blok C5): de custom labels van ALLE Shopping-productrijen (laadProductLabels). */
   productLabels?: readonly Rij[];
   /** laadProductLabels stopte op zijn plafond: het labelfeit gaat over de geladen rijen (BASIS_LABEL_DEKKING_AFGEKAPT). */
@@ -773,6 +778,8 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
       margeKlant: marge?.soort === "marge" ? marge.fractie : null,
       catalogus: invoer.catalogus, advertentieStatus: invoer.advertentieStatus, pmaxAssetStatus: invoer.pmaxAssetStatus,
       zoekwoordInventaris: invoer.zoekwoordInventaris, doelgroeplijsten: invoer.doelgroeplijsten, pmaxZoektermen: invoer.pmaxZoektermen, merkTermen: invoer.merkTermen, autoApply: invoer.autoApply,
+      // Jury maandrun 18 december 2026: de aankopen uit de categorieën, en de ROAS per campagne per week.
+      conversieactieCategorieen: invoer.conversieactieCategorieen ?? null, weekCampagnes: invoer.weekCampagnes ?? null,
       actieveCampagnes: invoer.biedstrategieen && invoer.biedstrategieen.length > 0 ? new Set(invoer.biedstrategieen.filter((c) => c.actief).map((c) => c.naam)) : null,
     }),
   ];

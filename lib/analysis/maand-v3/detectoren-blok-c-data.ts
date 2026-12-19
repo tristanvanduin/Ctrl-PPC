@@ -28,7 +28,7 @@
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { opsomming } from "@/lib/util/tekst";
 import { median } from "@/lib/util/stats";
-import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR, structuurVenster } from "./diagnose-feiten";
+import { BASIS_CA_CONVERSIES, BASIS_CA_WAARDE, BASIS_LABEL_DEKKING, BASIS_LABEL_DEKKING_AFGEKAPT, BASIS_STRUCTUUR, structuurVenster, VERKOOP_CATEGORIEEN } from "./diagnose-feiten";
 import { actiesPerCampagne, biedband, cpcPortfolioActie, cpcSignaal, googleAanbeveling, nieuwAccount, portfolioGroepen, portfolioKandidaten, startadvies, waardebiedenBijKapotteMeting, zelfdeActies } from "./biedlat";
 import { wachtOpMeetfix } from "./actielagen";
 import { onderDeLat, vensterCampagnes } from "./detectoren-blok-c";
@@ -81,6 +81,15 @@ export interface Conversieactie {
    * (meetSignalen), wat de tijdstempel ook zegt.
    */
   laatsteMaandMetConversies?: string | null;
+  /**
+   * Jury maandrun 18 december 2026, punt 6 ("meetellend" uit de tellingen, niet uit de instellingen): de conversies van deze
+   * actie in de KOLOM Conversies (metrics.conversions, niet all_conversions) over de twaalf maanden t/m de focusmaand, in de
+   * focusmaand, de maanden waarin ze er in stond, en na de focusmaand (na: een actie die net begon). Weggelaten of null: geen maandreeks of geen focusmaand (dan geldt de
+   * instelling, zoals vóór deze ronde).
+   */
+  kolom?: { twaalf: number; focus: number; maanden: string[]; na: number } | null;
+  /** conversion_action.category (PURCHASE, DEFAULT, ...) in hoofdletters; weggelaten of leeg: onbekend. */
+  categorie?: string;
 }
 
 /**
@@ -151,6 +160,47 @@ function maandenPerActie(maanden: readonly Rij[]): { per: Map<string, { c: numbe
 }
 
 /**
+ * Per actie (id, en naam) de conversies in de KOLOM Conversies over de twaalf maanden t/m de focusmaand, in de focusmaand, en
+ * de maanden met zulke conversies (jury maandrun 18 december 2026, punt 6). Lineair in de rijen van één account.
+ */
+function kolomPerActie(maanden: readonly Rij[], focus: string): Map<string, { twaalf: number; focus: number; maanden: string[]; na: number }> {
+  const van = maandPlus(focus, -11);
+  const per = new Map<string, { twaalf: number; focus: number; maanden: string[]; na: number }>();
+  for (const r of maanden) {
+    const m = maandVanRij(r.month);
+    if (!/^\d{4}-\d{2}$/.test(m) || m < van) continue;
+    const c = getal(r.conversions);
+    for (const sleutel of [String(r.conversion_action_id ?? "").trim(), `naam:${String(r.conversion_action_name ?? "").trim()}`]) {
+      if (!sleutel || sleutel === "naam:") continue;
+      const t = per.get(sleutel) ?? { twaalf: 0, focus: 0, maanden: [], na: 0 };
+      // Na de focusmaand (de lopende maand): een nieuwe actie die net begon, is geen dode tag.
+      if (m > focus) { t.na += c; per.set(sleutel, t); continue; }
+      t.twaalf += c;
+      if (m === focus) t.focus += c;
+      if (c > 0 && !t.maanden.includes(m)) t.maanden.push(m);
+      per.set(sleutel, t);
+    }
+  }
+  return per;
+}
+
+/**
+ * Telt de actie mee in de kolom Conversies? Met een maandreeks (kolom): uit de TELLINGEN (jury maandrun 18 december 2026,
+ * punt 6): ze telde in de focusmaand mee, of ze staat in de instellingen op primair en telde in de twaalf maanden mee. Een
+ * actie die secundair staat en toch meetelt (via een campagnedoel), telt dus mee; een primaire actie zonder één conversie in
+ * twaalf maanden niet (een opruimpunt, opruimActies). Zonder reeks: de instelling, zoals voorheen.
+ */
+export function teltMee(a: Conversieactie): boolean {
+  if (a.kolom) return a.kolom.focus > 0 || (a.actief && a.primair && a.inConversies !== false && (a.kolom.twaalf > 0 || a.kolom.na > 0));
+  return a.actief && a.primair && a.inConversies !== false;
+}
+
+/** Primair en actief in de instellingen, maar geen enkele conversie in de kolom in twaalf maanden: opruimen, geen rode telling. */
+export function opruimActies(acties: readonly Conversieactie[]): Conversieactie[] {
+  return acties.filter((a) => a.kolom && a.kolom.twaalf <= 0 && a.kolom.na <= 0 && a.actief && a.primair && a.inConversies !== false);
+}
+
+/**
  * Van de rijen van ads_conversion_actions naar Conversieactie; verwijderde acties vallen weg. Met de maandreeks
  * (ads_conversion_action_monthly, ook na de focusmaand) en de focusmaand komen "zonder waarde" en "nieuw" uit de
  * DATA, en de instellingen alleen als terugval (review C-c, punt 5).
@@ -160,6 +210,7 @@ export function conversieactiesUitRijen(rijen: readonly Rij[], maanden?: readonl
   const basis = gezien.length > 0 ? Math.min(...gezien) : null;
   const reeks = maanden && maanden.length > 0 ? maandenPerActie(maanden) : null;
   const recentVanaf = opts.focusMaand ? maandPlus(opts.focusMaand, -(CONVERSIEACTIE_NIEUW_RECENT_MAANDEN - 1)) : null;
+  const kolom = maanden && maanden.length > 0 && opts.focusMaand ? kolomPerActie(maanden, opts.focusMaand) : null;
   return rijen
     .filter((r) => String(r.status ?? "").toUpperCase() !== "REMOVED" && String(r.name ?? "").trim() !== "")
     .map((r) => {
@@ -190,6 +241,8 @@ export function conversieactiesUitRijen(rijen: readonly Rij[], maanden?: readonl
         // Een rij van vóór de opschoning in de sync kan nog de lege waarde van de API dragen (1969-12-31): onbekend.
         laatsteVerzoekOp: geldigMomentOfNull(r.last_request_at),
         laatsteMaandMetConversies: data && data.laatste ? data.laatste : null,
+        ...(String(r.category ?? "").trim() ? { categorie: String(r.category).trim().toUpperCase() } : {}),
+        ...(kolom ? { kolom: kolom.get(String(r.conversion_action_id ?? "").trim()) ?? kolom.get(`naam:${naam}`) ?? { twaalf: 0, focus: 0, maanden: [], na: 0 } } : {}),
       };
     });
 }
@@ -360,11 +413,22 @@ export interface ActieDeel {
  */
 export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversieactie[] | null | undefined): ActieDeel | null {
   if (!acties || acties.length === 0) return null;
-  const meetellend = acties.filter((a) => a.actief && a.primair && a.inConversies !== false);
+  // Jury maandrun 18 december 2026, punt 6: meetellend uit de tellingen (teltMee), niet uit de instellingen.
+  const meetellend = acties.filter(teltMee);
+  const viaDoel = meetellend.filter((a) => !!a.kolom && !(a.primair && a.inConversies !== false)).map((a) => a.naam);
+  const opruim = opruimActies(acties).map((a) => a.naam);
   const zonderWaarde = meetellend.filter((a) => a.waarde === "geen").map((a) => a.naam);
   const nieuw = acties.filter((a) => a.actief && a.nieuw).map((a) => a.naam);
-  const ga4 = meetellend.filter((a) => a.soort === "GA4-import").map((a) => a.naam);
-  const tag = meetellend.filter((a) => a.soort === "Google-tag op de website").map((a) => a.naam);
+  // Een GA4-import en een tag tellen alleen "allebei" mee als ze in dezelfde maand allebei conversies in de kolom hadden
+  // (met een reeks); zonder reeks de instelling.
+  // Dubbeltelling gaat over DEZELFDE AANKOOP: een tussenstap (een winkelwagen zonder waarde, een paginabezoek) naast een
+  // aankooptag telt niet dubbel. Mee doen: een verkoopcategorie, of een onbekende of standaardcategorie met waarde.
+  const aankoopAchtig = (a: Conversieactie) => !a.categorie || VERKOOP_CATEGORIEEN.has(a.categorie) || (a.categorie === "DEFAULT" && a.waarde !== "geen");
+  const ga4A = meetellend.filter((a) => a.soort === "GA4-import" && aankoopAchtig(a));
+  const tagA = meetellend.filter((a) => a.soort === "Google-tag op de website" && aankoopAchtig(a));
+  const samen = ga4A.some((g) => tagA.some((t) => !g.kolom || !t.kolom || g.kolom.maanden.some((m) => t.kolom!.maanden.includes(m))));
+  const ga4 = samen ? ga4A.map((a) => a.naam) : [];
+  const tag = samen ? tagA.map((a) => a.naam) : [];
   const feit = (basis: string, periode: string) => blad.feiten.filter((f) => f.niveau === "conversieactie" && f.basis === basis && f.periode === periode).sort((a, b) => b.waarde - a.waarde);
   const twaalf = blad.feiten.find((f) => f.niveau === "conversieactie" && f.basis === BASIS_CA_WAARDE && f.periode.includes(".."))?.periode ?? null;
   const convFocus = feit(BASIS_CA_CONVERSIES, blad.focusMaand)[0] ?? null;
@@ -373,12 +437,14 @@ export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversiea
   // Een heen-en-terug van één maand is een uitschieter, geen wissel (review 17 december 2026).
   const wissels = hoofdactieWissels(blad).filter((w) => !w.heenEnTerug).slice(-2);
   const zinnen = [
-    meetellend.length > 0 ? `Primair in de kolom Conversies: ${meetellend.slice(0, 5).map(actieTekst).join(", ")}` : "Geen actieve primaire conversieactie die in de kolom Conversies meetelt",
+    meetellend.length > 0 ? `${acties.some((a) => a.kolom) ? "Meetellend in de kolom Conversies (uit de tellingen)" : "Primair in de kolom Conversies"}: ${meetellend.slice(0, 5).map(actieTekst).join(", ")}` : "Geen actieve primaire conversieactie die in de kolom Conversies meetelt",
     convFocus ? `in ${maandTekst(blad.focusMaand)} kwam ${v(convFocus)} van de conversies uit ${q(convFocus.naam)}` : "",
     waardeFocus ? `${v(waardeFocus)} van de conversiewaarde uit ${q(waardeFocus.naam)}` : "",
     waardeTwaalf ? `over twaalf maanden ${v(waardeTwaalf)} van de waarde uit ${q(waardeTwaalf.naam)}` : "",
     ...wissels.map((w) => w.tekst),
     zonderWaarde.length > 0 ? `zonder waarde, maar wel meetellend: ${zonderWaarde.map(q).join(", ")} (drukt de waarde per conversie)` : "",
+    viaDoel.length > 0 ? `secundair in de instellingen, maar ${viaDoel.length === 1 ? "telt" : "tellen"} in ${maandTekst(blad.focusMaand)} wel mee in de kolom Conversies (vermoedelijk via een campagnedoel; dat synct Ctrl PPC niet): ${viaDoel.slice(0, 4).map(q).join(", ")}` : "",
+    opruim.length > 0 ? `primair in de instellingen zonder één conversie in twaalf maanden (opruimpunt, geen meetfout): ${opruim.slice(0, 5).map(q).join(", ")}${opruim.length > 5 ? " en meer" : ""}` : "",
     ga4.length > 0 && tag.length > 0 ? `een GA4-import en een Google-tag tellen allebei primair mee: kans dat dezelfde aankoop dubbel telt` : "",
     nieuw.length > 0 ? `nieuw: ${acties.filter((a) => a.actief && a.nieuw).map((a) => `${q(a.naam)}${a.nieuwVanaf ? ` (eerste conversies in ${maandTekst(a.nieuwVanaf)})` : ""}`).join(", ")}` : "",
   ].filter(Boolean);
@@ -565,7 +631,9 @@ export function batchImport(opts: {
     if (m >= van) { uitImport += w; dragers.set(naam, (dragers.get(naam) ?? 0) + w); }
   }
   if (!(totaal > 0) || (uitImport / totaal) * 100 <= VERDWENEN_MIN_AANDEEL) return null;
-  const acties = [...dragers.entries()].filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).map(([n]) => n);
+  // Jury maandrun 18 december 2026, punt 6: alleen een importactie met minstens DREMPELS.verkoopDragerMinAandeel procent van de
+  // importwaarde draagt verkopen (een telefoonimport met 50 op honderdduizenden heette een verkoop).
+  const acties = [...dragers.entries()].filter(([, w]) => w > 0 && (w / uitImport) * 100 >= DREMPELS.verkoopDragerMinAandeel).sort((a, b) => b[1] - a[1]).map(([n]) => n);
 
   let wekenLaag: string[] = [];
   let voorlopigVanaf: string | null = null;
@@ -1091,11 +1159,19 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: SlimBiedenOpties): Co
   }
   // Het label zegt hoeveel het is, zonder getal (labels gaan door de cijferpoort): één campagne is niet "het
   // grootste deel", en precies de helft ook niet (review C-c, punt 9).
-  const wie = leden.length === 1 ? "de enige campagne met noemenswaardige kosten haalt geen" : aandeelOnder === 100 ? "geen enkele campagne haalt" : aandeelOnder > 50 ? "het grootste deel van de campagnes haalt geen" : "de helft van de campagnes haalt geen";
+  // Jury maandrun 18 december 2026, punt 7: de toets telt alleen campagnes die het venster grotendeels draaiden (BASIS_STRUCTUUR).
+  // Jonge campagnes met kosten in de focusmaand vallen daarbuiten; het label spreekt dan over de GETOETSTE campagnes, en weegt
+  // de jonge set meer dan de helft van de kosten van de focusmaand, dan zegt het label dat erbij (het oordeel blijft over de
+  // getoetste set; het verbod op slim bieden met een doel blijft staan, want ook de jonge campagnes hebben die data nog niet).
+  // Review van 19 december 2026 (nit): eerder stond hier "geen label over het hele account", wat de code niet deed.
+  const jong = jongeCampagnes(blad, new Set(blad.feiten.filter((f) => f.basis === BASIS_STRUCTUUR && f.niveau === "campagne").map((f) => f.naam)));
+  const getoetst = jong.campagnes.length > 0;
+  const wie = leden.length === 1 ? `de enige ${getoetst ? "getoetste " : ""}campagne met noemenswaardige kosten haalt geen` : aandeelOnder === 100 ? (getoetst ? "geen van de getoetste campagnes haalt" : "geen enkele campagne haalt") : aandeelOnder > 50 ? `het grootste deel van de ${getoetst ? "getoetste " : ""}campagnes haalt geen` : `de helft van de ${getoetst ? "getoetste " : ""}campagnes haalt geen`;
+  const jongZin = getoetst ? `; jonge campagnes (nog geen drie van de vijf maanden in het venster, niet getoetst): ${jong.campagnes.slice(0, 4).map((c) => `${q(c.naam)}${c.conv ? ` ${v(c.conv)} in ${maandTekst(blad.focusMaand)}` : ""}`).join(", ")}` : "";
   return {
     regel: "A-06", detector: "bieden", uitkomst: "oranje",
-    label: `te weinig conversiedata voor slim bieden: ${wie} dertig conversies per maand${grijs.length > 0 ? " (een deel in de grijze zone: mogelijk, met risico)" : ""}`,
-    toelichting: `${toelichting}.`,
+    label: `te weinig conversiedata voor slim bieden: ${wie} dertig conversies per maand${grijs.length > 0 ? " (een deel in de grijze zone: mogelijk, met risico)" : ""}${jong.aandeel > 50 ? "; het grootste deel van de kosten zit in jonge campagnes die nog niet te toetsen zijn" : ""}`,
+    toelichting: `${toelichting}${jongZin}.`,
     bewijs: ids(...onder.map((l) => l.conv)).slice(0, 8), zekerheid: opts.strategieen ? "hoog" : "middel", campagnes: onder.map((l) => l.naam), ...velden,
     // Niet geen_waardebieden_advies: dat verbod hoort bij de meting (A-01) en zijn tekst zegt "zolang de meting
     // niet klopt". Dit verbod geldt ook bij een groene meting, met een eigen reden (review C-c, punt 2). Sinds de
@@ -1103,6 +1179,19 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: SlimBiedenOpties): Co
     // voor een campagne zonder band.
     gevolgen: { ...geenGevolgen(), verboden: ["geen_slim_bieden_zonder_volume", "geen_handmatig_verouderd"], vragen: extraVragen, kandidaatActies: portfolio },
   };
+}
+
+/**
+ * De campagnes met kosten in de focusmaand die NIET in de getoetste set staan (jury maandrun 18 december 2026, punt 7), met hun
+ * conversies in de focusmaand en hun aandeel in de kosten van de focusmaand samen (0..100). Puur.
+ */
+export function jongeCampagnes(blad: FeitenBlad, getoetst: ReadonlySet<string>): { campagnes: Array<{ naam: string; conv: BladFeit | null; kosten: number }>; aandeel: number } {
+  const kaal = (f: BladFeit) => f.niveau === "campagne" && f.relatie === "waarde" && !f.basis && !f.campagne && f.periode === blad.focusMaand;
+  const acc = blad.feiten.find((f) => f.niveau === "account" && f.metriek === "kosten" && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand)?.waarde ?? 0;
+  const campagnes = blad.feiten.filter((f) => kaal(f) && f.metriek === "kosten" && f.waarde > 0 && !getoetst.has(f.naam) && f.waarde >= (acc * DREMPELS.structuurMinAandeelKosten) / 100)
+    .map((f) => ({ naam: f.naam, kosten: f.waarde, conv: blad.feiten.find((x) => kaal(x) && x.naam === f.naam && x.metriek === "conversies") ?? null }))
+    .sort((a, b) => b.kosten - a.kosten);
+  return { campagnes, aandeel: acc > 0 ? (campagnes.reduce((x, c) => x + c.kosten, 0) / acc) * 100 : 0 };
 }
 
 /** Vraag 4: een campagne die al op Max. conversies zonder doel staat onder de lat: geen fout, wel de vraag. */

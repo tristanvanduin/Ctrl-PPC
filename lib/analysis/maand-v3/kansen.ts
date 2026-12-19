@@ -38,13 +38,13 @@ import { formatBedrag } from "@/lib/format/bedrag";
 import { addDays } from "@/lib/reporting-date";
 import { DREMPELS } from "./drempels";
 import { accountStandUit, zonderKostenNietLopend } from "./accountstand";
-import { BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT } from "./diagnose-feiten";
+import { BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT, MARGE_BAND_BOVEN, VERKOOP_CATEGORIEEN } from "./diagnose-feiten";
 import type { Diagnose } from "./diagnose-types";
 import type { FeitenBlad } from "./feitenblad";
 
 type Rij = Record<string, unknown>;
 
-export type KansSoort = "winstgevendheid" | "rendement_verkopen" | "budgetverlies" | "merk_zonder_campagne" | "search_zonder_doelgroep";
+export type KansSoort = "winstgevendheid" | "onder_break_even" | "rendement_verkopen" | "budgetverlies" | "merk_zonder_campagne" | "search_zonder_doelgroep";
 
 export interface Kans {
   soort: KansSoort;
@@ -116,13 +116,19 @@ const nl = (x: number, d = 0): string => x.toLocaleString("nl-NL", { minimumFrac
 export const MAX_KANSEN = 7;
 /** Zoveel verkopen heeft een campagne minstens om in de rangorde te staan. */
 export const MIN_VERKOPEN_RANGORDE = 2;
+/**
+ * Een campagne zonder één gemeten verkoop staat in het blok "onder break-even" vanaf dit aandeel (procent) van de kosten over
+ * het venster (jury maandrun 18 december 2026, punt 4). Herkomst: dezelfde 1% als structuurMinAandeelKosten: daaronder (een
+ * catch-campagne van een paar dollar) is het geen geld dat ergens anders heen kan.
+ */
+export const ONDER_ZONDER_VERKOOP_MIN_AANDEEL = 1;
 /** Zoveel maanden telt het venster van het rendement op verkopen (tot en met de laatste maand met verkopen). */
 export const KANS_VENSTER_MAANDEN = 6;
 
 export interface VerkoopRendement { campagne: string; kosten: number; verkopen: number; waarde: number; roas: number | null }
 
-/** De categorieën van Google (conversion_action.category) die een verkoop zijn. */
-export const VERKOOP_CATEGORIEEN: ReadonlySet<string> = new Set(["PURCHASE", "STORE_SALE", "SUBSCRIBE_PAID", "CONVERTED_LEAD"]);
+/** De categorieën van Google (conversion_action.category) die een verkoop zijn: één lijst, in diagnose-feiten.ts. */
+export { VERKOOP_CATEGORIEEN };
 
 /**
  * Of een maandrij van een actie verkopen telt. Met een bekende categorie (niet leeg, niet DEFAULT) beslist die: een
@@ -152,7 +158,7 @@ export function verkoopTeller(acties: readonly Rij[] | null | undefined): (r: Ri
  * als bandbreedte bij een onbekende marge, niet als vonnis). De onderkant is DREMPELS.margeAanname (30%); herkomst van de
  * band: specialist 8b en drempels.ts (margeAanname: "de onderkant van 30-50% in retail"), de 40% ertussen als midden.
  */
-export const MARGE_BAND_BOVEN = 0.5;
+export { MARGE_BAND_BOVEN };
 export const MARGE_BAND_MIDDEN = 0.4;
 
 /** De sleutel van een verkoopactie: de naam, anders het id. */
@@ -383,8 +389,10 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     // maakt van een oordeel dat bij elke marge geldt geen "geen oordeel".
     const tegenover = oordeel === "boven" ? "onder" : oordeel === "onder" ? "boven" : null;
     const draait = tegenover !== null && varianten.some((v) => { const x = roasIn(v, campagne); return x !== null && breakEvenOordeel(x, band) === tegenover; });
+    // Jury maandrun 18 december 2026, punt 4: de band oplopend (de laagste ROAS eerst), niet "3,33 tot 2,00".
     const drempels = band.length === 1 ? `ROAS ${nl(1 / band[0], 2)} bij ${pctM(band[0])}% marge`
-      : `ROAS ${nl(1 / band[0], 2)} tot ${nl(1 / band[band.length - 1], 2)} bij ${pctM(band[0])} tot ${pctM(band[band.length - 1])}% marge`;
+      // Review van 19 december 2026 (nit): de marge bij elk eind, zodat niets aflopend leest.
+      : `ROAS ${nl(1 / band[band.length - 1], 2)} (bij ${pctM(band[band.length - 1])}% marge) tot ${nl(1 / band[0], 2)} (bij ${pctM(band[0])}% marge)`;
     if (draait) return `, rond break-even (${drempels}): het oordeel draait om bij een maand meer of minder in het venster, dus geen oordeel over winst of verlies`;
     if (oordeel === "boven") return `, boven break-even (${drempels})`;
     if (oordeel === "onder") return band.length === 1 ? `, ONDER break-even (${drempels}): op deze marge verlies` : `, ONDER break-even bij elke marge in de band (${drempels}): verlies, tenzij de marge hoger is dan ${pctM(band[band.length - 1])}%`;
@@ -404,6 +412,33 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
       vraag: "Bevat de gemeten verkoopwaarde alle verkopen die uit de advertenties komen (ook telefonisch en offline), en welke brutomarge geldt echt?",
       zekerheid, verkopen: r.totaalVerkopen,
     });
+  }
+
+  // 0b. De onderkant (jury maandrun 18 december 2026, punt 4): de campagnes met minstens MIN_VERKOPEN_RANGORDE gemeten
+  //     verkopen die ONDER break-even liggen bij elke marge in de band (of bij de marge van de klant), met de som van hun kosten
+  //     en hun aandeel in de kosten over het venster; daarnaast de campagnes met noemenswaardige kosten en geen enkele verkoop.
+  //     Draait het oordeel bij een maand meer of minder in het venster, dan staat dat bij de campagne (de som telt het venster
+  //     zelf, zoals de jury: alleen de omslag noemen, niet weglaten). Geen rangorde maar een blok: wat de top niet laat zien.
+  if (band && r.venster && r.totaalVerkopen > 0) {
+    const grens = 1 / band[band.length - 1];
+    const kostenTotaal = r.rijen.reduce((a, x) => a + x.kosten, 0);
+    const onder = r.rijen.filter((x) => x.verkopen >= MIN_VERKOPEN_RANGORDE && x.roas !== null && breakEvenOordeel(x.roas, band) === "onder");
+    const zonderVerkoop = r.rijen.filter((x) => x.verkopen <= 0 && kostenTotaal > 0 && (x.kosten / kostenTotaal) * 100 >= ONDER_ZONDER_VERKOOP_MIN_AANDEEL);
+    const draait = (c: string) => varianten.some((vv) => { const y = roasIn(vv, c); return y !== null && breakEvenOordeel(y, band) !== "onder"; });
+    const kostenOnder = onder.reduce((a, x) => a + x.kosten, 0);
+    if ((onder.length > 0 || zonderVerkoop.length > 0) && kostenTotaal > 0) {
+      const geld = (x: number) => formatBedrag(x, invoer.valuta, { decimalen: 0 });
+      const deelOnder = onder.length > 0
+        ? `${geld(kostenOnder)} (${nl((kostenOnder / kostenTotaal) * 100, 1)}% van de kosten) in ${onder.length} ${onder.length === 1 ? "campagne" : "campagnes"} onder ROAS ${nl(grens, 2)} op gemeten verkopen${band.length > 1 ? ", dus onder break-even bij elke marge in de band" : ""}: ${onder.slice(0, 6).map((x) => `${x.campagne} (ROAS ${nl(x.roas ?? 0, 2)}, ${verkopenTekst(x.verkopen)}${draait(x.campagne) ? "; bij een maand meer of minder in het venster niet meer onder" : ""})`).join(", ")}${onder.length > 6 ? " en meer" : ""}`
+        : "";
+      const deelZonder = zonderVerkoop.length > 0 ? `${onder.length > 0 ? "; daarnaast " : ""}zonder één gemeten verkoop: ${zonderVerkoop.slice(0, 4).map((x) => `${x.campagne} (${geld(x.kosten)})`).join(", ")}` : "";
+      uit.push({
+        soort: "onder_break_even", object: onder.length + zonderVerkoop.length === 1 ? (onder[0] ?? zonderVerkoop[0]).campagne : `${onder.length + zonderVerkoop.length} campagnes`, titel: "Onder break-even op verkopen",
+        onderbouwing: `Over ${venster}: ${deelOnder}${deelZonder}.${naMeetfix}`,
+        vraag: "Brengen deze campagnes iets op dat de meting niet ziet (verkopen buiten de website, herhaalaankopen, merkbekendheid)? Zo niet, dan is dit het geld dat het eerst terug kan naar wat wel rendeert.",
+        zekerheid, verkopen: onder.reduce((a, x) => a + x.verkopen, 0),
+      });
+    }
   }
 
   // 1. Rendement op verkopen: de bovenste drie, met het aantal verkopen en hun plaats.

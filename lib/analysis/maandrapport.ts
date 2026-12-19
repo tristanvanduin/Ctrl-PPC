@@ -67,6 +67,12 @@ export interface SamenvattingInvoer {
    * met de zin dat ze in de valuta van het account staan. Nooit een geraden euroteken.
    */
   valuta?: string | null;
+  /**
+   * Jury maandrun 18 december 2026, punt 7: campagnetypes die omgebouwd zijn (oude campagnes gestopt, nieuwe van hetzelfde type
+   * erbij; maand-v3/detectoren-rendement.ts, herstructureringen). Voor zo'n type zegt de kopregel "omgebouwd", niet "de
+   * grootste daling zit in TYPE". Weggelaten: geen ombouw bekend.
+   */
+  omgebouwd?: ReadonlyArray<{ type: string }>;
 }
 
 /** Hooguit tien regels, alleen uit berekende cijfers en de eindaanbevelingen. */
@@ -88,12 +94,20 @@ export function bouwSamenvatting(invoer: SamenvattingInvoer): string {
       // conversies, Shopping ging van 88,4 naar 15,9 conversies. Beide staan er nu.
       const convVerschil = (t: TypeYoy) => (t.nu?.conversies ?? 0) - (t.vorigJaar?.conversies ?? 0);
       const grootsteConvDaler = [...(invoer.types ?? [])].sort((x, y) => convVerschil(x) - convVerschil(y))[0];
+      // Een omgebouwd type (oude campagnes gestopt, nieuwe erbij) daalt niet: per type is dat een vergelijking tussen andere
+      // campagnes. Dan de ombouw en het totaal, niet "de grootste daling zit in TYPE".
+      const ombouw = new Set((invoer.omgebouwd ?? []).map((o) => o.type.toUpperCase()));
+      const isOmgebouwd = (t: TypeYoy | undefined) => !!t && ombouw.has(t.type.toUpperCase());
+      const omgebouwdeTypes = [...new Set([grootsteDaler, grootsteConvDaler].filter((t): t is TypeYoy => isOmgebouwd(t)).map((t) => t.type))];
       const typeDeel = [
-        grootsteDaler && grootsteDaler.impressiesVerschil < 0 ? `de grootste daling in impressies zit in ${grootsteDaler.type}` : "",
-        grootsteConvDaler && convVerschil(grootsteConvDaler) < 0 ? `in conversies in ${grootsteConvDaler.type} (${nl(grootsteConvDaler.vorigJaar?.conversies ?? 0, 1)} naar ${nl(grootsteConvDaler.nu?.conversies ?? 0, 1)})` : "",
+        grootsteDaler && grootsteDaler.impressiesVerschil < 0 && !isOmgebouwd(grootsteDaler) ? `de grootste daling in impressies zit in ${grootsteDaler.type}` : "",
+        grootsteConvDaler && convVerschil(grootsteConvDaler) < 0 && !isOmgebouwd(grootsteConvDaler) ? `in conversies in ${grootsteConvDaler.type} (${nl(grootsteConvDaler.vorigJaar?.conversies ?? 0, 1)} naar ${nl(grootsteConvDaler.nu?.conversies ?? 0, 1)})` : "",
+        omgebouwdeTypes.length > 0 ? `${omgebouwdeTypes.join(" en ")} omgebouwd (gestopte campagnes vervangen door nieuwe van hetzelfde type): per type niet te vergelijken, het totaal conversies ${metTeken(a.yoy.conversies)}` : "",
       ].filter(Boolean).join(", ");
       const typeZin = typeDeel ? `; ${typeDeel}` : "";
-      regels.push(`- Tegen ${a.vorigJaar.maand}: conversies ${metTeken(a.yoy.conversies)}, kosten ${metTeken(a.yoy.kosten)}, impressies ${metTeken(a.yoy.impressies)}${typeZin}.`.replace(/\.\.$/, "."));
+      // Jury maandrun 18 december 2026, punt 7: ROAS en conversiewaarde jaar op jaar in de kopregel (bij een kapotte waarde
+      // haalt cijferregelsVoorMeting ze weg, zoals de rest van de waarde).
+      regels.push(`- Tegen ${a.vorigJaar.maand}: conversies ${metTeken(a.yoy.conversies)}, conversiewaarde ${metTeken(a.yoy.waarde)}, ROAS ${metTeken(a.yoy.roas)}, kosten ${metTeken(a.yoy.kosten)}, impressies ${metTeken(a.yoy.impressies)}${typeZin}.`.replace(/\.\.$/, "."));
     }
   }
   if (invoer.stappenZonderData.length > 0) {

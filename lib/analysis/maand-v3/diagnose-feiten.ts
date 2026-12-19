@@ -24,6 +24,7 @@ import { median } from "@/lib/util/stats";
 import { losPerMatch, lijstKoppelingen, UITSLUITING_MATCHTYPES, type UitsluitingenInventaris } from "@/lib/analysis/uitsluitingen-telling";
 import { DREMPELS } from "./drempels";
 import { isMerkCampagne } from "@/lib/second-opinion/zoektermen";
+import { weekNaam } from "./weekverdeling";
 
 export const BASIS_LEADRIJEN = "van de conversies, in zoekwoordrijen met een lage of geen waarde per conversie (leads)";
 export const BASIS_ORDERRIJEN = "van de conversiewaarde, in zoekwoordrijen met een hoge waarde per conversie (orders)";
@@ -149,6 +150,41 @@ export const BASIS_YOY_GELIJKE_DEFINITIE = "op gelijke definitie: alleen de conv
 /** De conversies van één actie in de kolom Conversies in één maand (bij een definitiebreuk: wat erbij kwam, eraf ging of halveerde). */
 export const BASIS_CA_AANTAL = "conversies van deze conversieactie in de kolom Conversies";
 
+// ── Jury maandrun 18 december 2026 (punten 4 en 6): rendement, break-even en aankopen ────────────────────────────
+
+/** Het marginale rendement van een opschaling: de extra conversiewaarde gedeeld door de extra kosten. */
+export const BASIS_MARGINAAL_ROAS = "marginale ROAS: de extra conversiewaarde gedeeld door de extra kosten, tegen de maand ervoor";
+/** Hetzelfde op de waarde uit aankoopacties (categorie aankoop of verkoop): bij leads of tussenstappen in de waarde. */
+export const BASIS_MARGINAAL_ROAS_AANKOOP = "marginale ROAS op aankopen: de extra conversiewaarde uit aankoopacties gedeeld door de extra kosten, tegen de maand ervoor";
+/** Break-even op ROAS: één gedeeld door de marge (aangenomen of van de klant). */
+export const BASIS_BREAKEVEN_AANNAME = "break-even ROAS: één gedeeld door de aangenomen brutomarge (geen opgave van de klant)";
+export const BASIS_BREAKEVEN_KLANT = "break-even ROAS: één gedeeld door de brutomarge volgens de klantfeiten";
+/** De onderkant van de break-evenband (bij de bovenkant van de margeband), alleen zonder marge van de klant. */
+export const BASIS_BREAKEVEN_BAND_ONDER = "break-even ROAS bij de bovenkant van de margeband (geen opgave van de klant)";
+/** De aankopen: conversies en waarde uit acties met een verkoopcategorie (PURCHASE en verwanten), in de kolom Conversies. */
+export const BASIS_AANKOPEN = "conversies uit aankoopacties (categorie aankoop of verkoop) in de kolom Conversies";
+export const BASIS_AANKOOP_WAARDE = "conversiewaarde uit aankoopacties (categorie aankoop of verkoop)";
+export const BASIS_AANKOOP_AANDEEL_WAARDE = "van de conversiewaarde, uit aankoopacties";
+export const BASIS_AANKOOP_AANDEEL_CONVERSIES = "van de conversies in de kolom Conversies, uit aankoopacties";
+export const BASIS_AANKOOP_ROAS = "ROAS op aankopen: de conversiewaarde uit aankoopacties gedeeld door de kosten";
+export const BASIS_AANKOOP_CPA = "kosten per aankoop: de kosten gedeeld door de conversies uit aankoopacties";
+/**
+ * De lat voor opschalen zonder doel (budgetlat.ts, latVoor, bron "band"): de bovenkant van de afgeleide CPA-band min
+ * DREMPELS.latBandMarge. Een eigen feit, zodat de diagnose het getal afdrukt waarmee gerekend wordt (jury maandrun 18
+ * december 2026, punt 7: de tekst noemde de bovenkant van de band, de code rekende met 80% daarvan).
+ */
+export const BASIS_LAT_BAND = "de lat voor opschalen: de bovenkant van de afgeleide CPA-band min 20% (afgeleid, geen doel van de klant)";
+/** De ROAS van een campagne in een hele week van de focusmaand, uit de dagcijfers (weekcampagnes.ts). */
+export const BASIS_WEEK_ROAS_CAMPAGNE = "ROAS van de campagne in deze hele week (dagcijfers)";
+
+/**
+ * De bovenkant van de margeband zonder marge van de klant (jury maandrun 17 december 2026, verbeterpunt 1). Hier en niet in
+ * kansen.ts: de diagnosefeiten (break-evenband) en de kansen lezen dezelfde band; kansen.ts importeert dit bestand al.
+ */
+export const MARGE_BAND_BOVEN = 0.5;
+/** De categorieën van Google (conversion_action.category) die een verkoop zijn (kansen.ts, en de aankoopfeiten hier). */
+export const VERKOOP_CATEGORIEEN: ReadonlySet<string> = new Set(["PURCHASE", "STORE_SALE", "SUBSCRIBE_PAID", "CONVERTED_LEAD"]);
+
 /** Alle bases van dit bestand: feit-render schrijft ze als label, feitenblad nummert ze achteraan. */
 export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_LEADRIJEN, BASIS_ORDERRIJEN, BASIS_VASTE_WAARDE, BASIS_VASTE_WAARDE_AANDEEL, BASIS_MIX_YOY, BASIS_MIX_MOM,
@@ -168,6 +204,10 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   // Auto-Apply: stonden er tot de review van 11 december 2026 niet in (geen label, nummering niet achteraan).
   BASIS_AA_ACTIEF, BASIS_AA_ONGEWENST, BASIS_AA_WIJZIGINGEN,
   BASIS_YOY_GELIJKE_DEFINITIE, BASIS_CA_AANTAL,
+  // Jury maandrun 18 december 2026.
+  BASIS_MARGINAAL_ROAS, BASIS_MARGINAAL_ROAS_AANKOOP, BASIS_BREAKEVEN_AANNAME, BASIS_BREAKEVEN_KLANT, BASIS_BREAKEVEN_BAND_ONDER,
+  BASIS_AANKOPEN, BASIS_AANKOOP_WAARDE, BASIS_AANKOOP_AANDEEL_WAARDE, BASIS_AANKOOP_AANDEEL_CONVERSIES, BASIS_AANKOOP_ROAS, BASIS_AANKOOP_CPA,
+  BASIS_WEEK_ROAS_CAMPAGNE, BASIS_LAT_BAND,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -221,6 +261,13 @@ export interface DiagnoseFeitInvoer {
    * aparte bron).
    */
   merkTermen?: readonly string[] | null;
+  /**
+   * ads_conversion_actions als ruwe rijen (name, conversion_action_id, category): welke actie een aankoop is (jury maandrun
+   * 18 december 2026, punt 6). Weggelaten of leeg: geen aankoopfeiten.
+   */
+  conversieactieCategorieen?: readonly Rij[] | null;
+  /** De weken per campagne uit de dagcijfers (weekcampagnes.ts): de ROAS per week (punt 4, waardebieden zonder doel). */
+  weekCampagnes?: { weken: readonly string[]; campagnes: readonly string[]; nu: ReadonlyMap<string, ReadonlyMap<string, { kosten: number; waarde?: number }>> } | null;
 }
 
 /**
@@ -537,6 +584,7 @@ function aovFeiten(invoer: Pick<DiagnoseFeitInvoer, "productLabels" | "margeKlan
   const terugval = prijs.size < DREMPELS.aovMinProducten;
   uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: opOrder * DREMPELS.cpaBandOnderDeel, basis: terugval ? BASIS_CPA_BAND_ONDER_TERUGVAL : BASIS_CPA_BAND_ONDER });
   uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: opOrder * DREMPELS.cpaBandBovenDeel, basis: terugval ? BASIS_CPA_BAND_BOVEN_TERUGVAL : BASIS_CPA_BAND_BOVEN });
+  uit.push({ ...basis, periode: focus, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: opOrder * DREMPELS.cpaBandBovenDeel * (1 - DREMPELS.latBandMarge), basis: BASIS_LAT_BAND });
   return uit;
 }
 
@@ -982,6 +1030,138 @@ function pmaxKansEnMerkFeiten(inv: DiagnoseFeitInvoer): Feit[] {
   return uit;
 }
 
+// ── Jury maandrun 18 december 2026: rendement en aankopen ───────────────────
+
+/**
+ * Punt 4 (marginaal rendement): stegen de kosten van de focusmaand met meer dan DREMPELS.marginaalMinKostenStijging
+ * procent tegen de maand ervoor, dan de marginale ROAS (extra waarde gedeeld door extra kosten). En altijd break-even op
+ * ROAS: één gedeeld door de marge van de klant, anders de aanname (DREMPELS.margeAanname) met de onderkant van de band
+ * (MARGE_BAND_BOVEN). Puur.
+ */
+function rendementFeiten(rijen: readonly SegmentRij[], focus: string, margeKlant: number | null | undefined): Feit[] {
+  const uit: Feit[] = [];
+  const basis = { niveau: "account" as const, naam: "account", periode: focus, relatie: "waarde" as const, soort: "ratio" as const, metriek: "roas" as const };
+  const opgegeven = typeof margeKlant === "number" && margeKlant > 0 && margeKlant < 1;
+  if (opgegeven) uit.push({ ...basis, waarde: 1 / (margeKlant as number), basis: BASIS_BREAKEVEN_KLANT });
+  else {
+    uit.push({ ...basis, waarde: 1 / DREMPELS.margeAanname, basis: BASIS_BREAKEVEN_AANNAME });
+    uit.push({ ...basis, waarde: 1 / MARGE_BAND_BOVEN, basis: BASIS_BREAKEVEN_BAND_ONDER });
+  }
+  const som = (periode: string) => {
+    const acc = rijen.filter((r) => r.niveau === "account" && r.periode === periode);
+    return acc.length > 0 ? { kosten: acc.reduce((a, r) => a + r.kosten, 0), waarde: acc.reduce((a, r) => a + r.waarde, 0) } : null;
+  };
+  const nu = som(focus), vorige = som(maandPlus(focus, -1));
+  if (nu && vorige && vorige.kosten > 0 && nu.kosten > vorige.kosten * (1 + DREMPELS.marginaalMinKostenStijging / 100)) {
+    uit.push({ ...basis, waarde: (nu.waarde - vorige.waarde) / (nu.kosten - vorige.kosten), basis: BASIS_MARGINAAL_ROAS });
+  }
+  return uit;
+}
+
+/**
+ * Punt 6 (één waarheid over de meting, uit de tellingen): de aankopen in de kolom Conversies (acties met een
+ * verkoopcategorie), hun waarde, hun aandeel in de kolom en in de waarde, de ROAS en de kosten per aankoop; voor de
+ * focusmaand en dezelfde maand vorig jaar. Geen feiten zonder categorieën of zonder aankoopwaarde. Puur.
+ */
+/** De categorie per actie (op id en op naam), in hoofdletters. */
+function categorieOpzoeker(categorieen: readonly Rij[]): (r: Rij) => string {
+  const cat = new Map<string, string>();
+  for (const a of categorieen) {
+    const c = s(a.category).toUpperCase();
+    if (s(a.conversion_action_id)) cat.set(`id:${s(a.conversion_action_id)}`, c);
+    if (s(a.name)) cat.set(`naam:${s(a.name)}`, c);
+  }
+  return (r) => cat.get(`id:${s(r.conversion_action_id)}`) ?? cat.get(`naam:${s(r.conversion_action_name)}`) ?? "";
+}
+
+/** Per maand de aankopen (acties met een verkoopcategorie) en hun waarde, plus de hele kolom Conversies en de hele waarde. */
+export interface AankoopMaand { maand: string; aankopen: number; waarde: number; totaalConversies: number; totaalWaarde: number }
+
+/**
+ * Review van 19 december 2026 op punt 6: de aankopen per maand (één pas over de maandrijen van de acties), zodat het licht
+ * W bij een schone aankoopwaarde op de waarde PER AANKOOP rekent (de noemer zonder tussenstappen) in plaats van het licht
+ * te negeren. Leeg zonder categorieën. Oplopend op maand. Puur.
+ */
+export function aankoopMaandReeks(maanden: readonly Rij[] | null | undefined, categorieen: readonly Rij[] | null | undefined): AankoopMaand[] {
+  if (!maanden || maanden.length === 0 || !categorieen || categorieen.length === 0) return [];
+  const categorie = categorieOpzoeker(categorieen);
+  const per = new Map<string, AankoopMaand>();
+  for (const r of maanden) {
+    const maand = maandVan(r.month);
+    if (!/^\d{4}-\d{2}$/.test(maand)) continue;
+    const x = per.get(maand) ?? { maand, aankopen: 0, waarde: 0, totaalConversies: 0, totaalWaarde: 0 };
+    const rc = n(r.conversions), rw = n(r.conversions_value);
+    x.totaalConversies += rc; x.totaalWaarde += rw;
+    if (rc > 0 && VERKOOP_CATEGORIEEN.has(categorie(r))) { x.aankopen += rc; x.waarde += rw; }
+    per.set(maand, x);
+  }
+  return [...per.values()].sort((a, b) => a.maand.localeCompare(b.maand));
+}
+
+function aankoopFeiten(maanden: readonly Rij[], categorieen: readonly Rij[] | null | undefined, rijen: readonly SegmentRij[], focus: string): Feit[] {
+  if (!categorieen || categorieen.length === 0 || maanden.length === 0) return [];
+  const reeks = new Map(aankoopMaandReeks(maanden, categorieen).map((x) => [x.maand, x] as const));
+  const kostenIn = (periode: string) => rijen.filter((r) => r.niveau === "account" && r.periode === periode).reduce((a, r) => a + r.kosten, 0);
+  const uit: Feit[] = [];
+  for (const periode of [focus, maandPlus(focus, -12)]) {
+    const x = reeks.get(periode);
+    const c = x?.aankopen ?? 0, w = x?.waarde ?? 0, totC = x?.totaalConversies ?? 0, totW = x?.totaalWaarde ?? 0;
+    if (!(w > 0) || !(c > 0)) continue;
+    const kosten = kostenIn(periode);
+    const b = { niveau: "account" as const, naam: "account", periode };
+    uit.push({ ...b, soort: "aantal", metriek: "conversies", relatie: "waarde", waarde: Math.round(c * 100) / 100, basis: BASIS_AANKOPEN });
+    uit.push({ ...b, soort: "bedrag", metriek: "waarde", relatie: "waarde", waarde: Math.round(w * 100) / 100, basis: BASIS_AANKOOP_WAARDE });
+    if (totW > 0) uit.push({ ...b, soort: "percentage", metriek: "waarde", relatie: "aandeel", waarde: (w / totW) * 100, basis: BASIS_AANKOOP_AANDEEL_WAARDE });
+    if (totC > 0) uit.push({ ...b, soort: "percentage", metriek: "conversies", relatie: "aandeel", waarde: (c / totC) * 100, basis: BASIS_AANKOOP_AANDEEL_CONVERSIES });
+    if (kosten > 0) {
+      uit.push({ ...b, soort: "ratio", metriek: "roas", relatie: "waarde", waarde: w / kosten, basis: BASIS_AANKOOP_ROAS });
+      uit.push({ ...b, soort: "bedrag", metriek: "cpa", relatie: "waarde", waarde: kosten / c, basis: BASIS_AANKOOP_CPA });
+    }
+  }
+  // Review van 19 december 2026, punt 4: de marginale ROAS op de AANKOOPWAARDE (zelfde voorwaarde als op de hele waarde), voor
+  // een account waar de waarde ook leads of tussenstappen bevat: MR-01 rekent dan op verkopen, niet op de leadwaarde.
+  const nu = reeks.get(focus), vorige = reeks.get(maandPlus(focus, -1));
+  const kNu = kostenIn(focus), kVorige = kostenIn(maandPlus(focus, -1));
+  if (nu && vorige && nu.waarde > 0 && vorige.waarde > 0 && kVorige > 0 && kNu > kVorige * (1 + DREMPELS.marginaalMinKostenStijging / 100)) {
+    uit.push({ niveau: "account", naam: "account", periode: focus, relatie: "waarde", soort: "ratio", metriek: "roas", waarde: (nu.waarde - vorige.waarde) / (kNu - kVorige), basis: BASIS_MARGINAAL_ROAS_AANKOOP });
+  }
+  return uit;
+}
+
+/**
+ * De acties ZONDER aankoopcategorie die in de focusmaand conversies in de kolom Conversies hadden, op aantal (jury maandrun
+ * 18 december 2026, punt 6: "de kolom telt naast aankopen ook ..."). Leeg zonder categorieën. Puur.
+ */
+export function aankoopVervuilers(maanden: readonly Rij[] | null | undefined, categorieen: readonly Rij[] | null | undefined, focus: string): string[] {
+  if (!maanden || !categorieen || categorieen.length === 0) return [];
+  const categorie = categorieOpzoeker(categorieen);
+  const per = new Map<string, number>();
+  for (const r of maanden) {
+    if (maandVan(r.month) !== focus || !(n(r.conversions) > 0)) continue;
+    if (VERKOOP_CATEGORIEEN.has(categorie(r))) continue;
+    const naam = s(r.conversion_action_name) || s(r.conversion_action_id);
+    if (naam) per.set(naam, (per.get(naam) ?? 0) + n(r.conversions));
+  }
+  return [...per.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([x]) => x);
+}
+
+/**
+ * Punt 4 (waardebieden zonder doel): de ROAS per campagne per hele week van de focusmaand, uit de dagcijfers. Alleen
+ * campagnes en weken met kosten en een gemeten waarde (de dagrijen dragen conversions_value). Puur.
+ */
+function weekRoasFeiten(wc: DiagnoseFeitInvoer["weekCampagnes"], focus: string): Feit[] {
+  if (!wc) return [];
+  const uit: Feit[] = [];
+  for (const c of wc.campagnes) {
+    for (const w of wc.weken) {
+      const x = wc.nu.get(c)?.get(w);
+      if (!x || !(x.kosten > 0) || typeof x.waarde !== "number") continue;
+      const naam = weekNaam(w);
+      uit.push({ niveau: "week", naam, campagne: c, periode: focus, soort: "ratio", metriek: "roas", relatie: "waarde", waarde: x.waarde / x.kosten, basis: BASIS_WEEK_ROAS_CAMPAGNE });
+    }
+  }
+  return uit;
+}
 /** De afgeleide feiten van de diagnoselaag; een bron die ontbreekt, geeft geen feiten. */
 export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
   const campagnesVanType = (re: RegExp) => new Set(invoer.rijen.filter((r) => r.niveau === "campagne" && re.test(r.type ?? "")).map((r) => r.naam));
@@ -1005,5 +1185,9 @@ export function diagnoseFeitenUit(invoer: DiagnoseFeitInvoer): Feit[] {
     ...pmaxOverlapFeiten(invoer, campagnesVanType(/^SEARCH$/)),
     // Beslisbomen pakket 2 (vraag 15, 16).
     ...pmaxKansEnMerkFeiten(invoer),
+    // Jury maandrun 18 december 2026 (punten 4 en 6).
+    ...rendementFeiten(invoer.rijen, invoer.focusMaand, invoer.margeKlant),
+    ...aankoopFeiten(invoer.conversieactieMaanden ?? [], invoer.conversieactieCategorieen, invoer.rijen, invoer.focusMaand),
+    ...weekRoasFeiten(invoer.weekCampagnes ?? null, invoer.focusMaand),
   ];
 }

@@ -304,6 +304,17 @@ export async function computeAnalysisTargets(
 type AnalyseDoelen = NonNullable<Awaited<ReturnType<typeof computeAnalysisTargets>>>;
 
 /**
+ * Heeft de klant zelf een jaardoel voor conversies of omzet ingevoerd (kpi_targets: absoluut of als groei)? Review van 19
+ * december 2026, punt 3: dat is een doel van de klant, ook zonder CPA- of ROAS-doel; de opslag mag het maanddoel en het
+ * jaardoel dan niet wegpoetsen (zonderDoelZonderKlantdoel). Een schatting ("standaard") of geen doel telt niet. Puur.
+ */
+export function klantJaardoelIngevoerd(r: Pick<AnalyseDoelen, "forecast"> | null | undefined): boolean {
+  const h = r?.forecast.doelHerkomst;
+  const ingevoerd = (x: { soort: string } | undefined) => x?.soort === "absoluut" || x?.soort === "groei";
+  return !!h && (ingevoerd(h.conversions) || ingevoerd(h.revenue));
+}
+
+/**
  * Waarom er GEEN maandtargets zijn, als zin voor de prompt; null als er wel een doel is.
  *
  * Zonder doel voor conversies en omzet (vorig jaar niet volledig gemeten, geschatJaardoel) is elke
