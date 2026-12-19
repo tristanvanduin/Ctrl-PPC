@@ -116,8 +116,10 @@ import {
   leveringsStand, merkLek, merkLekTekst, seizoensZin, splitsVerwijderd, botsendZin, nietMerkZoekwoorden, nietMerkZin, type EigenZoekwoord,
 } from "./recente-stand";
 import { tijdzoneUitRun } from "@/lib/sync/nacht-tijdzone";
+import { type Wijziging, STILVAL_WIJZIGING_MARGE, STILVAL_WIJZIGING_MAX, gemistBijStilval, gemistZin, stilvalDiagnose } from "./stilval";
 import { LIJST_MIN_LEDEN, AANKOOP_TE_VEEL_FACTOR, dubbeleMatchParen, inDubbelPaar, zeldenVertoond, rsaKwaliteit, campagneLopen, herstarts, herstartKetens, opvolgerVan, korteProeven, catchCampagnes, zonderMerk, feedDuplicaten, verdachteAankoopacties, zoektermOverlap, lijstAanbod, vreemdeTermen, searchPmaxOverlap, budgetReeksen, splitsingen, BUDGET_INSTABIEL_DAGEN, HERSTART_MAX_MAANDEN, PROEF_MAX_MAANDEN, CATCH_MAX_KOSTENAANDEEL, CATCH_MIN_RANKVERLIES } from "./echte-toetsen";
-import type { CampagneLoop, LijstAanbod } from "./echte-toetsen";
+import type { CampagneLoop, LijstAanbod, RoasBreuk } from "./echte-toetsen";
+import { ketenTekst, leerfaseBijHerstart, roasBreukVan } from "./echte-toetsen";
 import {
   FEEDCODE_UITLEG, MERK_PMAX_KLEIN_AANDEEL, compact, MERK_PMAX_MAX_AANDEEL, OVERLAP_MAX_AANDEEL, eigenMerken, eindadressen, feedProblemenPerType, isHomepage,
   merkAandeelPmax, merkPositie, isMerkterm, beschrijvendeMerken, categorieWoorden, feedMerken, nergensPerMerk, plaatsingDomein, productOverlap, rommelSoort, spellingVarianten, zwaksteQsComponent, type MerkPerCampagne,
@@ -222,6 +224,15 @@ interface AccountContext {
    */
   leveringDagen?: DagRij[] | null;
   leveringTot?: string | null;
+  /**
+   * Jury 19 december 2026 (stilval.ts): ads_account_daily van dezelfde maand VORIG jaar als de lopende maand (het kantelpunt
+   * van #50), en bij een stilval de wijzigingsgeschiedenis (alle soorten) vanaf de laatste leverdag min twee dagen (#51). null
+   * of ontbrekend: niet gelezen (geen kantelpunt; de oude checklist in #51).
+   */
+  leveringDagenVorigJaar?: DagRij[] | null;
+  stilvalWijzigingen?: Wijziging[] | null;
+  /** ads_campaign_monthly over de twaalf maanden VOOR het venster (de ontleding van een ROAS-daling jaar op jaar, #50). */
+  campagneHistorieVorig?: Array<{ campaign_name: string; month: string; cost: number; conversions_value: number }> | null;
   campagneDagenLopend?: Array<{ date: string; campaign_name: string; cost: number | string | null }> | null;
   actieMaandLopend?: ActieMaandRij[] | null;
   campagneLopend?: Array<{ campaign_name: string; month: string; cost: number | string | null; conversions: number | string | null; conversions_value: number | string | null }> | null;
@@ -1040,6 +1051,7 @@ async function loadFromSupabase(
     regioRes, apparaatRes, pmaxTermRes, budgetNuRes, wijzigingRes,
     sterkteRes, rsaAssetRes,
     dagStandRes, accountDagRes, campagneDagRes, actieLopendRes, campagneTweeRes, tijdzoneRes,
+    accountDagVjRes, historieVorigRes,
   ] = await Promise.all([
     supabase.from("ads_campaign_metadata").select("*").eq("client_id", clientId),
     // Gepagineerd (11 december 2026): .limit(1000) gaf bij 1.092 zoekwoordrijen "1000 keywords", een afkapping
@@ -1109,7 +1121,7 @@ async function loadFromSupabase(
       .then((r) => ({ data: r.rijen, error: null }), (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) } })),
     // De recente stand (recente-stand.ts, jury 18 december 2026): vaste kleine lezingen per audit, zie de kop daar.
     supabase.from("google_dag_stand").select("tabel, tot, bijgewerkt_at").eq("client_id", clientId).in("tabel", ["ads_account_daily", "ads_campaign_daily"]).limit(10),
-    supabase.from("ads_account_daily").select("date, cost, impressions").eq("client_id", clientId).gte("date", dagenTerug(basis.vandaag, LEVERING_LEES_DAGEN + 3)).lte("date", basis.vandaag).order("date").limit(LEVERING_LEES_DAGEN + 10),
+    supabase.from("ads_account_daily").select("date, cost, impressions, conversions_value").eq("client_id", clientId).gte("date", dagenTerug(basis.vandaag, LEVERING_LEES_DAGEN + 3)).lte("date", basis.vandaag).order("date").limit(LEVERING_LEES_DAGEN + 10),
     alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_campaign_daily").select("date, campaign_name, cost").eq("client_id", clientId).gte("date", lopendeMaand(basis.vandaag)).lte("date", basis.vandaag).order("date").order("campaign_id").range(van, tot), "ads_campaign_daily", { max: 20_000 })
       .then((r) => ({ data: r.rijen, error: null, afgekapt: r.afgekapt }), (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) }, afgekapt: false })),
     alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_conversion_action_monthly").select("month, campaign_name, conversion_action_id, conversion_action_name, conversions, conversions_value, all_conversions").eq("client_id", clientId).eq("month", lopendeMaand(basis.vandaag)).order("campaign_id").order("conversion_action_id").range(van, tot), "ads_conversion_action_monthly", { max: 20_000 })
@@ -1121,6 +1133,12 @@ async function loadFromSupabase(
     // De tijdzone van het account (de rij van de maandlaag in sync_runs, `laag.tijdzone`) voor de laatste VOLLE dag: de vijf
     // nieuwste runs, ~1,3 kB elk.
     supabase.from("sync_runs").select("started_at, dataset_results").eq("client_id", clientId).order("started_at", { ascending: false }).limit(5),
+    // Jury 19 december 2026 (stilval.ts): dezelfde maand vorig jaar per dag (hoogstens 31 rijen), voor het kantelpunt van #50.
+    supabase.from("ads_account_daily").select("date, cost, conversions_value").eq("client_id", clientId).gte("date", maandenTerug(lopendeMaand(basis.vandaag), 12)).lte("date", dagenTerug(maandenTerug(lopendeMaand(basis.vandaag), 11), 1)).order("date").limit(40),
+    // De twaalf maanden vóór het venster per campagne (de ontleding van een ROAS-daling jaar op jaar, #50); gepagineerd op een
+    // unieke volgorde, een afgekapte lezing telt als niet gelezen.
+    alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_campaign_monthly").select("campaign_name, month, cost, conversions_value").eq("client_id", clientId).gte("month", maandenTerug(maand, 23)).lte("month", maandenTerug(maand, 12)).order("month").order("campaign_id").range(van, tot), "ads_campaign_monthly", { max: 20_000 })
+      .then((r) => ({ data: r.rijen, error: null, afgekapt: r.afgekapt }), (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) }, afgekapt: false })),
   ]);
   zetStatus(bronnen, "campagnes", campaignsRes);
   zetStatus(bronnen, "zoekwoorden", keywordsRes);
@@ -1197,6 +1215,21 @@ async function loadFromSupabase(
   // "niet gemeten", nooit "niets aan".
   const autoApply = await laadAutoApply(supabase, clientId, basis.vandaag);
 
+  // De levering en, ALLEEN bij een stilval, de wijzigingsgeschiedenis rond de laatste leverdag (stilval.ts, jury 19 december
+  // 2026): alle soorten wijzigingen vanaf die dag min STILVAL_WIJZIGING_MARGE dagen. Een gezond account leest niets extra.
+  const leveringTot = (() => {
+    if (dagStandRes.error) return null;
+    const st = ((dagStandRes.data ?? []) as Array<{ tabel?: string; tot?: string | null; bijgewerkt_at?: string | null }>).find((r) => r.tabel === "ads_account_daily");
+    const tz = tijdzoneRes.error ? null : ((tijdzoneRes.data ?? []) as Array<{ dataset_results?: unknown }>).map((r) => tijdzoneUitRun(r.dataset_results)).find((x) => !!x) ?? null;
+    return laatsteVolleDag(st?.tot ?? null, st?.bijgewerkt_at ?? null, tz, basis.vandaag);
+  })();
+  const leveringDagen = accountDagRes.error ? null : (accountDagRes.data ?? []) as unknown as DagRij[];
+  const stilNu = leveringDagen && leveringTot ? leveringsStand(leveringDagen, leveringTot)?.stil ?? null : null;
+  const stilvalWijzigingen: Wijziging[] | null = stilNu?.laatste
+    ? await Promise.resolve(supabase.from("ads_change_history").select("change_datetime, resource_type, change_type, campaign_name, client_type").eq("client_id", clientId).gte("change_datetime", dagenTerug(stilNu.laatste.datum, STILVAL_WIJZIGING_MARGE)).order("change_datetime", { ascending: false }).order("id", { ascending: false }).limit(STILVAL_WIJZIGING_MAX))
+      .then((r: { data: unknown[] | null; error: unknown }) => (r.error || (r.data ?? []).length >= STILVAL_WIJZIGING_MAX ? null : (r.data ?? []) as Wijziging[]), () => null)
+    : null;
+
   return {
     ...basis,
     dataSource: "supabase",
@@ -1231,13 +1264,11 @@ async function loadFromSupabase(
     pmaxZoektermen: pmaxTermRes.error || pmaxTermRes.afgekapt ? null : (pmaxTermRes.data ?? []) as unknown as NonNullable<AccountContext["pmaxZoektermen"]>,
     // De laatste VOLLE dag, niet google_dag_stand.tot zelf (de einddatum van de sync: een halve dag, of de dag na de
     // Amsterdamse datum; review 18 december 2026).
-    leveringTot: (() => {
-      if (dagStandRes.error) return null;
-      const st = ((dagStandRes.data ?? []) as Array<{ tabel?: string; tot?: string | null; bijgewerkt_at?: string | null }>).find((r) => r.tabel === "ads_account_daily");
-      const tz = tijdzoneRes.error ? null : ((tijdzoneRes.data ?? []) as Array<{ dataset_results?: unknown }>).map((r) => tijdzoneUitRun(r.dataset_results)).find((x) => !!x) ?? null;
-      return laatsteVolleDag(st?.tot ?? null, st?.bijgewerkt_at ?? null, tz, basis.vandaag);
-    })(),
-    leveringDagen: accountDagRes.error ? null : (accountDagRes.data ?? []) as unknown as DagRij[],
+    leveringTot,
+    leveringDagen,
+    leveringDagenVorigJaar: accountDagVjRes.error ? null : (accountDagVjRes.data ?? []) as unknown as DagRij[],
+    stilvalWijzigingen,
+    campagneHistorieVorig: historieVorigRes.error || historieVorigRes.afgekapt ? null : (historieVorigRes.data ?? []) as unknown as NonNullable<AccountContext["campagneHistorieVorig"]>,
     campagneDagenLopend: campagneDagRes.error || campagneDagRes.afgekapt ? null : (campagneDagRes.data ?? []) as unknown as NonNullable<AccountContext["campagneDagenLopend"]>,
     actieMaandLopend: actieLopendRes.error || actieLopendRes.afgekapt ? null : (actieLopendRes.data ?? []) as unknown as ActieMaandRij[],
     campagneLopend: campagneTweeRes.error || campagneTweeRes.afgekapt ? null : ((campagneTweeRes.data ?? []) as NonNullable<AccountContext["campagneLopend"]>).filter((r) => String(r.month).slice(0, 10) === lopendeMaand(basis.vandaag)),
@@ -1487,7 +1518,38 @@ function meetcontroleVan(ctx: AccountContext) {
     stilSinds: lev?.stil?.sinds ?? null,
   } : null;
   const campagnes = ctx.campagneVorigJaar ? { venster: ctx.campaignMonthly, vorigJaar: ctx.campagneVorigJaar } : null;
-  return meetcontrole(ctx.accountMaand, eind, isEcommerce(ctx), (n) => bedrag(ctx, n), perActie, { vandaag: ctx.vandaag, lopend, campagnes });
+  // Jury 19 december 2026: het kantelpunt (dagen met waarde, dezelfde maand vorig jaar), de ketens van #40 (een opvolger is niet
+  // "nieuw"), de twaalf maanden ervoor per campagne (de ontleding van een jaardaling) en de kosten per campagne (de importbreuk).
+  const lopendMet = lopend ? { ...lopend, dagen: ctx.leveringDagen ?? null, dagenVorigJaar: ctx.leveringDagenVorigJaar ?? null, normDag: lev?.normDag ?? null } : null;
+  const hist = ctx.campagneHistorie ?? [];
+  return meetcontrole(ctx.accountMaand, eind, isEcommerce(ctx), (n) => bedrag(ctx, n), perActie, {
+    vandaag: ctx.vandaag, lopend: lopendMet, campagnes,
+    ketens: herstartKetensVan(ctx).map((k) => k.map((l) => l.naam)),
+    campagnes12: hist.length > 0 ? { nu: hist, toen: ctx.campagneHistorieVorig ?? null } : null,
+    campagneKosten: hist.length > 0 ? hist : null,
+  });
+}
+
+/** Een meetbreuk telt voor een ROAS-vergelijking (#40) vanaf dit deel van de waarde over twaalf maanden. */
+export const MEETBREUK_ROAS_AANDEEL = 0.1;
+
+/**
+ * De maanden waarin de ROAS van het account door een meetbreuk verspringt (#40, jury 19 december 2026): een actie met minstens
+ * MEETBREUK_ROAS_AANDEEL van de waarde die begint, stopt of uit de kolom gaat (de eerste maand ná de verandering), geen micro-actie.
+ */
+function meetbreukMaanden(ctx: AccountContext): RoasBreuk[] {
+  return meetcontroleVan(ctx).meetbreuken
+    .filter((b) => b.soort !== "micro" && b.aandeelWaarde >= MEETBREUK_ROAS_AANDEEL)
+    .map(roasBreukVan)
+    .filter((x): x is RoasBreuk => !!x);
+}
+
+/** De herstartketens over de twaalf maanden van het venster (#40; echte-toetsen.ts), leeg zonder historie. */
+function herstartKetensVan(ctx: AccountContext): CampagneLoop[][] {
+  const maand = ctx.venster.maand;
+  const hist = ctx.campagneHistorie ?? [];
+  if (!maand || hist.length === 0) return [];
+  return herstartKetens(herstarts(campagneLopen(hist), maandenTerug(maand, 11), maand, feedMerkStand(ctx).naamWoorden));
 }
 
 /** De leveringsstand van het account (recente-stand.ts), of null als ads_account_daily of de stand niet gelezen is. */
@@ -3449,9 +3511,12 @@ const STATUSREDENEN: Record<string, { tekst: string; ernst: "ernstig" | "beperkt
   BUDGET_CONSTRAINED: { tekst: "beperkt door budget", ernst: "beperkt" },
   BIDDING_STRATEGY_LEARNING: { tekst: "biedstrategie in de leerfase", ernst: "info" },
   ONLEESBAAR: { tekst: "beperkt, maar de reden is niet leesbaar (Google gaf UNKNOWN): kijk de status in Google Ads na", ernst: "beperkt" },
+  BIEDSTRATEGIE_GEPAUZEERD: { tekst: "biedstrategie gepauzeerd (bidding_strategy_system_status PAUSED): Google biedt daar niet", ernst: "beperkt" },
 };
 /** Een campagne die beperkt is zonder leesbare reden (Google gaf alleen UNKNOWN of niets). */
 const REDEN_ONLEESBAAR = "ONLEESBAAR";
+/** Een lopende campagne waarvan de biedstrategie op PAUSED staat (bidding_strategy_system_status). */
+const BIED_PAUZE = "BIEDSTRATEGIE_GEPAUZEERD";
 const GEEN_REDEN = new Set(["UNKNOWN", "UNSPECIFIED", "CAMPAIGN_ENDED", "CAMPAIGN_PAUSED", "AD_GROUPS_PAUSED", "CAMPAIGN_REMOVED", "CAMPAIGN_PENDING"]);
 
 /**
@@ -3460,15 +3525,37 @@ const GEEN_REDEN = new Set(["UNKNOWN", "UNSPECIFIED", "CAMPAIGN_ENDED", "CAMPAIG
  * Voldoende. Zonder dagcijfers (niet gelezen) het oordeel op de status, zoals vóór 18 december 2026.
  */
 function gezondheidOordeel(ctx: AccountContext): Oordeel {
-  const basis = gezondheidOpStatus(ctx);
   const lev = leveringVan(ctx);
-  const zin = lev ? leveringZin(lev, (n) => (n < 10 ? bedragMetCenten(ctx, n) : bedrag(ctx, n))) : null;
+  const basis = gezondheidOpStatus(ctx, lev?.stil ?? null);
+  const geldKlein = (n: number) => (n < 10 ? bedragMetCenten(ctx, n) : bedrag(ctx, n));
+  // Wat de stilval kost en wat de wijzigingsgeschiedenis zegt (stilval.ts, jury 19 december 2026).
+  const gemist = lev?.stil ? gemistBijStilval(lev, stilvalMaatstaf(ctx, lev.stil.sinds)) : null;
+  const diagnose = lev?.stil ? stilvalDiagnose(lev, ctx.stilvalWijzigingen ?? null) : null;
+  const zin = lev ? leveringZin(lev, geldKlein, { gemist: gemist && lev ? gemistZin(gemist, lev, geldKlein) : null, diagnose: diagnose?.tekst ?? null }) : null;
   if (!lev || !zin || basis.score === "Niet beoordeeld" && basis.comments === "Geen lopende campagnes.") return basis;
   if (lev.stil) return { score: "Onvoldoende", comments: `${zin} ${basis.comments}`, confidence: "high" };
   return { score: basis.score === "Goed" ? "Voldoende" : basis.score, comments: `${zin} ${basis.comments}`, confidence: basis.confidence };
 }
 
-function gezondheidOpStatus(ctx: AccountContext): Oordeel {
+/**
+ * De maatstaf voor wat een stilval kost (stilval.ts): de ROAS van dezelfde maand VORIG jaar als de maand van de stilval (de
+ * seizoensnorm), met de waarde per dag van toen; zonder waarde (een leadaccount) de CPA van de venstermaand. Leeg als geen van
+ * beide te rekenen is.
+ */
+function stilvalMaatstaf(ctx: AccountContext, sinds: string): Parameters<typeof gemistBijStilval>[1] {
+  const maandVj = `${Number(sinds.slice(0, 4)) - 1}-${sinds.slice(5, 7)}-01`;
+  const rij = ctx.accountMaand.find((r) => r.month.slice(0, 10) === maandVj);
+  const kosten = Number(rij?.cost) || 0, waarde = Number(rij?.conversions_value) || 0;
+  const dagenInMaand = new Date(Date.UTC(Number(maandVj.slice(0, 4)), Number(maandVj.slice(5, 7)), 0)).getUTCDate();
+  if (isEcommerce(ctx) && kosten > 0 && waarde > 0) {
+    return { roas: { waarde: waarde / kosten, bron: maandNaam(maandVj) }, vorigJaarWaardePerDag: waarde / dagenInMaand };
+  }
+  const v = ctx.venster.maand ? ctx.accountMaand.find((r) => r.month.slice(0, 10) === ctx.venster.maand) : null;
+  const vk = Number(v?.cost) || 0, vc = Number(v?.conversions) || 0;
+  return vk > 0 && vc > 0 ? { cpa: { waarde: vk / vc, bron: ctx.venster.kort } } : {};
+}
+
+function gezondheidOpStatus(ctx: AccountContext, stil: Levering["stil"] = null): Oordeel {
   const lopend = actief(ctx).filter((c) => !["ENDED", "PAUSED", "REMOVED"].includes(String(c.primary_status ?? "").toUpperCase()));
   if (lopend.length === 0) return { score: "Niet beoordeeld", comments: "Geen lopende campagnes.", confidence: "low" };
   // Zonder migratie 135 (of vóór de eerste sync daarna) staat primary_status nergens: dan is er niets te beoordelen.
@@ -3489,6 +3576,21 @@ function gezondheidOpStatus(ctx: AccountContext): Oordeel {
       perReden.set(REDEN_ONLEESBAAR, [...(perReden.get(REDEN_ONLEESBAAR) ?? []), c.campaign_name]);
     }
   }
+  // De biedstatus PAUSED (bidding_strategy_system_status, jury 19 december 2026): Google biedt daar niet. Bij een account dat
+  // stilstaat eerder een gevolg dan de oorzaak (ook een beëindigde campagne staat zo), dus genoemd, niet als oorzaak; bij een
+  // account dat levert een beperking van die campagne.
+  const biedPauze = lopend.filter((c) => String(c.bidding_strategy_system_status ?? "").toUpperCase() === "PAUSED");
+  const pauzeZin = biedPauze.length > 0
+    ? ` De biedstrategie staat bij ${biedPauze.length === lopend.length ? `alle ${lopend.length}` : `${biedPauze.length} van de ${lopend.length}`} lopende campagnes op PAUSED (bidding_strategy_system_status: ${namenLijst(biedPauze.map((c) => c.campaign_name), 3)}): Google biedt daar nu niet. Bij een account dat helemaal stilstaat is dat eerder een gevolg dan de oorzaak; kijk het in Google Ads mee na.`
+    : "";
+  if (stil) {
+    // Nooit "geen beperkingen" naast een account dat niets levert (jury 19 december 2026).
+    const redenen = perReden.size === 0
+      ? `Google meldt bij de ${lopend.length} lopende campagnes geen beperking (primary_status_reasons leeg), terwijl ze sinds ${datumTekst(stil.sinds)} niets leveren: de status van de campagnes verklaart de stilval niet.`
+      : `Google meldt bij de lopende campagnes: ${[...perReden.entries()].map(([r, namen]) => `${(STATUSREDENEN[r] ?? { tekst: r.toLowerCase().replace(/_/g, " ") }).tekst} bij ${namen.length} campagne(s) (${namenLijst(namen, 3)})`).join("; ")}.`;
+    return { score: "Onvoldoende", comments: `${wanneer} ${redenen}${pauzeZin}`, confidence: "high" };
+  }
+  for (const c of biedPauze) perReden.set(BIED_PAUZE, [...(perReden.get(BIED_PAUZE) ?? []), c.campaign_name]);
   if (perReden.size === 0) return { score: "Goed", comments: `${wanneer} geen beperkingen op de ${lopend.length} lopende campagnes (primary_status_reasons).`, confidence: "high" };
   const budgetVerlies = new Map(ctx.impressionShare.filter((r) => (r.search_budget_lost_is ?? 0) > IS_LOSS_ALARM_PCT / 100).map((r) => [r.campaign_name, Math.round((r.search_budget_lost_is ?? 0) * 100)]));
   const regels = [...perReden.entries()]
@@ -4503,13 +4605,20 @@ const evaluators: Record<number, Evaluator> = {
         // Als keten, met de ROAS voor en na (jury 18 december 2026: een herbouw van meerdere PMax-campagnes, het grootste deel
         // van de jaarkosten, stond als één herstart van een kleine campagne).
         const ketens = herstartKetens(her);
-        const roas = (l: CampagneLoop) => (l.kosten > 0 && l.waarde > 0 ? `, ROAS ${formatRoas(l.waarde / l.kosten)}` : "");
-        const ketenTekst = (k: CampagneLoop[]) => k.map((l) => `${l.naam} (${maandBereik(l.eerste, l.laatste)}, ${bedrag(ctx, l.kosten)}${roas(l)})`).join(" naar ");
+        // De ROAS voor en na alleen aan DEZELFDE kant van een meetbreuk, en de leerfase-zin alleen bij slim bieden en een nieuwe
+        // campagne (jury 19 december 2026; echte-toetsen.ts, ketenTekst en leerfaseBijHerstart).
+        const breuken = meetbreukMaanden(ctx);
+        const ketenTekstVan = (k: CampagneLoop[]) => ketenTekst(k, hist, breuken, (n) => bedrag(ctx, n));
+        const meta = new Map([...(ctx.nietMeerIngeschakeld ?? []), ...ctx.campaigns].map((c) => [c.campaign_name, c]));
+        const leerfase = leerfaseBijHerstart(her, meta);
         const jaar = lopen.reduce((t, l) => t + l.kosten, 0);
         const inKeten = ketens.flat().reduce((t, l) => t + l.kosten, 0);
         const aandeel = jaar > 0 ? inKeten / jaar : 0;
         if (aandeel > HERSTART_ZWAAR_AANDEEL) signalen.push("herbouw", "herbouw_groot");
-        delen.push(`Opnieuw opgezet (zelfde type, bijna dezelfde naam of hetzelfde merk uit de feed, binnen ${HERSTART_MAX_MAANDEN} maanden): ${namenLijst(ketens.map(ketenTekst), 3)}. Samen ${Math.round(aandeel * 100)}% van de kosten over twaalf maanden. Een nieuwe campagne begint met een lege leerfase en zonder de historie van de oude; vergelijk het rendement voor en na, en pas een bestaande campagne liever aan dan haar opnieuw op te zetten.`);
+        const slot = leerfase
+          ? "Een nieuwe campagne met slim bieden begint met een lege leerfase en zonder de historie van de oude; vergelijk het rendement voor en na, en pas een bestaande campagne liever aan dan haar opnieuw op te zetten."
+          : "De opvolgers bieden niet slim of bestonden al vóór hun voorganger: geen lege leerfase. Vergelijk het rendement voor en na aan dezelfde kant van een meetbreuk.";
+        delen.push(`Opnieuw opgezet (zelfde type, bijna dezelfde naam of hetzelfde merk uit de feed, binnen ${HERSTART_MAX_MAANDEN} maanden): ${namenLijst(ketens.map(ketenTekstVan), 3)}. Samen ${Math.round(aandeel * 100)}% van de kosten over twaalf maanden. ${slot}`);
       }
       if (proeven.length >= 2) {
         signalen.push("proeven");

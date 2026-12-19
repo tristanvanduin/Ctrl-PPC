@@ -11,6 +11,8 @@
  */
 
 import { leesTekstLijst } from "./rsa";
+import { formatRoas } from "../forecast-format";
+import { maandBereik, maandNaam } from "./venster";
 import { eenBewerking, enkelvoud, MERK_VARIANT_MIN_LENGTE } from "./kansen";
 
 // ── #13: exact en phrase van hetzelfde zoekwoord in dezelfde advertentiegroep ──
@@ -303,6 +305,79 @@ export function herstartKetens(paren: ReadonlyArray<{ oud: CampagneLoop; nieuw: 
     ketens.push(keten);
   }
   return ketens.sort((a, b) => b[0].kosten - a[0].kosten);
+}
+
+/** Een meetbreuk die de ROAS laat verspringen: de eerste maand ná de verandering, en de zin waarom (#40). */
+export interface RoasBreuk { maand: string; tekst: string }
+
+function volgendeMaandVan(m: string): string {
+  const [j, mm] = m.slice(0, 7).split("-").map(Number);
+  const d = new Date(Date.UTC(j, mm, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+}
+function vorigeMaandVan(m: string): string {
+  const [j, mm] = m.slice(0, 7).split("-").map(Number);
+  const d = new Date(Date.UTC(j, mm - 2, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+}
+
+/**
+ * Een herstartketen als tekst, met de ROAS voor en na alleen aan DEZELFDE kant van een meetbreuk (jury 19 december 2026: een ROAS
+ * van bijna nul "naar" ruim 1 was een verkoopimport die halverwege de opvolger ging meetellen, geen herstart die werkte; vóór die
+ * maand haalde de opvolger ook bijna nul). Valt er een breuk binnen de keten, dan per schakel de ROAS over de maanden vóór de breuk, geen ROAS voor een schakel
+ * die pas na de breuk begon, en de reden erachter. Zonder breuk de ROAS over de hele schakel, zoals vóór 19 december. Puur.
+ */
+export function ketenTekst(
+  k: readonly CampagneLoop[],
+  historie: ReadonlyArray<{ campaign_name: string; month: string; cost: number | string; conversions_value?: number | string | null }>,
+  breuken: readonly RoasBreuk[],
+  geld: (n: number) => string,
+): string {
+  const roas = (kosten: number, waarde: number) => (kosten > 0 && waarde > 0 ? `, ROAS ${formatRoas(waarde / kosten)}` : "");
+  const heel = (l: CampagneLoop) => `${l.naam} (${maandBereik(l.eerste, l.laatste)}, ${geld(l.kosten)}${roas(l.kosten, l.waarde)})`;
+  if (k.length === 0) return "";
+  const breuk = [...breuken].sort((a, b) => a.maand.localeCompare(b.maand)).find((b) => b.maand > k[0].eerste && b.maand <= k[k.length - 1].laatste) ?? null;
+  if (!breuk) return k.map(heel).join(" naar ");
+  const schakel = (l: CampagneLoop) => {
+    if (l.laatste < breuk.maand) return heel(l);
+    let kosten = 0, waarde = 0;
+    for (const r of historie) {
+      if (r.campaign_name !== l.naam || String(r.month).slice(0, 10) >= breuk.maand) continue;
+      kosten += Number(r.cost) || 0;
+      waarde += Number(r.conversions_value) || 0;
+    }
+    const deel = l.eerste < breuk.maand && kosten > 0 && waarde > 0 ? `; ROAS ${formatRoas(waarde / kosten)} over ${maandBereik(l.eerste, vorigeMaandVan(breuk.maand))}` : "";
+    return `${l.naam} (${maandBereik(l.eerste, l.laatste)}, ${geld(l.kosten)}${deel})`;
+  };
+  return `${k.map(schakel).join(" naar ")} (de ROAS vanaf ${maandNaam(breuk.maand)} is niet te vergelijken met die ervoor: ${breuk.tekst})`;
+}
+
+/** Een meetbreuk (meetcontrole.ts) als RoasBreuk: begint, stopt of gaat uit de kolom; null zonder datum. Puur. */
+export function roasBreukVan(b: { naam: string; begint: string | null; stopt: string | null; uitKolom: string | null; aandeelWaarde: number }): RoasBreuk | null {
+  const pct = `${Math.round(b.aandeelWaarde * 100)}% van de waarde over twaalf maanden`;
+  if (b.begint) return { maand: b.begint, tekst: `'${b.naam}' telt pas vanaf ${maandNaam(b.begint)} (${pct})` };
+  if (b.stopt) return { maand: volgendeMaandVan(b.stopt), tekst: `'${b.naam}' telt na ${maandNaam(b.stopt)} niet meer (${pct})` };
+  if (b.uitKolom) return { maand: volgendeMaandVan(b.uitKolom), tekst: `'${b.naam}' staat na ${maandNaam(b.uitKolom)} niet meer in de conversiekolom (${pct})` };
+  return null;
+}
+
+/** Biedstrategieën die op conversies leren (slim bieden): een nieuwe campagne daarop begint met een lege leerfase (#40). */
+export const SLIM_BIEDEN: ReadonlySet<string> = new Set(["TARGET_ROAS", "TARGET_CPA", "MAXIMIZE_CONVERSIONS", "MAXIMIZE_CONVERSION_VALUE"]);
+
+/**
+ * Begint een opvolger met een lege leerfase? Alleen als hij slim biedt EN na de eerste maand van zijn voorganger is aangemaakt
+ * (jury 19 december 2026: "een nieuwe campagne begint met een lege leerfase" over een campagne uit 2022 op handmatige CPC, die
+ * na een pauze weer kosten kreeg). Een opvolger zonder bekende biedstrategie of startdatum telt niet. Puur.
+ */
+export function leerfaseBijHerstart(
+  paren: ReadonlyArray<{ oud: CampagneLoop; nieuw: CampagneLoop }>,
+  meta: ReadonlyMap<string, { bidding_strategy?: string | null; start_date_time?: string | null }>,
+): boolean {
+  return paren.some((h) => {
+    const c = meta.get(h.nieuw.naam);
+    const start = String(c?.start_date_time ?? "").slice(0, 10);
+    return !!c && SLIM_BIEDEN.has(String(c.bidding_strategy ?? "").toUpperCase()) && /^\d{4}-\d{2}-\d{2}$/.test(start) && start >= h.oud.eerste;
+  });
 }
 
 /** Hoogstens zoveel maanden met kosten, gestart en weer gestopt binnen de historie: een losse proef. */

@@ -100,6 +100,8 @@ export interface DagRij {
   date: string;
   cost: number | string | null;
   impressions?: number | string | null;
+  /** De conversiewaarde van die dag (het kantelpunt van #50, stilval.ts); ontbreekt in oudere aanroepen. */
+  conversions_value?: number | string | null;
 }
 
 export interface Leverdag {
@@ -216,9 +218,11 @@ const weekdag = (d: string) => WEEKDAG[new Date(`${d}T00:00:00Z`).getUTCDay()];
 
 /**
  * De zin over de levering voor #51 (en de verwijzing in #12), of null als het account gewoon levert. Met de stilval: sinds
- * wanneer niets, de laatste dag met kosten, en wat eerder al uitviel; zonder stilval alleen de losse uitvaldagen. Puur.
+ * wanneer niets, de laatste dag met kosten, en wat eerder al uitviel; zonder stilval alleen de losse uitvaldagen.
+ * `extra` (jury 19 december 2026, stilval.ts): wat de stilval per dag kost (`gemist`), en wat de wijzigingsgeschiedenis rond de
+ * laatste leverdag zegt (`diagnose`, met het advies dat daarbij hoort); zonder diagnose de algemene checklist. Puur.
  */
-export function leveringZin(l: Levering, geld: (n: number) => string): string | null {
+export function leveringZin(l: Levering, geld: (n: number) => string, extra: { gemist?: string | null; diagnose?: string | null } = {}): string | null {
   const uitvalTekst = l.uitval.length > 0
     ? `${l.stil ? "Eerder al " : ""}${l.uitval.length === 1 ? "een dag" : `${l.uitval.length} dagen`} zonder levering: ${l.uitval.slice(0, 3).map((u) => `${datumTekst(u.datum)} (${geld(u.kosten)} kosten, ${Math.round(u.vertoningen)} vertoningen, tegen normaal ${geld(u.norm)} op een ${weekdag(u.datum)})`).join(", ")}${l.uitval.length > 3 ? ` (+${l.uitval.length - 3} meer)` : ""}.`
     : "";
@@ -227,7 +231,9 @@ export function leveringZin(l: Levering, geld: (n: number) => string): string | 
   const laatste = s.laatste
     ? `De laatste dag met kosten was ${datumTekst(s.laatste.datum)} (${geld(s.laatste.kosten)}${s.laatste.norm > 0 ? `, ${Math.round((s.laatste.kosten / s.laatste.norm) * 100)}% van een normale ${weekdag(s.laatste.datum)}` : ""}); `
     : "";
-  return `Levering: het account levert niet meer. ${laatste}van ${datumTekst(s.sinds)} tot en met ${datumTekst(l.tot)} (de laatste volle dag in de sync) geen kosten en geen vertoningen, tegen normaal ${geld(l.normDag)} per dag. ${uitvalTekst}${uitvalTekst ? " " : ""}Controleer vandaag de betaling (facturering), de accountstatus en of de campagnes gepauzeerd zijn: zolang niets levert, zegt geen ander punt iets over het budget of het doel.`;
+  const gemist = extra.gemist ? `${extra.gemist} ` : "";
+  const advies = extra.diagnose ?? "Controleer vandaag de betaling (facturering), de accountstatus en of de campagnes gepauzeerd zijn: zolang niets levert, zegt geen ander punt iets over het budget of het doel.";
+  return `Levering: het account levert niet meer. ${laatste}van ${datumTekst(s.sinds)} tot en met ${datumTekst(l.tot)} (de laatste volle dag in de sync) geen kosten en geen vertoningen, tegen normaal ${geld(l.normDag)} per dag. ${gemist}${uitvalTekst}${uitvalTekst ? " " : ""}${advies}`;
 }
 
 /**
@@ -275,14 +281,20 @@ export interface CampagneMaand {
   campaign_name: string;
   cost: number | string | null;
   conversions_value: number | string | null;
+  /** De maand ("YYYY-MM-01"); nodig voor de laatste maand van een gestopte campagne (roasDalingOntleed). */
+  month?: string | null;
 }
 
 export interface MaandVergelijking {
   venster: { maand: string; c: MaandCijfers };
   vorigJaar: { maand: string; c: MaandCijfers } | null;
   vorigeMaand: { maand: string; c: MaandCijfers } | null;
-  /** `dagen`: de verstreken dagen t/m `tot`; `leverDagen`: daarvan de dagen met levering (kosten boven 0), of null als onbekend. */
-  lopend: { maand: string; c: MaandCijfers; tot: string; dagen: number; stilSinds: string | null; leverDagen?: number | null } | null;
+  /**
+   * `dagen`: de verstreken dagen t/m `tot`; `leverDagen`: daarvan de dagen met levering (kosten boven 0), of null als onbekend.
+   * `leverTot`: de laatste dag met levering (ligt die meer dan VERTRAGING_DAGEN voor `tot`, dan geen vertragingszin; jury 19
+   * december 2026). `kantel`: de zin over het kantelpunt (stilval.ts), of null.
+   */
+  lopend: { maand: string; c: MaandCijfers; tot: string; dagen: number; stilSinds: string | null; leverDagen?: number | null; leverTot?: string | null; kantel?: string | null } | null;
   lopendVorigJaar: { maand: string; c: MaandCijfers } | null;
   ecommerce: boolean;
   /** "per aankoop", "per conversie zonder micro-acties" of "per conversie". */
@@ -293,6 +305,8 @@ export interface MaandVergelijking {
   waardeAchteraf: boolean;
   campagnesVenster: readonly CampagneMaand[];
   campagnesVorigJaar: readonly CampagneMaand[];
+  /** De herstartketens van #40 (namen, oud naar nieuw): een opvolger is niet "nieuw" (jury 19 december 2026). */
+  ketens?: ReadonlyArray<readonly string[]>;
 }
 
 const hoofdletter = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -306,7 +320,7 @@ const pct = (r: number) => `${r >= 0 ? "+" : ""}${Math.round(r * 100)}%`;
  * ROAS onder MAAND_ROAS_FACTOR van vorig jaar bij meer dan MAAND_KOSTEN_STIJGING extra kosten; dan staan de campagnes erbij
  * die de verschuiving dragen (het grootste verlies aan waarde min kosten). Puur.
  */
-export function maandVergelijking(v: MaandVergelijking, geld: (n: number) => string): { tekst: string; daling: boolean; dragers: string[] } {
+export function maandVergelijking(v: MaandVergelijking, geld: (n: number) => string): { tekst: string; daling: boolean; kantel: boolean; dragers: string[] } {
   const vm = maandNaam(v.venster.maand);
   const deel = (c: MaandCijfers, metWaarde: boolean) => [
     `kosten ${geld(c.kosten)}`,
@@ -316,6 +330,7 @@ export function maandVergelijking(v: MaandVergelijking, geld: (n: number) => str
   ].filter(Boolean).join(", ");
   const zinnen: string[] = [`Recente stand: ${vm} ${deel(v.venster.c, true)}`];
   let daling = false;
+  let kantel = false;
   let dragers: string[] = [];
   if (v.vorigJaar) {
     const vj = v.vorigJaar.c;
@@ -342,51 +357,155 @@ export function maandVergelijking(v: MaandVergelijking, geld: (n: number) => str
     let lopend = `${hoofdletter(maandNaam(l.maand))} tot en met ${tot}: kosten ${geld(l.c.kosten)} (${geld(perDag)} per dag${metLevering ? ` met levering, ${l.leverDagen} van de ${l.dagen} dagen` : ""})${stil}`;
     if (v.ecommerce && !v.waardeAchteraf && roasVan(l.c) != null) {
       const norm = v.lopendVorigJaar && !v.nietVergelijkbaar ? roasVan(v.lopendVorigJaar.c) : null;
-      lopend += `, ROAS ${formatRoas(roasVan(l.c)!)}${norm != null ? ` tegen ${formatRoas(norm)} in heel ${maandNaam(v.lopendVorigJaar!.maand)} (de seizoensnorm)` : ""}; de laatste dagen missen nog conversies door de conversievertraging`;
+      // De vertragingszin alleen als de laatste leverdag dicht bij de sync ligt (jury 19 december 2026: ruim een week na de laatste
+      // leverdag "missen de laatste dagen nog conversies" verklaarde een ROAS die al vóór de stilval halveerde).
+      const vertraging = vertragingDichtbij(l.leverTot, l.tot)
+        ? "; de laatste dagen missen nog conversies door de conversievertraging"
+        : `; de laatste dag met levering (${datumTekst(l.leverTot!).replace(/ \d{4}$/, "")}) ligt ${dagenTussen(l.leverTot!, l.tot)} dagen voor de laatste dag in de sync, dus de conversievertraging speelt hier nauwelijks`;
+      lopend += `, ROAS ${formatRoas(roasVan(l.c)!)}${norm != null ? ` tegen ${formatRoas(norm)} in heel ${maandNaam(v.lopendVorigJaar!.maand)} (de seizoensnorm)` : ""}${vertraging}`;
     } else if (v.waardeAchteraf) {
       lopend += "; de waarde komt uit een import die achteraf binnenkomt, dus over de lopende maand is nog geen ROAS te zeggen";
     }
     tekst += ` ${lopend}.`;
+    if (l.kantel && v.ecommerce && !v.waardeAchteraf) {
+      tekst += ` ${l.kantel}`;
+      kantel = true;
+    }
   }
   if (daling) {
-    dragers = verschuivers(v.campagnesVenster, v.campagnesVorigJaar, 3, roasVan(v.vorigJaar!.c) ?? 0).map((d) => d.tekst(geld));
-    tekst += ` ${hoofdletter(vm)} haalde een ROAS ruim onder dezelfde maand vorig jaar bij meer kosten: een signaal over het rendement${dragers.length > 0 ? `; de verschuiving zit vooral in ${dragers.join("; ")}` : ""}.`;
+    const ds = verschuivers(v.campagnesVenster, v.campagnesVorigJaar, 3, roasVan(v.vorigJaar!.c) ?? 0, v.ketens ?? []);
+    dragers = ds.map((d) => d.tekst(geld));
+    // Elke campagne met verlies in de venstermaand (ROAS onder 1, jury 19 december 2026: een proefcampagne met ROAS onder 1 stond
+    // nergens), naast de dragers; een drager met verlies staat al met "(verlies)" in zijn eigen regel.
+    const verlies = campagnesMetVerlies(v.campagnesVenster, ds.flatMap((d) => d.namen));
+    const verliesZin = verlies.length > 0
+      ? `; met verlies in ${vm} (ROAS onder 1): ${verlies.slice(0, 3).map((x) => `${x.naam} (${geld(x.kosten)} kosten, ROAS ${formatRoas(x.waarde / x.kosten)})`).join("; ")}${verlies.length > 3 ? ` (+${verlies.length - 3} meer)` : ""}`
+      : "";
+    tekst += ` ${hoofdletter(vm)} haalde een ROAS ruim onder dezelfde maand vorig jaar bij meer kosten: een signaal over het rendement${dragers.length > 0 ? `; de verschuiving zit vooral in ${dragers.join("; ")}` : ""}${verliesZin}.`;
   }
-  return { tekst, daling, dragers };
+  return { tekst, daling, kantel, dragers };
+}
+
+/** Ligt de laatste leverdag hoogstens VERTRAGING_DAGEN (stilval.ts) voor `tot`, of is hij onbekend? Dan speelt de vertraging nog. */
+const VERTRAGING_DAGEN_LOPEND = 3;
+function vertragingDichtbij(leverTot: string | null | undefined, tot: string): boolean {
+  return !leverTot || dagenTussen(leverTot, tot) <= VERTRAGING_DAGEN_LOPEND;
+}
+
+function dagenTussen(van: string, tot: string): number {
+  return Math.round((Date.parse(`${tot.slice(0, 10)}T00:00:00Z`) - Date.parse(`${van.slice(0, 10)}T00:00:00Z`)) / 86_400_000);
+}
+
+/** Campagnes met verlies in een maand ziet de lezer vanaf dit deel van de kosten van die maand. */
+export const VERLIES_MIN_AANDEEL = 0.02;
+
+/** Campagnes met een ROAS onder 1 en minstens VERLIES_MIN_AANDEEL van de kosten, de duurste eerst, zonder `behalve`. Puur. */
+export function campagnesMetVerlies(rijen: readonly CampagneMaand[], behalve: readonly string[] = []): Array<{ naam: string; kosten: number; waarde: number }> {
+  const m = new Map<string, { kosten: number; waarde: number }>();
+  for (const r of rijen) {
+    const x = m.get(r.campaign_name) ?? { kosten: 0, waarde: 0 };
+    x.kosten += getal(r.cost); x.waarde += getal(r.conversions_value);
+    m.set(r.campaign_name, x);
+  }
+  const totaal = [...m.values()].reduce((t, x) => t + x.kosten, 0);
+  return [...m.entries()]
+    .filter(([naam, x]) => !behalve.includes(naam) && x.kosten > 0 && x.waarde / x.kosten < 1 && totaal > 0 && x.kosten / totaal >= VERLIES_MIN_AANDEEL)
+    .map(([naam, x]) => ({ naam, ...x }))
+    .sort((a, b) => b.kosten - a.kosten);
 }
 
 /**
- * De campagnes die een daling van de ROAS tussen twee maanden dragen: per campagne (op naam) haar waarde min haar kosten maal
- * `roasNorm` (de ROAS van het account in de oude maand), nu tegen toen. Een campagne die extra kosten maakt onder die ROAS,
- * drukt de ROAS van het account, ook als ze zelf winst maakt; een campagne die minder waarde haalt, ook. Het grootste
- * verlies eerst, met kosten en ROAS ervoor en erna (nieuw of gestopt als ze in een van beide ontbreekt). Puur.
+ * De campagnes die een daling van de ROAS tussen twee maanden (of twee periodes) dragen: per campagne (op naam) haar waarde min
+ * haar kosten maal `roasNorm` (de ROAS van het account in de oude periode), nu tegen toen. Een campagne die extra kosten maakt
+ * onder die ROAS, drukt de ROAS van het account, ook als ze zelf winst maakt; een campagne die minder waarde haalt, ook. Het
+ * grootste verlies eerst, met kosten en ROAS ervoor en erna (nieuw of gestopt als ze in een van beide ontbreekt).
+ *
+ * `ketens` (de herstartketens van #40, jury 19 december 2026): een campagne en haar opvolger(s) tellen als één lijn, zodat een
+ * opvolger niet "nieuw" heet en zijn voorganger niet "gestopt" (een PMax die een Smart Shopping-campagne opvolgde, stond als
+ * "nieuw", terwijl de lijn ruim een vijfde in ROAS zakte). "(verlies)" bij een ROAS onder 1 nu. Puur.
  */
-export function verschuivers(nu: readonly CampagneMaand[], toen: readonly CampagneMaand[], max: number, roasNorm: number): Array<{ naam: string; verschil: number; tekst: (geld: (n: number) => string) => string }> {
+export function verschuivers(
+  nu: readonly CampagneMaand[], toen: readonly CampagneMaand[], max: number, roasNorm: number, ketens: ReadonlyArray<readonly string[]> = [],
+): Array<{ naam: string; namen: string[]; verschil: number; gestopt: boolean; tekst: (geld: (n: number) => string) => string }> {
+  // Een campagne in een keten telt onder de sleutel van die keten.
+  const sleutelVan = new Map<string, string>();
+  ketens.forEach((k, i) => { for (const naam of k) if (!sleutelVan.has(naam)) sleutelVan.set(naam, `\u0000keten${i}`); });
+  const sleutel = (naam: string) => sleutelVan.get(naam) ?? naam;
   const som = (rs: readonly CampagneMaand[]) => {
-    const m = new Map<string, { kosten: number; waarde: number }>();
+    const m = new Map<string, { kosten: number; waarde: number; namen: Set<string> }>();
     for (const r of rs) {
-      const x = m.get(r.campaign_name) ?? { kosten: 0, waarde: 0 };
+      const k = sleutel(r.campaign_name);
+      const x = m.get(k) ?? { kosten: 0, waarde: 0, namen: new Set<string>() };
       x.kosten += getal(r.cost); x.waarde += getal(r.conversions_value);
-      m.set(r.campaign_name, x);
+      if (getal(r.cost) > 0 || getal(r.conversions_value) > 0) x.namen.add(r.campaign_name);
+      m.set(k, x);
     }
     return m;
   };
   const a = som(nu), b = som(toen);
-  const namen = new Set([...a.keys(), ...b.keys()]);
-  return [...namen].map((naam) => {
-    const n = a.get(naam) ?? { kosten: 0, waarde: 0 };
-    const t = b.get(naam) ?? { kosten: 0, waarde: 0 };
+  const sleutels = new Set([...a.keys(), ...b.keys()]);
+  const leeg = { kosten: 0, waarde: 0, namen: new Set<string>() };
+  return [...sleutels].map((k) => {
+    const n = a.get(k) ?? leeg;
+    const t = b.get(k) ?? leeg;
+    const keten = k.startsWith("\u0000keten") ? ketens[Number(k.slice(6))] : null;
+    // De leden van de lijn met kosten of waarde in een van beide, in de volgorde van de keten.
+    const leden = keten ? keten.filter((x) => n.namen.has(x) || t.namen.has(x)) : [k];
+    const naam = leden.length > 1 ? `${leden[0]} en opvolger ${leden.slice(1).join(" en ")}` : leden[0] ?? k;
     const verschil = (n.waarde - n.kosten * roasNorm) - (t.waarde - t.kosten * roasNorm);
     const r = (x: { kosten: number; waarde: number }) => (x.kosten > 0 ? formatRoas(x.waarde / x.kosten) : "n.v.t.");
+    const verlies = n.kosten > 0 && n.waarde / n.kosten < 1 ? " (verlies)" : "";
     return {
-      naam, verschil,
+      naam, namen: leden.length > 0 ? leden : [k], verschil, gestopt: t.kosten > 0 && n.kosten <= 0,
       tekst: (geld: (n: number) => string) => t.kosten <= 0
-        ? `${naam} (nieuw: ${geld(n.kosten)} kosten, ROAS ${r(n)})`
+        ? `${naam} (nieuw: ${geld(n.kosten)} kosten, ROAS ${r(n)}${verlies})`
         : n.kosten <= 0
           ? `${naam} (gestopt: was ${geld(t.kosten)} kosten, ROAS ${r(t)})`
-          : `${naam} (kosten ${geld(t.kosten)} naar ${geld(n.kosten)}, ROAS ${r(t)} naar ${r(n)})`,
+          : `${naam} (kosten ${geld(t.kosten)} naar ${geld(n.kosten)}, ROAS ${r(t)} naar ${r(n)}${verlies})`,
     };
   }).filter((x) => x.verschil < 0).sort((x, y) => x.verschil - y.verschil).slice(0, max);
+}
+
+/** Een gestopte campagne noemt de ontleding van de jaardaling vanaf dit deel van de kosten van het jaar ervoor. */
+export const GESTOPT_MIN_AANDEEL = 0.03;
+
+/**
+ * De ROAS-daling van twaalf maanden tegen de twaalf ervoor, ontleed (jury 19 december 2026: "Zoek de oorzaak in de mix" was
+ * huiswerk voor de klant): de drie campagnes (of lijnen, met de ketens van #40) met de grootste verandering in waarde min kosten
+ * maal de ROAS van vorig jaar, en de campagnes die in het jaar ervoor minstens GESTOPT_MIN_AANDEEL van de kosten hadden en nu geen
+ * kosten meer (met de laatste maand en hun ROAS: een gestopte campagne op de ROAS van het account verklaart de daling niet, maar
+ * hoort in het beeld van de mix). null zonder campagnes in een van beide jaren. Puur.
+ */
+export function roasDalingOntleed(
+  nu: readonly CampagneMaand[], toen: readonly CampagneMaand[], roasNorm: number, ketens: ReadonlyArray<readonly string[]>,
+  geld: (n: number) => string, o: { bereikToen: string },
+): string | null {
+  if (nu.length === 0 || toen.length === 0) return null;
+  // Gestopte campagnes apart, met hun laatste maand (verschuivers kent geen maanden).
+  const ds = verschuivers(nu, toen, Number.MAX_SAFE_INTEGER, roasNorm, ketens).filter((d) => !d.gestopt).slice(0, 3);
+  const inKeten = new Set(ketens.flat());
+  const kostenNu = new Map<string, number>();
+  for (const r of nu) kostenNu.set(r.campaign_name, (kostenNu.get(r.campaign_name) ?? 0) + getal(r.cost));
+  const toenPer = new Map<string, { kosten: number; waarde: number; laatste: string }>();
+  for (const r of toen) {
+    const x = toenPer.get(r.campaign_name) ?? { kosten: 0, waarde: 0, laatste: "" };
+    x.kosten += getal(r.cost); x.waarde += getal(r.conversions_value);
+    const m = String(r.month ?? "").slice(0, 10);
+    if (getal(r.cost) > 0 && m > x.laatste) x.laatste = m;
+    toenPer.set(r.campaign_name, x);
+  }
+  const totaalToen = [...toenPer.values()].reduce((t, x) => t + x.kosten, 0);
+  const alInDragers = new Set(ds.flatMap((d) => d.namen));
+  const gestopt = [...toenPer.entries()]
+    .filter(([naam, x]) => !inKeten.has(naam) && !alInDragers.has(naam) && !((kostenNu.get(naam) ?? 0) > 0) && totaalToen > 0 && x.kosten / totaalToen >= GESTOPT_MIN_AANDEEL)
+    .sort((x, y) => y[1].kosten - x[1].kosten);
+  if (ds.length === 0 && gestopt.length === 0) return null;
+  const delen: string[] = [];
+  if (ds.length > 0) delen.push(`De verschuiving zit vooral in ${ds.map((d) => d.tekst(geld)).join("; ")}`);
+  if (gestopt.length > 0) {
+    delen.push(`gestopt (in ${o.bereikToen} nog kosten, nu niet meer): ${gestopt.slice(0, 3).map(([naam, x]) => `${naam} (${x.laatste ? `laatste kosten ${maandNaam(x.laatste)}; ` : ""}${geld(x.kosten)} kosten, ROAS ${x.kosten > 0 ? formatRoas(x.waarde / x.kosten) : "n.v.t."})`).join("; ")}${gestopt.length > 3 ? ` (+${gestopt.length - 3} meer)` : ""}`);
+  }
+  return `${delen.join("; ")}.`;
 }
 
 // ── Seizoen voor #12 ────────────────────────────────────────────────────────

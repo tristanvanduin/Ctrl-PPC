@@ -886,7 +886,7 @@ export interface ImportBreuk {
   laatste: number;
   /** De verandering per uitgegeven bedrag (negatief). */
   perBedrag: number;
-  zuster: { naam: string; voor: number; na: number; perBedrag: number };
+  zuster: { naam: string; voor: number; na: number; perBedrag: number; id?: string };
 }
 
 /** Het kanaal van een actie uit naam, GA4-gebeurtenis en categorie: om een zusteractie te kiezen die hetzelfde meet. */
@@ -940,10 +940,87 @@ export function importBreuken(pa: PerActie, acties: readonly ActieInfo[], kosten
       const zPerBedrag = (z.na / kN) / (z.voor / kV) - 1;
       if (zPerBedrag <= perBedrag / 2) continue;
       if (!beste || perBedrag < beste.perBedrag) {
-        beste = { actieId: r.id, naam: r.naam, maand: v[i], voor: aV, na: aN, laatste: r.perMaand.get(eind)?.alle ?? 0, perBedrag, zuster: { naam: z.x.naam, voor: z.voor, na: z.na, perBedrag: zPerBedrag } };
+        beste = { actieId: r.id, naam: r.naam, maand: v[i], voor: aV, na: aN, laatste: r.perMaand.get(eind)?.alle ?? 0, perBedrag, zuster: { naam: z.x.naam, voor: z.voor, na: z.na, perBedrag: zPerBedrag, id: z.x.id } };
       }
     }
     if (beste) uit.push(beste);
   }
   return uit;
+}
+
+// ── De importbreuk per campagne (jury 19 december 2026) ──
+
+/** Een campagne telt mee in de ontleding vanaf zoveel conversies van de import in de twee maanden voor de breuk. */
+export const IMPORT_CAMPAGNE_MIN = 3;
+/** De zusteractie daalt in een campagne mee bij een daling van minstens dit deel. */
+export const ZUSTER_MEE_DREMPEL = 0.25;
+
+export interface ImportPerCampagne {
+  campagne: string;
+  importVoor: number;
+  importNa: number;
+  zusterVoor: number;
+  zusterNa: number;
+  kostenVoor: number;
+  kostenNa: number;
+  /** De import daalde in deze campagne met minstens IMPORT_BREUK_DREMPEL. */
+  importDaalt: boolean;
+  /** De zusteractie daalde mee (minstens ZUSTER_MEE_DREMPEL); false als ze daar niet meetbaar is (zusterVoor 0). */
+  zusterDaaltMee: boolean;
+}
+
+/**
+ * De importbreuk per campagne (jury 19 december 2026): op accountniveau halveerde een geïmporteerde belactie terwijl de
+ * GA4-belactie "stabiel in aantal" bleef, en de audit concludeerde "een haperende import, niet minder vraag". Per campagne daalde
+ * de GA4-actie in de grootste campagnes ook flink, en halveerden daar de kosten: deels vraag en budget, deels mogelijk de import.
+ * Per campagne met minstens IMPORT_CAMPAGNE_MIN conversies van de import in de twee maanden ervoor en kosten in beide periodes:
+ * de import en de zuster (all_conversions, anders conversions) in de twee maanden voor en na de breuk, en de kosten. De grootste
+ * campagnes eerst. Leeg zonder het id van de zuster. Puur.
+ */
+export function importPerCampagne(
+  b: ImportBreuk, rijen: readonly ActieMaandRij[], kosten: ReadonlyArray<{ campaign_name: string; month: string; cost: number | string | null }>,
+): ImportPerCampagne[] {
+  const zusterId = b.zuster.id;
+  if (!zusterId) return [];
+  const voorM = new Set([plusMaanden(b.maand, -2), plusMaanden(b.maand, -1)]);
+  const naM = new Set([b.maand, plusMaanden(b.maand, 1)]);
+  const kant = (m: string) => (voorM.has(m) ? "voor" : naM.has(m) ? "na" : null);
+  const per = new Map<string, { importVoor: number; importNa: number; zusterVoor: number; zusterNa: number; kostenVoor: number; kostenNa: number }>();
+  const leeg = () => ({ importVoor: 0, importNa: 0, zusterVoor: 0, zusterNa: 0, kostenVoor: 0, kostenNa: 0 });
+  for (const r of rijen) {
+    const k = kant(String(r.month).slice(0, 10));
+    const id = String(r.conversion_action_id);
+    if (!k || !r.campaign_name || (id !== b.actieId && id !== zusterId)) continue;
+    const x = per.get(r.campaign_name) ?? leeg();
+    const aantal = r.all_conversions != null ? n(r.all_conversions) : n(r.conversions);
+    if (id === b.actieId) { if (k === "voor") x.importVoor += aantal; else x.importNa += aantal; }
+    else if (k === "voor") x.zusterVoor += aantal; else x.zusterNa += aantal;
+    per.set(r.campaign_name, x);
+  }
+  for (const r of kosten) {
+    const k = kant(String(r.month).slice(0, 10));
+    const x = per.get(r.campaign_name);
+    if (!k || !x) continue;
+    if (k === "voor") x.kostenVoor += n(r.cost); else x.kostenNa += n(r.cost);
+  }
+  return [...per.entries()]
+    .filter(([, x]) => x.importVoor >= IMPORT_CAMPAGNE_MIN && x.kostenVoor > 0)
+    .map(([campagne, x]) => ({
+      campagne, ...x,
+      importDaalt: x.importNa / x.importVoor - 1 <= -IMPORT_BREUK_DREMPEL,
+      zusterDaaltMee: x.zusterVoor > 0 && x.zusterNa / x.zusterVoor - 1 <= -ZUSTER_MEE_DREMPEL,
+    }))
+    .sort((a, c) => c.importVoor - a.importVoor);
+}
+
+/**
+ * Is de importbreuk per campagne een HAPERENDE IMPORT? Alleen als de import in de meeste campagnes daalde EN de zuster daar in de
+ * meeste campagnes waar ze meetbaar is NIET meedaalde. null zonder campagne waar de zuster meetbaar is (dan niet te ontleden). Puur.
+ */
+export function importHapert(per: readonly ImportPerCampagne[]): boolean | null {
+  const meetbaar = per.filter((x) => x.zusterVoor > 0);
+  if (per.length === 0 || meetbaar.length === 0) return null;
+  const daalt = per.filter((x) => x.importDaalt).length;
+  const zonderMee = meetbaar.filter((x) => x.importDaalt && !x.zusterDaaltMee).length;
+  return daalt * 2 > per.length && zonderMee * 2 > meetbaar.length;
 }
