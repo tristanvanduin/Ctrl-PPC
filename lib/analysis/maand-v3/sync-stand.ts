@@ -22,6 +22,11 @@ export interface SyncStand {
   catalogus: Rij[] | null;
   advertentieStatus: Rij[] | null;
   pmaxAssetStatus: Rij[] | null;
+  /**
+   * De PMax-assets van de laatste schrijfactie, ook als approval_status leeg is (jury maandrun 19 december 2026, punt 8: stap 8
+   * en de assetdekking). pmaxAssetStatus blijft null zonder gevulde beoordeling (beleid, S-03); deze niet.
+   */
+  pmaxAssets: Rij[] | null;
   zoekwoordInventaris: Rij[] | null;
   doelgroeplijsten: Rij[] | null;
   /** ads_account_instellingen: één rij, of null. */
@@ -133,6 +138,7 @@ export async function laadSyncStand(
     catalogus: vers(catalogus, "opgehaald_op"),
     advertentieStatus: metGevuldeKolom(vers(advertentieStatus, "updated_at"), "approval_status"),
     pmaxAssetStatus: metGevuldeKolom(vers(pmaxAssetStatus, "synced_at"), "approval_status"),
+    pmaxAssets: vers(pmaxAssetStatus, "synced_at"),
     zoekwoordInventaris: vers(zoekwoordInventaris, "opgehaald_op"),
     doelgroeplijsten: vers(doelgroeplijsten, "opgehaald_op"),
     accountInstellingen: instellingenVers && instellingenVers.length > 0 ? instellingenVers[0] : null,

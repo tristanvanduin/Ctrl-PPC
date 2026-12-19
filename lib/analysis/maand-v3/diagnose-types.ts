@@ -33,7 +33,11 @@ export type DetectorNaam = "accounttype" | "meting" | "breuk" | "seizoen" | "mix
   | "autoapply"
   // Jury maandrun 18 december 2026 (detectoren-rendement.ts): het rendement van een opschaling (MR-01) en waardebieden
   // zonder doel (WD-01).
-  | "rendement";
+  | "rendement"
+  // Jury maandrun 19 december 2026, punt 8 (data-die-er-is.ts): Search zonder zichtbare doelgroeplijsten (R13-RLSA). Een eigen
+  // naam, niet "remarketing": de regel "afbouwen is nooit de enige remarketingactie" (format.ts, C3) hoort bij de opbouw van
+  // een remarketingcampagne, niet bij observatie op Search.
+  | "doelgroepen";
 
 export type DiagnoseUitkomst = "groen" | "oranje" | "rood" | "niet_beoordeeld";
 

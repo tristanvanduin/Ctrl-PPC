@@ -566,6 +566,43 @@ export async function laadRsaAssets(supabase: SupabaseClient, clientId: string, 
 }
 
 /**
+ * De assetgroepen van Performance Max per maand van van t/m tot (ads_asset_group_performance_monthly; jury maandrun 19
+ * december 2026, punt 8: stap 8 had 0 tokens bij een PMax-account met tientallen rijen assetgroepen). Eén rij per groep per maand,
+ * dus klein; begrensd op MAX_RIJEN_MAANDBRON met een unieke volgorde.
+ */
+export async function laadAssetgroepen(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_asset_group_performance_monthly").select("id, month, campaign_id, campaign_name, asset_group_id, asset_group_name, asset_group_status, impressions, clicks, cost, conversions, conversions_value").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month", { ascending: false }).order("id").range(a, b),
+    "ads_asset_group_performance_monthly",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/**
+ * Voor de stille verkoopacties (data-die-er-is.ts, jury maandrun 19 december 2026, punt 8): welke van `ids` hebben een rij in
+ * ads_conversion_action_monthly vanaf `van`, en de eerste maand van die tabel voor de klant. Twee begrensde SELECTs (de
+ * kandidaten zijn hoogstens STIL_MAX_KANDIDATEN; per kandidaat is één rij genoeg). Null bij een leesfout: dan is geen
+ * enkele actie stil (nooit een gok).
+ */
+export const ACTIE_RIJEN_SINDS_MAX = 5000;
+export async function laadActieRijenSinds(supabase: SupabaseClient, clientId: string, ids: readonly string[], van: string): Promise<{ metRijen: Set<string>; eersteMaand: string | null } | null> {
+  if (ids.length === 0) return { metRijen: new Set(), eersteMaand: null };
+  const [rijen, eerste] = await Promise.all([
+    supabase.from("ads_conversion_action_monthly").select("conversion_action_id").eq("client_id", clientId).in("conversion_action_id", [...ids]).gte("month", van).limit(ACTIE_RIJEN_SINDS_MAX),
+    supabase.from("ads_conversion_action_monthly").select("month").eq("client_id", clientId).order("month", { ascending: true }).limit(1),
+  ]);
+  if (rijen.error || eerste.error) return null;
+  // Op het plafond is niet te zeggen welke kandidaat GEEN rij had (de rest kan achter de grens liggen): niet getoetst, dus
+  // geen enkele stille actie, nooit een gok.
+  if ((rijen.data ?? []).length >= ACTIE_RIJEN_SINDS_MAX) return null;
+  return {
+    metRijen: new Set(((rijen.data ?? []) as Rij[]).map((r) => String(r.conversion_action_id ?? "").trim()).filter(Boolean)),
+    eersteMaand: ((eerste.data ?? []) as Rij[]).map((r) => String(r.month ?? "").slice(0, 7))[0] ?? null,
+  };
+}
+
+/**
  * De apparaten PER CAMPAGNE (level = 'campaign') van van t/m tot. De tegenhanger van laadApparatenAccount: tel deze
  * twee nooit bij elkaar op (dan staat het account er twee keer in). Nieuwste maand eerst, zoals de plaatsingen.
  */

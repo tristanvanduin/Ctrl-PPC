@@ -287,7 +287,7 @@ async function main(): Promise<void> {
   {
     const route = lees("app/api/analysis/monthly/route.ts");
     const poort = route.indexOf("poortVoorAnalyse(enrichment.volledigheid, triggeredBy)");
-    const skip7 = route.indexOf("if (isData.length === 0 && keywordData.length === 0 && searchData.length === 0) {");
+    const skip7 = route.indexOf("if (isData.length === 0 && keywordData.length === 0 && searchData.length === 0 && !pmaxA3Sectie) {");
     const live = route.indexOf("await zoektermenJaarOpJaar(supabase, clientId, analysisMonth,");
     const stap7 = route.indexOf("await runSplitSearchTermStep(`Analyseer de vraag- en zoektermdiagnose");
     check("de maandroute leest de zoektermen van vorig jaar LUI: na de poort, in de tak waar stap 7 draait, vlak ervoor",

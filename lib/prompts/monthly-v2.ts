@@ -112,7 +112,7 @@ Analyseer per asset TYPE en vergelijk de maanden die in de tabel staan; er zijn 
 FORMAT Audience:
 "[Audience segment X] presteert [bovengemiddeld/ondergemiddeld] afgelopen maand, waarbij [KPI A] en [KPI B] [werkelijk %] [hoger/lager] liggen dan het gemiddelde {- in [vorige maand] was [KPI A] [waarde]} - de doelgroeptabel dekt [X]% van de kosten van [campagne] in [maand]"
 
-Herhaal voor elk audience type. Als geen data beschikbaar: schrijf alleen "Audience data niet beschikbaar." en de standaard actie.
+Herhaal voor elk audience type. Staat er een blok "Doelgroeplijsten in het account" maar geen doelgroeptabel: beschrijf het aanbod en schrijf dat er geen cijfers per doelgroep zijn, nooit "niet beschikbaar". Alleen als er ook geen lijsten zijn: schrijf alleen "Audience data niet beschikbaar." en de standaard actie.
 
 FORMAT Geografisch:
 "Binnen [Campagne X] presteert [Geografisch gebied Y] [bovengemiddeld/ondergemiddeld] afgelopen maand - dit blijkt uit [KPI A] ([werkelijk %] [bovengemiddeld/ondergemiddeld]), [KPI B] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) en [KPI C] ([werkelijk %] [bovengemiddeld/ondergemiddeld]) {- in [vorige maand] was [KPI A] [waarde]}."
@@ -475,7 +475,9 @@ Open expliciet met een verwijzing naar de patronen uit keyword- en productanalys
 ${MONTHLY_CREATIVE_INSTRUCTION}
 
 ### Extra v2 instructie
-Voer zowel asset- als ad-copy analyse uit over 14d / 30d / 60d / 90d. Open expliciet met een verwijzing naar stap 7.`),
+Voer zowel asset- als ad-copy analyse uit over 14d / 30d / 60d / 90d. Open expliciet met een verwijzing naar stap 7.
+Staat er een blok "Performance Max: assetgroepen": vergelijk de assetgroepen binnen dezelfde campagne op ROAS en kosten, en
+noem de assetdekking per groep (tekorten onder het minimum, geen eigen video). Schrijf dan niet dat creatieve data ontbreekt.`),
   // F4 fase4: stap 9 ("Doelgroep- & Geosegmenten") bundelt oud 9 (Audience) + 11 (Geo) -- beide
   // zijn segmentanalyses met dezelfde vorm (per segment ROAS/CPA/CVR/spend-share, alleen
   // significante uitschieters), dus in één call.
@@ -498,8 +500,10 @@ Als een dimensie geen materieel signaal geeft, zeg dat expliciet en ga door naar
 3. Valideer trends over 3 maanden.
 4. Cross-reference naar eerdere bevindingen: welke audience-groepen versterken of ontkrachten de hoofdthread?
 
-Als audience-data volledig ontbreekt: schrijf EXACT "Niveau 1 (Audience): data niet beschikbaar."
-in 1 zin en ga door naar Niveau 2 -- dit is nooit een reden om Niveau 2 over te slaan.
+Staat er een blok "Doelgroeplijsten in het account" (het aanbod aan lijsten) maar geen doelgroeptabel: beoordeel het
+aanbod, zeg dat er geen cijfers per doelgroep zijn, en schrijf NIET dat doelgroepdata ontbreekt of niet beschikbaar is.
+Als audience-data volledig ontbreekt (geen doelgroeptabel en geen blok met lijsten): schrijf EXACT "Niveau 1 (Audience):
+data niet beschikbaar." in 1 zin en ga door naar Niveau 2 -- dit is nooit een reden om Niveau 2 over te slaan.
 
 ---
 

@@ -27,8 +27,12 @@ import {
   doelenMetAanname,
   onbekendDoelenBlok,
 } from "@/lib/prompts/monthly-v2";
-import { bouwFeitenblad } from "@/lib/analysis/maand-v3/feitenblad";
+import { bouwFeitenblad, maandTekst } from "@/lib/analysis/maand-v3/feitenblad";
 import { laadSyncStand } from "@/lib/analysis/maand-v3/sync-stand";
+import {
+  ac22Teksten, assetgroepenSectie, doelgroeplijstenSectie, eersteMaand, nietBeschikbaarMaarWelRijen, pmaxTermStand, pmaxZoektermenSectie, stilleKandidaten,
+  stilleVerkoopacties, telDoelgroeplijsten,
+} from "@/lib/analysis/maand-v3/data-die-er-is";
 import { markeerGetargeteLijsten, pmaxKostenOverlap } from "@/lib/analysis/maand-v3/diagnose-feiten";
 import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stand";
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
@@ -130,7 +134,7 @@ import {
 } from "@/lib/analysis/product-context";
 import { syncMerchantProductSnapshots, type MerchantSyncResult } from "@/lib/api/merchant-products";
 import { parseCheckpointOutput, type CheckpointOutput } from "@/lib/schema/monthly-pipeline-schema";
-import { buildMonthlyQualityGate, dekkingsRegel, validateMonthlyAcceptance } from "@/lib/analysis/monthly-acceptance";
+import { buildMonthlyQualityGate, dekkingsRegel, GEEN_DATA_MODEL, validateMonthlyAcceptance } from "@/lib/analysis/monthly-acceptance";
 import { validateStepOutput, type StepValidationResult, type StepPurityRule } from "@/lib/analysis/step-validator";
 import { buildCanonicalMetricMap, validateFindingClaims, type CanonicalMetricMap } from "@/lib/analysis/claim-consistency";
 import {
@@ -169,7 +173,7 @@ import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen, haalBreuktaalWeg, breuktaalWegMelding, breukInModelvelden, breukModelveldenMelding, geblokkeerdeTekst } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadActieMaandenEerder, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadNetwerkenMaanden, netwerkRijenVoorPrompt, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadActieMaandenEerder, laadActieRijenSinds, laadAssetgroepen, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadNetwerkenMaanden, netwerkRijenVoorPrompt, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { apparatenPerCampagneSectie, feedKoppelingSectie, plaatsingenSectie, rsaAssetsSectie } from "@/lib/analysis/maand-v3/bronnen-blokken";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, batchWekenVan, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
@@ -383,6 +387,9 @@ export function buildCoverageDimensionAvailability(input: {
   scheduleData: Record<string, unknown>[];
   enrichment: { dimensionProfile?: { dimensions: Map<string, { isAvailable?: boolean }> } | null };
   preparedContext?: AnalysisPreparedContextRow | null;
+  /** Jury maandrun 19 december 2026, punt 8: de PMax-assetgroepen en -assets (stap 8) en de doelgroeplijsten (stap 9). */
+  assetgroepData?: Record<string, unknown>[];
+  doelgroeplijstData?: Record<string, unknown>[];
 }): Partial<Record<CoverageDimension, boolean>> {
   const preparedCampaignFacts = input.preparedContext?.comparison_facts_campaigns ?? [];
   const preparedAdgroupFacts = input.preparedContext?.comparison_facts_adgroups ?? [];
@@ -393,8 +400,8 @@ export function buildCoverageDimensionAvailability(input: {
     adgroup: input.adgroupData.length > 0 || preparedAdgroupFacts.length > 0,
     competitor: input.isData.length > 0,
     search_term: input.searchData.length > 0,
-    creative: input.creativeData.length > 0,
-    audience: input.audienceData.length > 0,
+    creative: input.creativeData.length > 0 || (input.assetgroepData?.length ?? 0) > 0,
+    audience: input.audienceData.length > 0 || (input.doelgroeplijstData?.length ?? 0) > 0,
     device: input.deviceData.length > 0,
     geography: input.countryData.length > 0,
     network: input.networkData.length > 0,
@@ -2212,6 +2219,10 @@ async function postAnalyse(request: NextRequest) {
 
     // Nieuw: de PMax-zoekcategorieën. Faalt deze query, dan blijft de lijst leeg en zegt de
     // kannibalisatie-check dat er iets ontbreekt -- geen reden om de hele analyse te laten vallen.
+    // Jury maandrun 19 december 2026, punt 8 (data-die-er-is.ts): de assetgroepen van Performance Max voor stap 8, de focusmaand
+    // en de maand ervoor (één rij per groep per maand; begrensd). Een leesfout is "geen assetgroepen" met een logregel.
+    const assetgroepRes = await laadAssetgroepen(supabase, clientId, `${prevMonth}-01`, periodEnd)
+      .catch((e: unknown) => { logger.warn("[monthly] assetgroepen niet geladen; stap 8 ziet alleen de advertenties", { clientId, fout: e instanceof Error ? e.message : String(e) }); return { data: [] as Record<string, unknown>[], afgekapt: false }; });
     const pmaxCatsRes = await supabase
       .from("ads_pmax_search_categories")
       .select("category_label")
@@ -2358,6 +2369,18 @@ async function postAnalyse(request: NextRequest) {
     const apparaatCampagneData = apparaatCampagneRes.data ?? [];
     const plaatsingData = plaatsingRes.data ?? [];
     const rsaAssetData = rsaAssetRes.data ?? [];
+    // Jury maandrun 19 december 2026, punt 8 (data-die-er-is.ts): de data die er is, ook gebruiken. De assetgroepen en de
+    // PMax-assets (stap 8), de doelgroeplijsten (stap 9, het aanbod en R13-RLSA) en de PMax-zoektermen van de focusmaand
+    // (A3), met de kosten van de PMax-campagnes in die maand voor de dekking van de termen.
+    const assetgroepData = assetgroepRes.data;
+    const pmaxAssetData = syncStand.pmaxAssets ?? [];
+    const doelgroeplijstData = syncStand.doelgroeplijsten ?? [];
+    const pmaxNamen = new Set((campaignMetaData as Record<string, unknown>[]).filter((m) => String(m.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX")).map((m) => String(m.campaign_name ?? "")));
+    const pmaxKostenFocus = (campaignData as Record<string, unknown>[])
+      .filter((r) => String(r.month ?? "").slice(0, 7) === analysisMonth && (pmaxNamen.has(String(r.campaign_name ?? "")) || String(r.campaign_type ?? "").toUpperCase().includes("PERFORMANCE_MAX")))
+      .reduce((som, r) => som + (Number(r.cost) || 0), 0);
+    const pmaxZoektermData = (syncStand.pmaxZoektermen ?? []).filter((r) => String(r.month ?? "").slice(0, 7) === analysisMonth);
+    const pmaxStand = pmaxTermStand(pmaxZoektermData, analysisMonth, pmaxKostenFocus);
     const countryData = countryRes.data ?? [];
     // De regio's binnen het land (jury maandrun 11 december 2026, fout h): stap 9 en het feitenblad. Een ontbrekende tabel
     // of een fout is "geen regio's", geen afgebroken run.
@@ -2496,6 +2519,17 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     // De twaalf maanden vóór het venster van de conversieacties, alleen voor "erbij gekomen" of "weer meegeteld" (review 17
     // december 2026, definitieBreuken). Null bij een leesfout: dan het woord zoals zonder deze rijen.
     const actieMaandenEerder = await laadActieMaandenEerder(supabase, clientId, monthsAgo(25), monthsAgo(14));
+    // Jury maandrun 19 december 2026, punt 8 (data-die-er-is.ts): verkoop- en leadacties die aan staan, niet meetellen en
+    // in de geladen maanden geen conversie hadden; een tweede, begrensde SELECT kijkt of ze in de 24 maanden ervoor een rij
+    // hadden. "Sinds" is de eerste maand die echt gelezen is (de tabel of het venster, de laatste van de twee). Een
+    // leesfout: geen stille acties (null), nooit een gok.
+    const stilKandidaten = stilleKandidaten(conversieRes.acties, conversieRes.maanden);
+    const stilRijen = stilKandidaten.length > 0
+      ? await laadActieRijenSinds(supabase, clientId, stilKandidaten.map((a) => String(a.conversion_action_id ?? "")), monthsAgo(25))
+        .catch((e: unknown) => { logger.warn("[monthly] stille conversieacties niet te toetsen", { clientId, fout: e instanceof Error ? e.message : String(e) }); return null; })
+      : null;
+    const stilSinds = stilRijen ? [stilRijen.eersteMaand, eersteMaand([{ month: monthsAgo(25) }])].filter((m): m is string => !!m).sort().at(-1) ?? null : null;
+    const stilleStand = stilRijen && stilSinds ? { acties: stilleVerkoopacties(stilKandidaten, stilRijen.metRijen), sinds: stilSinds } : null;
     const batchWeken = await laadAccountWeken(supabase, clientId, batchWekenVan(analysisMonth), analyseNu().toISOString().slice(0, 10)).catch(leesFout("accountweken voor de batchtoets"));
     // C5: de custom labels over alle productrijen. Een leesfout maakt het labelfeit onbekend, geen fout van de run.
     const labelRes = await laadProductLabels(supabase, clientId, monthsAgo(3), periodEnd).catch((e: unknown) => {
@@ -2656,6 +2690,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       // Beslisbomen (eigenaar, vraag 4): gebruiken alle campagnes dezelfde conversieacties? Null zonder migratie 127.
       conversieactieMaanden: conversieRes.maanden ?? null,
       conversieactieMaandenEerder: actieMaandenEerder,
+      stilleVerkoopacties: stilleStand,
       // Jury 17 december: de categorie per actie (verkoop of lead) en het terugkijkvenster; de weken voor de batchimport.
       conversieactieCategorieen: conversieRes.acties ?? null,
       accountWeken: batchWeken.data as Record<string, unknown>[],
@@ -2986,6 +3021,9 @@ ${runningContext}`,
       // Stap 12 draait ook met alleen plaatsingen: de beschikbaarheid moet ze kennen (review 16 december 2026).
       placementData: plaatsingData as Record<string, unknown>[],
       rsaAssetData: rsaAssetData as Record<string, unknown>[],
+      // Jury maandrun 19 december 2026, punt 8: de stapbeschikbaarheid kent de PMax-assetgroepen, de assets, de lijsten en de
+      // PMax-zoektermen; anders zei de prompt "Creative data niet beschikbaar" bij een PMax-account met tientallen assetgroeprijen.
+      assetgroepData, pmaxAssetData, doelgroeplijstData, pmaxZoektermData,
       goalsSection,
       accountType,
       targetResult,
@@ -3023,6 +3061,7 @@ ${runningContext}`,
         searchTermData: searchData,
         placementData: plaatsingData,
         rsaAssetData,
+        assetgroepData, pmaxAssetData, doelgroeplijstData, pmaxZoektermData,
       })).map((entry) => [entry.step, entry])
     );
 
@@ -3759,7 +3798,10 @@ ${toPromptTable(duursteRijen(productData as Record<string, unknown>[], MAX_PRODU
     // leeg zijn is er een harde skip (zelfde patroon als stap 3/9/6). Checkpoint B vervalt --
     // zijn consolidatiewerk (over precies deze vier oude stappen) zit nu al in stap 7 zelf, op
     // dezelfde manier als Checkpoint A verviel na het bundelen van stap 1-3.
-    if (isData.length === 0 && keywordData.length === 0 && searchData.length === 0) {
+    // Jury maandrun 19 december 2026, punt 8: A3 ook uit de PMax-zoektermen (data-die-er-is.ts). Een account met alleen
+    // Performance Max had geen Search-termen, en stap 7 schreef "Wasteful Spend 0" terwijl de PMax-termen er stonden.
+    const pmaxA3Sectie = pmaxZoektermenSectie(pmaxStand, { searchVerspilling: searchData.length > 0, valuta: valuta ?? undefined });
+    if (isData.length === 0 && keywordData.length === 0 && searchData.length === 0 && !pmaxA3Sectie) {
       await pushNoDataFallbackStep(buildStepNoDataFallback({
         stepNumber: 7,
         stepName: "Demand & Search Intelligence",
@@ -3808,8 +3850,8 @@ ${rangordeRegel(zonderConversies)}
 ## Wasteful Search Terms in ${analysisMonth} (top ${Math.min(30, searchData.length)} op kosten, 0 conversies)
 \`\`\`
 ${zoektermTabel(verspildeTermen)}
-\`\`\``
-        : `## NIVEAU A3 DATA — Search Terms\n\nEr zijn geen wasteful search terms gevonden. Noteer dit als potentieel positief signaal, maar benoem ook dat de afwezigheid van wasteful termen geen bewijs is dat routing goed staat.`;
+\`\`\`${pmaxA3Sectie ? `\n\n${pmaxA3Sectie}` : ""}`
+        : pmaxA3Sectie ?? `## NIVEAU A3 DATA — Search Terms\n\nEr zijn geen wasteful search terms gevonden. Noteer dit als potentieel positief signaal, maar benoem ook dat de afwezigheid van wasteful termen geen bewijs is dat routing goed staat.`;
 
       // De zoektermen van dezelfde maand vorig jaar: live bij Google, 1 operatie onder het dagplafond, alleen in het geheugen
       // (besluit eigenaar 11 december 2026; lib/analysis/maand-v3/zoektermen-vorig-jaar.ts). LUI: pas hier, vlak voor stap 7
@@ -3847,7 +3889,10 @@ ${jaarOpJaar.sectie}`);
     }
 
     // Ook met alleen RSA-assets draait stap 8 (review 16 december 2026, zoals stap 12 met alleen plaatsingen).
-    if (creativeData.length === 0 && rsaAssetData.length === 0) {
+    // Jury maandrun 19 december 2026, punt 8: stap 8 ook uit de assetgroepen en assets van Performance Max (data-die-er-is.ts).
+    // Een account met alleen PMax kreeg 0 tokens en "Creative-analyse niet uitvoerbaar", met tientallen rijen assetgroepen in de database.
+    const assetSectie = assetgroepenSectie(assetgroepData, pmaxAssetData, { focusMaand: analysisMonth });
+    if (creativeData.length === 0 && rsaAssetData.length === 0 && !assetSectie) {
       await pushNoDataFallbackStep(buildStepNoDataFallback({
         stepNumber: 8,
         stepName: "Creative Performance",
@@ -3859,13 +3904,13 @@ ${jaarOpJaar.sectie}`);
       }));
     } else {
       await runNarrativeStep(8, "Creative Performance", `Analyseer de creative performance voor client "${clientId}".
-${rsaAssetsSectie(rsaAssetData as Record<string, unknown>[], analysisMonth, { afgekapt: rsaAssetRes.afgekapt, leesfout: rsaAssetRes.leesfout, campagneTypes: feitenblad.campagneTypes })}
-
+${rsaAssetData.length > 0 || creativeData.length > 0 ? rsaAssetsSectie(rsaAssetData as Record<string, unknown>[], analysisMonth, { afgekapt: rsaAssetRes.afgekapt, leesfout: rsaAssetRes.leesfout, campagneTypes: feitenblad.campagneTypes }) : ""}
+${creativeData.length > 0 ? `
 ## Creative Performance (per advertentie en campagne opgeteld, laatste 3 maanden; de ${advertentiesStap8.rijen.length} duurste van ${advertentiesStap8.totaal} in ${analysisMonth})
 ${advertentieStaartRegels(advertentiesStap8.staart)}
 \`\`\`
 ${toPromptTable(advertentiesStap8.rijen)}
-\`\`\``);
+\`\`\`` : assetSectie ? "\nGeen advertentiecijfers (Search of Display) in de laatste 3 maanden: alleen Performance Max hieronder." : ""}${assetSectie ? `\n\n${assetSectie}` : ""}`);
     }
 
     // F4 fase4: stap 9 ("Doelgroep- & Geosegmenten") bundelt oud 9 (Audience) + 11 (Geo) -- beide
@@ -3880,7 +3925,10 @@ ${toPromptTable(advertentiesStap8.rijen)}
       ? `\n\n## Land YoY Vergelijking (uit de landentabel, niet elk campagnetype telt mee)\nGebruik deze tabel niet voor de jaar-op-jaarbeweging van de impressies van het account of de markt: daarvoor geldt de maandreeks per campagnetype hieronder.\n\`\`\`\n${toPromptTable(countryYoyData)}\n\`\`\``
       : "";
     const regioTekst = regioSectie(regioData, analysisMonth);
-    if (audienceData.length === 0 && countryData.length === 0 && !regioTekst) {
+    // Jury maandrun 19 december 2026, punt 8: het aanbod aan doelgroeplijsten (ads_user_lists) in stap 9 (data-die-er-is.ts). De
+    // route schreef "Audience: data niet beschikbaar" voor bij tientallen lijsten in de database.
+    const lijstenSectie = doelgroeplijstenSectie(doelgroeplijstData, { doelgroepRijen: audienceData.length, venster: `${maandTekst(monthsAgo(3).slice(0, 7))} t/m ${maandTekst(analysisMonth)}` });
+    if (audienceData.length === 0 && countryData.length === 0 && !regioTekst && !lijstenSectie) {
       await pushNoDataFallbackStep(buildStepNoDataFallback({
         stepNumber: 9,
         stepName: "Doelgroep- & Geosegmenten",
@@ -3909,7 +3957,8 @@ ${toPromptTable(advertentiesStap8.rijen)}
 ## Audience Performance (laatste 3 maanden)
 \`\`\`
 ${toPromptTable(doelgroepRijenMetNaam(audienceData as Record<string, unknown>[]))}
-\`\`\`${doelgroepDekkingTekst}`
+\`\`\`${doelgroepDekkingTekst}${lijstenSectie ? `\n\n${lijstenSectie}` : ""}`
+        : lijstenSectie ? `## NIVEAU 1 DATA — Audience\n\n${lijstenSectie}`
         : `## NIVEAU 1 DATA — Audience\n\nAudience data niet beschikbaar. Schrijf EXACT "Niveau 1 (Audience): data niet beschikbaar." en ga door naar Niveau 2.`;
       const geoSection = countryData.length > 0
         ? `## NIVEAU 2 DATA — Geografisch
@@ -4063,6 +4112,9 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       scheduleData: scheduleData as Record<string, unknown>[],
       enrichment,
       preparedContext,
+      // Jury maandrun 19 december 2026, punt 8: de bronnen die er naast de oude zijn (data-die-er-is.ts).
+      assetgroepData: [...assetgroepData, ...pmaxAssetData],
+      doelgroeplijstData,
     });
 
     await updateProgressPhase(supabase, {
@@ -4314,6 +4366,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       // zelf, na reparatie, gewoon geslaagd was.
       checkpointsRun: checkpointOutputs.length,
       stepValidations: officialStepValidations,
+      // AC-22 (jury maandrun 19 december 2026, punt 8): "niet beschikbaar" of "ontbreekt" in het klantdocument, in de uitvoer van
+      // een stap die met data draaide, of een bevinding ("Wasteful Spend" 0), terwijl de lijsten, de assetgroepen of de
+      // PMax-zoektermen rijen hebben (data-die-er-is.ts). De assets tellen alleen als stap 8 ze kreeg (assetSectie): een PMax
+      // die in het venster niets uitgaf, is geen bron waarover stap 8 iets had moeten zeggen.
+      nietBeschikbaar: nietBeschikbaarMaarWelRijen(ac22Teksten(structured.deliverable_markdown, steps, GEEN_DATA_MODEL), curatedFindings, {
+        doelgroeplijsten: telDoelgroeplijsten(doelgroeplijstData), assetgroepen: assetSectie ? assetgroepData.length + pmaxAssetData.length : 0, pmaxZoektermen: pmaxZoektermData.length,
+      }),
     });
     const qualityGate = buildMonthlyQualityGate({
       stepValidations: officialStepValidations,

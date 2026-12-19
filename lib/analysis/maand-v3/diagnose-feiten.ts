@@ -18,6 +18,7 @@
 //
 // Zuiver en zonder IO.
 
+import { telLijstenOpZoeken } from "./doelgroeplijsten";
 import { aantalOngewensteWijzigingen, beoordeelAutoApply, type AutoApplyBewijs } from "@/lib/analysis/auto-apply";
 import { maandPlus, type Feit, type SegmentRij } from "@/lib/eval/cijfercontrole";
 import { median } from "@/lib/util/stats";
@@ -110,6 +111,11 @@ export const BASIS_LIJST_TE_KLEIN = "open remarketinglijsten onder de minimale g
 /** De zoektermkosten van Performance Max (campaign_search_term_view, migratie 135) en het deel op termen die ook in Search lopen. */
 export const BASIS_PMAX_ZT_KOSTEN = "zoektermkosten van Performance Max (campaign_search_term_view)";
 export const BASIS_PMAX_ZT_OVERLAP = "van de zoektermkosten van Performance Max, op termen die in dezelfde maand ook in een Search-campagne kosten hadden";
+/**
+ * Jury maandrun 19 december 2026, punt 8: de doelgroeplijsten met genoeg leden op Zoeken (stand), voor de RLSA-detector
+ * (data-die-er-is.ts). Zonder "Similar to", gesloten of uitgezette lijsten; een "system-defined" kopie telt één keer.
+ */
+export const BASIS_LIJST_ZOEKEN = "doelgroeplijsten met genoeg leden op Zoeken, stand";
 export const BASIS_LIJST_TE_KLEIN_GETARGET = "open remarketinglijsten onder de minimale grootte die in de laatste drie maanden verkeer hadden in een campagne (stand)";
 /** De onderdelen van de kwaliteitsscore (quality_info, stand) bij de zoekwoorden met een lage kwaliteitsscore. */
 export const BASIS_ZW_QS_CTR = "zoekwoorden met een lage kwaliteitsscore en een verwachte CTR onder het gemiddelde (stand)";
@@ -208,6 +214,8 @@ export const DIAGNOSE_BASES: ReadonlySet<string> = new Set([
   BASIS_MARGINAAL_ROAS, BASIS_MARGINAAL_ROAS_AANKOOP, BASIS_BREAKEVEN_AANNAME, BASIS_BREAKEVEN_KLANT, BASIS_BREAKEVEN_BAND_ONDER,
   BASIS_AANKOPEN, BASIS_AANKOOP_WAARDE, BASIS_AANKOOP_AANDEEL_WAARDE, BASIS_AANKOOP_AANDEEL_CONVERSIES, BASIS_AANKOOP_ROAS, BASIS_AANKOOP_CPA,
   BASIS_WEEK_ROAS_CAMPAGNE, BASIS_LAT_BAND,
+  // Jury maandrun 19 december 2026, punt 8 (achteraan: de nummering van de andere feiten verschuift niet).
+  BASIS_LIJST_ZOEKEN,
 ]);
 
 type Rij = Record<string, unknown>;
@@ -957,6 +965,8 @@ function syncStandFeiten(inv: DiagnoseFeitInvoer): Feit[] {
   if (gs && ((gs.volledig && !gs.afgekapt) || aantalOngewensteWijzigingen(gs) > 0)) uit.push({ ...basis, waarde: aantalOngewensteWijzigingen(gs), basis: BASIS_AA_WIJZIGINGEN });
   if (inv.doelgroeplijsten && inv.doelgroeplijsten.length > 0) {
     uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, lijstTeKlein), basis: BASIS_LIJST_TE_KLEIN });
+    const opZoeken = telLijstenOpZoeken(inv.doelgroeplijsten);
+    if (opZoeken !== null && opZoeken > 0) uit.push({ ...basis, waarde: opZoeken, basis: BASIS_LIJST_ZOEKEN });
     // Alleen als de doelgroeprijen de lijst-id hebben (markeerGetargeteLijsten): de te kleine lijsten met verkeer.
     if (inv.doelgroeplijsten.some((r) => typeof r.getarget === "boolean")) {
       uit.push({ ...basis, waarde: tel(inv.doelgroeplijsten, (r) => r.getarget === true && lijstTeKlein(r)), basis: BASIS_LIJST_TE_KLEIN_GETARGET });
