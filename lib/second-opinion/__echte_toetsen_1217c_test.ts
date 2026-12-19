@@ -258,7 +258,10 @@ async function main() {
   check("Z2 #14 noemt 'zelden vertoond'", /zelden vertoond/.test(r14.comments), r14.comments);
   // Review 17 december 2026, punt 9: "zelden vertoond" is weinig zoekvolume, en de dubbele zoekwoorden van #13 tellen hier
   // niet nog eens (hier staan alle zelden vertoonde in een exact/phrase-paar).
-  check("Z2b #14 legt 'zelden vertoond' niet uit als 'gaat naar een ander zoekwoord' en verwijst de paren naar #13", !/naar een ander zoekwoord/.test(r14.comments) && /vallen onder #13/.test(r14.comments) && !/staan bij Google op "zelden vertoond"/.test(r14.comments), r14.comments);
+  // Jury 18 december 2026: #14 opent met het TOTAAL (hier 20 van 40, 50%), de paren in een bijzin naar #13; het oordeel telt
+  // de paren nog steeds niet mee (hier geen losse zelden vertoonde, dus niet Onvoldoende op die grond). Tot 18 december eiste
+  // deze regel dat het totaal er NIET stond; dat las als "1%" bij 63%.
+  check("Z2b #14 legt 'zelden vertoond' niet uit als 'gaat naar een ander zoekwoord' en verwijst de paren naar #13", !/naar een ander zoekwoord/.test(r14.comments) && /vallen onder #13/.test(r14.comments) && /20 van de 40 actieve zoekwoorden \(50%\) staan bij Google op "zelden vertoond"/.test(r14.comments) && /los staat er geen/.test(r14.comments), r14.comments);
   check("Z3 #20 is nooit Goed op een telling; slechte sterkte is Onvoldoende; extensies niet gemeten", r20.score === "Onvoldoende" && /sterkte/.test(r20.comments) && /extensies/.test(r20.comments) && /vastgepind/.test(r20.comments), `${r20.score}: ${r20.comments}`);
   check("Z4 #31 Catch op de hoogste prioriteit is geen Goed, met de vraag erbij", r31.score === "Voldoende" && /Vraag na/.test(r31.comments) && /CPC/.test(r31.comments), `${r31.score}: ${r31.comments}`);
   // Review 17 december 2026, punt 7: catchCampagnes toetst per campagne, dus "elk", niet "samen".

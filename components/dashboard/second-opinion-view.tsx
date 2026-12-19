@@ -7,7 +7,7 @@ import {
   AlertTriangle, MinusCircle, Pencil, Save, X, Shield, Eye,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { computeExecutiveSummary, TOP_ACTIES_UITLEG, type AuditScore, type AuditRowResult, type SectionSummary } from "@/lib/second-opinion/types";
+import { computeExecutiveSummary, KANSEN_UITLEG, TOP_ACTIES_UITLEG, type AuditScore, type AuditRowResult, type SectionSummary } from "@/lib/second-opinion/types";
 import { getShortlistTemplate, getLonglistTemplate, type TemplateRow } from "@/lib/second-opinion/template";
 import { useGenerationProgress } from "@/lib/use-generation-progress";
 import { GenerationProgressCard } from "@/components/ui/generation-progress-card";
@@ -363,6 +363,26 @@ export function SecondOpinionView({ clientId, clientName }: Props) {
                     {exec.topActies.map((t) => (
                       <li key={t.templateId} className="text-meta text-gray-700 leading-relaxed">
                         {t.actie} <span className="text-micro text-gray-400">(#{t.templateId}, {t.section})</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+              {exec.topActies.length === 0 && exec.topLeeg && (
+                <div className="px-5 py-4 border-t border-white/60">
+                  <h4 className="text-meta font-bold text-gray-800 mb-0.5">Top acties, op bedrag</h4>
+                  <p className="text-micro text-gray-500">{exec.topLeeg}</p>
+                </div>
+              )}
+              {/* Kansen met een bandbreedte (lib/second-opinion/types.ts, kansenLijst) */}
+              {exec.kansen.length > 0 && (
+                <div className="px-5 py-4 border-t border-white/60">
+                  <h4 className="text-meta font-bold text-gray-800 mb-0.5">Kansen, op bovengrens</h4>
+                  <p className="text-micro text-gray-500 mb-1.5">{KANSEN_UITLEG}</p>
+                  <ol className="space-y-1 list-decimal pl-4">
+                    {exec.kansen.map((k) => (
+                      <li key={k.templateId} className="text-meta text-gray-700 leading-relaxed">
+                        {k.actie} <span className="text-micro text-gray-400">(#{k.templateId}, {k.section})</span>
                       </li>
                     ))}
                   </ol>

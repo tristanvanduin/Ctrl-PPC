@@ -21,6 +21,7 @@
  * conversie. Of die er echt niet was, hangt af van de meting (zie de meetcontrole, #50).
  */
 
+import { eenBewerking, enkelvoud } from "./kansen";
 import { SEARCH_WASTE_PCT_MEDIOCRE, SEARCH_WASTE_PCT_POOR } from "../analysis/thresholds";
 import { bewijsZonderOpbrengst } from "../signals/toeval";
 import { BEWIJS_FACTOR_NUL, DREMPELS } from "../analysis/maand-v3/drempels";
@@ -109,6 +110,18 @@ export interface ZoektermInvoer {
    * campagnes lag (review 12 december 2026).
    */
   cpaType?: number | null;
+  /**
+   * De merken uit de eigen feed (ads_shopping_products.brand, in kleine letters, zonder spaties). Een term met zo'n merk,
+   * of met een spelvariant ervan (één letter verschil, merk vanaf vijf tekens), is een merk uit het eigen assortiment en
+   * geen generieke term (jury 18 december 2026: een feedmerk en een tikfout van een feedmerk telden als uitsluitingskandidaat).
+   */
+  feedMerken?: ReadonlySet<string>;
+  /**
+   * De productsoortwoorden uit de eigen feed (kansen.ts, feedMerken().categorie). Een woord dat zelf een productsoort is,
+   * telt nooit als feedmerk of als tikfout ervan (review 18 december 2026: "bank" verschilt één letter van een verzonnen
+   * feedmerk "brank", en zo werd elke bankterm een merkterm).
+   */
+  feedCategorie?: ReadonlySet<string>;
 }
 
 export interface ZoektermOordeel {
@@ -171,12 +184,39 @@ export function isMerkCampagne(naam: string): boolean {
  */
 export type ZoektermSoort = "eigen_merk" | "campagnewoord" | "overig";
 
-export function soortZoekterm(term: string, campagneNaam: string, merk: ReadonlySet<string>): ZoektermSoort {
+export function soortZoekterm(term: string, campagneNaam: string, merk: ReadonlySet<string>, feedMerken: ReadonlySet<string> = new Set(), feedCategorie: ReadonlySet<string> = new Set()): ZoektermSoort {
   if (isMerkCampagne(campagneNaam)) return "eigen_merk";
   const termWoorden = woorden(term.replace(/\.(com|nl|be|de)\b/g, ""));
   if (termWoorden.some((w) => merk.has(w))) return "eigen_merk";
   const thema = themaWoorden(campagneNaam);
-  return termWoorden.some((w) => thema.has(w)) ? "campagnewoord" : "overig";
+  if (termWoorden.some((w) => thema.has(w))) return "campagnewoord";
+  return isFeedMerkTerm(termWoorden, feedMerken, feedCategorie) ? "campagnewoord" : "overig";
+}
+
+/** Een feedmerk vanaf deze lengte telt ook met één letter verschil (een tikfout als "zettor" voor "zettora"). */
+const FEEDMERK_VARIANT_MIN_LENGTE = 5;
+
+/**
+ * Noemt de term een merk uit de eigen feed? Het merk als heel woord, als twee woorden samen ("zet tora" voor "zettora"), of
+ * als spelvariant van een merk van minstens FEEDMERK_VARIANT_MIN_LENGTE tekens (één letter erbij, eraf of anders, of twee
+ * buren verwisseld), alleen bij woorden van minstens vier tekens. Een woord dat zelf een productsoort uit de eigen titels is
+ * (`categorie`), telt op geen van die manieren (review 18 december 2026: een generiek productwoord verschilde één letter van
+ * een feedmerk, en zo was geen enkele term met dat woord nog een uitsluitingskandidaat). Puur.
+ */
+export function isFeedMerkTerm(termWoorden: readonly string[], feedMerken: ReadonlySet<string>, categorie: ReadonlySet<string> = new Set()): boolean {
+  if (feedMerken.size === 0) return false;
+  const soort = (w: string) => categorie.has(enkelvoud(w));
+  for (let i = 0; i < termWoorden.length; i++) {
+    const w = termWoorden[i];
+    // Twee woorden samen die precies een merk van meer woorden vormen ("leder italia"), ook als het eerste woord een productsoort is.
+    const volgende = termWoorden[i + 1];
+    if (volgende != null && feedMerken.has(w + volgende)) return true;
+    if (soort(w)) continue;
+    if (feedMerken.has(w)) return true;
+    if (w.length < 4) continue;
+    for (const m of feedMerken) if (m.length >= FEEDMERK_VARIANT_MIN_LENGTE && eenBewerking(w, m)) return true;
+  }
+  return false;
 }
 
 /** Een merkterm of een woord uit de naam van zijn eigen campagne: geen uitsluitingskandidaat. */
@@ -229,7 +269,7 @@ export function beoordeelZoektermen(inv: ZoektermInvoer): ZoektermOordeel {
   if (vanType.length === 0 || typeKosten <= 0) {
     delen.push(`Geen ${typeLabel}-zoektermen met kosten in ${inv.vensterKort}.`);
   } else {
-    const soort = (t: ZoektermRij) => soortZoekterm(t.search_term, t.campaign_name, merk);
+    const soort = (t: ZoektermRij) => soortZoekterm(t.search_term, t.campaign_name, merk, inv.feedMerken, inv.feedCategorie);
     const nul = vanType.filter((t) => (Number(t.conversions) || 0) === 0 && (Number(t.cost) || 0) > 0);
     const boven = nul.filter(metBewijs);
     // Uitsluiten, het bedrag, het aandeel en het oordeel alleen over de campagnes die nu aan staan (review 17 december

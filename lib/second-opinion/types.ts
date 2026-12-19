@@ -66,6 +66,13 @@ export interface AuditRowResult {
    */
   geldwaarde?: number | null;
   actie?: string | null;
+  /**
+   * Een KANS met een bandbreedte (jury 18 december 2026: de top 5 telde alleen bewezen verspilling, en was zo leeg bij een
+   * account zonder verspilling met een bedrag): wat de actie hoogstens en minstens oplevert aan extra conversiewaarde (of
+   * bespaart), met de actie in gewone taal en de bedragen al opgemaakt. Geen belofte: een grove schatting met de rekenregel
+   * in de actie. Los van geldwaarde; de PDF zet ze apart onder de top 5.
+   */
+  kans?: { laag: number; hoog: number; actie: string } | null;
 }
 
 /** Een handmatig punt: geen data, geen evaluator; hoort in de checklist, niet in de score. */
@@ -273,6 +280,42 @@ export function topActies(rows: AuditRowResult[], max = TOP_ACTIES): TopActie[] 
     .map((r) => ({ templateId: r.templateId, controlPoint: r.controlPoint, section: r.section, score: r.score, geldwaarde: r.geldwaarde as number, actie: r.actie as string }));
 }
 
+/** Eén kans met een bandbreedte (kansenLijst). */
+export interface TopKans {
+  templateId: number;
+  controlPoint: string;
+  section: AuditSection;
+  laag: number;
+  hoog: number;
+  actie: string;
+}
+
+export const KANSEN_UITLEG = "Kans: een grove bandbreedte van wat de actie per maand oplevert als hij werkt (de rekenregel staat erbij), geen belofte.";
+
+/** De kansen met een bandbreedte, grootste bovengrens eerst. Niet uit een punt dat niet beoordeeld is of op een mislukte bron rust. */
+export function kansenLijst(rows: AuditRowResult[], max = TOP_ACTIES): TopKans[] {
+  const finaal = resolveFinalRows(rows);
+  return rows
+    .map((r, i) => ({ r, score: finaal[i].score }))
+    .filter(({ r, score }) => !!r.kans && r.kans.hoog > 0 && !r.bronFout && score !== "Niet beoordeeld" && score !== "Niet van toepassing")
+    .sort((a, b) => b.r.kans!.hoog - a.r.kans!.hoog)
+    .slice(0, max)
+    .map(({ r }) => ({ templateId: r.templateId, controlPoint: r.controlPoint, section: r.section, laag: r.kans!.laag, hoog: r.kans!.hoog, actie: r.kans!.actie }));
+}
+
+/**
+ * Wat bovenaan staat als er geen enkele actie met een bedrag is: een vaste zin met een verwijzing, geen lege pagina (jury 18
+ * december 2026). Met kansen verwijst hij naar de kansen; zonder naar de onvoldoende punten.
+ */
+export function topLeegZin(acties: readonly TopActie[], kansen: readonly TopKans[], onvoldoende: readonly AuditRowResult[]): string | null {
+  if (acties.length > 0) return null;
+  if (kansen.length > 0) return "Geen bewezen verspilling met een bedrag in dit venster: de grootste kansen staan hieronder.";
+  const punten = onvoldoende.slice(0, 3).map((r) => `#${r.templateId}`);
+  return punten.length > 0
+    ? `Geen actie met een bedrag in dit venster; begin bij de onvoldoende punten (${punten.join(", ")}).`
+    : "Geen actie met een bedrag in dit venster.";
+}
+
 export interface ExecutiveSummary {
   verdict: Verdict;
   verdictExplanation: string;
@@ -300,6 +343,10 @@ export interface ExecutiveSummary {
   handmatigeChecklist: PriorityItem[];
   /** De top 5 van acties met een bedrag, grootste eerst (topActies). */
   topActies: TopActie[];
+  /** De kansen met een bandbreedte (kansenLijst), naast de top 5. */
+  kansen: TopKans[];
+  /** De zin bovenaan als de top 5 leeg is (topLeegZin), anders null. */
+  topLeeg: string | null;
   enhancedSummaries: EnhancedSectionSummary[];
 }
 
@@ -449,6 +496,8 @@ export function computeExecutiveSummary(rows: AuditRowResult[]): ExecutiveSummar
     manualReviewItems: manualReviewItems.slice(0, 5),
     handmatigeChecklist,
     topActies: topActies(rows),
+    kansen: kansenLijst(rows),
+    topLeeg: topLeegZin(topActies(rows), kansenLijst(rows), onvoldoende),
     enhancedSummaries,
   };
 }

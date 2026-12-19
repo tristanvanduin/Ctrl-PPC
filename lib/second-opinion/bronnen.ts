@@ -23,6 +23,7 @@ export type BronSleutel =
   | "shoppingProducten"
   | "campagneHistorie"
   | "doelgroepen"
+  | "doelgroeplijsten"
   | "videoPlaatsingen"
   | "impressieaandeel"
   | "netwerk"
@@ -31,6 +32,7 @@ export type BronSleutel =
   | "assetgroepen"
   | "zoektermen"
   | "uitsluitingen"
+  | "pmaxUitsluitingen"
   | "campagneMaand"
   | "geo"
   | "pmaxNetwerk"
@@ -70,6 +72,8 @@ export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
   shoppingProducten: { label: "Merchant Center-producten", kern: false, venster: false },
   campagneHistorie: { label: "campagnecijfers over 12 maanden", kern: false, venster: false },
   doelgroepen: { label: "doelgroepen per maand", kern: false, venster: false },
+  // De doelgroeplijsten van het account met hun grootte (#35, jury 18 december 2026: de tabel werd nergens gelezen).
+  doelgroeplijsten: { label: "doelgroeplijsten", kern: false, venster: false },
   // Alleen de drie maanden tot en met het venster die #36 en #42 gebruiken (jury 17 december 2026: twaalf maanden liep op
   // een time-out, en die mislukte bron stond nergens: #36 zei "geen plaatsingscijfers").
   videoPlaatsingen: { label: "plaatsingen per maand (drie maanden)", kern: false, venster: false },
@@ -80,6 +84,9 @@ export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
   assetgroepen: { label: "assetgroepen", kern: false, venster: true },
   zoektermen: { label: "zoektermen", kern: true, venster: true },
   uitsluitingen: { label: "uitsluitingszoekwoorden", kern: false, venster: false },
+  // De uitsluitingen op PMax apart (review 18 december 2026): #23 leunt er niet op (zonder lezing valt alleen de zin weg), en
+  // een mislukte telling van Search en Shopping mag #23 niet uitschakelen.
+  pmaxUitsluitingen: { label: "uitsluitingszoekwoorden op PMax", kern: false, venster: false },
   campagneMaand: { label: "campagnecijfers per maand", kern: false, venster: true },
   geo: { label: "landen", kern: false, venster: true },
   pmaxNetwerk: { label: "PMax-netwerkverdeling", kern: false, venster: false },
@@ -208,6 +215,7 @@ export const TABEL_VAN_BRON: Record<BronSleutel, string> = {
   shoppingProducten: "ads_shopping_products",
   campagneHistorie: "ads_campaign_monthly",
   doelgroepen: "ads_audience_performance_monthly",
+  doelgroeplijsten: "ads_user_lists",
   videoPlaatsingen: "ads_video_placements",
   impressieaandeel: "ads_campaign_impression_share",
   netwerk: "ads_network_performance_monthly",
@@ -216,6 +224,7 @@ export const TABEL_VAN_BRON: Record<BronSleutel, string> = {
   assetgroepen: "ads_asset_group_performance_monthly",
   zoektermen: "ads_search_terms_monthly",
   uitsluitingen: "ads_negative_keywords",
+  pmaxUitsluitingen: "ads_negative_keywords",
   campagneMaand: "ads_campaign_monthly",
   geo: "ads_geo_performance_monthly",
   pmaxNetwerk: "ads_pmax_network_breakdown",

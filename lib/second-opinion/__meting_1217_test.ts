@@ -209,7 +209,10 @@ async function blok6Audit() {
   const r9 = r(9);
   check("#9 telt de winkelwagenpagina als micro, niet als aankoop", r9.comments.includes("600 conversies, waarvan 200 aankoop, 400 micro"), r9.comments);
   check("#9 noemt de actie die in het venster telde en nu secundair staat", r9.comments.includes("Telden in november 2026 in de kolom en tellen er nu niet meer in: Winkel (web) winkelwagen_pagina (400, nu op secundair)"), r9.comments);
-  check("#9 is Onvoldoende: micro-acties stuurden in het venster mee", r9.score === "Onvoldoende" && r9.comments.includes("Micro-acties stuurden in november 2026 de biedingen mee (400 van de 600 conversies, 67%)"), `${r9.score}: ${r9.comments}`);
+  // Jury 18 december 2026: deze campagne biedt op WAARDE en de winkelwagenpagina draagt bijna geen waarde (2 van 12.002): de
+  // micro-acties vertekenen de telling en de CPA, niet de biedingen. Tot 18 december stond hier "Onvoldoende: stuurden de
+  // biedingen mee". Het tegenvoorbeeld (bieden op conversies: dan wel Onvoldoende) staat in __so_data_merk_top5_1218_test.ts.
+  check("#9 meldt de micro-acties in het venster, op waarde niet als sturing van de biedingen", r9.score === "Voldoende" && r9.comments.includes("Micro-acties telden in november 2026 mee in de kolom (400 van de 600 conversies)") && r9.comments.includes("niet de biedingen"), `${r9.score}: ${r9.comments}`);
   check("#9 noemt de kosten per aankoop", r9.comments.includes("Kosten per aankoop in november 2026: €15"), r9.comments);
   const r44 = r(44);
   check("#44 noemt de GA4-aankoop niet 'zonder conversies'", !r44.comments.includes("zonder conversies") && !r44.comments.includes("zonder enige conversie"), r44.comments);
