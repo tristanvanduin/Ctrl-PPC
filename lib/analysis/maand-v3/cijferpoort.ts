@@ -286,6 +286,18 @@ function pastBijRelatie(t: GetoetstGetal, relatie: Relatie, blad: FeitenBlad): b
 }
 const VERANDERING = new Set<Relatie>(["mom", "yoy", "vs_gemiddelde", "verschil", "doel"]);
 
+/** Een zin die over een week gaat: het woord week, of een datumbereik binnen één maand ("3 tot 9 maart"). */
+export const NOEMT_WEEK = /\bweek\b|\bweken\b|\bweek\s*\d|\b\d{1,2}\s*(?:tot(?:\s+en\s+met)?|t\/m|-|–)\s*\d{1,2}\s+(?:januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|jan|feb|mrt|apr|jun|jul|aug|sep|okt|nov|dec)\b/i;
+
+/** Staat dit getal als weekfeit op het blad (niveau week, bij een genoemde campagne of het account), op de afronding? */
+function isWeekfeit(g: AnalyseGetal, blad: FeitenBlad): boolean {
+  if (!g.metrieken || g.metrieken.length === 0) return false;
+  const marge = Math.max(0.006, Math.abs(g.waarde) * 0.005);
+  return blad.feiten.some((f) => f.niveau === "week" && g.metrieken!.includes(f.metriek) && f.relatie === "waarde"
+    && (!f.campagne || g.entiteiten.length === 0 || g.entiteiten.includes(f.campagne))
+    && Math.abs(Math.abs(f.waarde) - Math.abs(g.waarde)) <= marge);
+}
+
 /**
  * Het ene feit waar de woorden rond het getal op wijzen, of null als dat er niet precies één is.
  * Eén entiteit (of het account plus één andere bij een afstand tot het accountgemiddelde), één
@@ -369,6 +381,9 @@ function herstelGetal(t: GetoetstGetal, zin: string, blad: FeitenBlad, andereEnt
   }
   const f = feitVoorLabel(t, blad);
   if (!f) return null;
+  // Jury maandrun 19 december 2026, verbeterpunt 10: "In de week van <datum> was de ROAS <x>" (een juist weekcijfer) werd
+  // hersteld naar de MAANDwaarde van de campagne, met het label van de week erachter. Een zin over een week krijgt nooit een maand- of vensterwaarde.
+  if (NOEMT_WEEK.test(zin) && f.niveau !== "week") return null;
   // Een kerntreffer (zelfde entiteit en metriek, ander label) mag ver af liggen: de waarde bestond, het
   // label niet. Anders alleen een slip. Zonder genoemde entiteit altijd alleen een slip.
   // Een getal van een andere entiteit bij een genoemde entiteit: dezelfde metriek bestond, alleen bij
@@ -873,6 +888,44 @@ function accountcijferBijObject(t: GetoetstGetal, zin: string, start: number, ei
   return { soort: "fout", fout: { regel: "label_mismatch", getal: t.getal.tekst.trim(), feitId: id, uitleg: `een cijfer van het account bij "${context.object}"` } };
 }
 
+/**
+ * Jury maandrun 19 december 2026, verbeterpunt 7 (webshop met meubels): "Product pakt <klikken> en <bedrag> spend in
+ * <campagne>": dat waren de totalen van de CAMPAGNE, het product kostte minder dan de helft. Een getal van een optelbare metriek bij
+ * een product (genoemd, of de entiteit van de bevinding) dat gelijk is aan het cijfer van een campagne en niet aan dat van het
+ * product, wordt geweigerd. Niet bij "van de"/"of the" vlak ervoor (het geheel is dan bedoeld) of bij het woord campagne vlak
+ * vóór het getal ("de campagne kostte ...").
+ */
+function campagnetotaalBijProduct(t: GetoetstGetal, zin: string, start: number, blad: FeitenBlad, context: TekstContext): PoortFout | null {
+  const niveau = (e: string) => blad.register.entiteiten.get(e);
+  const producten = [...new Set([...t.getal.entiteiten, ...(context.entiteiten ?? [])])].filter((e) => niveau(e) === "product");
+  if (producten.length === 0) return null;
+  const metrieken = t.getal.metrieken ?? [];
+  if (metrieken.length !== 1 || !TOTAAL_METRIEKEN.has(metrieken[0])) return null;
+  if (GEHEEL_VOOR.test(zin.slice(Math.max(0, start - 30), start)) || /\bcampagne\w*\s+(?:\w+\s+){0,3}$/i.test(zin.slice(Math.max(0, start - 40), start))) return null;
+  const w = Math.abs(t.getal.waarde);
+  const eigen = producten.flatMap((p) => blad.feiten.filter((f) => f.niveau === "product" && f.naam === p && f.metriek === metrieken[0] && f.relatie === "waarde" && !f.basis));
+  if (eigen.some((f) => gelijk(f.waarde, w, 0.01))) return null;
+  const campagne = blad.feiten.find((f) => f.niveau === "campagne" && f.metriek === metrieken[0] && f.relatie === "waarde" && !f.basis && gelijk(f.waarde, w, 0.01));
+  if (!campagne) return null;
+  return { regel: "label_mismatch", getal: t.getal.tekst.trim(), feitId: campagne.id, uitleg: `het totaal van de campagne "${campagne.naam}" bij het product ${producten.map((p) => `"${p}"`).join(", ")}` };
+}
+
+/**
+ * Het eigen cijfer van een product (de entiteit van de bevinding, of genoemd) in een zin die ook zijn campagne noemt
+ * ("Product kostte <eigen bedrag> in <campagne>"): goed, ook al zoekt de cijfercontrole het bij de campagne. Zonder dit
+ * "herstelde" de poort het naar het campagnetotaal, precies de fout van verbeterpunt 7 (jury maandrun 19 december 2026).
+ */
+function eigenProductcijfer(t: GetoetstGetal, blad: FeitenBlad, context: TekstContext): boolean {
+  const producten = [...new Set([...t.getal.entiteiten, ...(context.entiteiten ?? [])])].filter((e) => blad.register.entiteiten.get(e) === "product");
+  if (producten.length === 0) return false;
+  const metrieken = t.getal.metrieken ?? [];
+  if (metrieken.length !== 1 || !TOTAAL_METRIEKEN.has(metrieken[0])) return false;
+  const w = Math.abs(t.getal.waarde);
+  // Een 0 bij een product zegt niets zonder de campagne (een product heeft in veel campagnes 0): die regel blijft.
+  if (w === 0) return false;
+  return producten.some((p) => blad.feiten.some((f) => f.niveau === "product" && f.naam === p && f.metriek === metrieken[0] && f.relatie === "waarde" && !f.basis && gelijk(f.waarde, w, 0.01)));
+}
+
 function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}): Array<{ start: number; eind: number; toets: ZinToets }> {
   const zinnen = splitsZinnen(tekst);
   const uitslag = controleerCijfers(tekst, blad.register);
@@ -913,10 +966,13 @@ function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}
     if (inCodeTekst(zin, lokaal.getal.start, lokaal.getal.eind, blad)) continue;
     const ingevuld = isIngevuld(zin, lokaal.getal.start, lokaal.getal.eind, blad);
     // Een accountcijfer bij één object: vóór de afkapping (review 11 december, B1).
+    if (!ingevuld && eigenProductcijfer(t, blad, context)) continue;
     if (!ingevuld) {
       const o = accountcijferBijObject(t, zin, lokaal.getal.start, lokaal.getal.eind, blad, context);
       if (o?.soort === "geheel") continue;
       if (o?.soort === "fout") { z.toets.fouten.push(o.fout); z.toets.herstel = null; continue; }
+      const pc = campagnetotaalBijProduct(t, zin, lokaal.getal.start, blad, context);
+      if (pc) { z.toets.fouten.push(pc); z.toets.herstel = null; continue; }
     }
     // Een afgekapte bron: niet herstellen en niet weigeren (de code weet niet wat waar is).
     if (afgekaptBetrokken(t, blad)) continue;
@@ -990,6 +1046,9 @@ function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}
       // Een andere maand zonder dat de tekst een maand noemt: een getal uit de reeks ("van 87.691 naar").
       if (af.length === 1 && af[0] === "periode" && !t.getal.periodes) continue;
     }
+    // Jury maandrun 19 december 2026, verbeterpunt 10: een getal in een zin over een week dat gelijk is aan een weekfeit van de
+    // genoemde campagne (of van het account) is goed, ook als cijfercontrole het bij de maand zocht.
+    if (NOEMT_WEEK.test(zin) && isWeekfeit(t.getal, blad)) continue;
     const regel: PoortRegel = t.oordeel === "niet_herleidbaar" ? "getal_buiten_blad"
       : t.afwijking?.length === 1 && t.afwijking[0] === "richting" ? "richting_mismatch" : "label_mismatch";
     const fid = (t.feit as BladFeit | undefined)?.id;

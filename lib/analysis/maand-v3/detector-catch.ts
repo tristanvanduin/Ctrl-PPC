@@ -25,7 +25,7 @@ type Concept = Omit<Diagnose, "id">;
 /** Een campagne is nieuw als haar eerste maand met kosten in zoveel maanden t/m de focusmaand valt. Herkomst: eigen afleiding: hetzelfde venster van drie maanden als een nieuwe conversieactie (CONVERSIEACTIE_NIEUW_RECENT_MAANDEN). */
 export const CATCH_NIEUW_MAANDEN = 3;
 
-const ALGEMEEN = new Set(["shopping", "catch", "non", "brand", "nonbrand", "generic", "generiek", "usa", "us", "uk", "nl", "de", "be", "search", "pmax", "campaign", "campagne", "priority", "prioriteit", "high", "low", "medium", "the", "and"]);
+const ALGEMEEN = new Set(["shopping", "catch", "non", "brand", "branded", "branding", "nonbrand", "nonbranded", "generic", "generiek", "usa", "us", "uk", "nl", "de", "be", "search", "pmax", "campaign", "campagne", "priority", "prioriteit", "high", "low", "medium", "the", "and"]);
 
 /** Het merk in een campagnenaam: de woorden van de naamkern zonder de algemene woorden. */
 export function merkWoorden(naam: string): string[] {
@@ -87,7 +87,21 @@ export interface CatchMechanisme {
   lageBiedingen: number | null;
   /** Het verlies door rang van de nieuwe campagne in de focusmaand (feit op het blad); null: niet gebruikt of niet gemeten. */
   rang: { id: string; waarde: number } | null;
+  /**
+   * Uitsluitingen in de nieuwe campagne met een merkwoord van haar naam (ads_negative_keywords, laadMerkUitsluitingen); null:
+   * niet gemeten. Met een laag bod erbij is de opzet waarschijnlijk bewuste sculpting (isSculpting).
+   */
+  merkUitsluitingen: number | null;
 }
+
+/**
+ * Jury maandrun 19 december 2026, verbeterpunt 10 (webshop met meubels): de Catch-campagnes hadden een bod van enkele
+ * centen EN uitsluitingen met de merknaam uit hun eigen campagnenaam: merkloos Shopping-verkeer bewust naar een campagne die laag
+ * biedt, het merkverkeer naar de hoofdcampagne. Dat is een opzet (sculpting), geen fout; de analyse zette hem als rood
+ * mechanisme met "van Hoog naar Laag". Een laag bod plus merkuitsluitingen in dezelfde campagne is daarom oranje en een
+ * vraag ("klopt het dat dit bewust is? dan meten we de verkopen voor en na"), geen ingreep zonder bevestiging.
+ */
+export const isSculpting = (m: CatchMechanisme): boolean => !!m.bod && (m.merkUitsluitingen ?? 0) > 0;
 
 /**
  * Jury maandrun 17 december 2026, verbeterpunt 5: een hogere Shopping-prioriteit PLUS een groot verlies door rang van de
@@ -105,7 +119,7 @@ const num = (v: unknown): number | null => (v === null || v === undefined || v =
  * "low_manual_bids" in de catalogus (accountbreed, zonder campagne) staan er alleen als context bij.
  * Null als een van beide niet vast te stellen is: dan blijft het een vraag.
  */
-export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly CampagneStrategie[] | null; wijzigingen?: readonly Rij[] | null; catalogus?: readonly Rij[] | null; rangVerlies?: (naam: string) => { id: string; waarde: number } | null }): CatchMechanisme | null {
+export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly CampagneStrategie[] | null; wijzigingen?: readonly Rij[] | null; catalogus?: readonly Rij[] | null; rangVerlies?: (naam: string) => { id: string; waarde: number } | null; merkUitsluitingen?: ReadonlyMap<string, number> | null }): CatchMechanisme | null {
   const prio = (naam: string) => opts.strategieen?.find((c) => c.naam.toLowerCase() === naam.toLowerCase())?.shoppingPrioriteit ?? null;
   const pn = prio(paar.nieuw), ph = prio(paar.hoofd);
   if (pn === null || pn === undefined || ph === null || ph === undefined || !(pn > ph)) return null;
@@ -128,7 +142,8 @@ export function catchMechanisme(paar: CatchPaar, opts: { strategieen?: readonly 
   const rangFeit = opts.rangVerlies?.(paar.nieuw) ?? null;
   const rang = rangFeit && rangFeit.waarde >= CATCH_RANG_GROOT ? rangFeit : null;
   if (!bod && !rang) return null;
-  return { paar, prioriteitNieuw: pn, prioriteitHoofd: ph, bod, lageBiedingen, rang };
+  const merkUitsluitingen = opts.merkUitsluitingen ? opts.merkUitsluitingen.get(paar.nieuw.trim().toLowerCase()) ?? 0 : null;
+  return { paar, prioriteitNieuw: pn, prioriteitHoofd: ph, bod, lageBiedingen, rang, merkUitsluitingen };
 }
 
 const nl = (v: number, dec = 2) => new Intl.NumberFormat("nl-NL", { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v);
@@ -142,6 +157,7 @@ export function catchVaststelling(m: CatchMechanisme, valuta: string | null, ver
     `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}" (${m.prioriteitNieuw} tegen ${m.prioriteitHoofd}): bij overlap wint de campagne met de hoogste prioriteit, wat het bod ook is`,
     m.bod ? `en haar productgroepen bieden ${metValutateken(nl(m.bod.bedrag), valuta)} (${m.bod.groepen} groepen, aangemaakt op ${m.bod.datum})` : "",
     m.rang ? `en ze verliest ${rangTekst} van haar vertoningen op rang (bod of kwaliteit, niet budget): wat ze van de hoofdcampagne overneemt, wordt nauwelijks vertoond` : "",
+    m.merkUitsluitingen && m.merkUitsluitingen > 0 ? `en ze sluit ${m.merkUitsluitingen} zoekwoorden met de merknaam uit (het merkverkeer blijft zo bij de hoofdcampagne)` : "",
     m.lageBiedingen && m.lageBiedingen > 0 ? `daarnaast meldt Google in het hele account bij ${m.lageBiedingen} geschikte producten "low_manual_bids" (bod te laag om te vertonen)` : "",
   ].filter(Boolean).join("; ");
 }
@@ -164,6 +180,7 @@ export function koppelCatchAanAanbod(aanbod: readonly Concept[], budget: readonl
       return f ? { id: f.id, waarde: f.waarde } : null;
     });
     const mech = paren.map((p) => catchMechanisme(p, { ...mechanismeOpts, rangVerlies })).filter((x): x is CatchMechanisme => !!x);
+    if (mech.length > 0 && mech.every(isSculpting)) return sculptingConcept(d, mech, blad);
     if (mech.length > 0) {
       const vast = mech.slice(0, 3).map((m) => catchVaststelling(m, blad.valuta)).join(". ");
       const hard = `${mech.slice(0, 3).map((m) => `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}"`).join("; ")}, ${mech.some((m) => m.bod) ? "met een bod dat niets wint" : "en verliest bijna al haar vertoningen op rang"}. Is dat bewust? Zo niet, dan zetten wij het bod naar een realistische ondergrens of de prioriteit gelijk, want de hoofdcampagnes krijgen dat verkeer nu niet.`;
@@ -215,4 +232,47 @@ export function koppelCatchAanAanbod(aanbod: readonly Concept[], budget: readonl
       },
     };
   });
+}
+
+/**
+ * De Catch-opzet als waarschijnlijk bewuste sculpting (isSculpting voor elk paar): oranje, de vraag vooraan, en een actie die
+ * met de bevestiging begint en bij "ja" meet (verkopen en kosten van de hoofdcampagnes vóór en na de start), bij "nee" het bod
+ * of de prioriteit terugzet. Geen ingreep zonder bevestiging.
+ */
+function sculptingConcept(d: Concept, mech: readonly CatchMechanisme[], blad: FeitenBlad): Concept {
+  const drie = mech.slice(0, 3);
+  const nieuw = drie.map((m) => `"${m.paar.nieuw}"`).join(", ");
+  const hoofd = drie.map((m) => `"${m.paar.hoofd}"`).join(", ");
+  const vanaf = drie.map((m) => m.paar.vanaf).sort()[0];
+  const vast = drie.map((m) => catchVaststelling(m, blad.valuta)).join(". ");
+  const vraag = `${drie.map((m) => `"${m.paar.nieuw}" ${CATCH_VRAAG_KERN} "${m.paar.hoofd}"`).join("; ")}, met een laag bod en uitsluitingen met de merknaam: dat lijkt bewuste sculpting (merkloos verkeer naar een campagne die laag biedt, het merkverkeer naar de hoofdcampagne). Klopt dat? Dan leggen we de verkopen en kosten van de hoofdcampagnes van vóór ${maandTekst(vanaf)} naast die van daarna; zo niet, dan zetten wij het bod naar een realistische ondergrens of de prioriteit gelijk.`;
+  return {
+    ...d,
+    uitkomst: "oranje",
+    label: `Shopping-verkeer gaat via een Catch-opzet die waarschijnlijk bewust is (sculpting: hogere prioriteit, laag bod en merkuitsluitingen); de hoofdcampagnes (${drie.map((m) => m.paar.hoofd).join(", ")}) verloren in dezelfde maanden veilingen`,
+    toelichting: `${d.toelichting}. Gemeten: ${vast}. Of de opzet bewust is, staat niet in de data; de merkuitsluitingen en het lage bod wijzen daarop.`,
+    zekerheid: "middel",
+    campagnes: [...new Set([...(d.campagnes ?? []), ...mech.map((m) => m.paar.nieuw)])],
+    catchOpzet: { hoofd: [...new Set(mech.map((m) => m.paar.hoofd))], nieuw: [...new Set(mech.map((m) => m.paar.nieuw))] },
+    gevolgen: {
+      ...d.gevolgen,
+      vragen: [vraag, ...d.gevolgen.vragen],
+      kandidaatActies: [{
+        object: mech[0].paar.nieuw,
+        ingreep: `Bevestigen of de sculpting met ${nieuw} bewust is. Zo ja: de verkopen en kosten van ${hoofd} van vóór ${maandTekst(vanaf)} naast die van daarna leggen, en pas daarna beslissen. Zo niet: het bod van de productgroepen naar een realistische ondergrens (het niveau van de hoofdcampagne) of de prioriteit gelijk`,
+        waarom: "De Catch-campagnes staan op een hogere prioriteit met een laag bod en sluiten de merknaam uit: een bekende opzet om merkloos verkeer goedkoop te vangen, die de hoofdcampagnes ook veilingen kan kosten",
+        verwachtEffect: "Zekerheid of de opzet werkt zoals bedoeld; pas daarna een wijziging, geen bedrag te noemen",
+        risico: "Laag: bevestigen en meten verandert niets; een bod of prioriteit terugzetten is met één wijziging terug te draaien",
+        wanneer: "nu de vraag; een wijziging pas na de bevestiging",
+        laag: "bijsturing",
+        voorrang: true,
+        waaromNuZo: `Gemeten: ${drie.map((m) => catchVaststelling(m, blad.valuta, false)).join(". ")}`,
+        conflicten: ["Niet tegelijk het bod of de prioriteit van de hoofdcampagnes wijzigen: dan is het effect van de opzet niet te lezen"],
+        bijSucces: "De opzet is bevestigd en gemeten op verkopen van de hoofdcampagnes",
+        bijMislukking: "Blijkt de opzet niet bewust, dan het vorige bod of de vorige prioriteit terug",
+        bewijs: d.bewijs,
+        wie: "Bureau, met de klant",
+      }, ...d.gevolgen.kandidaatActies],
+    },
+  };
 }

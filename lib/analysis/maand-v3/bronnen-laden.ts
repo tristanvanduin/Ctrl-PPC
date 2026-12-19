@@ -620,3 +620,33 @@ export function feedKoppelingUit(rijen: readonly Rij[]): FeedKoppeling[] {
     prioriteit: r.shopping_priority === null || r.shopping_priority === undefined || !Number.isFinite(Number(r.shopping_priority)) ? null : Number(r.shopping_priority),
   }));
 }
+
+/** Hoeveel Catch-campagnes en merkwoorden per campagne laadMerkUitsluitingen hooguit telt (per account begrensd). */
+export const MERK_UITSLUITING_CAMPAGNES_MAX = 6;
+export const MERK_UITSLUITING_WOORDEN_MAX = 3;
+/** Een campagne die verkeer "vangt" naast een hoofdcampagne: de naam zegt het (Catch, non-brand, generiek). */
+export const VANGCAMPAGNE = /catch|non[\s_-]?brand|generi(?:c|ek)/i;
+
+/**
+ * Jury maandrun 19 december 2026, verbeterpunt 10: per vangcampagne het aantal uitsluitingen (ads_negative_keywords) met een
+ * merkwoord uit haar naam (detector-catch.ts, merkWoorden), als telling (head: geen rijen over de lijn). Begrensd op
+ * MERK_UITSLUITING_CAMPAGNES_MAX campagnes maal MERK_UITSLUITING_WOORDEN_MAX woorden. Null bij een leesfout: niet gemeten.
+ */
+export async function laadMerkUitsluitingen(supabase: SupabaseClient, clientId: string, campagnes: ReadonlyArray<{ naam: string; woorden: readonly string[] }>): Promise<Map<string, number> | null> {
+  const uit = new Map<string, number>();
+  try {
+    for (const c of campagnes.slice(0, MERK_UITSLUITING_CAMPAGNES_MAX)) {
+      let som = 0;
+      for (const w of c.woorden.slice(0, MERK_UITSLUITING_WOORDEN_MAX)) {
+        const { count, error } = await supabase.from("ads_negative_keywords").select("keyword_text", { count: "exact", head: true })
+          .eq("client_id", clientId).eq("campaign_name", c.naam).ilike("keyword_text", `%${w.replace(/[%_\\]/g, "")}%`);
+        if (error) return null;
+        som += count ?? 0;
+      }
+      uit.set(c.naam.trim().toLowerCase(), som);
+    }
+  } catch {
+    return null;
+  }
+  return uit;
+}

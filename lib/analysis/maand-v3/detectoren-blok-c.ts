@@ -36,6 +36,7 @@
 // Zuiver en zonder IO; leest het blad (en de biedstrategieën voor de bundels). Getest in
 // lib/analysis/maand-v3/__blok_c_detectoren_test.ts.
 
+import { formatBedrag } from "@/lib/format/bedrag";
 import { kleineLijsten } from "./detectoren-sync-stand";
 import type { CampagneStrategie, Strategiesoort } from "@/lib/analysis/actiepoort";
 import { isMerkCampagne, themaWoorden } from "@/lib/second-opinion/zoektermen";
@@ -849,7 +850,19 @@ export function bandBij(blad: FeitenBlad, aov: BladFeit | null): { onder: BladFe
   };
 }
 
+/**
+ * Jury maandrun 19 december 2026, verbeterpunt 7 (webshop met flessen): D10 legde de kosten per conversie uit de GEMENGDE kolom
+ * (tussenstappen tellen mee) tegen een band op de productprijs. Bij een gemengde telling met een schone aankoopwaarde
+ * rekent D10 op de aankopen: de kosten per aankoop tegen een band op de orderwaarde uit aankopen (dezelfde marge en dezelfde
+ * delen als de band op de productprijs). De productprijs staat er alleen als context bij.
+ */
+export interface AankoopBasis { cpa: BladFeit; orderwaarde: BladFeit }
+
 export interface OrderwaardeOpties {
+  /** De aankoopbasis (zie AankoopBasis); weggelaten: de kolom Conversies zoals voorheen. */
+  aankoop?: AankoopBasis | null;
+  /** Voor de band op de orderwaarde uit aankopen (een periodefeit met de bedragen). */
+  nieuwePeriode?: (tekst: string) => string;
   type: { leads: boolean; orders: boolean; shopping: boolean } | null;
   metingRood: boolean;
   /** De meting is groen: alleen dan telt de terugval (omzet per conversie) als orderwaarde (8b). */
@@ -876,7 +889,10 @@ export function diagnoseOrderwaarde(blad: FeitenBlad, opts: OrderwaardeOpties): 
   const { type } = opts;
   const product = accountFeit(blad, BASIS_AOV_PRODUCTPRIJS);
   const omzet = accountFeit(blad, BASIS_AOV_OMZET);
-  const aov = bruikbareAov(blad, opts.metingGroen);
+  // Jury maandrun 19 december 2026, verbeterpunt 7: met een schone aankoopwaarde (opts.aankoop) is de orderwaarde uit aankopen
+  // een orderwaarde, ook zonder productprijzen en zonder groene meting (de aankoopacties zijn gescheiden van de tussenstappen).
+  const aankoopMogelijk = !!opts.aankoop && !type?.leads && !opts.metingRood && !!opts.nieuwePeriode;
+  const aov = bruikbareAov(blad, opts.metingGroen) ?? (aankoopMogelijk ? opts.aankoop!.orderwaarde : null);
   if (!aov) {
     if (!(type?.orders || type?.shopping || product || omzet)) return null;
     return nietBeoordeeld("orderwaarde", "R7", "gemiddelde orderwaarde niet te bepalen",
@@ -887,10 +903,20 @@ export function diagnoseOrderwaarde(blad: FeitenBlad, opts: OrderwaardeOpties): 
   const producten = accountFeit(blad, BASIS_AOV_PRODUCTEN);
   const margeKlant = accountFeit(blad, BASIS_MARGE_KLANT);
   const marge = margeKlant ?? accountFeit(blad, BASIS_MARGE_AANNAME);
-  const { onder, boven } = bandBij(blad, aov);
+  let { onder, boven } = bandBij(blad, aov);
+  let aankoopBand: string | null = null;
+  if (opts.aankoop && !type?.leads && !opts.metingRood && opts.nieuwePeriode && marge) {
+    // De band op de orderwaarde uit aankopen: zelfde marge en delen als op de productprijs (diagnose-feiten.ts, cpaBandFeiten).
+    const opOrder = opts.aankoop.orderwaarde.waarde * (marge.waarde / 100);
+    const o = opOrder * DREMPELS.cpaBandOnderDeel, b = opOrder * DREMPELS.cpaBandBovenDeel;
+    const bedrag = (x: number) => formatBedrag(x, blad.valuta, { decimalen: 2 });
+    aankoopBand = opts.nieuwePeriode(`afgeleide band op de orderwaarde uit aankopen: ${bedrag(o)} tot ${bedrag(b)}`);
+    onder = { ...opts.aankoop.orderwaarde, waarde: o };
+    boven = { ...opts.aankoop.orderwaarde, waarde: b };
+  }
   const cpaVan = (periode: string) => blad.feiten.find((f) => f.niveau === "account" && f.metriek === "cpa" && f.relatie === "waarde" && f.periode === periode && (!f.basis || f.basis === "som van 12 maanden")) ?? null;
   const twaalf = `${maandPlus(blad.focusMaand, -11)}..${blad.focusMaand}`;
-  const cpa = cpaVan(twaalf) ?? cpaVan(blad.focusMaand);
+  const cpa = aankoopMogelijk ? opts.aankoop!.cpa : cpaVan(twaalf) ?? cpaVan(blad.focusMaand);
   const doel = blad.feiten.find((f) => f.niveau === "account" && f.basis === BASIS_DOEL && f.relatie === "waarde" && (f.metriek === "cpa" || f.metriek === "roas")) ?? null;
   const leads = !!type?.leads;
   // Bij een rode meting telt de kolom Conversies niet: de CPA daaruit gaat niet tegen de band (review C-d, punt 4).
@@ -899,8 +925,12 @@ export function diagnoseOrderwaarde(blad: FeitenBlad, opts: OrderwaardeOpties): 
   const eronder = binnen && !!onder && cpa!.waarde < onder.waarde;
   const bron = aov === product
     ? `Gemiddelde productprijs ${v(aov)}${producten ? ` (${v(producten)})` : ""}`
+    : aov === opts.aankoop?.orderwaarde
+    ? "Geen productprijzen: de orderwaarde komt uit de aankopen"
     : `Geen productprijzen: als terugval de omzet per conversie ${v(aov)}, alleen bruikbaar omdat de meting groen is`;
-  const band = onder && boven ? `afgeleide CPA-bandbreedte ${v(onder)} tot ${v(boven)}, met ${margeKlant ? "de marge van de klant" : "een aangenomen marge"} ${v(marge)}: afgeleid, geen doel van de klant` : "";
+  const band = aankoopBand
+    ? `orderwaarde uit aankopen ${v(opts.aankoop!.orderwaarde)}; {${aankoopBand}}, met ${margeKlant ? "de marge van de klant" : "een aangenomen marge"} ${v(marge)}: afgeleid, geen doel van de klant`
+    : onder && boven ? `afgeleide CPA-bandbreedte ${v(onder)} tot ${v(boven)}, met ${margeKlant ? "de marge van de klant" : "een aangenomen marge"} ${v(marge)}: afgeleid, geen doel van de klant` : "";
   const heeftDoel = !!doel;
   const doelTekst = doel ? `het doel van de klant ${v(doel)}` : "";
   let uitkomst: Concept["uitkomst"];
@@ -946,11 +976,12 @@ export function diagnoseOrderwaarde(blad: FeitenBlad, opts: OrderwaardeOpties): 
     label = `verlieslatend: de omzet ligt onder de kosten${binnen ? ", ook al valt de CPA binnen de afgeleide band" : ""}`;
     oordeel = `${oordeel} De omzet ligt onder de kosten (ROAS ${v(roas12)}): bij elke marge onder 100% is dat verlies (vraag 11).`;
   }
-  const toelichting = `${bron}${band ? `; ${band}` : ""}${cpa ? `; kosten per conversie ${v(cpa)}${kapot ? " (uit de kolom Conversies, bij een rode meting)" : ""}` : ""}. ${oordeel}`;
+  if (aankoopBand) label = label.replace(/kosten per order/, "kosten per aankoop");
+  const toelichting = `${bron}${band ? `; ${band}` : ""}${cpa ? `; kosten per ${aankoopBand ? "aankoop" : "conversie"} ${v(cpa)}${kapot ? " (uit de kolom Conversies, bij een rode meting)" : ""}` : ""}${aankoopBand ? " (de kolom Conversies telt ook tussenstappen; daarom op de aankopen)" : ""}. ${oordeel}`;
   const verboden: Concept["gevolgen"]["verboden"] = !heeftDoel && !leads && binnen ? ["geen_cpa_te_hoog_binnen_band"] : [];
   return {
     regel: "R7", detector: "orderwaarde", uitkomst, label, toelichting,
-    bewijs: ids(aov, producten, marge, onder, boven, cpa, doel, verlies ? roas12 : null), zekerheid: leads || kapot ? "laag" : aov === product && margeKlant ? "hoog" : "middel",
+    bewijs: [...ids(aov, producten, marge, onder, boven, cpa, doel, verlies ? roas12 : null), ...(aankoopBand ? [aankoopBand] : [])], zekerheid: leads || kapot ? "laag" : aov === product && margeKlant ? "hoog" : "middel",
     gevolgen: { ...geenGevolgen(), verboden, verplicht: ["cpa_naast_orderwaarde"], vragen: leads && !heeftDoel ? [ORDERWAARDE_VRAAG_LEADS] : [] },
   };
 }

@@ -105,6 +105,11 @@ export interface MarginaalOpties {
    * die er is, anders de hele waarde (die al vrijwel helemaal uit aankopen komt). "nee" of weggelaten: de hele waarde.
    */
   opAankopen?: "eis" | "voorkeur" | "nee";
+  /**
+   * Jury maandrun 19 december 2026, verbeterpunt 6: de budgetverhogingen van de focusmaand uit de geladen geschiedenis (een
+   * periodefeit met de stappen, en de campagnes met de grootste stap eerst). De opschaling krijgt zo een naam en een datum.
+   */
+  opschaling?: { id: string; campagnes: readonly string[] } | null;
 }
 
 const BUDGET_OMLAAG = /^budget van .*\(-\d/;
@@ -145,8 +150,10 @@ export function diagnoseMarginaalRendement(blad: FeitenBlad, opts: MarginaalOpti
   // De kern staat in de samenvatting achter het label: kale waarden ({id:waarde}), de bases staan in de toelichting.
   const kale = (f: BladFeit) => `{${f.id}:waarde}`;
   const kern = `marginale ROAS${opAankoop ? " op verkopen" : ""} ${kale(marg)}, ${marg.waarde < be.feit.waarde ? "onder" : "boven"} ${be.klant ? "break-even" : "break-even bij de aangenomen marge"} ${kale(be.feit)}`;
-  const toelichting = `In ${maandTekst(blad.focusMaand)} stegen de kosten ${kostenMom ? v(kostenMom) : "sterk"}${waardeMom && !opAankoop ? ` en de conversiewaarde ${v(waardeMom)}` : ""}: de extra kosten brachten een marginale ROAS${opAankoop ? " op verkopen (alleen de waarde uit aankoop- en verkoopacties)" : ""} van ${v(marg)}, tegen ${beTekst}${roasNu ? `; de ROAS${opAankoop ? " op verkopen" : ""} van de hele maand ${v(roasNu)} verbergt dat` : ""}.${onder && inBand ? " Dat ligt binnen de band van break-even bij een marge tussen de aangenomen en de bovenkant: met een hogere marge is het er nog boven. Eerst de marge." : ""}${wekenOnder.length > 0 ? ` Weken onder break-even: ${wekenOnder.map((w) => `${w.naam} ${v(w)}`).join(", ")}.` : weken.length > 0 ? " Geen hele week onder break-even." : ""}`;
-  const bewijs = [...ids(marg, be.feit, be.onder, kostenMom, waardeMom, roasNu), ...wekenOnder.map((w) => w.id)];
+  const opschalingZin = opts.opschaling ? ` De opschaling staat in de geschiedenis: {${opts.opschaling.id}}.` : "";
+  const toelichting = `In ${maandTekst(blad.focusMaand)} stegen de kosten ${kostenMom ? v(kostenMom) : "sterk"}${waardeMom && !opAankoop ? ` en de conversiewaarde ${v(waardeMom)}` : ""}: de extra kosten brachten een marginale ROAS${opAankoop ? " op verkopen (alleen de waarde uit aankoop- en verkoopacties)" : ""} van ${v(marg)}, tegen ${beTekst}${roasNu ? `; de ROAS${opAankoop ? " op verkopen" : ""} van de hele maand ${v(roasNu)} verbergt dat` : ""}.${onder && inBand ? " Dat ligt binnen de band van break-even bij een marge tussen de aangenomen en de bovenkant: met een hogere marge is het er nog boven. Eerst de marge." : ""}${wekenOnder.length > 0 ? ` Weken onder break-even: ${wekenOnder.map((w) => `${w.naam} ${v(w)}`).join(", ")}.` : weken.length > 0 ? " Geen hele week onder break-even." : ""}${opschalingZin}`;
+  const bewijs = [...ids(marg, be.feit, be.onder, kostenMom, waardeMom, roasNu), ...wekenOnder.map((w) => w.id), ...(opts.opschaling ? [opts.opschaling.id] : [])];
+  const duurste = opts.opschaling && opts.opschaling.campagnes.length > 0 ? ` (de grootste stap: "${opts.opschaling.campagnes[0]}")` : "";
   if (!onder) {
     return { regel: "MR-01", detector: "rendement", uitkomst: "groen", label: "het opschalen rendeerde: de extra kosten brachten meer op dan break-even", kern, toelichting, bewijs, zekerheid: "middel", gevolgen: leeg() };
   }
@@ -175,7 +182,7 @@ export function diagnoseMarginaalRendement(blad: FeitenBlad, opts: MarginaalOpti
     : inBand
     ? {
       object: "Budget van het account",
-      ingreep: `Eerst de brutomarge vaststellen: bij de aangenomen marge van ${Math.round(DREMPELS.margeAanname * 100)}% renderden de extra kosten onder break-even, bij een marge tot ${Math.round(MARGE_BAND_BOVEN * 100)}% erboven. Ligt de marge zo laag dat break-even boven de marginale ROAS ligt, dan het budget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% terugbrengen, per campagne de duurste opschaling eerst; het doel van de biedstrategie niet veranderen`,
+      ingreep: `Eerst de brutomarge vaststellen: bij de aangenomen marge van ${Math.round(DREMPELS.margeAanname * 100)}% renderden de extra kosten onder break-even, bij een marge tot ${Math.round(MARGE_BAND_BOVEN * 100)}% erboven. Ligt de marge zo laag dat break-even boven de marginale ROAS ligt, dan het budget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% terugbrengen, per campagne de duurste opschaling eerst${duurste}; het doel van de biedstrategie niet veranderen`,
       waarom: "De extra kosten brachten minder op dan break-even bij de aangenomen marge, maar binnen de band van gangbare marges: zonder de echte marge is terugbrengen een gok",
       verwachtEffect: "Zekerheid of de opschaling rendeerde; pas daarna minder kosten die onder break-even renderen",
       risico: "Te vroeg terug kost omzet die bij de echte marge wel rendeerde",
@@ -189,7 +196,7 @@ export function diagnoseMarginaalRendement(blad: FeitenBlad, opts: MarginaalOpti
     }
     : {
       object: "Budget van het account",
-      ingreep: `Het budget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% terugbrengen naar het niveau waarop de extra kosten nog boven break-even renderden, per campagne de duurste opschaling eerst; het doel van de biedstrategie niet veranderen`,
+      ingreep: `Het budget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% terugbrengen naar het niveau waarop de extra kosten nog boven break-even renderden, per campagne de duurste opschaling eerst${duurste}; het doel van de biedstrategie niet veranderen`,
       waarom: "De extra kosten van de opschaling brachten minder op dan break-even",
       verwachtEffect: "Minder kosten die onder break-even renderen; de conversiewaarde daalt minder dan de kosten",
       risico: "Te ver terug kost omzet die wel rendeerde: in stappen, met de marginale ROAS als meetpunt",
