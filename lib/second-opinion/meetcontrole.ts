@@ -20,6 +20,7 @@ import { safeDiv } from "../util/math";
 import { formatRoas } from "../forecast-format";
 import type { AuditScore } from "./types";
 import { maandBereik, maandNaam } from "./venster";
+import { type CampagneMaand, type MaandCijfers, datumTekst, maandVergelijking } from "./recente-stand";
 import { DREMPELS } from "../analysis/maand-v3/drempels";
 import {
   type ActieInfo,
@@ -34,6 +35,8 @@ import {
   type CampagneDoelBreuk,
   accountSoort,
   campagneDoelBreuken,
+  importBreuken,
+  soortVanActie,
   actieveMaanden,
   kolomUitNaVenster,
   microInKolom,
@@ -80,6 +83,8 @@ export const MICRO_KOP_WAARDE_AANDEEL = 0.01;
  * laatste maand; daaronder een signaal met hetzelfde advies (review 17 december 2026: 0,3 conversie maakte #50 Onvoldoende).
  */
 export const MICRO_FOUT_MIN_AANDEEL = 0.02;
+/** Een verschil in het deel van alle conversies dat de kolom telt, kleiner dan dit, telt als gelijk (#50, de CPA-trend). */
+export const KOLOM_DEEL_MARGE = 0.02;
 /** Bleven alle conversies van een actie (ook buiten de kolom) binnen dit deel gelijk, dan is een sprong in de kolom volledig door de meting. */
 export const STAP_ALLE_VLAK = 0.1;
 
@@ -90,6 +95,24 @@ export interface MeetcontroleOpties {
    * uit de vlag van vandaag niet te zien in welke maand een actie uit de kolom ging (review 17 december 2026).
    */
   vandaag?: string | null;
+  /**
+   * De lopende maand (de maand na het venster), tot de laatste sync (jury 18 december 2026): de rijen per actie, de laatste
+   * gesynchroniseerde dag, en de dagen met levering. Zonder: alleen het venster, zoals vóór 18 december 2026.
+   */
+  lopend?: {
+    rijen: readonly ActieMaandRij[];
+    /** De laatste gesynchroniseerde dag ("2026-12-17"). */
+    tot: string | null;
+    /** Het aantal dagen met levering in de lopende maand t/m `tot` (ads_account_daily), of null als onbekend. */
+    leverDagen: number | null;
+    /** De eerste en laatste dag met levering in de lopende maand. */
+    leverVan?: string | null;
+    leverTot?: string | null;
+    /** De eerste dag van een stilval (recente-stand.ts), of null. */
+    stilSinds?: string | null;
+  } | null;
+  /** De campagnes in de venstermaand en in dezelfde maand vorig jaar (ads_campaign_monthly), voor de recente stand. */
+  campagnes?: { venster: readonly CampagneMaand[]; vorigJaar: readonly CampagneMaand[] } | null;
 }
 
 export interface Meetcontrole {
@@ -226,6 +249,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   /** De doelbreuk van dezelfde actie die rond de maand van een niveausprong begint (een maand speling). */
   const doelBijStap = (st: NiveauStap) => doelen.find((d) => d.actieId === st.actieId && d.van >= plusMaanden(st.maand, -1) && d.van <= plusMaanden(st.maand, 1)) ?? null;
   const fracties = pa && genoegMaanden ? overgangNaarFracties(pa) : null;
+  const imports = pa && perActie && genoegMaanden ? importBreuken(pa, perActie.acties, kostenPerMaand) : [];
   const stopBreuken = breuken.filter((b) => b.stopt);
   const beginBreuken = breuken.filter((b) => !b.stopt);
   // Is vorig jaar te vergelijken? Niet bij een meetbreuk in het venster zelf (het venster mengt dan maanden met en
@@ -361,11 +385,41 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   // Een micro-actie die na het venster uit de kolom ging, staat één keer in het rapport: in de zin over de micro-acties.
   const kolomUitMicro = kolomUit.filter((k) => micro.some((m) => m.actieId === k.actieId));
   const kolomUitRest = kolomUit.filter((k) => !kolomUitMicro.includes(k));
+  // De lopende maand (jury 18 december 2026): telde een actie die nu buiten de kolom staat, er in de lopende maand nog in, dan
+  // viel de wissel in de lopende maand, niet "vanaf" die maand. Alleen als de run in de maand na het venster valt.
+  const lopend = opties.lopend && vandaagMaand === volgendeMaand && opties.lopend.rijen.length > 0 ? opties.lopend : null;
+  const inLopend = (ids: ReadonlySet<string>) => lopend
+    ? lopend.rijen.filter((r) => ids.has(String(r.conversion_action_id)) && String(r.month).slice(0, 10) === volgendeMaand).reduce((s2, r) => s2 + n(r.conversions), 0)
+    : null;
+  // De aankopen per dag in de laatste maand van het venster tegen de lopende maand (over de dagen met levering).
+  const aankopenPerDag = (() => {
+    if (!lopend || !pa) return "";
+    const info = new Map((perActie?.acties ?? []).map((a) => [String(a.id), a]));
+    const soortVan = (id: string, waarde: number) => pa.reeksen.find((r) => r.id === id)?.soort ?? soortVanActie(info.get(id), waarde > 0);
+    const venster = pa.reeksen.filter((r) => r.soort === "aankoop").reduce((s2, r) => s2 + (r.perMaand.get(eindMaandKort)?.telling ?? 0), 0);
+    const nu = lopend.rijen.filter((r) => String(r.month).slice(0, 10) === volgendeMaand && soortVan(String(r.conversion_action_id), n(r.conversions_value)) === "aankoop").reduce((s2, r) => s2 + n(r.conversions), 0);
+    const dagenVenster = new Date(Date.UTC(Number(eindMaandKort.slice(0, 4)), Number(eindMaandKort.slice(5, 7)), 0)).getUTCDate();
+    const dagenNu = lopend.leverDagen ?? (lopend.tot ? Number(lopend.tot.slice(8, 10)) : null);
+    if (!(venster > 0) || dagenNu == null || !(dagenNu > 0)) return "";
+    const een = (x: number) => x.toFixed(1).replace(".", ",");
+    const bereik = lopend.leverVan && lopend.leverTot
+      ? `${Number(lopend.leverVan.slice(8, 10))} t/m ${datumTekst(lopend.leverTot).replace(/ \d{4}$/, "")}${lopend.leverDagen != null ? `, ${lopend.leverDagen} dagen met levering` : ""}`
+      : lopend.tot ? `t/m ${datumTekst(lopend.tot).replace(/ \d{4}$/, "")}` : "tot nu";
+    // De vensterdag is een kalenderdag, de lopende dag een dag met levering; en de lopende maand mist nog conversies
+    // (review 18 december 2026: dat stond er niet bij).
+    const kalender = lopend.leverDagen != null ? `; ${maandNaam(eindMaandKort)} per kalenderdag, ${maandNaam(volgendeMaand)} per dag met levering` : "";
+    return ` Aankopen per dag: ${een(venster / dagenVenster)} in ${maandNaam(eindMaandKort)} tegen ${een(nu / dagenNu)} in ${maandNaam(volgendeMaand)} (${bereik}${kalender}); de laatste dagen van ${maandNaam(volgendeMaand)} missen nog aankopen door de conversievertraging: het getal van ${maandNaam(volgendeMaand)} komt nog wat hoger uit.`;
+  })();
   const breukNaVenster = (ks: readonly KolomUit[], namen: boolean) => {
     const aandeel = ks.reduce((s2, k) => s2 + k.aandeel, 0);
     const een = ks.length === 1;
     const wie = namen ? `${ks.map((k) => `'${k.naam}' (${SOORT_LABEL[k.soort]}, ${eenDecimaal(k.telling)}, ${buitenKolomTekst(k.status)})`).join(", ")} ${een ? "telde" : "telden"}` : `${een ? "hij telde" : "ze telden"}`;
-    return `Meetbreuk na ${maandNaam(eindMaandKort)}: ${wie} in ${maandNaam(eindMaandKort)} nog ${Math.round(aandeel * 100)}% van de conversies in de kolom. Vanaf ${vanafTekst} telt de kolom ${een ? "hem" : "ze"} niet meer: het aantal conversies zakt daardoor met ongeveer ${Math.round(aandeel * 100)}% zonder dat de vraag verandert. Vergelijk geen maanden over die grens.`;
+    const nog = inLopend(new Set(ks.map((k) => k.actieId)));
+    const wissel = nog != null && nog > 0
+      ? `In ${maandNaam(volgendeMaand)} tot nu ${een ? "telde hij" : "telden ze"} nog ${eenDecimaal(nog)} conversies in de kolom: de wissel viel in ${maandNaam(volgendeMaand)}, en daarna telt de kolom ${een ? "hem" : "ze"} niet meer`
+      : `Vanaf ${vanafTekst} telt de kolom ${een ? "hem" : "ze"} niet meer`;
+    // Niet "zonder dat de vraag verandert" (jury 18 december 2026: de aankopen per dag halveerden in dezelfde maand).
+    return `Meetbreuk na ${maandNaam(eindMaandKort)}: ${wie} in ${maandNaam(eindMaandKort)} nog ${Math.round(aandeel * 100)}% van de conversies in de kolom. ${wissel}: het aantal conversies in de kolom zakt daardoor met ongeveer ${Math.round(aandeel * 100)}%, los van wat de vraag doet. Vergelijk geen maanden over die grens.${aankopenPerDag}`;
   };
   const microTekst = (ms: readonly MicroInKolom[]) => ms.map((m) => {
     const wanneer = m.perMaand.length <= 4
@@ -393,17 +447,45 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     const alle = st.alleVoor != null && st.alleNa != null ? `; alle conversies van die actie, ook buiten de kolom: ${eenDecimaal(st.alleVoor)} naar ${eenDecimaal(st.alleNa)}` : "";
     // Volledig door de meting als alle conversies binnen 10% bleven (jury 17 december 2026, derde ronde).
     const volledig = st.alleVoor != null && st.alleNa != null && st.alleVoor > 0 && Math.abs(st.alleNa / st.alleVoor - 1) <= STAP_ALLE_VLAK;
-    const mate = volledig ? "volledig door de meting, niet door de vraag" : "deels door de meting, niet alleen door de vraag";
+    // Over de sprong zelf, niet over de trend van nu: "deels door de meting" staat alleen bij de CPA-trend (jury 18 december
+    // 2026). Niet volledig: met de getallen, de kolom naast alle conversies van die actie, zodat de lezer ziet welk deel de
+    // meting is en welk deel de vraag (review 18 december 2026: een woordwissel alleen zei niets nieuws).
+    const kolomPct = st.voor > 0 ? st.na / st.voor - 1 : null;
+    const allePct = st.alleVoor != null && st.alleNa != null && st.alleVoor > 0 ? st.alleNa / st.alleVoor - 1 : null;
+    const mate = (tijd: "is" | "was") => volledig
+      ? `die sprong ${tijd} volledig door de meting, niet door de vraag`
+      : kolomPct != null && allePct != null
+        ? `die sprong ${tijd} in de kolom ${procent(kolomPct)} en in alle conversies van die actie ${procent(allePct)}: het verschil daartussen ${tijd === "is" ? "komt" : "kwam"} door wat de kolom telt, de rest door de vraag`
+        : `die sprong ${tijd} niet te scheiden in meting en vraag (alle conversies van die actie zijn niet bekend)`;
     const d = doelBijStap(st);
-    if (d) {
-      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand in de kolom (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag)${alle}. De oorzaak: vanaf ${maandNaam(d.van)} telt hij in ${d.campagnes.length} campagne(s) niet meer als conversie, terwijl hij daar wel doortelt en in andere campagnes gewoon meetelt: ${doelTekst(d)}. Dat zijn conversiedoelen op campagneniveau (de campagne bepaalt zelf welke doelen tellen), niet een wissel in de kolom van het account${st.oorzaak.length > 0 ? ` (in dezelfde maand wisselde ook ${st.oorzaak.map((x) => `'${x}'`).join(" en ")})` : ""}: die sprong is ${mate}. Controleer bij die campagnes onder Instellingen > Doelen of dat bewust is; zo niet, zet de campagne terug op de accountdoelen.`);
+    if (d && d.hersteld) {
+      // Hersteld (jury 18 december 2026): het patroon hield op vóór het eind van het venster en die campagnes tellen de actie
+      // weer. Dan geen advies om iets terug te zetten, wel de grens voor vergelijkingen.
+      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand in de kolom (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag)${alle}. De oorzaak: van ${maandNaam(d.van)} t/m ${maandNaam(d.tot)} telde hij in ${d.campagnes.length} campagne(s) niet als conversie, terwijl hij daar wel doortelde en in andere campagnes gewoon meetelde: ${doelTekst(d)}. Dat waren conversiedoelen op campagneniveau (de campagne bepaalt zelf welke doelen tellen), niet een wissel in de kolom van het account: ${mate("was")}. Sinds ${maandNaam(d.hersteld)} telt hij in die campagnes weer mee: hersteld, geen actie nodig. Vergelijk geen maanden over ${maandNaam(d.van)} en ${maandNaam(d.hersteld)} heen.`);
+    } else if (d) {
+      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand in de kolom (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag)${alle}. De oorzaak: vanaf ${maandNaam(d.van)} telt hij in ${d.campagnes.length} campagne(s) niet meer als conversie, terwijl hij daar wel doortelt en in andere campagnes gewoon meetelt: ${doelTekst(d)}. Dat zijn conversiedoelen op campagneniveau (de campagne bepaalt zelf welke doelen tellen), niet een wissel in de kolom van het account${st.oorzaak.length > 0 ? ` (in dezelfde maand wisselde ook ${st.oorzaak.map((x) => `'${x}'`).join(" en ")})` : ""}: ${mate("is")}. Controleer bij die campagnes onder Instellingen > Doelen of dat bewust is; zo niet, zet de campagne terug op de accountdoelen.`);
     } else {
-      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag), in de maand waarin ${st.oorzaak.map((x) => `'${x}'`).join(" en ")} van de conversiekolom ${st.oorzaak.length === 1 ? "wisselde" : "wisselden"}${alle}: die sprong is ${mate}.`);
+      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag), in de maand waarin ${st.oorzaak.map((x) => `'${x}'`).join(" en ")} van de conversiekolom ${st.oorzaak.length === 1 ? "wisselde" : "wisselden"}${alle}: ${mate("is")}.`);
     }
   }
   // Doelbreuken zonder niveausprong in het account: apart, ze verklaren de telling van die campagnes.
   for (const d of doelen.filter((x) => !stappen.some((st) => doelBijStap(st) === x))) {
+    if (d.hersteld) {
+      meetSignalen.push(`'${d.naam}' telde van ${maandNaam(d.van)} t/m ${maandNaam(d.tot)} in ${d.campagnes.length} campagne(s) niet als conversie, terwijl hij daar wel doortelde en in andere campagnes gewoon meetelde: ${doelTekst(d)}. Dat waren conversiedoelen op campagneniveau; sinds ${maandNaam(d.hersteld)} telt hij daar weer mee: hersteld, geen actie nodig. De conversies en de CPA van die campagnes missen deze actie in die maanden.`);
+      continue;
+    }
     meetSignalen.push(`'${d.naam}' telt in ${d.campagnes.length} campagne(s) niet als conversie, terwijl hij daar wel doortelt en in andere campagnes gewoon meetelt: ${doelTekst(d)}. Dat zijn conversiedoelen op campagneniveau: de conversies en de CPA van die campagnes missen deze actie. Controleer bij die campagnes onder Instellingen > Doelen of dat bewust is.`);
+  }
+  // Een import die wegvalt terwijl een zusteractie zonder import stabiel blijft (jury 18 december 2026).
+  for (const b of imports) {
+    const voorM = maandBereik(plusMaanden(b.maand, -2), plusMaanden(b.maand, -1));
+    const naM = maandBereik(b.maand, plusMaanden(b.maand, 1));
+    // "Stabiel" alleen als het aantal EN het aantal per uitgegeven bedrag binnen 15% bleven (review 18 december 2026: "bleef
+    // stabiel" stond naast -20% per uitgegeven bedrag).
+    const zAantal = b.zuster.voor > 0 ? b.zuster.na / b.zuster.voor - 1 : null;
+    const zStabiel = zAantal != null && Math.abs(zAantal) <= 0.15 && Math.abs(b.zuster.perBedrag) <= 0.15;
+    const zTekst = zStabiel ? "bleef in die maanden stabiel" : zAantal != null && Math.abs(zAantal) <= 0.15 ? "bleef in die maanden stabiel in aantal" : "daalde in die maanden veel minder";
+    meetSignalen.push(`'${b.naam}' (offline import) ${b.na / b.voor <= 0.6 ? "halveerde ongeveer" : "zakte sterk"} rond ${maandNaam(b.maand)}: alle conversies (ook buiten de kolom) van ${eenDecimaal(b.voor)} in ${voorM} naar ${eenDecimaal(b.na)} in ${naM} (${procent(b.na / b.voor - 1)}; per uitgegeven bedrag ${procent(b.perBedrag)}), en ${eenDecimaal(b.laatste)} in ${maandNaam(eindMaandKort)}. '${b.zuster.naam}' (dezelfde soort, zonder import) ${zTekst}: ${eenDecimaal(b.zuster.voor)} naar ${eenDecimaal(b.zuster.na)} (${zAantal != null ? `${procent(zAantal)}; ` : ""}${procent(b.zuster.perBedrag)} per uitgegeven bedrag). Dat wijst op een haperende of gewijzigde import, niet op minder vraag: controleer de upload (de koppeling met het CRM of de belregistratie).`);
   }
   // Geen fout op zich, wel nodig om de cijfers te lezen: een notitie, geen bevinding.
   const notities: string[] = [];
@@ -461,6 +543,28 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     }
   }
 
+  // Het deel van alle conversies (all_conversions, ook buiten de kolom) dat de kolom telt, over de acties van de trend: zonder
+  // breuk, zonder micro-acties, en die in het venster in de kolom telden. null als all_conversions ergens onbekend is.
+  const kolomDeel = (a: readonly string[], b: readonly string[]) => {
+    if (!pa) return null;
+    const breukIds = new Set(breuken.map((x) => x.actieId));
+    const microAlle = new Set(micro.map((m) => m.actieId));
+    const reeksen = pa.reeksen.filter((r) => !breukIds.has(r.id) && !microAlle.has(r.id) && r.soort !== "micro" && r.telling12 > 0);
+    const som = (ms: readonly string[]) => {
+      let kolom = 0, alle = 0;
+      for (const r of reeksen) for (const m of ms) {
+        const t = r.perMaand.get(m);
+        if (!t) continue;
+        if (t.alle == null) return null;
+        kolom += t.telling; alle += t.alle;
+      }
+      return { kolom, alle };
+    };
+    const x = som(a), y = som(b);
+    if (!x || !y || !(x.alle > 0) || !(y.alle > 0)) return null;
+    return { eerste: x.kolom / x.alle, laatste: y.kolom / y.alle, alleEerste: x.alle, alleLaatste: y.alle };
+  };
+
   // 3. De CPA-trend: de laatste drie volle maanden tegen de eerste drie van het jaarvenster. Met een
   // meetbreuk alleen over de acties zonder breuk: anders vergelijkt hij maanden met en zonder een actie.
   if (venster12.length >= MEETCONTROLE_MIN_MAANDEN) {
@@ -491,10 +595,26 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
       ];
       const over = zonderDelen.length > 0 ? ` over dezelfde acties (zonder ${zonderDelen.join("; zonder ")})` : "";
       const kostPer = (soort === "gemengd" || soort === "lead") && /^leads/.test(nietAankoop) ? " (een kost per lead)" : "";
-      // Nooit "geen meetfout" zonder toets (jury 17 december 2026): met een niveausprong noemt hij de actie.
-      const meting = stappen.length > 0
-        ? `deels door de meting (${[...new Set(stappen.map((st) => `'${st.naam}'`))].join(", ")} sprong mee door een wijziging in wat de kolom telt, zie hierboven)`
-        : "in de conversieacties is daarvoor geen meetbreuk gevonden";
+      // Nooit "geen meetfout" zonder toets (jury 17 december 2026): met een niveausprong noemt hij de actie. En "deels door de
+      // meting" alleen als de kolom in de laatste maanden een KLEINER deel van alle conversies van dezelfde acties telde dan in
+      // de eerste (jury 18 december 2026: de kolom telde in de laatste maanden juist meer, dus de meting dempte de stijging).
+      const stapNamen = [...new Set(stappen.map((st) => `'${st.naam}'`))].join(", ");
+      const deel = kolomDeel(eersteM, laatsteM);
+      const pctTekst = (x: number) => `${Math.round(x * 100)}%`;
+      // De richting van de CPA op alle conversies getoetst, niet aangenomen (review 18 december 2026).
+      const importZin = imports.length > 0 ? `; de importbreuk van ${imports.map((b) => `'${b.naam}'`).join(", ")}, zie hierboven, kan daar een deel van verklaren` : "";
+      const opAlleTekst = (van: number, naar: number) => {
+        const r = naar / van - 1;
+        const richting = r > KOLOM_DEEL_MARGE ? "steeg de CPA ook" : r < -KOLOM_DEEL_MARGE ? "daalde de CPA juist" : "bleef de CPA ongeveer gelijk";
+        return `op alle conversies (ook buiten de kolom) ${richting}, van ${geld(van)} naar ${geld(naar)} (${procent(r)}${importZin})`;
+      };
+      const meting = deel
+        ? deel.laatste < deel.eerste - KOLOM_DEEL_MARGE
+          ? `deels door de meting: de kolom telde in ${maandBereik(laatste[0].month, laatste[2].month)} ${pctTekst(deel.laatste)} van alle conversies van dezelfde acties, tegen ${pctTekst(deel.eerste)} in ${maandBereik(eerste[0].month, eerste[2].month)}${stappen.length > 0 ? ` (${stapNamen} sprong mee door een wijziging in wat de kolom telt, zie hierboven)` : ""}`
+          : `niet door wat de kolom telt: de kolom telde in ${maandBereik(laatste[0].month, laatste[2].month)} ${deel.laatste > deel.eerste + KOLOM_DEEL_MARGE ? "juist " : ""}${pctTekst(deel.laatste)} van alle conversies van dezelfde acties, tegen ${pctTekst(deel.eerste)} in ${maandBereik(eerste[0].month, eerste[2].month)}; ${opAlleTekst(se.kosten / deel.alleEerste, sl.kosten / deel.alleLaatste)}`
+        : stappen.length > 0
+          ? `deels door de meting (${stapNamen} sprong mee door een wijziging in wat de kolom telt, zie hierboven)`
+          : "in de conversieacties is daarvoor geen meetbreuk gevonden";
       signalen.push(`De CPA${over}${kostPer} steeg van ${geld(cpaE)} (${maandBereik(eerste[0].month, eerste[2].month)}) naar ${geld(cpaL)} (${maandBereik(laatste[0].month, laatste[2].month)}), ${procent(cpaL / cpaE - 1)}: een signaal over het rendement; ${meting}. Zoek de oorzaak in biedingen, concurrentie en de mix van campagnes.`);
     }
   }
@@ -502,6 +622,48 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   // 4. Het rendement jaar op jaar (jury 17 december 2026: -30% en "Goed"). Alleen als vorig jaar vergelijkbaar is.
   if (ecommerce && roas12 != null && roasVJ != null && roasVJ > 0 && roas12 < roasVJ * ROAS_DALING_FACTOR) {
     signalen.push(`De ROAS daalde jaar op jaar van ${formatRoas(roasVJ)} naar ${formatRoas(roas12)} (${procent(roas12 / roasVJ - 1)}; kosten ${procent(tVJ.kosten > 0 ? t12.kosten / tVJ.kosten - 1 : 0)}, waarde ${procent(tVJ.waarde > 0 ? t12.waarde / tVJ.waarde - 1 : 0)}): een signaal over het rendement. Zoek de oorzaak in de mix van campagnes, het aandeel merkverkeer en de biedingen.`);
+  }
+
+  // 5. De recente stand (jury 18 december 2026: de venstermaand stond nergens naast dezelfde maand vorig jaar, de lopende
+  // maand nergens naast de seizoensnorm). Een vaste regel; een duidelijke daling is een signaal (hoogstens Voldoende).
+  {
+    const microVoorCpa = cpaZonderMicro != null && !!pa;
+    const conversiesIn = (m: string, kolom: number): number | null => {
+      if (!microVoorCpa) return kolom;
+      if (pa!.dataVanaf > m) return null;
+      return pa!.reeksen.filter((r) => r.soort !== "micro").reduce((s2, r) => s2 + (r.perMaand.get(m)?.telling ?? 0), 0);
+    };
+    const cijfersIn = (m: string): MaandCijfers | null => {
+      const r = perMaand.get(m);
+      return r ? { kosten: n(r.cost), waarde: n(r.conversions_value), conversies: conversiesIn(m, n(r.conversions)) } : null;
+    };
+    const vensterC = cijfersIn(eindMaandKort);
+    if (vensterC) {
+      const vj = plusMaanden(eindMaandKort, -12);
+      const vorige = plusMaanden(eindMaandKort, -1);
+      const lopendeRij = vandaagMaand === volgendeMaand ? cijfersIn(volgendeMaand) : null;
+      const lopendTot = opties.lopend?.tot ?? (opties.vandaag ? new Date(Date.parse(`${opties.vandaag.slice(0, 10)}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : null);
+      const lopendDagen = lopendTot && lopendTot.slice(0, 7) === volgendeMaand.slice(0, 7) ? Number(lopendTot.slice(8, 10)) : 0;
+      const lopendVJ = plusMaanden(volgendeMaand, -12);
+      const nietVergelijkbaar = breuken.length > 0
+        ? `meetbreuk in het venster: ${breuken.map((b) => `'${b.naam}'`).join(", ")}`
+        : nietVergelijkbaarVJ.length > 0 ? `${nietVergelijkbaarVJ.map((x) => `'${x}'`).join(", ")} telt in maar één van de twee jaren` : null;
+      const v = maandVergelijking({
+        venster: { maand: eindMaandKort, c: vensterC },
+        vorigJaar: cijfersIn(vj) ? { maand: vj, c: cijfersIn(vj)! } : null,
+        vorigeMaand: cijfersIn(vorige) ? { maand: vorige, c: cijfersIn(vorige)! } : null,
+        lopend: lopendeRij && lopendTot ? { maand: volgendeMaand, c: lopendeRij, tot: lopendTot, dagen: lopendDagen, stilSinds: opties.lopend?.stilSinds ?? null, leverDagen: opties.lopend?.leverDagen ?? null } : null,
+        lopendVorigJaar: cijfersIn(lopendVJ) ? { maand: lopendVJ, c: cijfersIn(lopendVJ)! } : null,
+        ecommerce,
+        cpaLabel: microVoorCpa ? (alleenAankoop ? "per aankoop" : "per conversie zonder micro-acties") : (soort === "gemengd" || soort === "lead") && nietAankoop ? `per conversie (vooral ${nietAankoop})` : "per conversie",
+        nietVergelijkbaar,
+        waardeAchteraf: !!dominant && dominant.import && pa!.totaalWaarde12 > 0 && dominant.waarde12 / pa!.totaalWaarde12 >= 0.2,
+        campagnesVenster: opties.campagnes?.venster ?? [],
+        campagnesVorigJaar: opties.campagnes?.vorigJaar ?? [],
+      }, geld);
+      if (v.daling) signalen.push(v.tekst);
+      else notities.push(v.tekst);
+    }
   }
 
   // De signalen over de meting staan vooraan, met "Meting:" ervoor.
