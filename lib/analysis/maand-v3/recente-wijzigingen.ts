@@ -30,6 +30,14 @@
 //   - evaluatiepuntOpDatum: een evaluatiedatum vóór de rapportdatum wordt meteen geëvalueerd met de dagcijfers van de
 //     campagne (de 14 dagen ervoor tegen de dagen erna), niet als "evalueer op <datum in het verleden>".
 //
+// Review 18 december 2026 (punten 1, 4, 5 en 6), elk met zijn tegenvoorbeeld in __wijzigingen_1218_test.ts:
+//   - de namen zijn ALLE campagnes van het account, niet alleen de gewijzigde: "verhoog het budget van B" slaat op B, ook als
+//     B zelf geen wijziging heeft (anders kreeg het deel de campagne en het dagbudget van A);
+//   - een deel zonder eigen naam slaat op de campagne van het deel ervoor ("Monitor de ROAS van P en verhoog het doel");
+//   - een evaluatiewerkwoord maakt een deel alleen een evaluatiepunt als het de wijziging zelf noemt (budget, doel, pauze,
+//     uitsluiting, de datum, "het effect van"); "Controleer de conversiemeting van A" blijft een handeling;
+//   - staat er na het werkwoord geen naam, dan telt de eerste naam in het deel ("Voor A: verlaag het budget").
+//
 // Getest in lib/analysis/maand-v3/__recente_wijzigingen_test.ts en __wijzigingen_1218_test.ts.
 
 import { addDays } from "@/lib/reporting-date";
@@ -155,13 +163,25 @@ const UITSLUITING = /\b(?:uitsluit\w*|negatie\w*|negative\w*|negatieve\s+zoekwoo
 const WEGHALEN = /\b(?:verwijder\w*|schrap\w*|remove\w*|ophef\w*|opheffen|hef\w*\s+op)\b|\bhaal\s+(?:\w+\s+){0,6}weg\b/i;
 const TOEVOEGEN = /\b(?:voeg\w*|toevoeg\w*|sluit\w*|add\w*)\b/i;
 const BUDGET = /budget/i;
-const OMHOOG = /\b(?:verhoog\w*|verruim\w*|meer|omhoog|opschal\w*|schaal\s+op|vergroot\w*)\b|\+\s?\d+\s?%/i;
-const OMLAAG = /\b(?:verlaag\w*|verminder\w*|minder|omlaag|afschal\w*|schaal\s+af|beperk\w*)\b|-\s?\d+\s?%/i;
+const OMHOOG = /\b(?:verhoog\w*|verhogen|verruim\w*|meer|omhoog|opschal\w*|schaal\s+op|vergroot\w*)\b|\+\s?\d+\s?%/i;
+const OMLAAG = /\b(?:verlaag\w*|verlagen|verminder\w*|minder|omlaag|afschal\w*|schaal\s+af|beperk\w*)\b|-\s?\d+\s?%/i;
 const AAN = /\b(?:activeer\w*|hervat\w*|heractiveer\w*|zet\s+(?:\w+\s+){0,4}(?:weer\s+)?aan|weer\s+aan)\b/i;
 const PAUZE = /\b(?:pauzeer\w*|zet\s+(?:\w+\s+){0,4}uit|stop\w*)\b/i;
 /** Een doel (Doel-ROAS, tROAS, Doel-CPA, tCPA): alleen in een deel ZONDER het woord budget (les van 18 december). */
 const DOEL = /\b(?:doel[- ]?(?:roas|cpa)|t-?roas|t-?cpa|target[- ](?:roas|cpa)|(?:roas|cpa)[- ]?doel\w*|doelstelling\w*)/i;
 const EVALUEER = /^\s*(?:evalueer|evalueren|beoordeel|monitor|controleer|meet|bekijk|volg)\b/i;
+/**
+ * Noemt een evaluatiedeel de wijziging zelf? Alleen dan is het een evaluatiepunt van die wijziging (review 18 december 2026,
+ * punt 5): "Controleer de conversiemeting van A" of "Bekijk de zoektermen van A" is een eigen stap, geen evaluatie van de
+ * budgetverlaging van A, en blijft in de handeling.
+ */
+const NOEMT_WIJZIGING = /\b(?:\w*budget\w*|doel(?!groep)\w*|t-?roas|t-?cpa|target[- ]?(?:roas|cpa)|biedstrategie\w*|pauze\w*|gepauzeerd|pauzer\w*|aangezet|heractiv\w*|uitsluit\w*|negatie\w*|negative\w*|wijziging\w*|aanpassing\w*|verhoging\w*|verlaging\w*|effect\s+van)\b/i;
+const MAAND_NL = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
+function noemtWijziging(deel: string, w: EigenWijziging): boolean {
+  if (NOEMT_WIJZIGING.test(deel)) return true;
+  const dag = `${Number(w.datum.slice(8, 10))} ${MAAND_NL[Number(w.datum.slice(5, 7)) - 1]}`;
+  return deel.includes(w.datum) || deel.toLowerCase().includes(dag);
+}
 const getal = (x: number) => String(Math.round(x * 100) / 100).replace(".", ",");
 
 export interface Tegenspraak {
@@ -211,7 +231,7 @@ export interface Splitsing {
 }
 
 /** De deelhandelingen van een actie: op ";" en op " en " (of ", en ") als daarna een werkwoord komt. */
-function deelTeksten(tekst: string): string[] {
+export function deelTeksten(tekst: string): string[] {
   const uit: string[] = [];
   for (const stuk of tekst.split(/\s*;\s*/)) {
     let rest = stuk;
@@ -229,18 +249,27 @@ function deelTeksten(tekst: string): string[] {
   return uit.map((t) => t.trim().replace(/[.\s]+$/, "")).filter(Boolean);
 }
 
-/** De eerste genoemde campagne NA het eerste werkwoord van een deel (of, zonder werkwoord, de eerste in het deel). */
-function campagneNaWerkwoord(deel: string, namen: readonly string[]): string | null {
+/** De posities van de namen in een deel, met de langste naam bij gelijke positie. Een naam binnen een woord telt niet. */
+function eersteNaam(deel: string, namen: readonly string[], vanaf: number): string | null {
   const t = deel.toLowerCase();
-  const ww = /\b(?:verhoog|verlaag|verruim|vergroot|verminder|beperk|zet|pauzeer|stop|activeer|hervat|heractiveer|verwijder|schrap|voeg|sluit|evalueer|beoordeel|controleer|monitor|schaal|verschuif|verplaats|wijzig|pas|herstel|draai)\w*/i.exec(deel);
-  const vanaf = ww ? ww.index : 0;
   let beste: { naam: string; pos: number } | null = null;
   for (const n of namen) {
     if (n.length < 4) continue;
-    const i = t.indexOf(n.toLowerCase(), vanaf);
+    const z = n.toLowerCase();
+    let i = t.indexOf(z, vanaf);
+    while (i >= 0 && (/[\p{L}\p{N}]/u.test(t[i - 1] ?? " ") || /[\p{L}\p{N}]/u.test(t[i + z.length] ?? " "))) i = t.indexOf(z, i + 1);
     if (i >= 0 && (!beste || i < beste.pos || (i === beste.pos && n.length > beste.naam.length))) beste = { naam: n, pos: i };
   }
   return beste?.naam ?? null;
+}
+
+/**
+ * De eerste genoemde campagne NA het eerste werkwoord van een deel; staat er na het werkwoord geen, dan de eerste in het
+ * deel ("Voor A: verlaag het budget met 20%", review 18 december 2026, punt 6). Zonder werkwoord: de eerste in het deel.
+ */
+function campagneNaWerkwoord(deel: string, namen: readonly string[]): string | null {
+  const ww = /\b(?:verhoog|verlaag|verruim|vergroot|verminder|beperk|zet|pauzeer|stop|activeer|hervat|heractiveer|verwijder|schrap|voeg|sluit|evalueer|beoordeel|controleer|monitor|schaal|verschuif|verplaats|wijzig|pas|herstel|draai)\w*/i.exec(deel);
+  return (ww ? eersteNaam(deel, namen, ww.index) : null) ?? eersteNaam(deel, namen, 0);
 }
 
 function tegenspraakIn(deel: string, onderwerp: Onderwerp | null, campagne: string, wijzigingen: readonly EigenWijziging[]): { w: EigenWijziging; waarom: string } | null {
@@ -287,30 +316,37 @@ function maakTegenspraak(w: EigenWijziging, waarom: string): Tegenspraak {
 
 /**
  * Een actie in deelhandelingen tegen de recente eigen wijzigingen (jury maandrun 18 december 2026, verbeterpunt 9). Per deel:
- * de campagne is de eerste genoemde na het werkwoord; noemt het deel er geen, dan die van de actie, tenzij een ander deel
- * die campagne noemt (dan slaat dit deel er niet op). Een deel dat een wijziging terugdraait of tegenspreekt, of een
- * evaluatie van een recent gewijzigde campagne is, wordt een evaluatiepunt; de rest blijft de handeling. Zuiver.
+ * de campagne is de eerste genoemde na het werkwoord (anders de eerste in het deel); noemt het deel er geen, dan die van het
+ * deel ervoor, en voor het eerste deel die van de actie, tenzij een ander deel die campagne noemt. Een deel dat een wijziging
+ * terugdraait of tegenspreekt, of een evaluatie is die de wijziging zelf noemt, wordt een evaluatiepunt; de rest blijft de
+ * handeling. `campagneNamen`: alle campagnes van het account (zonder: alleen de gewijzigde). Zuiver.
  */
-export function splitsActie(actie: { handeling: string; campagne?: string | null }, wijzigingen: readonly EigenWijziging[]): Splitsing {
-  const namen = [...new Set(wijzigingen.map((w) => w.campagne))];
+export function splitsActie(actie: { handeling: string; campagne?: string | null }, wijzigingen: readonly EigenWijziging[], campagneNamen: readonly string[] = []): Splitsing {
+  // Alle campagnenamen van het account, niet alleen de gewijzigde (review 18 december 2026, punt 1): "verhoog het budget van
+  // B" slaat op B, ook als B zelf geen recente wijziging heeft.
+  const namen = [...new Set([...wijzigingen.map((w) => w.campagne), ...campagneNamen])];
   const eigen = actie.campagne?.trim() || null;
   const teksten = deelTeksten(actie.handeling);
   const genoemd = teksten.map((d) => campagneNaWerkwoord(d, eigen ? [...namen, eigen] : namen));
   let vorigOnderwerp: Onderwerp | null = null;
+  let vorigeCampagne: string | null = null;
   const delen: Deelhandeling[] = teksten.map((tekst, i) => {
     const onderwerp = onderwerpVan(tekst) ?? vorigOnderwerp;
     vorigOnderwerp = onderwerp;
-    // Zonder eigen naam slaat het deel op de campagne van de actie, behalve als een ander deel die campagne zelf noemt.
+    // Zonder eigen naam slaat een deel op de campagne van het deel ervoor (de weglating: "Monitor de ROAS van P en verhoog het
+    // doel", review 18 december 2026, punt 4). Het eerste deel zonder naam slaat op de campagne van de actie, behalve als een
+    // ander deel die campagne zelf noemt.
     const andereNoemtEigen = !!eigen && genoemd.some((g, j) => j !== i && !!g && g.toLowerCase() === eigen.toLowerCase());
-    const campagne = genoemd[i] ?? (andereNoemtEigen ? null : eigen);
-    // Alleen in een actie met meer delen: "Evalueer X" als enige handeling blijft wat het was (de eindlaag laat een evaluatie
-    // zonder handeling zelf weg); naast een ander deel wordt het een evaluatiepunt en blijft het andere deel de actie.
-    const evaluatie = teksten.length > 1 && EVALUEER.test(tekst);
+    const campagne = genoemd[i] ?? (i > 0 && vorigeCampagne ? vorigeCampagne : andereNoemtEigen ? null : eigen);
+    vorigeCampagne = campagne;
+    // Alleen in een actie met meer delen, en alleen als het deel de wijziging zelf noemt: "Evalueer de budgetverlaging van
+    // A" naast een ander deel wordt een evaluatiepunt; "Controleer de conversiemeting van A" blijft een handeling.
+    const opCampagne = campagne ? wijzigingen.filter((x) => x.campagne.toLowerCase() === campagne.toLowerCase()).sort((a, b) => b.datum.localeCompare(a.datum)) : [];
+    const evaluatie = teksten.length > 1 && EVALUEER.test(tekst) && opCampagne.some((w) => noemtWijziging(tekst, w));
     let tegenspraak: Tegenspraak | null = null;
     if (campagne) {
       if (evaluatie) {
-        const w = wijzigingen.filter((x) => x.campagne.toLowerCase() === campagne.toLowerCase()).sort((a, b) => b.datum.localeCompare(a.datum))[0];
-        if (w) tegenspraak = maakTegenspraak(w, "de actie vraagt die wijziging eerst te evalueren");
+        tegenspraak = maakTegenspraak(opCampagne[0], "de actie vraagt die wijziging eerst te evalueren");
       } else {
         const t = tegenspraakIn(tekst, onderwerp, campagne, wijzigingen);
         if (t) tegenspraak = maakTegenspraak(t.w, t.waarom);
@@ -334,8 +370,8 @@ export function splitsActie(actie: { handeling: string; campagne?: string | null
  * die tegen? Per deelhandeling (splitsActie), alleen op de campagne waar het werkwoord op slaat. Null: geen tegenspraak.
  * Een evaluatiedeel telt hier niet als tegenspraak (dat is splitsActie: een evaluatiepunt).
  */
-export function tegenspraakMetWijziging(actie: { handeling: string; campagne?: string | null }, wijzigingen: readonly EigenWijziging[]): Tegenspraak | null {
-  return splitsActie(actie, wijzigingen).delen.find((d) => d.tegenspraak && !d.evaluatie)?.tegenspraak ?? null;
+export function tegenspraakMetWijziging(actie: { handeling: string; campagne?: string | null }, wijzigingen: readonly EigenWijziging[], campagneNamen: readonly string[] = []): Tegenspraak | null {
+  return splitsActie(actie, wijzigingen, campagneNamen).delen.find((d) => d.tegenspraak && !d.evaluatie)?.tegenspraak ?? null;
 }
 
 // ── Een evaluatie in het verleden: meteen evalueren ─────────────────────────

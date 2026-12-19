@@ -4158,12 +4158,15 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       return (p.evaluaties ?? (p.evaluatie ? [p.evaluatie] : [])).map((e) => ({ ...e, voorgesteld: a.actie, deel: !!p.handeling }));
     });
     // Jury 18 december, punt 10: de dagcijfers per campagne van de focusmaand tot gisteren, voor "Sinds de focusmaand" en
-    // de evaluaties in het verleden. Eén lezing per analyse (dagen maal campagnen met activiteit, onder MAX_CAMPAGNE_DAGRIJEN).
+    // de evaluaties in het verleden. Eén lezing per analyse: ads_campaign_daily (campagnes met activiteit maal dagen, vanaf
+    // de vroegste evaluatiedatum min RECENT_DAGEN), begrensd op MAX_CAMPAGNE_DAGRIJEN.
     const vandaagRapport = analyseNu().toISOString().slice(0, 10);
     const dagVanaf = [`${analysisMonth}-01`, ...evaluatiesRuw.map((e) => addDays(e.wijziging.datum, -RECENT_DAGEN))].sort()[0];
     const lopendeDagRijen = vandaagRapport > addDays(periodEnd, 1) || evaluatiesRuw.some((e) => e.evaluatieOp <= vandaagRapport)
       ? await laadCampagneDagen(supabase, clientId, dagVanaf, addDays(vandaagRapport, -1))
-        .then((r) => { if (r.afgekapt) logger.warn("[monthly] dagcijfers voor de lopende maand afgekapt", { clientId }); return r.data; },
+        // Afgekapt (op MAX_CAMPAGNE_DAGRIJEN): de lezer sorteert oplopend op datum, dus juist de laatste dagen vallen weg en
+        // de laatste dag is half geladen. Dan geen blok en geen meting (review 18 december 2026, punt 10), alleen de log.
+        .then((r) => { if (r.afgekapt) { logger.warn("[monthly] dagcijfers voor de lopende maand afgekapt: geen blok en geen meting", { clientId, geladen: r.data.length }); return [] as Record<string, unknown>[]; } return r.data; },
           (e: unknown) => { logger.warn("[monthly] dagcijfers voor de lopende maand niet geladen", { clientId, fout: e instanceof Error ? e.message : String(e) }); return [] as Record<string, unknown>[]; })
       : [];
     const evaluatiepunten = evaluatiesRuw.map((e) => ({ ...e, ...evaluatiepuntOpDatum(e, vandaagRapport, { dagRijen: lopendeDagRijen, valuta }) }));

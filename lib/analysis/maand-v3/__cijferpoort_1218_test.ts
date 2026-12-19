@@ -16,7 +16,7 @@ import { bouwFeitenblad } from "./feitenblad";
 import { feitregelsVoorStap } from "./feit-render";
 import {
   cijferpoortSamenvatting, beoordeelKern, contextVanBevinding, maakBronIndex, pasCijferpoortToe, toetsBevindingGetallen, toetsTekst,
-  MAX_AANDEEL_BUITEN_BLAD_IN_BRON,
+  MAX_AANDEEL_BUITEN_BLAD_IN_BRON, isDeelmetriek,
 } from "./cijferpoort";
 import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import type { Finding } from "@/lib/schema/analysis-schema";
@@ -107,6 +107,20 @@ check("tegenvoorbeeld 8 dec: verkeerd label blijft een fout met de bron erbij", 
 const totaalBron = `| account | cost 28758.10 |\n| ${DELTA} | cost 1001.71 |`;
 check("tegenvoorbeeld 11 dec: accounttotaal bij een campagne blijft weg met de bron erbij", uitkomsten(`${DELTA} kostte in november US$ 28.758,10 zonder resultaat.`, blad, totaalBron).at(-1) === "weg");
 
+// Review 18 december 2026, punt 2: de bron alleen met het hele label (blad eerst, soort, teken, maand, naam). Een
+// stapprompt heeft dertien maanden campagnerijen: een getal dat daar ergens bij dezelfde naam staat, is nog geen bron.
+const maandBron = `| month | campaign_name | cost | clicks | conversions | ctr |\n| 2026-08-01 | ${GAMMA} | 3411.50 | 187 | 4 | 2.31 |\n| 2026-11-01 | ${ALFA} | CPA change -24.0% |`;
+check("tegenvoorbeeld review: een CPA op de klikken van augustus blijft weg (soort en maand)", uitkomsten(`De CPA van ${GAMMA} steeg in november naar US$ 187.`, blad, maandBron).at(-1) === "weg");
+check("tegenvoorbeeld review: 'steeg 24,0%' op een bron met -24,0% blijft weg (teken)", uitkomsten(`De CPA van ${ALFA} steeg in november 24,0% ten opzichte van oktober.`, blad, maandBron).at(-1) === "weg");
+check("tegenvoorbeeld review: novemberkosten op het augustusbedrag blijven weg (het blad kent de novemberkosten)", uitkomsten(`${GAMMA} kostte in november US$ 3.411,50.`, blad, maandBron).at(-1) === "weg");
+check("tegenvoorbeeld review: een CTR als ROAS bij een los woord ('Shopping') blijft weg", uitkomsten("Shopping had in november een ROAS van 2,31.", blad, maandBron).at(-1) === "weg");
+check("tegenvoorbeeld review: een klein getal bij de verkeerde maand blijft weg", uitkomsten(`${GAMMA} haalde in november 4 conversies minder dan gepland.`, blad, maandBron).at(-1) === "weg");
+// Wat klopt, blijft: dezelfde maand, dezelfde kolom, dezelfde campagne.
+check("bron: de augustuskosten van de campagne in augustus blijven staan", uitkomsten(`${GAMMA} kostte in augustus 2026 US$ 3.411,50.`, blad, maandBron).every((u) => u === "goed"));
+check("bron: de klikken van augustus als klikken blijven staan", uitkomsten(`${GAMMA} kreeg in augustus 2026 187 klikken.`, blad, maandBron).every((u) => u === "goed"));
+// Het streepje van een datum of een dagdeel ("6-12") is geen minteken: "-12,0%" staat niet in "ochtend 6-12".
+check("tegenvoorbeeld: het streepje van een dagdeel is geen minteken", uitkomsten("De CPA van TUESDAY ochtend veranderde in het venster 6-12 met -12,0%.", blad, BRON).at(-1) === "weg");
+
 const stap = (over: Partial<ParsedStepOutput>): ParsedStepOutput => ({
   stepNumber: 12, stepName: "Checkout, Schedule & Network Performance", narrative: "", log_entries: [], findings: [], status: "OP SCHEMA",
   actions: [], step_conclusion: "", ...over,
@@ -117,8 +131,9 @@ check("stap: pasCijferpoortToe neemt de bron mee", metBron.rapport.weg === 0 && 
 // ── 5. Poortfout: de poort haalt getallen weg die wel in de bron staan ─────────────────────────────────────────────
 
 check(`de grens is ${MAX_AANDEEL_BUITEN_BLAD_IN_BRON * 100}%`, MAX_AANDEEL_BUITEN_BLAD_IN_BRON === 0.2);
-// Vijf zinnen met getallen die niet op het blad staan; vier staan in de bron, maar op een regel zonder gedeelde naam.
-const losBron = "| x | 101.11 | 202.22 | 303.33 | 404.44 |";
+// Vijf zinnen met getallen die niet op het blad staan; vier staan in de bron als kosten, maar op een regel zonder gedeelde
+// naam. Alleen een treffer met dezelfde soort (een kolom kosten bij "kostte") telt (review 18 december, punt 9).
+const losBron = "| x | cost | cost | cost | cost |\n| x | 101.11 | 202.22 | 303.33 | 404.44 |";
 const losTekst = ["Lambda kostte US$ 101,11.", "Mu kostte US$ 202,22.", "Nu kostte US$ 303,33.", "Xi kostte US$ 404,44.", "Pi kostte US$ 505,55."].join(" ");
 const fout = pasCijferpoortToe(stap({ narrative: losTekst }), blad, { bron: losBron });
 check("poortfout: meer dan 20% van de weggehaalde getallen staat in de bron", !!fout.rapport.poortfout && /4 van de 5/.test(fout.rapport.poortfout), String(fout.rapport.poortfout));
@@ -126,6 +141,10 @@ check("poortfout: in de samenvatting van de kwaliteitspoort", JSON.stringify(cij
 // Tegenvoorbeeld: geen van de weggehaalde getallen staat in de bron: geen poortfout (de poort deed zijn werk).
 const geenFout = pasCijferpoortToe(stap({ narrative: losTekst }), blad, { bron: "| y | 1 |" });
 check("tegenvoorbeeld: niets in de bron, geen poortfout", geenFout.rapport.poortfout === null, String(geenFout.rapport.poortfout));
+// Tegenvoorbeeld (review 18 december, punt 9): dezelfde getallen als klikken, of los in een regel zonder kop, zijn toeval.
+const klikBron = "| x | clicks | clicks | clicks | clicks |\n| x | 101.11 | 202.22 | 303.33 | 404.44 |";
+check("tegenvoorbeeld: getallen in een andere kolom (klikken) geven geen poortfout", pasCijferpoortToe(stap({ narrative: losTekst }), blad, { bron: klikBron }).rapport.poortfout === null);
+check("tegenvoorbeeld: losse getallen zonder soort geven geen poortfout", pasCijferpoortToe(stap({ narrative: losTekst }), blad, { bron: "101.11 202.22 303.33 404.44" }).rapport.poortfout === null);
 // Tegenvoorbeeld: te weinig getallen om iets te zeggen (onder het minimum) geeft geen poortfout.
 const weinig = pasCijferpoortToe(stap({ narrative: "Lambda kostte US$ 101,11." }), blad, { bron: losBron });
 check("tegenvoorbeeld: één weggehaald getal is geen poortfout", weinig.rapport.poortfout === null);
@@ -169,6 +188,23 @@ check("tegenvoorbeeld: één campagne met de kosten van het account blijft staan
 // Tegenvoorbeeld van 8 december (#33): een campagne-bevinding met een fout getal wordt nog steeds hersteld.
 const delta = toetsBevindingGetallen(bevinding({ entity_type: "campaign", entity_name: DELTA, current_value: 27.48 }), blad);
 check("tegenvoorbeeld 8 dec: spend 27,48 van een campagne van 1.001,71 wordt 1.001,71", delta.bevinding.current_value === 1001.71, String(delta.bevinding.current_value));
+// Review 18 december 2026, punt 7: alleen het totaal van de EIGEN metriek, en een naam over het hele account houdt zijn getal.
+const roas8059 = toetsBevindingGetallen(bevinding({ entity_type: "campaign", entity_name: ALFA, metric: "ROAS", current_value: 80.59 }), blad);
+check("tegenvoorbeeld review: een ROAS gelijk aan de conversies van het account wordt de ROAS van de campagne, niet leeg", roas8059.bevinding.current_value !== null && roas8059.bevinding.current_value < 1, String(roas8059.bevinding.current_value));
+for (const naam of ["Conversietelling (leads en orders gemengd)", "Geografische Spreiding"]) {
+  const b = toetsBevindingGetallen(bevinding({ entity_name: naam, metric: "Conversies", current_value: 80.59 }), blad);
+  check(`tegenvoorbeeld review: "${naam}" over het hele account houdt het juiste accounttotaal`, b.bevinding.current_value === 80.59, String(b.bevinding.current_value));
+}
+check("opslag: het conversietotaal van het account bij 'Regio Noord' blijft leeg (een deelverzameling)", toetsBevindingGetallen(bevinding({ entity_name: "Regio Noord", metric: "Conversies", current_value: 80.59 }), blad).bevinding.current_value === null);
+check("opslag: 'Zero-Conversion Spend' op het account is een deel van de kosten (niet van de conversies)", toetsBevindingGetallen(bevinding({ entity_name: "Heel account", metric: "Zero-Conversion Spend", current_value: 28758.1 }), blad).bevinding.current_value === null);
+// Review 18 december 2026, punt 8: een gemiddelde is de metriek zelf, geen deel; die wordt weer getoetst en hersteld.
+const avg = toetsBevindingGetallen(bevinding({ entity_type: "campaign", entity_name: DELTA, metric: "Avg. CPC", current_value: 9.99 }), blad);
+const cpcDelta = toetsBevindingGetallen(bevinding({ entity_type: "campaign", entity_name: DELTA, metric: "CPC", current_value: 9.99 }), blad);
+check("tegenvoorbeeld review: 'Avg. CPC' wordt hersteld zoals 'CPC'", avg.bevinding.current_value === cpcDelta.bevinding.current_value && avg.bevinding.current_value !== 9.99, `${avg.bevinding.current_value} / ${cpcDelta.bevinding.current_value}`);
+const gem = toetsBevindingGetallen(bevinding({ entity_type: "campaign", entity_name: DELTA, metric: "Gemiddelde CPA", current_value: 999 }), blad);
+check("tegenvoorbeeld review: 'Gemiddelde CPA' wordt hersteld", gem.bevinding.current_value !== 999 && gem.bevinding.current_value !== null, String(gem.bevinding.current_value));
+check("tegenvoorbeeld review: impression share is geen deel van de kosten", !isDeelmetriek("Search Impression Share") && !isDeelmetriek("Avg. CPC") && isDeelmetriek("Spend Share AU") && isDeelmetriek("Brand Search Cost Share"));
+
 // De tekstcontext: een account-bevinding over een object dat het blad niet kent, is dat object (geen accountcijfers).
 check("context: entity_type account met naam 'Regio Noord' is het object 'Regio Noord'", contextVanBevinding({ entity_type: "account", entity_name: "Regio Noord" } as Finding, blad).object === "Regio Noord");
 check("context: 'Heel account' blijft het account", (contextVanBevinding({ entity_type: "account", entity_name: "Heel account" } as Finding, blad).entiteiten ?? []).includes("account"));

@@ -112,6 +112,24 @@ check("de cijferpoort op elke modelstap: de gewone stappen, de samengevoegde 7 e
   /parsed = doorCijferpoort\(parsed, [^;]+\);\s*step = \{ \.\.\.step, output: stapAlsUitvoer\(parsed\) \};/.test(src)
   && /mergedParsed = doorCijferpoort\(mergedParsed, [^;]+\);\s*const mergedStepOutput/.test(src)
   && /const parsedConclusion = doorCijferpoort\(conclusieOngetoetst, [^;]+\);/.test(src));
+// Review 18 december 2026, punt 14: de bron is alleen code-data. Geen stapconclusies (conclusions) in de bron van de synthese,
+// geen running context of modeltekst in de bron van een stap.
+{
+  const bronnen = [...src.matchAll(/doorCijferpoort\((?:parsed|mergedParsed|conclusieOngetoetst), ([^;]+)\);/g)].map((m) => m[1]);
+  check("bron: drie aanroepen met een bron (stap, samengevoegde 7, synthese)", bronnen.length === 3, JSON.stringify(bronnen));
+  check("bron: geen running context of stapconclusies in een bron", bronnen.every((b) => !/runningContext|conclusions|conclusionPrior|narrative|step_conclusion/.test(b)), JSON.stringify(bronnen));
+  check("bron van een stap: het eigen bericht plus zijn deel van het blad", bronnen[0] === "`${message}${feitenbladVoorStap(stepNumber)}`", bronnen[0]);
+  check("bron van de synthese: alleen de strategietabel en het blad", bronnen[2] === "`${strategieTabel}${feitenbladVoorStap(13)}`", bronnen[2]);
+  // De berichten van de stappen (runNarrativeStep) zijn code-data: geen running context of conclusies erin.
+  const aanroepen = [...src.matchAll(/await runNarrativeStep\(\d+,/g)].map((m) => {
+    const rest = src.slice((m.index ?? 0) + 1);
+    const eind = rest.search(/\n {4,6}(?:await runNarrativeStep|\}\s*(?:else|$)|const |if \()/m);
+    return rest.slice(0, eind < 0 ? 4000 : eind);
+  });
+  check("bron van een stap: de berichten van de stappen bevatten geen running context of conclusies", aanroepen.length >= 6 && aanroepen.every((a) => !/\$\{runningContext\}|\$\{conclusions/.test(a)), String(aanroepen.length));
+}
+// Review 18 december 2026, punt 10: afgekapte dagcijfers geven geen blok en geen meting (de laatste dagen ontbreken dan).
+check("lopende maand: afgekapte dagcijfers worden leeg (geen blok, geen meting)", /if \(r\.afgekapt\) \{ logger\.warn\([^)]*geen blok en geen meting[^)]*\); return \[\] as Record<string, unknown>\[\]; \}/.test(src));
 check("de synthese gaat getoetst de eindlaag in (conclusionText)", /conclusionText: parsedConclusion\.narrative/.test(src));
 check("de kern: niet te redden gaat als rapportfout naar AC-21 (niet leveren)", /const kernOordeel = beoordeelKern\(/.test(src) && /kernOordeel\.teRedden \? \[\] : \[`Cijferpoort: de kern is niet te redden/.test(src));
 check("het poortrapport staat in de kwaliteitspoort", /cijferpoort: cijferpoortSamenvatting\(cijferpoortRapporten, kernOordeel\)/.test(src));

@@ -317,14 +317,33 @@ export interface PoortUitkomst {
 
 /**
  * Het concrete bedrag bij een budgetstap in procenten op een campagne met een bekend dagbudget ("verhoog het dagbudget met
- * maximaal 20%" wordt "... (dagbudget van 85 naar 102 (+20%))"). Alleen bij precies één percentage en het woord budget;
- * anders de tekst ongewijzigd. Zonder valuta: in de stijl van de wijzigingsteksten (recente-wijzigingen.ts).
+ * maximaal 20%" wordt "... (dagbudget van 120 naar 144 (+20%))"). Alleen een percentage dat BIJ HET BUDGET hoort ("budget
+ * ... met 20%", "20% meer budget"), en precies één; anders de tekst ongewijzigd. Zonder valuta: in de stijl van de
+ * wijzigingsteksten (recente-wijzigingen.ts).
+ * Review 18 december 2026, punt 3: "zolang de ROAS boven 350% blijft" gaf een budgetstap van +50% (de regex las "50%" uit
+ * "350%"), en "Lost IS (Budget) boven 30%" of "de CTR is 4,5%" ook. Nu geen cijfer direct voor het percentage en geen
+ * metriekwoord ervoor.
  */
+const BUDGET_PCT = [
+  /\b\w*budget\w*[^;%\n]{0,160}?\bmet\s+(?:maximaal\s+|max\.?\s+|hooguit\s+|ongeveer\s+|circa\s+|zo'?n\s+|tot\s+)?(?<![\d.,])([+-]?\d{1,2}(?:[.,]\d+)?)\s?%/gi,
+  /(?<![\d.,])([+-]?\d{1,2}(?:[.,]\d+)?)\s?%\s+(?:meer|minder|extra|hoger|lager)\s+(?:dag)?budget/gi,
+];
+const METRIEK_VOOR_PCT = /\b(?:roas|is|ctr|cpa|cpc|cvr|impression|aandeel|share|lost|conversieratio)\b/i;
+
 export function budgetStapConcreet(tekst: string, dagbudget: number | null | undefined): string {
   if (!dagbudget || !(dagbudget > 0) || !/budget/i.test(tekst) || /\bvan\s+\S*\d[\d.,]*\s+naar\b/i.test(tekst)) return tekst;
-  const pct = [...tekst.matchAll(/([+-]?\d{1,2}(?:[.,]\d+)?)\s?%/g)];
-  if (pct.length !== 1) return tekst;
-  const p = Math.abs(Number(pct[0][1].replace(",", ".")));
+  const waarden = new Set<number>();
+  for (const re of BUDGET_PCT) {
+    for (const m of tekst.matchAll(re)) {
+      // Het stuk tussen "budget" en het getal mag geen metriek noemen ("budget zolang de ROAS met 20% stijgt") en geen
+      // nieuwe zin beginnen (een campagnenaam mag wel een punt hebben).
+      const tussen = m[0].slice(0, m[0].lastIndexOf(m[1]));
+      if (METRIEK_VOOR_PCT.test(tussen) || /[.!?]\s+\p{Lu}/u.test(tussen)) continue;
+      waarden.add(Math.abs(Number(m[1].replace(",", "."))));
+    }
+  }
+  if (waarden.size !== 1) return tekst;
+  const p = [...waarden][0];
   const omlaag = /\b(?:verlaag\w*|verminder\w*|beperk\w*|omlaag)\b/i.test(tekst);
   const omhoog = /\b(?:verhoog\w*|verruim\w*|vergroot\w*|omhoog|opschal\w*)\b/i.test(tekst);
   if (!(p > 0) || omlaag === omhoog) return tekst;
@@ -337,7 +356,7 @@ export function budgetStapConcreet(tekst: string, dagbudget: number | null | und
 export interface WijzigingNa {
   /** De laatste dag met zo'n wijziging (YYYY-MM-DD). */
   datum: string;
-  /** De soorten, in gewone taal ("budget van 425 naar 65", "nieuwe advertentiegroep"). */
+  /** De soorten, in gewone taal ("budget van 410 naar 60", "nieuwe advertentiegroep"; verzonnen bedragen). */
   soorten: string[];
 }
 
@@ -413,7 +432,7 @@ export function gewijzigdNaPeriode(rijen: readonly Record<string, unknown>[], pe
   const eind = periodEnd.slice(0, 10);
   const uit = new Map<string, WijzigingNa>();
   // Per soort de (laatste) dag: een soort van een andere dag dan de laatste krijgt haar eigen datum erbij (jury maandrun
-  // 12 december 2026, verbeterpunt 8: "op 2026-12-01 gewijzigd (budget van 175 naar 425, ...)", terwijl die verhoging op
+  // 12 december 2026, verbeterpunt 8: "op 2026-12-01 gewijzigd (budget van 170 naar 410, ...; verzonnen bedragen)", terwijl die verhoging op
   // 24 november was).
   const dagen = new Map<string, Map<string, string>>();
   for (const r of rijen) {
@@ -715,13 +734,18 @@ export function keurActie(actie: { handeling: string; campagne?: string | null; 
   if (verboden) return { uitkomst: "weg", regel: verboden.regel, reden: verboden.reden };
   // 0b. Een recente eigen wijziging terugdraaien, tegenspreken of eerst willen evalueren: dat deel wordt een evaluatiepunt
   // met datum. Per deelhandeling (jury 18 december, punt 9): blijft er een ander deel over, dan gaat de actie daarmee door.
-  const splitsing = ctx.eigenWijzigingen ? splitsActie(actie, ctx.eigenWijzigingen) : null;
+  const splitsing = ctx.eigenWijzigingen ? splitsActie(actie, ctx.eigenWijzigingen, ctx.campagnes.map((x) => x.naam)) : null;
   const tegen = splitsing?.tegenspraken ?? [];
   if (tegen.length > 0 && !splitsing?.rest) return { uitkomst: "weg", regel: "draait_recente_wijziging_terug", reden: tegen[0].reden, evaluatie: tegen[0], evaluaties: tegen };
   const gesplitst = tegen.length > 0 && !!splitsing?.rest;
   const object = gesplitst ? splitsing!.campagne : actie.campagne;
   const deelCampagne = gesplitst ? vindCampagne(object, splitsing!.rest!, ctx.campagnes) : null;
-  const tekst = gesplitst ? budgetStapConcreet(splitsing!.rest!, deelCampagne?.dagbudget) : actie.handeling;
+  // Het bedrag alleen van de campagne die de rest zelf noemt (review 18 december 2026, punt 1): noemt de tekst een andere
+  // campagne dan die van het deel, dan geen bedrag (anders stond het dagbudget van A bij "verhoog het budget van B").
+  const restLaag = gesplitst ? splitsing!.rest!.toLowerCase() : "";
+  const anderGenoemd = !!deelCampagne && ctx.campagnes.some((x) => x.naam.length >= 4 && x.naam !== deelCampagne.naam
+    && restLaag.includes(x.naam.toLowerCase()) && !deelCampagne.naam.toLowerCase().includes(x.naam.toLowerCase()));
+  const tekst = gesplitst ? budgetStapConcreet(splitsing!.rest!, anderGenoemd ? null : deelCampagne?.dagbudget) : actie.handeling;
   const metDeel = (u: PoortUitkomst): PoortUitkomst => (gesplitst ? { ...u, handeling: tekst, campagne: object, evaluaties: tegen } : u);
   const c = vindCampagne(object, tekst, ctx.campagnes);
   const actief = ctx.campagnes.filter((x) => x.actief);

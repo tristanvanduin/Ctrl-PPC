@@ -10,9 +10,13 @@
 //   - de eigen pauzes, heractivaties en doelwijzigingen sinds de focusmaand bij naam, de budgetwijzigingen als aantal.
 // Vandaag telt niet mee (de dag is onaf). Een tussenstand, geen oordeel: de focusmaand blijft de basis van de analyse.
 //
-// Schaal: één lezing van ads_account_daily per analyse (de focusmaand plus de lopende dagen, hooguit ~62 rijen), en de
-// wijzigingen die de route al las; geen werk per campagne. Bij 2000 accounts is dat 2000 kleine lezingen per nacht, in de
-// eigen analyse van elk account. Zuiver; getest in lib/analysis/maand-v3/__lopende_maand_1218_test.ts.
+// Schaal (review 18 december 2026, punt 10: de vorige kop noemde ads_account_daily en ~62 rijen, dat klopte niet): de route
+// leest ads_campaign_daily (laadCampagneDagen) van de focusmaand, of van de vroegste evaluatiedatum min RECENT_DAGEN als die
+// eerder ligt, tot gisteren: campagnes met activiteit maal dagen, gepagineerd en begrensd op MAX_CAMPAGNE_DAGRIJEN (50.000).
+// Een account met 200 actieve campagnes en ~50 dagen is ~10.000 rijen; de grens komt pas bij ~1.000 actieve campagnes.
+// Afgekapt (oplopend op datum, dus de laatste dagen ontbreken): geen blok en geen meting, alleen een waarschuwing in de log.
+// accountDagenUitCampagnes telt per datum op; hier geen werk per campagne. Bij 2000 accounts: 2000 gegrensde lezingen, één
+// per analyse, in de eigen analyse van elk account. Zuiver; getest in lib/analysis/maand-v3/__lopende_maand_1218_test.ts.
 
 import { formatBedrag } from "@/lib/format/bedrag";
 import { MAANDNAMEN, maandTekst } from "./feitenblad";
@@ -32,7 +36,7 @@ export interface LopendeMaandInvoer {
   focusMaand: string;
   /** De analysedatum ("2026-12-18"); die dag zelf telt niet mee. */
   vandaag: string;
-  /** ads_account_daily: date, cost, conversions, conversions_value (de focusmaand en de dagen erna). */
+  /** De dagen van het account (accountDagenUitCampagnes): date, cost, conversions, conversions_value (de focusmaand en de dagen erna). */
   dagen: readonly Rij[];
   /** De eigen wijzigingen (recente-wijzigingen.ts, zonder Auto-Apply). */
   wijzigingen: readonly EigenWijziging[];

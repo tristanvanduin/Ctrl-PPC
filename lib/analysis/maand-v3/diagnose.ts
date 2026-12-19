@@ -1047,6 +1047,12 @@ const RESOURCE_LABEL: Record<string, string> = { CAMPAIGN: "campagne", AD_GROUP:
 export const WIJZIGINGSFEITEN_MAX = 16;
 /** Hoeveel wijzigingen D10 (A-08) hoogstens in zijn toelichting noemt. */
 export const TOELICHTING_WIJZIGINGEN_MAX = 10;
+/**
+ * Zoveel plekken zijn op het blad en in de toelichting gereserveerd voor budgetstappen (met bedrag), als die er zijn. Review
+ * 18 december 2026, punt 11: met status- en doelwijzigingen vóór de budgetten stond er bij tien of meer pauzes weer geen
+ * enkel budgetbedrag in D10 (de les van 17 december). Eigen afleiding: vier is genoeg voor de stappen van de laatste weken.
+ */
+export const MIN_BUDGETSTAPPEN = 4;
 
 /**
  * De wijzigingen die ertoe doen als feit (W1..): nieuw, elk budget en elke campagne-instelling MET de oude en de nieuwe
@@ -1088,7 +1094,10 @@ export function wijzigingsfeiten(rijen: readonly Rij[], valuta: string | null = 
   const opDatum = (a: { datum: string; campagne: string | null; soort: string }, b: { datum: string; campagne: string | null; soort: string }) =>
     b.datum.localeCompare(a.datum) || (a.campagne ?? "").localeCompare(b.campagne ?? "") || a.soort.localeCompare(b.soort);
   const alle = [...groepen.values()].sort(opDatum);
-  const gekozen = new Set([...alle.filter((g) => g.voorrang), ...alle.filter((g) => !g.voorrang)].slice(0, WIJZIGINGSFEITEN_MAX));
+  const isBudget = (g: { soort: string }) => /^budget /.test(g.soort);
+  const budgetten = alle.filter(isBudget).slice(0, MIN_BUDGETSTAPPEN);
+  const gekozen = new Set([...budgetten, ...[...alle.filter((g) => g.voorrang), ...alle.filter((g) => !g.voorrang)].filter((g) => !budgetten.includes(g))]
+    .slice(0, WIJZIGINGSFEITEN_MAX));
   return alle.filter((g) => gekozen.has(g))
     .map((g, i) => ({
       id: `W${i + 1}`, datum: g.datum, campagne: g.campagne, soort: g.soort, ...(g.statusNaar ? { statusNaar: g.statusNaar } : {}), ...(g.voorrang ? { voorrang: true } : {}),
@@ -1173,7 +1182,11 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
     // vóór de n-de budgetstap (anders viel een doelverlaging weg achter tien budgetstappen). Daarna de budgetten.
     const rang = (w: Wijzigingsfeit) => (w.statusNaar || /^biedstrategie\b/.test(w.soort) ? 0 : /^budget /.test(w.soort) ? 1 : w.voorrang ? 2 : 3);
     const voor = wijzigingen.filter((w) => rang(w) < 3).length;
-    const kies = new Set([...wijzigingen].sort((a, b) => rang(a) - rang(b)).slice(0, Math.max(6, Math.min(TOELICHTING_WIJZIGINGEN_MAX, voor))));
+    const aantal = Math.max(6, Math.min(TOELICHTING_WIJZIGINGEN_MAX, voor));
+    const gesorteerd = [...wijzigingen].sort((a, b) => rang(a) - rang(b));
+    // Review 18 december 2026, punt 11: een minimum aan budgetstappen, ook naast tien pauzes of doelwijzigingen.
+    const budgetten = gesorteerd.filter((w) => rang(w) === 1).slice(0, Math.min(MIN_BUDGETSTAPPEN, aantal));
+    const kies = new Set([...budgetten, ...gesorteerd.filter((w) => !budgetten.includes(w)).slice(0, aantal - budgetten.length)]);
     return wijzigingen.filter((w) => kies.has(w));
   })();
   const auto = wijzigingen.some((w) => /Auto-Apply/.test(w.tekst));

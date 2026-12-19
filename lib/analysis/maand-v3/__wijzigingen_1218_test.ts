@@ -14,11 +14,13 @@
 // Tegenvoorbeelden van de vorige rondes blijven staan (sectional: routering, geen blokkade; budget verder omlaag is geen
 // tegenspraak), en die van de les van 18 december: een budgetactie wordt nooit als doelwijziging gelezen. Verzonnen namen.
 
-import { keurActie, type CampagneStrategie } from "@/lib/analysis/actiepoort";
+import { budgetStapConcreet, keurActie, type CampagneStrategie } from "@/lib/analysis/actiepoort";
 import {
   eigenWijzigingen, evaluatiepuntOpDatum, splitsActie, tegenspraakMetWijziging, wijzigingTekst, type EigenWijziging,
 } from "./recente-wijzigingen";
 import { evaluatieSectie } from "./format";
+import { aanbevelingenMetLot } from "@/lib/analysis/maand-aanbevelingen";
+import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import { bouwFeitenblad } from "./feitenblad";
 import { koppelDiagnoses, stelDiagnoses, wijzigingsfeiten } from "./diagnose";
 import { diagnoseContext as ctx, lfBlokCInvoer } from "./__lf_vorm";
@@ -95,6 +97,102 @@ check("tegenvoorbeeld: een losse evaluatie gaat door zoals vóór 18 december", 
 // Tegenvoorbeeld: een campagnenaam met "en" erin wordt niet geknipt.
 check("tegenvoorbeeld: 'en' binnen een naam knipt niet", splitsActie({ handeling: "Verhoog het budget van Tafels en Stoelen met 10%", campagne: "Tafels en Stoelen" }, W).delen.length === 1);
 
+// ── Review 18 december 2026: punten 1, 3, 4, 5 en 6, elk op de vorm van de drie accounts ──────────────────────────────
+// De vorm van de webshop met de budgetverlaging (A omlaag, C zonder eigen wijziging), van de webshop met de doelverlaging
+// (P: een lagere Doel-ROAS) en van de account met een net gepauzeerde campagne (R) en een net verhoogd budget (E).
+
+const C = "Zoek - Merk Gamma [BOF Exact Match] 2025";
+const P = "Merk Delta - PMax - Feed Only (US)";
+const R = "Remarketing Epsilon.example";
+const E = "Search - Lead Zeta.example";
+const RIJEN2 = [
+  budget("2026-12-01T07:56:00Z", A, 410, 60),
+  troas("2026-12-17T11:20:00Z", P, 9, 6),
+  rij("2026-12-16T09:00:00Z", R, "CAMPAIGN", "UPDATE", { campaign: { status: "PAUSED" } }, { campaign: { status: "ENABLED" } }, "status"),
+  budget("2026-12-13T08:00:00Z", E, 140, 180),
+];
+const W2 = eigenWijzigingen(RIJEN2, { focusEind: "2026-11-30", vandaag: "2026-12-18" });
+const strat2: CampagneStrategie[] = [
+  { naam: A, actief: true, strategie: "max_conversies", doel: null, dagbudget: 60 } as CampagneStrategie,
+  { naam: C, actief: true, strategie: "max_conversies", doel: null, dagbudget: 120 } as CampagneStrategie,
+  { naam: P, actief: true, strategie: "doel_roas", doel: 6, dagbudget: 300 } as CampagneStrategie,
+  { naam: R, actief: false, strategie: "max_conversies", doel: null, dagbudget: 40 } as CampagneStrategie,
+  { naam: E, actief: true, strategie: "doel_cpa", doel: 80, dagbudget: 180 } as CampagneStrategie,
+];
+const namen2 = strat2.map((x) => x.naam);
+const keur2 = (handeling: string, campagne: string | null) => keurActie({ handeling, campagne }, { campagnes: strat2, eigenWijzigingen: W2 });
+
+// Punt 1: B (hier C) heeft zelf geen wijziging en het model zette campagne = A. Het deel op C krijgt C en het dagbudget van C.
+const p1 = keur2(`Evalueer de verlaging op ${A} en verhoog het budget van ${C} met 20%`, A);
+check("punt 1: het deel op een campagne zonder eigen wijziging krijgt die campagne", p1.campagne === C, j(p1));
+check("punt 1: met het dagbudget van die campagne (120 naar 144), niet dat van A", /van 120 naar 144 \(\+20%\)/.test(p1.handeling ?? "") && !/van 60 naar/.test(p1.handeling ?? ""), p1.handeling);
+check("punt 1: A wordt een evaluatiepunt", (p1.evaluaties ?? []).length === 1 && p1.evaluaties![0].wijziging.campagne === A, j(p1.evaluaties));
+// Noemt de rest een andere campagne dan die van het deel, dan geen bedrag (welk budget bedoeld is, is niet zeker).
+const p1b = keur2(`Evalueer de verlaging op ${A} en verhoog het budget van ${C} met 20% ten koste van ${E}`, A);
+check("punt 1: een rest met een tweede campagne krijgt geen bedrag", !!p1b.handeling && !/dagbudget van/.test(p1b.handeling), p1b.handeling);
+// Tegenvoorbeeld (vorige ronde, webshop 1): het jurygeval met campagne = de campagne van het tweede deel blijft goed.
+const p1c = keur2(`Evalueer het effect van de budgetverlaging van 1 december op ${A} en verhoog het dagbudget van ${C} stapsgewijs met maximaal 20%`, C);
+check("tegenvoorbeeld: met campagne = C blijft het deel op C met het bedrag van C", p1c.campagne === C && /van 120 naar 144/.test(p1c.handeling ?? ""), j(p1c));
+
+// Punt 5: een voorbereidende stap is geen evaluatie van een wijziging die hij niet noemt.
+const p5 = keur2(`Controleer de conversiemeting van ${A} en verhoog daarna het budget van ${C} met 20%`, A);
+check("punt 5: 'Controleer de conversiemeting van A' wordt geen evaluatiepunt (de actie blijft heel)", p5.uitkomst !== "weg" && !p5.evaluaties && !p5.handeling, j(p5));
+const p5b = splitsActie({ handeling: `Bekijk de zoektermen van ${A} en sluit irrelevante termen uit`, campagne: A }, W2, namen2);
+check("punt 5: 'Bekijk de zoektermen van A' blijft in de handeling", p5b.tegenspraken.length === 0 && /Bekijk de zoektermen/.test(p5b.rest ?? ""), j(p5b));
+const p5c = splitsActie({ handeling: `Controleer de conversiemeting van ${A} en verhoog het budget van ${A} met 10%`, campagne: A }, W2, namen2);
+check("punt 5: de meetcontrole blijft, de verhoging van A wordt het evaluatiepunt (terugdraaien)", /Controleer de conversiemeting/.test(p5c.rest ?? "") && p5c.tegenspraken.length === 1 && /verhoogt een budget/.test(p5c.tegenspraken[0].reden), j(p5c));
+// Tegenvoorbeeld: een evaluatie die de wijziging noemt (de datum, het budget, "het effect van") blijft een evaluatiepunt.
+for (const ev of [`Evalueer de wijziging van 2026-12-01 op ${A}`, `Evalueer het effect van 1 december op ${A}`, `Beoordeel het nieuwe budget van ${A}`]) {
+  const x = splitsActie({ handeling: `${ev} en verhoog het budget van ${C} met 10%`, campagne: A }, W2, namen2);
+  check(`tegenvoorbeeld: "${ev.slice(0, 32)}..." blijft een evaluatiepunt`, x.tegenspraken.length === 1 && x.delen[0].evaluatie && x.campagne === C, j(x.delen));
+}
+
+// Punt 4: een deel zonder eigen naam erft de campagne van het deel ervoor (de weglating).
+const p4 = keur2(`Monitor de ROAS van ${P} dagelijks en verhoog het tROAS-doel stapsgewijs naar 7`, P);
+check("punt 4: 'verhoog het tROAS-doel' na 'Monitor de ROAS van P' spreekt de doelverlaging van P tegen", (p4.evaluaties ?? []).some((e) => e.wijziging.campagne === P && e.wijziging.soort === "doel_omlaag"), j(p4));
+check("punt 4: het tROAS-deel blijft geen actie", !/tROAS-doel/.test(p4.handeling ?? "") || p4.uitkomst === "weg", j(p4));
+const p4alleen = keur2(`Verhoog de tROAS-doelstelling van ${P} stapsgewijs naar 6,5`, P);
+check("punt 4: de vorm van de jury (alleen 'verhoog de tROAS-doelstelling') gaat weg met evaluatiepunt", p4alleen.uitkomst === "weg" && p4alleen.regel === "draait_recente_wijziging_terug", j(p4alleen));
+// Tegenvoorbeeld: een tweede deel met een eigen naam erft niets.
+const p4b = splitsActie({ handeling: `Monitor de ROAS van ${P} dagelijks en verhoog het budget van ${C} met 10%`, campagne: P }, W2, namen2);
+check("tegenvoorbeeld: een deel met een eigen naam erft niets (geen tegenspraak)", p4b.tegenspraken.length === 0 && p4b.delen[1].campagne === C, j(p4b.delen));
+// Tegenvoorbeeld (les 18 december): het budget van P omhoog na een doelverlaging is geen tegenspraak, ook met erfenis.
+const p4c = splitsActie({ handeling: `Monitor de ROAS van ${P} dagelijks en verhoog het dagbudget met 10%`, campagne: P }, W2, namen2);
+check("tegenvoorbeeld: een budgetdeel dat P erft, is geen doelactie", p4c.tegenspraken.length === 0, j(p4c.tegenspraken));
+
+// In de eindlaag: blijft na het evaluatiepunt alleen "Monitor de ROAS van P" over, dan geen aanbeveling die met "Monitor"
+// begint (dat gooide eerder de kwaliteitspoort van de eindlaag om); het deel op C in p1 wordt wel een aanbeveling op C.
+const eindStappen = [{ stepNumber: 4, stepName: "x", narrative: "", log_entries: [], findings: [], status: "OP SCHEMA", step_conclusion: "", actions: [
+  { actie: `Monitor de ROAS van ${P} dagelijks en verhoog het tROAS-doel stapsgewijs naar 7`, campagne: P, verwachte_impact: "" },
+  { actie: `Evalueer de verlaging op ${A} en verhoog het budget van ${C} met 20%`, campagne: A, verwachte_impact: "" },
+] }] as unknown as ParsedStepOutput[];
+const eind = aanbevelingenMetLot(eindStappen, { stappenZonderData: [], campagnes: namen2, keurActie: (a) => keurActie(a, { campagnes: strat2, eigenWijzigingen: W2 }) });
+check("eindlaag: geen aanbeveling 'Monitor ...' na het evaluatiepunt van P", !eind.aanbevelingen.some((a) => /^monitor/i.test(a.handeling)) && eind.loten.some((l) => /alleen een evaluatie over/.test(l.lot)), JSON.stringify(eind));
+check("eindlaag: het deel op C wordt een aanbeveling op C met het bedrag van C", eind.aanbevelingen.some((a) => a.object === C && /van 120 naar 144/.test(a.handeling)), JSON.stringify(eind.aanbevelingen));
+
+// Punt 6: een campagnenaam vóór het werkwoord.
+check("punt 6: 'Voor E: verlaag het budget met 20%' spreekt de verhoging van E tegen", tegenspraakMetWijziging({ handeling: `Voor ${E}: verlaag het budget met 20%`, campagne: null }, W2, namen2)?.wijziging.campagne === E);
+check("punt 6: 'E: budget verlagen naar 150' ook", tegenspraakMetWijziging({ handeling: `${E}: budget verlagen naar 140`, campagne: null }, W2, namen2)?.wijziging.soort === "budget_omhoog");
+// Tegenvoorbeeld: een naam na het werkwoord gaat voor op een naam ervoor.
+check("tegenvoorbeeld: 'Net als bij E: verlaag het budget van C' slaat op C (geen tegenspraak)", tegenspraakMetWijziging({ handeling: `Net als bij ${E}: verlaag het budget van ${C} met 20%`, campagne: null }, W2, namen2) === null);
+// De derde accountvorm: een net gepauzeerde campagne weer aanzetten, naast een ander deel.
+const pR = keur2(`Activeer ${R} opnieuw en verhoog het budget van ${C} met 10%`, R);
+check("derde vorm: 'Activeer R' na een pauze wordt een evaluatiepunt, het deel op C blijft", (pR.evaluaties ?? []).some((e) => e.wijziging.campagne === R) && pR.campagne === C && /van 120 naar 132/.test(pR.handeling ?? ""), j(pR));
+
+// Punt 3: alleen een percentage dat bij het budget hoort.
+for (const [t, verwacht] of [
+  ["Verhoog het budget zolang de ROAS boven 350% blijft", null],
+  ["Verhoog het budget zolang Search Lost IS (Budget) boven 30% ligt", null],
+  ["Verhoog het budget; de CTR is 4,5% en stijgt", null],
+  ["Verhoog het budget met 15% zolang de ROAS boven 350% blijft", "75 naar 86,25"],
+  ["Verhoog het dagbudget stapsgewijs met maximaal 20%", "75 naar 90"],
+  ["Geef deze campagne 10% meer budget en verhoog zo het volume", "75 naar 82,5"],
+  ["Verlaag het budget met 20%", "75 naar 60"],
+] as const) {
+  const uit = budgetStapConcreet(t, 75);
+  check(`punt 3: "${t.slice(0, 44)}"`, verwacht === null ? uit === t : uit.includes(`dagbudget van ${verwacht}`), uit);
+}
+
 // ── c. Een evaluatiedatum in het verleden wordt meteen geëvalueerd ──────────────────────────────────────────────────
 
 const t = tegenspraakMetWijziging({ handeling: `Verhoog het dagbudget van ${A} met 20%`, campagne: A }, W)!;
@@ -131,6 +229,24 @@ const wDoel = (blad.wijzigingen ?? []).find((w) => w.campagne === PMAX);
 check("D7: de toelichting noemt de doelwijziging van 17 december", !!d7 && !!wDoel && d7.toelichting.includes(`{${wDoel.id}}`), `${d7?.toelichting} | ${wDoel?.id}`);
 // Tegenvoorbeeld van 17 december (review punt 1): de budgetstappen met bedrag blijven erin.
 check("tegenvoorbeeld 17 dec: D7 noemt nog budgetstappen met bedrag", !!d7 && (blad.wijzigingen ?? []).filter((w) => /^budget van/.test(w.soort) && d7.toelichting.includes(`{${w.id}}`)).length >= 5, d7?.toelichting);
+
+// Review 18 december 2026, punt 11: met twaalf pauzes en een doelwijziging staan er nog steeds budgetstappen met bedrag in D7
+// (de les van 17 december), en de doelwijziging (de les van 18 december) ook.
+const pauzes = [
+  ...Array.from({ length: 12 }, (_, i) => rij(`2026-12-${String(2 + i).padStart(2, "0")}T10:00:00Z`, `Campagne Pauze ${i + 1}.example`, "CAMPAIGN", "UPDATE", { campaign: { status: "PAUSED" } }, { campaign: { status: "ENABLED" } }, "status")),
+  ...Array.from({ length: 5 }, (_, i) => budget(`2026-12-${String(2 + i).padStart(2, "0")}T09:00:00Z`, B, 100 + i, 120 + i)),
+  troas("2026-12-17T11:20:00Z", PMAX, 8, 6),
+];
+const blad2 = bouwFeitenblad(lfBlokCInvoer());
+const u2 = stelDiagnoses(blad2, ctx({ wijzigingen: pauzes, vandaag: "2026-12-18" }));
+koppelDiagnoses(blad2, u2);
+const d7b = u2.diagnoses.find((d) => d.detector === "wijzigingen");
+const budgetIds = (blad2.wijzigingen ?? []).filter((w) => /^budget van/.test(w.soort)).map((w) => w.id);
+check("punt 11: naast twaalf pauzes staan er minstens vier budgetstappen op het blad", budgetIds.length >= 4, j((blad2.wijzigingen ?? []).map((w) => w.soort)));
+check("punt 11: en minstens vier in de toelichting van D7", !!d7b && budgetIds.filter((id) => d7b.toelichting.includes(`{${id}}`)).length >= 4, d7b?.toelichting);
+const doel2 = (blad2.wijzigingen ?? []).find((w) => w.campagne === PMAX);
+check("tegenvoorbeeld 18 dec: de doelwijziging staat er ook", !!d7b && !!doel2 && d7b.toelichting.includes(`{${doel2.id}}`), d7b?.toelichting);
+check("de toelichting blijft binnen het maximum", !!d7b && (d7b.toelichting.match(/\{W\d+\}/g) ?? []).length <= 10, d7b?.toelichting);
 
 const leeg: EigenWijziging[] = [];
 check("zonder wijzigingen: niets te splitsen, de handeling blijft", splitsActie({ handeling: STAP1, campagne: A }, leeg).tegenspraken.length === 0);
