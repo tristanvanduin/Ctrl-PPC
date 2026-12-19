@@ -28,6 +28,7 @@
 import type { FinalSopRecommendation, FinalSopRoute, ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import type { PoortUitkomst } from "@/lib/analysis/actiepoort";
 import { idVooraan, noemtId, stapactieId, type ActieLot, type StapactieMetId } from "@/lib/analysis/stapacties";
+import { deelTeksten } from "@/lib/analysis/maand-v3/recente-wijzigingen";
 
 export interface StapActieBron {
   stap: number;
@@ -461,7 +462,10 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
     // aanbeveling, dan begon haar taak met "Evalueer" en gooide de kwaliteitspoort van de eindlaag
     // (hasPlaceholderTask in monthly-structured.ts) de hele run om: dat gebeurde zodra de poort een
     // actie ervoor weigerde en de evaluatie doorschoof.
-    if (EVALUATIE_ZONDER_HANDELING.test(handeling)) { noteer("geen aanbeveling: een evaluatie zonder handeling"); continue; }
+    // Review 18 december 2026: met meer deelhandelingen ("Evalueer de verlaging op A en verhoog het budget van B") beslist de
+    // actiepoort eerst welk deel overblijft (splitsActie); anders verdween het deel op B hier al, vóór de poort.
+    const meerDelen = deelTeksten(b.actie).length > 1;
+    if (EVALUATIE_ZONDER_HANDELING.test(handeling) && !meerDelen) { noteer("geen aanbeveling: een evaluatie zonder handeling"); continue; }
     if (opties.segmentAdvies && segmentactieToegestaan(handeling, opties.segmentAdvies) === false) {
       noteer("geweigerd: het segment haalt de drempel voor een apparaat- of uuradvies niet");
       continue;
@@ -476,23 +480,33 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
     if (!object) { noteer("geen aanbeveling: geen concreet object (campagne)"); continue; }
     const poort = opties.keurActie?.({ handeling: b.actie, campagne: object, impact: b.verwachte_impact });
     if (poort?.uitkomst === "weg") { noteer(`geweigerd door de actiepoort (${poort.regel}): ${poort.reden}`); continue; }
+    // Jury maandrun 18 december 2026, punt 9: een deel van de actie draaide een recente wijziging terug of was een evaluatie
+    // daarvan (een evaluatiepunt); de aanbeveling is het overige deel, op zijn eigen campagne. Is dat overige deel zelf een
+    // evaluatie ("Monitor de ROAS van P dagelijks", review 18 december, punt 4), dan geen aanbeveling (zie hierboven).
+    const handelingNa = poort?.handeling ? eersteZin(poort.handeling) || handeling : handeling;
+    if (EVALUATIE_ZONDER_HANDELING.test(handelingNa)) {
+      noteer(poort?.handeling ? `geen aanbeveling: na het evaluatiepunt blijft alleen een evaluatie over ("${handelingNa}")` : "geen aanbeveling: een evaluatie zonder handeling");
+      continue;
+    }
     if (uit.length >= max) { noteer(`niet gekozen: de eindlaag houdt hooguit ${max} aanbevelingen`); continue; }
     gezien.add(sleutel);
-    const route = routeVoor(handeling);
-    const metriek = metriekVoor(handeling, b.verwachte_impact);
-    const opRoas = meetEerst && (STUURT_OP_ROAS.test(handeling) || /roas|omzet|waarde/i.test(metriek));
+    if (poort?.handeling) noteer(`deels: "${eersteZin(poort.handeling)}"; ${(poort.evaluaties ?? []).length} deel als evaluatiepunt`);
+    const objectNa = poort?.handeling && poort.campagne ? poort.campagne : object;
+    const route = routeVoor(handelingNa);
+    const metriek = metriekVoor(handelingNa, b.verwachte_impact);
+    const opRoas = meetEerst && (STUURT_OP_ROAS.test(handelingNa) || /roas|omzet|waarde/i.test(metriek));
     const basisVoorwaarde = opRoas
       ? "Pas na de controle van de conversiemeting (aanbeveling 1): deze actie stuurt op rendement."
-      : `Wijzig niets anders aan ${object} in dezelfde twee weken, zodat het effect te meten is.`;
+      : `Wijzig niets anders aan ${objectNa} in dezelfde twee weken, zodat het effect te meten is.`;
     uit.push({
       bronstap: b.stap,
       route,
-      handeling,
-      object,
-      doel: poort?.doel ?? doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand, opties.productKosten),
+      handeling: handelingNa,
+      object: objectNa,
+      doel: poort?.doel ?? doelVoor(handelingNa, objectNa, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand, opties.productKosten),
       meet_via: metriek,
       voorwaarde: poort?.voorwaarde ? `${basisVoorwaarde} ${poort.voorwaarde}` : basisVoorwaarde,
-      beslisregel: beslisregelVoor(route, object, metriek),
+      beslisregel: beslisregelVoor(route, objectNa, metriek),
       risico: risicoVoor(route),
     });
     // Met het id-protocol koos stap 13; een stapactie die hij niet koos en die de eindlaag toch opneemt

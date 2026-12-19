@@ -323,7 +323,10 @@ export function feitenVoorStap(blad: FeitenBlad, stap: number, verplicht: readon
 export function feitregelsVoorStap(blad: FeitenBlad, stap: number, verplicht: readonly string[] = []): string[] {
   const { feiten, lijsten } = feitenVoorStap(blad, stap, verplicht);
   if (feiten.length === 0) return [];
-  const wijzigingen = (blad.wijzigingen ?? []).filter((w) => verplicht.includes(w.id));
+  // De wijzigingsfeiten gaan altijd mee, niet alleen als bewijs van een diagnose (jury maandrun 18 december 2026, punt 8):
+  // het zijn er hooguit WIJZIGINGSFEITEN_MAX, en een stap die een budgetstap of pauze niet kende, noemde haar zonder bedrag
+  // of schreef het bedrag over uit D10 (de cijferpoort laat die letterlijke tekst nu staan). `verplicht` blijft de volgorde.
+  const wijzigingen = [...(blad.wijzigingen ?? [])].sort((a, b) => Number(verplicht.includes(b.id)) - Number(verplicht.includes(a.id)));
   return [
     ...blad.periodes.map((p) => `{${p.id}} ${p.tekst}`),
     ...blad.bronnen.map((b) => `{${b.id}} ${b.tekst}`),

@@ -63,13 +63,14 @@
 
 import {
   controleerCijfers, entiteitenOpRegel, toetsGetal,
-  type Feit, type Feitenregister, type GetalSoort, type GetoetstGetal, type Metriek, type Niveau, type Relatie,
+  type AnalyseGetal, type Feit, type Feitenregister, type GetalSoort, type GetoetstGetal, type Metriek, type Niveau, type Relatie,
 } from "@/lib/eval/cijfercontrole";
 import { leesGetal } from "@/lib/analysis/brondata-toets";
 import type { ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import type { Finding } from "@/lib/schema/analysis-schema";
 import { BEDRAGTEKEN_BRON, BEDRAGWOORD_NA_BRON, formatBedrag, normaliseerValuta, valutaTeken } from "@/lib/format/bedrag";
 import { plaatsIn, zoekFeiten, type BladFeit, type FeitenBlad } from "./feitenblad";
+import { GOOGLE_KLANT_ID_BRON } from "@/lib/tenancy/google-klant-id";
 
 /**
  * Een verwijzing die na het invullen nog in de tekst staat: een onbekend id ({A99999}) of een vorm
@@ -85,6 +86,11 @@ export interface PoortFout {
   getal: string | null;
   uitleg: string;
   feitId?: string;
+  /**
+   * Bij getal_buiten_blad: het getal staat wel in de eigen rijen van de stap (de bron), met dezelfde soort (een kolom of
+   * woord met een metriek van het getal), maar niet met het hele label van de zin. Telt mee voor de poortfout (poortfoutVan).
+   */
+  inBron?: boolean;
 }
 
 export interface ZinUitslag {
@@ -97,6 +103,8 @@ export interface ZinUitslag {
 export interface TekstUitslag {
   tekst: string;
   zinnen: ZinUitslag[];
+  /** Getallen die niet op het blad staan maar wel in de eigen rijen van de stap (bron), bij een naam uit de zin. */
+  uitBron?: number;
 }
 
 // ── Zinnen ──────────────────────────────────────────────────────────────────
@@ -491,7 +499,303 @@ function herstelValutaIn(tekst: string, valuta: string | null): string {
 
 // ── Eén tekst ───────────────────────────────────────────────────────────────
 
-interface ZinToets { fouten: PoortFout[]; herstel: Vervanging[] | null; feiten: Set<string> }
+interface ZinToets { fouten: PoortFout[]; herstel: Vervanging[] | null; feiten: Set<string>; uitBron: number }
+
+// ── De eigen rijen van een stap (de bron) ───────────────────────────────────
+//
+// Jury maandrun 18 december 2026, verbeterpunt 8: de poort haalde zinnen weg met getallen die exact in de eigen rijen van
+// de stap stonden (uurblokken over twaalf maanden, plaatsingen, de som van de producten zonder conversie): rijen die de
+// route in de prompt zet maar die niet op het blad staan. Een getal dat NIET op het blad staat (getal_buiten_blad), mag
+// blijven als het in de bron staat. Alleen voor getal_buiten_blad: een getal met een VERKEERD LABEL blijft een fout, ook als
+// het ergens in de bron staat (86,0% is de afstand tot het gemiddelde, niet de maandverandering), en een accounttotaal bij
+// een object ook. De bron is alleen data van de code (de prompt van de stap zonder modeltekst); de route geeft nooit
+// eerdere conclusies mee.
+//
+// Review 18 december 2026 (punt 2): "één gedeeld woord van vier letters" was te ruim. Een stapprompt heeft dertien maanden
+// campagnerijen, dus een toevallige treffer was eerder regel dan uitzondering: "De CPA van <campagne> steeg in november naar
+// US$ 187" bleef staan op de klikken van augustus, "CPA steeg 24,0%" op een bron met -24,0%, en een fout novembercijfer
+// van een campagne op haar augustuskosten (terwijl het blad de echte novemberkosten had). Nu moet ALLES kloppen:
+//   1. het blad gaat voor: noemt het getal een entiteit en een metriek waarvoor het blad in die periode een feit heeft, dan
+//      beslist het blad en telt de bron niet;
+//   2. het teken: een getal met teken (of een percentage met een richting, "steeg 24%") alleen op een bronwaarde met
+//      hetzelfde teken;
+//   3. de periode: noemt de zin een maand, dan staat die maand op de bronregel;
+//   4. de soort: staat het getal in een tabelkolom (of na een woord) met een metriek, dan is dat een metriek van het getal;
+//   5. de naam: de bronregel en de zin delen een entiteit uit het register, of de zin noemt het label van de rij (de eerste
+//      cel die geen getal of datum is: een uurblok, een plaatsing). Een los woord ("shopping", "search") telt niet.
+
+const MAAND_NAAM: Array<[RegExp, number]> = [
+  "januari|january|jan", "februari|february|feb", "maart|march|mrt|mar", "april|apr", "mei|may", "juni|june|jun",
+  "juli|july|jul", "augustus|august|aug", "september|sept|sep", "oktober|october|okt|oct", "november|nov", "december|dec",
+].map((w, i) => [new RegExp(`(?<![\\p{L}])(?:${w})(?![\\p{L}])`, "iu"), i + 1]);
+const ISO_MAAND = /\b20\d\d-(0[1-9]|1[0-2])\b/g;
+
+/** De maanden (1-12) die een tekst noemt: bij naam (Nederlands of Engels) of als 2026-11. */
+function maandenIn(t: string): Set<number> {
+  const uit = new Set<number>();
+  for (const [re, m] of MAAND_NAAM) if (re.test(t)) uit.add(m);
+  for (const m of t.matchAll(ISO_MAAND)) uit.add(Number(m[1]));
+  return uit;
+}
+
+/** Een getal in een tabelcel of tekstregel, met teken als het er echt staat (niet het streepje van 2026-08 of 6-12). */
+const GETAL_TOKEN = /[-+−]?\d[\d.,]*\d|[-+−]?\d/g;
+
+/** Wat de code over een regel van de bron weet: tabelkop, kolommen en het label van de rij. Lui, per regel één keer. */
+interface BronRegel {
+  /** De cellen (begin en eind in de regel), of null voor een regel die geen tabelrij is. */
+  cellen: Array<[number, number]> | null;
+  /** De metriek per kolom uit de kop van de tabel (null: geen kop of geen metriek). */
+  kolomMetriek: Array<Metriek | null>;
+  /** Het label van de rij (eerste cel die geen getal of datum is), of de tekst vóór de dubbelepunt; null als er geen is. */
+  label: string | null;
+  /** Entiteiten uit het register op deze regel (zonder het account). */
+  entiteiten: string[] | null;
+}
+
+/** De getallen van de bron, op absolute waarde gesorteerd, met hun regel. Eén keer per stap gebouwd. */
+export interface BronIndex {
+  waarden: Float64Array;
+  stappen: Float64Array;
+  regelVan: Int32Array;
+  /** Positie van het getal in zijn regel. */
+  posVan: Int32Array;
+  /** -1 met minteken, +1 met plusteken, 0 zonder. */
+  tekenVan: Int8Array;
+  regels: string[];
+  /** Per regel: de regel met de kop van zijn tabel, of -1. */
+  kopVan: Int32Array;
+  /** Per regel het scheidingsteken van zijn tabel ("\t" of "|"), of "". */
+  scheiding: string[];
+  info: Map<number, BronRegel>;
+}
+
+const tabelScheiding = (r: string): string => (r.includes("\t") ? "\t" : /^\s*\|.*\|\s*$/.test(r) ? "|" : "");
+const isScheidingsregel = (r: string) => /^\s*\|?[\s:|-]*-{3,}[\s:|-]*\|?\s*$/.test(r);
+
+/** Bouwt de index van de bron (de prompt van een stap): elk getal met zijn regel. Lineair in de lengte van de bron. */
+export function maakBronIndex(bron: string): BronIndex {
+  const regels = bron.split("\n");
+  const rijen: Array<[number, number, number, number, number]> = [];
+  const kopVan = new Int32Array(regels.length).fill(-1);
+  const scheiding: string[] = new Array(regels.length).fill("");
+  let kop = -1;
+  let vorige = "";
+  regels.forEach((r, i) => {
+    const sch = tabelScheiding(r);
+    if (sch && isScheidingsregel(r)) { scheiding[i] = sch; kopVan[i] = kop; return; }
+    if (sch) {
+      if (sch !== vorige || kop < 0) kop = i;
+      kopVan[i] = kop; scheiding[i] = sch;
+    } else kop = -1;
+    vorige = sch;
+    for (const m of r.matchAll(GETAL_TOKEN)) {
+      const pos = m.index ?? 0;
+      const voor = pos > 0 ? r[pos - 1] : " ";
+      // "2026-08-01", "6-12", "Q4-2026": het streepje hoort bij het woord ervoor, geen minteken.
+      const ruw = /[\p{L}\p{N}]/u.test(voor) ? m[0].replace(/^[-+−]/, "") : m[0];
+      const g = leesGetal(ruw);
+      if (!g) continue;
+      const teken = /^[-−]/.test(ruw) ? -1 : /^\+/.test(ruw) ? 1 : 0;
+      rijen.push([Math.abs(g.waarde), g.stap, i, pos + (m[0].length - ruw.length), teken]);
+    }
+  });
+  rijen.sort((a, b) => a[0] - b[0]);
+  return {
+    waarden: Float64Array.from(rijen.map((r) => r[0])), stappen: Float64Array.from(rijen.map((r) => r[1])),
+    regelVan: Int32Array.from(rijen.map((r) => r[2])), posVan: Int32Array.from(rijen.map((r) => r[3])),
+    tekenVan: Int8Array.from(rijen.map((r) => r[4])), regels, kopVan, scheiding, info: new Map(),
+  };
+}
+
+/** De posities van een getal in de bron (binnen de afronding van de grofste schrijfwijze), als index in de arrays. */
+function bronTreffers(bron: BronIndex, waarde: number, stap: number): number[] {
+  const v = Math.abs(waarde);
+  const lo = v - Math.max(stap, 1) / 2 - 1e-9;
+  let a = 0, b = bron.waarden.length;
+  while (a < b) { const m = (a + b) >> 1; if (bron.waarden[m] < lo) a = m + 1; else b = m; }
+  const uit: number[] = [];
+  for (let i = a; i < bron.waarden.length && bron.waarden[i] <= v + Math.max(stap, 1) / 2 + 1e-9; i++) {
+    if (Math.abs(bron.waarden[i] - v) <= Math.max(stap, bron.stappen[i]) / 2 + 1e-9) uit.push(i);
+  }
+  return uit;
+}
+
+const cellenVan = (r: string, sch: string): Array<[number, number]> => {
+  const uit: Array<[number, number]> = [];
+  let begin = 0;
+  for (let i = 0; i <= r.length; i++) {
+    if (i === r.length || r[i] === sch) { uit.push([begin, i]); begin = i + 1; }
+  }
+  return uit;
+};
+const GEEN_LABEL = /^[\s\d.,:%+\-−/()]*$|^\s*20\d\d-\d\d(?:-\d\d)?\s*$/;
+/** Woorden die nooit alleen een rij dragen: een kanaal of campagnetype, een metriek, een woord als "totaal". */
+const GENERIEK_LABEL = /^(?:search|zoeken|shopping|pmax|performance max|display|video|youtube|demand gen|discovery|app|mobile|mobiel|desktop|tablet|totaal|total|account|overig|other|cost|kosten|conversions|conversies|clicks|klikken|roas|cpa|cpc|ctr|campagne|campaign|null)$/i;
+
+function regelInfo(bron: BronIndex, r: number, register: Pick<Feitenregister, "entiteiten" | "aliassen">): BronRegel {
+  const al = bron.info.get(r);
+  if (al) return al;
+  const tekst = bron.regels[r];
+  const sch = bron.scheiding[r];
+  let cellen: Array<[number, number]> | null = null;
+  let kolomMetriek: Array<Metriek | null> = [];
+  let label: string | null = null;
+  if (sch) {
+    cellen = cellenVan(tekst, sch);
+    const kop = bron.kopVan[r];
+    if (kop >= 0 && kop !== r) {
+      const kt = bron.regels[kop];
+      kolomMetriek = cellenVan(kt, sch).map(([a, b]) => metriekUitNaam(kt.slice(a, b).trim()));
+      for (const [a, b] of cellen) {
+        const c = tekst.slice(a, b).trim();
+        if (c && !GEEN_LABEL.test(c)) { label = c; break; }
+      }
+    }
+  } else {
+    const m = /^\s*(?:[-*•]\s*)?([^:\n]{3,80}?)\s*:/.exec(tekst);
+    if (m && !GEEN_LABEL.test(m[1])) label = m[1].trim();
+  }
+  if (label && (label.length < 3 || GENERIEK_LABEL.test(label))) label = null;
+  const info: BronRegel = { cellen, kolomMetriek, label, entiteiten: entiteitenOpRegel(tekst, register).filter((e) => e !== "account") };
+  bron.info.set(r, info);
+  return info;
+}
+
+/** De metriek van de plek waar het getal staat: de kolomkop, of in een tekstregel het woord direct ervoor. */
+function metriekOpPlek(bron: BronIndex, i: number, info: BronRegel): Metriek | null {
+  const pos = bron.posVan[i];
+  const tekst = bron.regels[bron.regelVan[i]];
+  if (info.cellen) {
+    const k = info.cellen.findIndex(([a, b]) => pos >= a && pos < b);
+    return k >= 0 ? info.kolomMetriek[k] ?? null : null;
+  }
+  // "kosten 3.411,50, klikken 187": het stuk tussen het vorige getal of scheidingsteken en dit getal.
+  const voor = tekst.slice(Math.max(0, pos - 30), pos);
+  const stuk = voor.split(/[,;|()]|\d/).at(-1) ?? "";
+  return stuk.trim() ? metriekUitNaam(stuk) : null;
+}
+
+const woordIn = (zin: string, naam: string): boolean => {
+  const z = zin.toLowerCase(), n = naam.toLowerCase();
+  let i = z.indexOf(n);
+  while (i >= 0) {
+    const voor = i === 0 ? " " : z[i - 1], na = z[i + n.length] ?? " ";
+    if (!/[\p{L}\p{N}]/u.test(voor) && !/[\p{L}\p{N}]/u.test(na)) return true;
+    i = z.indexOf(n, i + 1);
+  }
+  return false;
+};
+
+/** Het teken dat de zin aan het getal geeft: een echt teken, of bij een percentage het richtingswoord ("steeg 24%"). */
+function tekenInZin(g: AnalyseGetal): number {
+  const t = g.tekst.trim();
+  if (/^[-−]/.test(t)) return -1;
+  if (/^\+/.test(t)) return 1;
+  return g.soort === "percentage" ? Math.sign(g.richting) : 0;
+}
+
+/**
+ * Heeft het blad een feit voor het label van dit getal (een entiteit die de zin noemt, een metriek, de periode)? Dan beslist
+ * het blad, niet de bron: "<campagne> kostte in november <bedrag van augustus>" is een fout, ook als dat bedrag in de bron staat.
+ */
+function bladKentLabel(g: AnalyseGetal, blad: FeitenBlad): boolean {
+  if (!g.metrieken || g.metrieken.length === 0 || g.entiteiten.length === 0) return false;
+  const periodes = g.periodes ?? [blad.focusMaand];
+  const relaties: Relatie[] = g.relaties.length > 0 ? g.relaties : ["waarde"];
+  const namen = new Set(g.entiteiten.map((e) => e.toLowerCase()));
+  return blad.feiten.some((f) => g.metrieken!.includes(f.metriek) && periodes.includes(f.periode) && relaties.includes(f.relatie)
+    && (f.niveau === "account" ? namen.has("account") : namen.has(f.naam.toLowerCase())));
+}
+
+/** De treffers in de bron met dezelfde soort (kolom of woord met een metriek van het getal) en een passend teken. */
+function soortTreffers(bron: BronIndex, g: AnalyseGetal, blad: FeitenBlad): Array<{ i: number; info: BronRegel; metriek: Metriek | null }> {
+  const zinTeken = tekenInZin(g);
+  const uit: Array<{ i: number; info: BronRegel; metriek: Metriek | null }> = [];
+  for (const i of bronTreffers(bron, g.waarde, g.stap)) {
+    const b = bron.tekenVan[i];
+    if (zinTeken === -1 ? b !== -1 : zinTeken === 1 ? b === -1 : false) continue;
+    const info = regelInfo(bron, bron.regelVan[i], blad.register);
+    const metriek = metriekOpPlek(bron, i, info);
+    if (metriek && g.metrieken && g.metrieken.length > 0 && !g.metrieken.includes(metriek)) continue;
+    uit.push({ i, info, metriek });
+  }
+  return uit;
+}
+
+/** Staat het getal in de bron met hetzelfde label: zelfde soort, teken en maand, op een regel die een naam met de zin deelt? */
+function inBronBijNaam(bron: BronIndex, g: AnalyseGetal, zin: string, blad: FeitenBlad): boolean {
+  if (bladKentLabel(g, blad)) return false;
+  const treffers = soortTreffers(bron, g, blad);
+  if (treffers.length === 0) return false;
+  const maanden = maandenIn(zin);
+  const zinEntiteiten = new Set([...g.entiteiten, ...entiteitenOpRegel(zin, blad.register)].filter((e) => e !== "account").map((e) => e.toLowerCase()));
+  return treffers.some(({ i, info }) => {
+    const regel = bron.regels[bron.regelVan[i]];
+    if (maanden.size > 0 && ![...maandenIn(regel)].some((m) => maanden.has(m))) return false;
+    if ((info.entiteiten ?? []).some((e) => zinEntiteiten.has(e.toLowerCase()))) return true;
+    return !!info.label && woordIn(zin, info.label);
+  });
+}
+
+/**
+ * Voor de poortfout: staat het getal in de bron met dezelfde soort (een kolom of woord met een metriek van het getal)? Een
+ * kaal getal ergens in een grote prompt telt niet: kleine gehele getallen en percentages staan daar bijna altijd wel
+ * (review 18 december 2026, punt 9: anders gaat de poortfout bij elke stap af).
+ */
+function inBronZelfdeSoort(bron: BronIndex, g: AnalyseGetal, blad: FeitenBlad): boolean {
+  if (!g.metrieken || g.metrieken.length === 0) return false;
+  return soortTreffers(bron, g, blad).some((t) => t.metriek !== null);
+}
+
+// ── Code-teksten: de wijzigingsfeiten ───────────────────────────────────────
+
+const ws = (t: string) => t.replace(/[\u00a0\u202f]/g, " ");
+
+/**
+ * Staat het getal in een letterlijke kopie van een tekst die de code zelf schreef: de wijziging van een wijzigingsfeit
+ * ("budget van US$ 410 naar US$ 60 per dag (-85%)", D10; verzonnen bedragen)? Die tekst is uit ads_change_history gerekend; een zin die hem
+ * overneemt, viel als getal_buiten_blad weg (jury maandrun 18 december 2026).
+ */
+function inCodeTekst(zin: string, start: number, eind: number, blad: FeitenBlad): boolean {
+  const z = ws(zin);
+  for (const w of blad.wijzigingen ?? []) {
+    for (const tekst of [w.soort, w.tekst]) {
+      const t = ws(tekst ?? "");
+      if (t.length < 6) continue;
+      let i = z.indexOf(t);
+      while (i >= 0) {
+        if (i <= start && i + t.length >= eind) return true;
+        i = z.indexOf(t, i + 1);
+      }
+    }
+  }
+  return false;
+}
+
+// ── "Dit SKU": de entiteit van de vorige zin ────────────────────────────────
+
+const ANAFOOR = /^\s*(?:[-*•]\s*)?(?:(?:binnen|in|bij|voor|van|op|uit)\s+)?(?:dit|deze|die|dat|dezelfde|hetzelfde)\s+(sku|product|artikel|item|campagne|zoekterm|term|advertentiegroep|advertentie|groep|plaatsing|doelgroep)\b/i;
+const ANAFOOR_NIVEAU: Record<string, Niveau> = {
+  sku: "product", product: "product", artikel: "product", item: "product", campagne: "campagne", zoekterm: "zoekterm", term: "zoekterm",
+  advertentiegroep: "advertentiegroep", groep: "advertentiegroep", advertentie: "advertentie", plaatsing: "plaatsing", doelgroep: "doelgroep",
+};
+
+/**
+ * De entiteiten die een zin met "Dit SKU", "Deze campagne", ... erft van de zin ervoor (jury maandrun 18 december 2026): de
+ * ene entiteit van dat niveau in de vorige zin, met de campagne die daar genoemd is. Noemt de vorige zin er geen of meer dan
+ * één, dan erft hij niets: welke bedoeld is, weet de code dan niet.
+ */
+function geerfdeEntiteiten(zin: string, vorige: string | null, blad: FeitenBlad): string[] | null {
+  const m = ANAFOOR.exec(zin);
+  if (!m || !vorige) return null;
+  const niveau = ANAFOOR_NIVEAU[m[1].toLowerCase()];
+  const daar = entiteitenOpRegel(vorige, blad.register).filter((e) => e !== "account");
+  const vanNiveau = daar.filter((e) => blad.register.entiteiten.get(e) === niveau);
+  if (vanNiveau.length !== 1) return null;
+  const campagnes = niveau === "campagne" ? [] : daar.filter((e) => blad.register.entiteiten.get(e) === "campagne");
+  return [...vanNiveau, ...campagnes];
+}
 
 /** Waar een tekst over gaat als hij dat zelf niet zegt: de entiteit van een bevinding of een actie. */
 export interface TekstContext {
@@ -503,6 +807,8 @@ export interface TekstContext {
    * over één advertentie zijn de totalen van het account (jury maandrun 11 december 2026, fout c).
    */
   object?: string;
+  /** De eigen rijen van de stap (maakBronIndex): een getal buiten het blad dat daar bij een naam uit de zin staat, blijft. */
+  bron?: BronIndex;
 }
 
 /**
@@ -576,8 +882,24 @@ function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}
   if (extra.length > 0) {
     uitslag.getallen = uitslag.getallen.map((t) => (t.getal.entiteiten.length > 0 ? t : toetsGetal({ ...t.getal, entiteiten: [...extra] }, blad.register)));
   }
-  const perZin = zinnen.map(([start, eind]) => ({ start, eind, toets: { fouten: [] as PoortFout[], herstel: [] as Vervanging[] | null, feiten: new Set<string>() } as ZinToets }));
+  const perZin = zinnen.map(([start, eind]) => ({ start, eind, toets: { fouten: [] as PoortFout[], herstel: [] as Vervanging[] | null, feiten: new Set<string>(), uitBron: 0 } as ZinToets }));
   const zinVan = (pos: number) => perZin.find((z) => pos >= z.start && pos < z.eind) ?? null;
+  // "Dit SKU verbruikte ...": een getal zonder eigen entiteit in zo'n zin hoort bij de entiteit van de zin ervoor.
+  const erfenis = perZin.map((z, i) => geerfdeEntiteiten(tekst.slice(z.start, z.eind), i > 0 ? tekst.slice(perZin[i - 1].start, perZin[i - 1].eind) : null, blad));
+  if (erfenis.some((e) => e !== null)) {
+    uitslag.getallen = uitslag.getallen.map((t) => {
+      const i = perZin.findIndex((z) => t.getal.start >= z.start && t.getal.start < z.eind);
+      const e = i >= 0 ? erfenis[i] : null;
+      if (!e) return t;
+      if (t.getal.entiteiten.length === 0) return toetsGetal({ ...t.getal, entiteiten: e }, blad.register);
+      // "Binnen dezelfde campagne noteerde <product> ...": het product staat er, de campagne komt uit de vorige zin.
+      const campagne = e.filter((x) => blad.register.entiteiten.get(x) === "campagne");
+      if (campagne.length === 1 && !t.getal.entiteiten.some((x) => blad.register.entiteiten.get(x) === "campagne")) {
+        return toetsGetal({ ...t.getal, entiteiten: [...t.getal.entiteiten, ...campagne] }, blad.register);
+      }
+      return t;
+    });
+  }
 
   for (const t0 of uitslag.getallen) {
     let t = t0;
@@ -587,6 +909,8 @@ function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}
     let lokaal = { ...t, getal: { ...t.getal, start: t.getal.start - z.start, eind: t.getal.eind - z.start } };
     if (DREMPEL_VOOR.test(zin.slice(Math.max(0, lokaal.getal.start - 25), lokaal.getal.start))) continue;
     if (INGREEP_VOOR.test(zin.slice(Math.max(0, lokaal.getal.start - 90), lokaal.getal.start))) continue;
+    // Een letterlijke kopie van een wijzigingsfeit van de code: die getallen zijn uit de wijzigingsgeschiedenis gerekend.
+    if (inCodeTekst(zin, lokaal.getal.start, lokaal.getal.eind, blad)) continue;
     const ingevuld = isIngevuld(zin, lokaal.getal.start, lokaal.getal.eind, blad);
     // Een accountcijfer bij één object: vóór de afkapping (review 11 december, B1).
     if (!ingevuld) {
@@ -603,6 +927,11 @@ function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}
       // Zwak (geen metriek): ook een accountfeit is dan toeval, tenzij de code het invulde.
       t = opAccount.oordeel === "niet_herleidbaar" || opAccount.zwak ? { ...opAccount, oordeel: "niet_herleidbaar", zwak: false, kern: false } : opAccount;
       lokaal = { ...t, getal: lokaal.getal };
+    }
+    // Niet op het blad, wel in de eigen rijen van de stap bij een naam uit de zin: een getal uit de data, geen verzinsel.
+    if (t.oordeel === "niet_herleidbaar" && context.bron && inBronBijNaam(context.bron, t.getal, zin, blad)) {
+      z.toets.uitBron += 1;
+      continue;
     }
     if (t.oordeel === "gevonden") {
       // Een getal met teken en een richtingswoord dat het tegenspreekt: "steeg -31,4%" (een ingevulde
@@ -669,6 +998,7 @@ function toetsZinnen(tekst: string, blad: FeitenBlad, context: TekstContext = {}
       getal: t.getal.tekst.trim(),
       feitId: fid,
       uitleg: regel === "getal_buiten_blad" ? "staat niet op het feitenblad" : `wijkt af in: ${(t.afwijking ?? []).join(", ")}`,
+      ...(regel === "getal_buiten_blad" && context.bron && inBronZelfdeSoort(context.bron, t.getal, blad) ? { inBron: true } : {}),
     });
     const h = z.toets.herstel ? herstelGetal(lokaal, zin, blad, !t.kern && t.oordeel === "verkeerd_gelabeld") : null;
     // Twee getallen in één zin die naar hetzelfde feit hersteld zouden worden ("CPA 95,77 tegenover
@@ -725,8 +1055,9 @@ function voegSamen(tekst: string, zinnen: Array<{ start: number; eind: number; d
 export function toetsTekst(tekst: string, blad: FeitenBlad, context: TekstContext = {}): TekstUitslag {
   if (!tekst || !tekst.trim()) return { tekst: tekst ?? "", zinnen: [] };
   const eerste = toetsZinnen(tekst, blad, context);
+  const uitBron = eerste.reduce((a, z) => a + z.toets.uitBron, 0);
   if (eerste.every((z) => z.toets.fouten.length === 0)) {
-    return { tekst, zinnen: eerste.map((z) => ({ zin: tekst.slice(z.start, z.eind), uitkomst: "goed", fouten: [] })) };
+    return { tekst, zinnen: eerste.map((z) => ({ zin: tekst.slice(z.start, z.eind), uitkomst: "goed", fouten: [] })), uitBron };
   }
   // Ronde 1: herstellen waar het kan, weglaten waar het niet kan.
   const kandidaat = eerste.map((z) => {
@@ -764,7 +1095,7 @@ export function toetsTekst(tekst: string, blad: FeitenBlad, context: TekstContex
     zinnen.push({ zin: z.zin, uitkomst: "weg", fouten: [...z.fouten, ...naFouten] });
     return { ...z, door: null };
   });
-  return { tekst: voegSamen(tekst, definitief), zinnen };
+  return { tekst: voegSamen(tekst, definitief), zinnen, uitBron };
 }
 
 // ── De getallen van een bevinding ───────────────────────────────────────────
@@ -792,9 +1123,55 @@ export function metriekUitNaam(naam: string): Metriek | null {
   return null;
 }
 
+/**
+ * Een metriek met een bepaling ervoor of erachter is een DEEL van die metriek, geen totaal: "Wasteful Spend", "Spend Share
+ * AU", "Zero-Conversion Spend". Zo'n bevinding kreeg het accounttotaal als current_value (sop_insights, jury maandrun 18
+ * december 2026: "Wasteful Spend" en "Spend Share AU" allebei met de kosten van het hele account).
+ * Review 18 december 2026 (punt 8): een gemiddelde ("Avg. CPC", "Gemiddelde CPA") is GEEN deel: dat is de metriek zelf, en
+ * die wordt gewoon tegen het blad gelegd. "Share" of "aandeel" alleen als aandeel van de kosten of het budget: impression
+ * share is een eigen metriek (is).
+ */
+const DEELMETRIEK = /wast\w*|verspil\w*|zero|\bnon[- ]?\w*|niet[- ]?\w*conver\w*|zonder|\bper\s+(?:dag|week|product|sku)|\bwasted\b|\bleak\w*|\blek\w*/i;
+const KOSTENAANDEEL = /(?:spend|cost|kosten|budget)\w*[\s-]*(?:share|aandeel)|(?:share|aandeel)\s+(?:of\s+|van\s+(?:de\s+|het\s+)?)?(?:spend|cost|kosten|budget)/i;
+export const isDeelmetriek = (naam: string): boolean => (DEELMETRIEK.test(naam) || KOSTENAANDEEL.test(naam)) && !/lost|verlo|verlie/i.test(naam);
+
+/**
+ * De metriek waar een deel-metriek een deel van is: het laatste woord dat een metriek noemt ("Zero-Conversion Spend" is een
+ * deel van de kosten, niet van de conversies). Bij een gewone metriek: metriekUitNaam.
+ */
+function basisMetriek(naam: string, deel: boolean): Metriek | null {
+  if (!deel) return metriekUitNaam(naam);
+  const woorden = naam.split(/[\s/()-]+/).filter(Boolean);
+  for (let i = woorden.length - 1; i >= 0; i--) {
+    const m = metriekUitNaam(woorden[i]);
+    if (m) return m;
+  }
+  return null;
+}
+
+/**
+ * Een naam bij entity_type "account" die een DEELVERZAMELING van het account aanduidt: een aantal ("166 ..."), een segment,
+ * een staat of regio, producten, advertenties, groepen. "Conversietelling (leads en orders gemengd)" of "Geografische
+ * Spreiding" gaan over het hele account: daar mag het accounttotaal staan (review 18 december 2026, punt 7). Een staat bij
+ * naam ("Florida") is een regio van het blad als de regiorijen geladen zijn (entiteitVan); zonder regiorijen weet de code
+ * het niet en blijft het getal staan.
+ */
+const DEELVERZAMELING = /^\s*\d|\(\s*\d|\b(?:segment\w*|staat|staten|states?|regio\w*|region\w*|provincie\w*|landen|countr\w*|product\w*|sku'?s?|artikel\w*|items?|advertentie\w*|ads?|ad\s*groups?|advertentiegroep\w*|groep\w*|categor\w*|catalog\w*|plaatsing\w*|placement\w*|zoekterm\w*|zoekwoord\w*|keywords?|campagnes?|campaigns?|apparaat|apparaten|devices?|doelgroep\w*|audiences?)\b/i;
+
+/** De naam van het account zelf in een bevinding: leeg, "account", "het account", "Heel account", "Account totaal". */
+const ACCOUNTNAAM = new RegExp(`^(?:(?:het|heel|hele|gehele|totale)\\s+)?account(?:\\s*(?:niveau|totaal|breed))?$|^(?:totaal|totaal\\s+account|accountniveau)$|^${GOOGLE_KLANT_ID_BRON}$`, "i");
+
+/**
+ * De entiteit van een bevinding op het blad. Jury maandrun 18 december 2026 (cijferpoort.ts, de opslag): entity_type
+ * "account" met als entity_name een staat, een productgroep of "<n> niet-converterende advertenties" werd hier altijd het
+ * account, en toetsBevindingGetallen zette dan de kosten van het hele account als current_value bij die staat. Nu: eerst de naam in
+ * het register; alleen een lege naam of de naam van het account zelf is het account; een andere naam die het blad niet
+ * kent, is geen entiteit (null: niets te toetsen).
+ */
 function entiteitVan(f: Pick<Finding, "entity_type" | "entity_name">, blad: FeitenBlad): { niveau: Niveau; naam: string } | null {
-  if (f.entity_type === "account") return { niveau: "account", naam: "account" };
   const naam = String(f.entity_name ?? "").trim();
+  if (f.entity_type === "account" && (!naam || ACCOUNTNAAM.test(naam))) return { niveau: "account", naam: "account" };
+  if (!naam) return null;
   for (const [kandidaat, niveau] of blad.register.entiteiten) {
     if (kandidaat.toLowerCase() === naam.toLowerCase()) return { niveau, naam: kandidaat };
   }
@@ -849,8 +1226,45 @@ function decimalenVan(w: number): number {
  * Past er niets, dan blijven change_pct en previous_value leeg: nooit stil een ander label.
  * Een entiteit of metriek die het blad niet kent, blijft ongemoeid: dan valt er niets te toetsen.
  */
+/**
+ * Een accounttotaal van de focusmaand (kosten, conversies, waarde, klikken, vertoningen) als current_value van iets dat niet
+ * het account zelf is: een object ("166 Niet-converterende advertenties", "Shopping Product Catalogus") of een deel van een
+ * metriek ("Wasteful Spend" op het account). Zo schreef het model op 18 december de kosten van het hele account bij die
+ * objecten in sop_insights. Niet als het eigen cijfer van het object even groot is (een account met één campagne).
+ */
+function accounttotaalOpAnder(bevinding: Finding, blad: FeitenBlad, deel: boolean): BladFeit | null {
+  const w = bevinding.current_value;
+  if (typeof w !== "number" || !Number.isFinite(w) || w === 0) return null;
+  // Alleen het totaal van de EIGEN metriek (review 18 december 2026, punt 7): een ROAS van 80,59 bij een campagne is geen
+  // accounttotaal omdat het account 80,59 conversies had.
+  const eigen = basisMetriek(String(bevinding.metric ?? ""), deel);
+  if (!eigen || !TOTAAL_METRIEKEN.has(eigen)) return null;
+  const naam = String(bevinding.entity_name ?? "").trim();
+  const hetAccount = bevinding.entity_type === "account" && (!naam || ACCOUNTNAAM.test(naam));
+  if (hetAccount && !deel) return null;
+  const ent = hetAccount ? null : entiteitVan(bevinding, blad);
+  // Een naam bij het account die het blad niet kent: alleen bij een deelverzameling of een deel-metriek is het totaal fout.
+  if (!hetAccount && !ent && bevinding.entity_type === "account" && !deel && !DEELVERZAMELING.test(naam)) return null;
+  const totaal = blad.feiten.find((f) => f.niveau === "account" && f.relatie === "waarde" && !f.basis && f.periode === blad.focusMaand
+    && f.metriek === eigen && gelijk(w, f.waarde, 0.01));
+  if (!totaal) return null;
+  if (ent && zoekFeiten(blad, { ...ent, metriek: totaal.metriek, relatie: "waarde", periode: blad.focusMaand, campagne: ent.niveau === "account" ? undefined : null }).some((f) => gelijk(f.waarde, w, 0.01))) return null;
+  return totaal;
+}
+
 export function toetsBevindingGetallen(bevinding: Finding, blad: FeitenBlad): BevindingHerstel {
-  const metriek = metriekUitNaam(String(bevinding.metric ?? ""));
+  const metriekNaam = String(bevinding.metric ?? "");
+  const deel = isDeelmetriek(metriekNaam);
+  // Jury maandrun 18 december 2026 (de opslag): nooit het accounttotaal op een andere entiteit of op een deel-metriek.
+  const totaalOpAnder = accounttotaalOpAnder(bevinding, blad, deel);
+  if (totaalOpAnder) {
+    return {
+      bevinding: { ...bevinding, current_value: null, previous_value: null, change_pct: null },
+      wijzigingen: [`current_value ${bevinding.current_value} -> leeg (het accounttotaal {${totaalOpAnder.id}} bij "${bevinding.entity_name}" / ${metriekNaam})`],
+    };
+  }
+  // "Wasteful Spend" is een deel van de kosten, geen kostencijfer: niets om tegen het blad te leggen.
+  const metriek = deel ? null : metriekUitNaam(metriekNaam);
   const ent = entiteitVan(bevinding, blad);
   if (!metriek || !ent) return { bevinding, wijzigingen: [] };
   const focus = blad.focusMaand;
@@ -917,6 +1331,13 @@ export interface StapPoortRapport {
   zinnen: number;
   hersteld: number;
   weg: number;
+  /** Getallen die niet op het blad staan maar wel in de eigen rijen van de stap, bij een naam uit de zin: gebleven. */
+  uitBron: number;
+  /**
+   * De poort haalde te veel getallen weg die wel in de eigen rijen van de stap staan (poortfoutVan): dan mist het blad een
+   * bron van deze stap, en is "weg" geen oordeel over het model. Null: geen poortfout.
+   */
+  poortfout: string | null;
   /** Apart voor de kern: het verslag, de conclusie en de acties van de stap. */
   verslag: VeldTelling;
   conclusie: VeldTelling;
@@ -938,7 +1359,8 @@ export function contextVanBevinding(f: Pick<Finding, "entity_type" | "entity_nam
   const e = entiteitVan(f, blad);
   if (e) return { entiteiten: [e.naam] };
   const naam = String(f.entity_name ?? "").trim();
-  return f.entity_type !== "account" && naam ? { object: naam } : {};
+  // Ook bij entity_type "account": een naam die het blad niet kent (een staat) is een object, geen account.
+  return naam ? { object: naam } : {};
 }
 
 /** Waar een actie over gaat: haar campagne als het blad die kent. */
@@ -948,10 +1370,31 @@ export function contextVanActie(campagne: unknown, blad: FeitenBlad): TekstConte
   return bekend ? { entiteiten: [bekend] } : {};
 }
 
-/** De cijferpoort op een geparste stap: alle tekstvelden zin voor zin, en de getallen van de bevindingen. */
-export function pasCijferpoortToe(stap: ParsedStepOutput, blad: FeitenBlad): { stap: ParsedStepOutput; rapport: StapPoortRapport } {
+/** Hoeveel weggehaalde getallen buiten het blad er minstens zijn voor een poortfout: daaronder zegt het aandeel niets. */
+export const MIN_BUITEN_BLAD_POORTFOUT = 5;
+/**
+ * Staat meer dan dit deel van de weggehaalde getallen buiten het blad wel in de eigen rijen van de stap, dan is dat een
+ * poortfout (jury maandrun 18 december 2026, verbeterpunt 8: "meer dan 20% getal_buiten_blad bij getallen die wel in de
+ * bronrijen staan"). Herkomst van 20%: de jury; eigen afleiding van het minimum (MIN_BUITEN_BLAD_POORTFOUT).
+ */
+export const MAX_AANDEEL_BUITEN_BLAD_IN_BRON = 0.2;
+
+/** De poortfout van een stap, of null (zie MAX_AANDEEL_BUITEN_BLAD_IN_BRON). */
+export function poortfoutVan(stap: number, fouten: ReadonlyArray<PoortFout & { uitkomst: ZinUitslag["uitkomst"] }>): string | null {
+  const weg = fouten.filter((f) => f.regel === "getal_buiten_blad" && f.uitkomst === "weg");
+  const inBron = weg.filter((f) => f.inBron).length;
+  if (weg.length < MIN_BUITEN_BLAD_POORTFOUT || inBron / weg.length <= MAX_AANDEEL_BUITEN_BLAD_IN_BRON) return null;
+  return `stap ${stap}: ${inBron} van de ${weg.length} weggehaalde getallen buiten het blad staan wel in de eigen rijen van de stap (meer dan ${Math.round(MAX_AANDEEL_BUITEN_BLAD_IN_BRON * 100)}%): het blad mist een bron van deze stap`;
+}
+
+/**
+ * De cijferpoort op een geparste stap: alle tekstvelden zin voor zin, en de getallen van de bevindingen. `bron`: de eigen
+ * rijen van de stap (zijn prompt zonder modeltekst), zie maakBronIndex. Weggelaten: alleen het blad.
+ */
+export function pasCijferpoortToe(stap: ParsedStepOutput, blad: FeitenBlad, opts: { bron?: string | null } = {}): { stap: ParsedStepOutput; rapport: StapPoortRapport } {
   const uitslagen: TekstUitslag[] = [];
-  const toets = (t: string, context: TekstContext = {}) => { const u = toetsTekst(t, blad, context); uitslagen.push(u); return u; };
+  const bron = opts.bron && opts.bron.trim() ? maakBronIndex(opts.bron) : undefined;
+  const toets = (t: string, context: TekstContext = {}) => { const u = toetsTekst(t, blad, bron ? { ...context, bron } : context); uitslagen.push(u); return u; };
   const entiteitVanBevinding = (f: Finding): TekstContext => contextVanBevinding(f, blad);
   const entiteitVanActie = (campagne: unknown): TekstContext => contextVanActie(campagne, blad);
 
@@ -995,6 +1438,8 @@ export function pasCijferpoortToe(stap: ParsedStepOutput, blad: FeitenBlad): { s
       zinnen: alle.length,
       hersteld: alle.filter((z) => z.uitkomst === "hersteld").length,
       weg: alle.filter((z) => z.uitkomst === "weg").length,
+      uitBron: uitslagen.reduce((a, u) => a + (u.uitBron ?? 0), 0),
+      poortfout: poortfoutVan(stap.stepNumber, fouten),
       verslag: telling(verslag),
       conclusie: telling(conclusie),
       acties: { voor: (stap.actions ?? []).length, na: actions.length },
@@ -1060,8 +1505,10 @@ export function cijferpoortSamenvatting(rapporten: readonly StapPoortRapport[], 
     zinnen: rapporten.reduce((a, r) => a + r.zinnen, 0),
     hersteld: rapporten.reduce((a, r) => a + r.hersteld, 0),
     weg: rapporten.reduce((a, r) => a + r.weg, 0),
+    uitBron: rapporten.reduce((a, r) => a + (r.uitBron ?? 0), 0),
+    poortfouten: rapporten.map((r) => r.poortfout).filter((p): p is string => !!p),
     stappen: rapporten.map((r) => ({
-      stap: r.stap, naam: r.naam, zinnen: r.zinnen, hersteld: r.hersteld, weg: r.weg, acties: r.acties,
+      stap: r.stap, naam: r.naam, zinnen: r.zinnen, hersteld: r.hersteld, weg: r.weg, acties: r.acties, uitBron: r.uitBron ?? 0, poortfout: r.poortfout ?? null,
       fouten: r.fouten.slice(0, 12).map((f) => ({ regel: f.regel, getal: f.getal, uitleg: f.uitleg, uitkomst: f.uitkomst, zin: f.zin.slice(0, 240) })),
       bevindingen: r.bevindingen.slice(0, 12),
     })),

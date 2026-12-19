@@ -62,6 +62,7 @@ import { AUTO_APPLY_OBJECT } from "./detectoren-sync-stand";
 import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
 import { GOOGLE_KLANT_ID_BRON } from "@/lib/tenancy/google-klant-id";
 import { AFSCHALEN } from "./detectoren-rendement";
+import type { LopendeMaand } from "./lopende-maand";
 
 export const ACTIES_KOP = "## Acties";
 export const VRAGEN_KOP = "## Vragen aan de klant";
@@ -1222,7 +1223,18 @@ export interface KlantFormatInvoer {
    * Jury maandrun 12 december 2026, fout a: acties die een recente eigen wijziging terugdraaiden. Ze staan niet in de
    * tabel maar als evaluatiepunt met datum (recente-wijzigingen.ts). Leeg of weggelaten: geen sectie.
    */
-  evaluatiepunten?: ReadonlyArray<{ evaluatie: string; evaluatieOp: string; voorgesteld?: string; wijziging: { routering: string | null } }>;
+  evaluatiepunten?: ReadonlyArray<{
+    evaluatie: string; evaluatieOp: string; voorgesteld?: string; wijziging: { routering: string | null };
+    /** Jury 18 december, punt 9: een evaluatiedatum die al voorbij is, meteen gemeten (evaluatiepuntOpDatum). */
+    meting?: string | null;
+    /** Het punt komt uit één deel van een actie; de rest van die actie staat bij de acties (splitsActie). */
+    deel?: boolean;
+  }>;
+  /**
+   * Jury maandrun 18 december 2026, punt 10: de lopende maand naast de focusmaand (lopende-maand.ts). De kop komt als
+   * eerste regel in de klantversie, de sectie direct onder de samenvatting (vóór de acties). Weggelaten of leeg: geen blok.
+   */
+  lopendeMaand?: LopendeMaand | null;
 }
 
 /**
@@ -1380,7 +1392,7 @@ export function evaluatieSectie(punten: KlantFormatInvoer["evaluatiepunten"]): s
   const uniek = [...new Map((punten ?? []).map((p) => [p.evaluatie, p] as const)).values()];
   if (uniek.length === 0) return "";
   return [EVALUEREN_KOP, "",
-    ...uniek.map((p) => `- ${p.evaluatie}.${p.wijziging.routering ? " Dat is routering naar een nieuwe campagne, geen blokkade." : ""}${p.voorgesteld ? ` Voorgesteld was: "${kort(p.voorgesteld, 120)}"; dat draait die wijziging terug, dus nu niet.` : ""}`),
+    ...uniek.map((p) => `- ${p.evaluatie}.${p.meting ? ` ${p.meting}` : ""}${p.wijziging.routering ? " Dat is routering naar een nieuwe campagne, geen blokkade." : ""}${p.voorgesteld ? (p.deel ? ` Uit de voorgestelde actie "${kort(p.voorgesteld, 120)}": dit deel eerst evalueren, de rest staat bij de acties.` : ` Voorgesteld was: "${kort(p.voorgesteld, 120)}"; dat draait die wijziging terug, dus nu niet.`) : ""}`),
   ].join("\n");
 }
 
@@ -1465,13 +1477,15 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
   // Verbeterpunt 10: een klantversie van hoogstens één pagina bovenaan; daaronder het werkdocument. Jury 18 december,
   // verbeterpunt 3: de Samenvatting herhaalt niet wat bovenaan al staat; wat er dan nog is, blijft (de aanname, de rest van
   // wat speelt), en zonder rest één verwijzing.
-  const samenRegels = zonderRegelcodes(samenvatting.join("\n")).split("\n").filter((r) => r.startsWith("- "));
+  const samenRegels = [...(invoer.lopendeMaand?.kop ? [`- ${invoer.lopendeMaand.kop}`] : []), ...zonderRegelcodes(samenvatting.join("\n")).split("\n").filter((r) => r.startsWith("- "))];
   const kv = klantversieMetRegels({ samenvatting: samenRegels, acties: invoer.acties.rijen, vragen, namen: invoer.diagnoses.flatMap((d) => d.campagnes ?? []) });
   const getoond = new Set(kv.getoond);
   const rest = samenRegels.filter((r) => !getoond.has(r));
   return [
     kv.tekst,
     ["## Samenvatting", "", ...(rest.length > 0 ? rest : ["- De kern staat hierboven onder \"In het kort\"; hieronder de acties en de onderbouwing."])].join("\n"),
+    // Lopende maand (jury 18 december 2026): direct onder de samenvatting, vóór de acties.
+    invoer.lopendeMaand?.sectie ?? "",
     actieTabel(invoer.acties.rijen.map((r) => ({ ...r, waarom: zonderRegelcodes(r.waarom), wanneer: zonderRegelcodes(r.wanneer), risico: zonderRegelcodes(r.risico) }))),
     evaluatieSectie(invoer.evaluatiepunten),
     kansenTekst ? zonderRegelcodes(kansenTekst) : "",

@@ -805,6 +805,8 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     }
   }
 
+  register.aliassen = productAliassen(register.entiteiten);
+
   const gesorteerd = [...register.feiten].sort((a, b) => vergelijk(a, b, focus));
   const tellers = new Map<string, number>();
   const feiten: BladFeit[] = [];
@@ -885,6 +887,34 @@ export function bouwFeitenblad(invoer: FeitenInvoer): FeitenBlad {
     klantfeiten,
     campagneTypes: new Map(rijen.filter((r) => r.niveau === "campagne" && r.type).map((r) => [r.naam, r.type as string] as const)),
   };
+}
+
+// ── Aliassen ────────────────────────────────────────────────────────────────
+
+/** Hoe lang een korte productnaam minstens is (tekens) om als alias te tellen; met een spatie erin (twee woorden). */
+export const MIN_ALIAS_TEKENS = 10;
+
+/**
+ * De korte naam van een product als alias (jury maandrun 18 december 2026, verbeterpunt 8): de tekst vóór de eerste komma
+ * van de titel ("Zeta Lounge Sectional" voor "Zeta Lounge Sectional, 1 / Corner Sectional: Recliner, ..."). Een model
+ * schrijft het product zo; zonder alias was het een getal zonder entiteit, getoetst als accountgetal, en viel een zin met de
+ * juiste kosten en klikken van dat product weg. Alleen als de korte naam bij precies één product hoort, minstens
+ * MIN_ALIAS_TEKENS lang is, twee woorden heeft en geen eigen entiteit is: anders weet de code niet welk product bedoeld is.
+ * Schaal: één doorgang over de entiteiten (lineair in het aantal producten).
+ */
+export function productAliassen(entiteiten: ReadonlyMap<string, Niveau>): Map<string, string> {
+  const bestaand = new Set([...entiteiten.keys()].map((n) => n.toLowerCase()));
+  const per = new Map<string, string[]>();
+  for (const [naam, niveau] of entiteiten) {
+    if (niveau !== "product") continue;
+    const kort = naam.split(",")[0].trim();
+    if (kort === naam.trim() || kort.length < MIN_ALIAS_TEKENS || !/\s/.test(kort)) continue;
+    const k = kort.toLowerCase();
+    per.set(k, [...(per.get(k) ?? []), naam]);
+  }
+  const uit = new Map<string, string>();
+  for (const [k, namen] of per) if (namen.length === 1 && !bestaand.has(k)) uit.set(k, namen[0]);
+  return uit;
 }
 
 // ── Opzoeken ────────────────────────────────────────────────────────────────

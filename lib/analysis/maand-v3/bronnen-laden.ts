@@ -185,6 +185,42 @@ export async function laadAdvertentiesMaanden(supabase: SupabaseClient, clientId
 }
 
 /**
+ * Alle netwerkrijen per maand en campagne (ads_network_performance_monthly) van van t/m tot, gepagineerd op (maand, id),
+ * niet de 100 duurste (jury maandrun 18 december 2026: 106 rijen, de limiet van 100 liet er 6 zonder kosten weg en de
+ * dekking zei "Netwerken deels bekeken"). Afgekapt alleen als de lezer zelf op zijn plafond stopt; de prompt krijgt de rijen
+ * met kosten via netwerkRijenVoorPrompt. Schaal: een account met 500 campagnes op 4 netwerken over 4 maanden is 8.000 rijen,
+ * ruim onder MAX_RIJEN_MAANDBRON.
+ */
+export async function laadNetwerkenMaanden(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_RIJEN_MAANDBRON): Promise<Gelezen> {
+  const { rijen, afgekapt } = await alleRijen<Rij>(
+    (a, b) => supabase.from("ads_network_performance_monthly").select("*").eq("client_id", clientId).gte("month", van).lte("month", tot).order("month").order("id").range(a, b),
+    "ads_network_performance_monthly",
+    { max },
+  );
+  return { data: rijen, afgekapt };
+}
+
+/** Hoeveel netwerkrijen de prompt van stap 12 als tabel krijgt (de duurste met kosten); het blad heeft ze allemaal. */
+export const MAX_NETWERKRIJEN_PROMPT = 100;
+
+/**
+ * De netwerkrijen voor de prompt: de rijen met kosten, de duurste eerst, hooguit `max`, en wat erbuiten viel als regel
+ * (hoeveel rijen, en of die kosten hadden). Een rij zonder kosten weglaten is geen "deels bekeken": hij zegt niets over
+ * waar het geld heen ging. Zuiver.
+ */
+export function netwerkRijenVoorPrompt(rijen: readonly Rij[], max = MAX_NETWERKRIJEN_PROMPT): { rijen: Rij[]; buiten: string | null } {
+  const metKosten = rijen.filter((r) => Number(r.cost ?? 0) > 0);
+  const gekozen = duursteRijen(metKosten, max);
+  const zonder = rijen.length - metKosten.length;
+  const restKosten = metKosten.length > gekozen.length ? metKosten.slice().sort((a, b) => Number(b.cost ?? 0) - Number(a.cost ?? 0)).slice(max).reduce((x, r) => x + Number(r.cost ?? 0), 0) : 0;
+  const delen = [
+    ...(zonder > 0 ? [`${zonder} rij${zonder === 1 ? "" : "en"} zonder kosten`] : []),
+    ...(metKosten.length > gekozen.length ? [`${metKosten.length - gekozen.length} rijen met samen ${restKosten.toFixed(2)} kosten (de goedkoopste; ze staan wel op het feitenblad)`] : []),
+  ];
+  return { rijen: gekozen, buiten: delen.length > 0 ? `Niet in deze tabel: ${delen.join(", ")}.` : null };
+}
+
+/**
  * De apparaten van het ACCOUNT (level = 'account') van van t/m tot. De tabel heeft per maand ook een rij per campagne en
  * apparaat; zonder dit filter telde elke som die de niveaus niet scheidt (de prompt van stap 10, de drempelsectie) het
  * account twee keer.
