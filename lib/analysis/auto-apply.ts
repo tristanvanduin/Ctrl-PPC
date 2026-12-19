@@ -68,7 +68,12 @@ export interface AutoApplyGeschiedenis {
    * uitsluitingen in een merkcampagne stonden nergens, terwijl ze het zoekverkeer van die campagne veranderden). Toegestaan
    * is geen bevinding, maar wel iets om na te kijken. Ontbreekt in oudere aanroepen.
    */
-  toegestaanDetail?: Array<{ datum: string; campagne: string | null; soort: string; aantal: number; voorbeelden: string[] }>;
+  /**
+   * Per dag, campagne en soort de toegestane wijzigingen. `voorbeelden`: hoogstens drie, voor de tekst; `teksten`: alle teksten
+   * (hoogstens AUTO_APPLY_TEKSTEN_MAX per groep), zodat elke verwijderde uitsluiting tegen de eigen zoekwoorden gelegd kan worden
+   * (Second Opinion, jury 19 december 2026).
+   */
+  toegestaanDetail?: Array<{ datum: string; campagne: string | null; soort: string; aantal: number; voorbeelden: string[]; teksten?: string[] }>;
   /** De andere wijzigingen, per soort: de bevinding. */
   ongewenst: AutoApplyWijziging[];
   /** Of de lezing op de limiet stuitte (de aantallen zijn dan een ondergrens). */
@@ -281,6 +286,9 @@ export function autoApplyWijzigingSoort(r: Rij): { soort: string; voorbeeld: str
   return { soort: `${wat} ${SOORT_TEKST[ct] ?? ct.toLowerCase()}`, voorbeeld: kw && typeof kw.text === "string" ? kw.text : null };
 }
 
+/** Hoogstens zoveel teksten per groep toegestane wijzigingen (dag, campagne, soort): begrensd, ook bij duizenden wijzigingen. */
+export const AUTO_APPLY_TEKSTEN_MAX = 50;
+
 /**
  * Wat de wijzigingsgeschiedenis over Auto-Apply zegt, uit de rijen van ads_change_history. null (niet te lezen) blijft
  * null: niet gemeten. Alleen rijen met client_type GOOGLE_ADS_RECOMMENDATIONS_SUBSCRIPTION in het venster: van
@@ -296,7 +304,7 @@ export function autoApplyGeschiedenisUitRijen(
   const dagen = Math.round((nu.getTime() - vanaf) / 86_400_000);
   const volledig = opties.gedektVanaf === undefined ? true : opties.gedektVanaf !== null && opties.gedektVanaf.getTime() <= vanaf;
   let toegestaan = 0;
-  const toegestaanPer = new Map<string, { datum: string; campagne: string | null; soort: string; aantal: number; voorbeelden: string[] }>();
+  const toegestaanPer = new Map<string, { datum: string; campagne: string | null; soort: string; aantal: number; voorbeelden: string[]; teksten: string[] }>();
   const groepen = new Map<string, AutoApplyWijziging>();
   for (const r of rijen) {
     if (String(r.client_type ?? "").toUpperCase() !== AUTO_APPLY_CLIENT_TYPE) continue;
@@ -308,9 +316,10 @@ export function autoApplyGeschiedenisUitRijen(
       const datum = new Date(t).toISOString().slice(0, 10);
       const campagne = typeof r.campaign_name === "string" && r.campaign_name.trim() ? r.campaign_name : null;
       const k = `${datum}|${campagne ?? ""}|${soort}`;
-      const g = toegestaanPer.get(k) ?? { datum, campagne, soort, aantal: 0, voorbeelden: [] };
+      const g = toegestaanPer.get(k) ?? { datum, campagne, soort, aantal: 0, voorbeelden: [], teksten: [] };
       g.aantal += 1;
       if (voorbeeld && g.voorbeelden.length < 3 && !g.voorbeelden.includes(voorbeeld)) g.voorbeelden.push(voorbeeld);
+      if (voorbeeld && g.teksten.length < AUTO_APPLY_TEKSTEN_MAX && !g.teksten.includes(voorbeeld)) g.teksten.push(voorbeeld);
       toegestaanPer.set(k, g);
       continue;
     }
