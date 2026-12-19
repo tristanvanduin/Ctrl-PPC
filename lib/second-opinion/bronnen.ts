@@ -32,6 +32,7 @@ export type BronSleutel =
   | "assetgroepen"
   | "zoektermen"
   | "uitsluitingen"
+  | "pmaxUitsluitingen"
   | "campagneMaand"
   | "geo"
   | "pmaxNetwerk"
@@ -83,6 +84,9 @@ export const BRONNEN: Record<BronSleutel, BronDefinitie> = {
   assetgroepen: { label: "assetgroepen", kern: false, venster: true },
   zoektermen: { label: "zoektermen", kern: true, venster: true },
   uitsluitingen: { label: "uitsluitingszoekwoorden", kern: false, venster: false },
+  // De uitsluitingen op PMax apart (review 18 december 2026): #23 leunt er niet op (zonder lezing valt alleen de zin weg), en
+  // een mislukte telling van Search en Shopping mag #23 niet uitschakelen.
+  pmaxUitsluitingen: { label: "uitsluitingszoekwoorden op PMax", kern: false, venster: false },
   campagneMaand: { label: "campagnecijfers per maand", kern: false, venster: true },
   geo: { label: "landen", kern: false, venster: true },
   pmaxNetwerk: { label: "PMax-netwerkverdeling", kern: false, venster: false },
@@ -220,6 +224,7 @@ export const TABEL_VAN_BRON: Record<BronSleutel, string> = {
   assetgroepen: "ads_asset_group_performance_monthly",
   zoektermen: "ads_search_terms_monthly",
   uitsluitingen: "ads_negative_keywords",
+  pmaxUitsluitingen: "ads_negative_keywords",
   campagneMaand: "ads_campaign_monthly",
   geo: "ads_geo_performance_monthly",
   pmaxNetwerk: "ads_pmax_network_breakdown",

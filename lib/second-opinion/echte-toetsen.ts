@@ -11,6 +11,7 @@
  */
 
 import { leesTekstLijst } from "./rsa";
+import { eenBewerking, enkelvoud, MERK_VARIANT_MIN_LENGTE } from "./kansen";
 
 // ── #13: exact en phrase van hetzelfde zoekwoord in dezelfde advertentiegroep ──
 
@@ -249,11 +250,7 @@ export function herstarts(lopen: readonly CampagneLoop[], begin: string, eind: s
   const gestart = lopen.filter((l) => l.eerste > begin);
   // Op INHOUD (jury 18 december 2026: een Smart Shopping-PMax van een merk werd vervangen door "<merk> - Pmax - Feed Only",
   // en die namen lijken te weinig op elkaar): hetzelfde merk (uit de eigen feed) in beide namen, en geen ander merk.
-  const merkVan = (naam: string) => new Set(naam.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((w) => merkwoorden.has(w)));
-  const zelfdeMerk = (a: string, b: string) => {
-    const x = merkVan(a), y = merkVan(b);
-    return x.size > 0 && x.size === y.size && [...x].every((w) => y.has(w));
-  };
+  const zelfdeMerk = (a: string, b: string) => zelfdeFeedMerk(a, b, merkwoorden);
   for (const nieuw of [...gestart].sort((a, b) => a.eerste.localeCompare(b.eerste))) {
     const basis = lopen.filter((oud) => oud.naam !== nieuw.naam && !gebruikt.has(oud.naam) && oud.laatste < eind
       && (oud.type ?? "") === (nieuw.type ?? "") && oud.laatste <= nieuw.eerste && oud.eerste < nieuw.eerste
@@ -266,6 +263,28 @@ export function herstarts(lopen: readonly CampagneLoop[], begin: string, eind: s
     uit.push({ oud, nieuw, op: opNaam.includes(oud) ? "naam" : "merk" });
   }
   return uit;
+}
+
+/** Hetzelfde merk uit de eigen feed in beide campagnenamen, en geen ander merk (herstarts, opvolgerVan). Puur. */
+function zelfdeFeedMerk(a: string, b: string, merkwoorden: ReadonlySet<string>): boolean {
+  const merkVan = (naam: string) => new Set(naam.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter((w) => merkwoorden.has(w)));
+  const x = merkVan(a), y = merkVan(b);
+  return x.size > 0 && x.size === y.size && [...x].every((w) => y.has(w));
+}
+
+/**
+ * Een campagne die NU loopt en de opvolger lijkt van een campagne die niet meer aan staat: hetzelfde type en bijna dezelfde
+ * naam, of hetzelfde merk uit de feed (dezelfde regels als herstarts). Voor de kans van #40 (review 18 december 2026: een
+ * gestopte campagne met een opvolger telde als "zet weer aan"). null zonder opvolger. Puur.
+ */
+export function opvolgerVan(
+  gestopt: { naam: string; type: string | null },
+  lopend: ReadonlyArray<{ naam: string; type: string | null }>,
+  merkwoorden: ReadonlySet<string> = new Set(),
+): string | null {
+  const kandidaat = lopend.find((l) => l.naam !== gestopt.naam && (l.type ?? "") === (gestopt.type ?? "")
+    && (gelijkenis(kaleNaam(l.naam), kaleNaam(gestopt.naam)) >= HERSTART_MIN_GELIJKENIS || zelfdeFeedMerk(l.naam, gestopt.naam, merkwoorden)));
+  return kandidaat?.naam ?? null;
 }
 
 /**
@@ -449,15 +468,20 @@ export interface LijstAanbod {
   algemeen: Array<{ naam: string; leden: number }>;
   /** Lijsten op winkelgedrag die leeg zijn (vaak: ontbrekende e-commercegebeurtenissen op de site). */
   leegWinkel: string[];
+  /**
+   * Lijsten op intentie, winkelgedrag of klanten met leden, maar onder LIJST_MIN_LEDEN (review 18 december 2026: een
+   * winkelwagenlijst met tientallen leden en een kopers-lijst vielen stil weg). Te klein om nu apart in te zetten.
+   */
+  klein: Array<{ naam: string; leden: number }>;
 }
 
 /**
- * Wat er aan doelgroeplijsten klaarstaat (#35; jury 18 december 2026: 24 lijsten in de database, waaronder winkelwagen-,
+ * Wat er aan doelgroeplijsten klaarstaat (#35; jury 18 december 2026: tientallen lijsten in de database, waaronder winkelwagen-,
  * productbekijker- en klantlijsten, en het oordeel was "Niet beoordeeld"). Lijsten die op Google's vergelijkbare doelgroepen
  * lijken (SIMILAR), gesloten lijsten en lijsten onder LIJST_MIN_LEDEN tellen niet als bruikbaar. Puur.
  */
 export function lijstAanbod(lijsten: ReadonlyArray<{ name: string | null; type: string | null; size_for_search: number | null; size_for_display: number | null; membership_status?: string | null; account_user_list_status?: string | null }>): LijstAanbod {
-  const uit: LijstAanbod = { gericht: [], klanten: [], algemeen: [], leegWinkel: [] };
+  const uit: LijstAanbod = { gericht: [], klanten: [], algemeen: [], leegWinkel: [], klein: [] };
   const gezien = new Set<string>();
   for (const l of lijsten) {
     const naam = String(l.name ?? "").trim();
@@ -470,18 +494,22 @@ export function lijstAanbod(lijsten: ReadonlyArray<{ name: string | null; type: 
     const leden = Math.max(Number(l.size_for_display) || 0, (Number(l.size_for_search) || 0) / 10);
     const winkel = /\b(cart|checkout|basket|winkelwagen|winkelmand|abandon\w*|past buyers|purchas\w*|kopers)\b/i.test(naam);
     const open = String(l.membership_status ?? "OPEN").toUpperCase() === "OPEN";
+    // "not purchased" is een lijst op intentie (bekeken, niet gekocht), geen klantlijst.
+    const isKlant = type === "CRM_BASED" || (/\b(customers?|klant\w*|purchasers|buyers|kopers|converters)\b/i.test(naam) && !/\bnot purchased\b|\bniet gekocht\b/i.test(naam));
+    const isAlgemeen = !isKlant && /\ball (website )?(visitors|users)\b|\balle (website)?bezoekers\b|\bgeneral visitors\b|\balle gebruikers\b|optimized list/i.test(naam);
+    const isGericht = !isKlant && !isAlgemeen && (winkel || /\b(view\w*|bekijk\w*|engaged|betrokken|\d+\s?(d|days|dagen)|product|category|categorie|search\w*)\b/i.test(naam));
     if (leden < LIJST_MIN_LEDEN || !open) {
       if (winkel && open && leden === 0) uit.leegWinkel.push(naam);
+      else if (open && leden > 0 && (isKlant || isGericht)) uit.klein.push({ naam, leden });
       continue;
     }
-    // "not purchased" is een lijst op intentie (bekeken, niet gekocht), geen klantlijst.
-    if (type === "CRM_BASED" || (/\b(customers?|klant\w*|purchasers|buyers|kopers|converters)\b/i.test(naam) && !/\bnot purchased\b|\bniet gekocht\b/i.test(naam))) uit.klanten.push({ naam, leden });
-    else if (/\ball (website )?(visitors|users)\b|\balle (website)?bezoekers\b|\bgeneral visitors\b|\balle gebruikers\b|optimized list/i.test(naam)) uit.algemeen.push({ naam, leden });
-    else if (winkel || /\b(view\w*|bekijk\w*|engaged|betrokken|\d+\s?(d|days|dagen)|product|category|categorie|search\w*)\b/i.test(naam)) uit.gericht.push({ naam, leden });
+    if (isKlant) uit.klanten.push({ naam, leden });
+    else if (isAlgemeen) uit.algemeen.push({ naam, leden });
+    else if (isGericht) uit.gericht.push({ naam, leden });
     else uit.algemeen.push({ naam, leden });
   }
   const opGrootte = (a: { leden: number }, b: { leden: number }) => b.leden - a.leden;
-  uit.gericht.sort(opGrootte); uit.klanten.sort(opGrootte); uit.algemeen.sort(opGrootte);
+  uit.gericht.sort(opGrootte); uit.klanten.sort(opGrootte); uit.algemeen.sort(opGrootte); uit.klein.sort(opGrootte);
   return uit;
 }
 
@@ -511,7 +539,10 @@ export interface VreemdeTermen {
  * zoekcampagne op alleen broad gaf meer uit aan de termen van een merk dan de campagne van dat merk zelf, en #13 zei "zo is
  * broad match bedoeld"). Een woord van de eigenaar is een woord uit haar naam dat een merk is (`merkwoorden`: feedmerken
  * en het eigen merk) en dat niet in de naam van de brede campagne zelf staat. Per (brede campagne, eigenaar, woord) boven
- * VREEMDE_TERMEN_MIN_AANDEEL van haar zoektermkosten. Lineair in termen maal campagnes. Puur.
+ * VREEMDE_TERMEN_MIN_AANDEEL van haar zoektermkosten. Een merkwoord vanaf MERK_VARIANT_MIN_LENGTE tekens telt ook met een
+ * tikfout in de term (één letter verschil; review 18 december 2026: de tikfouten van het merk misten, en zo bleef de brede
+ * campagne net onder de drempel), behalve als het woord in de term zelf een productsoort uit de feed is (`categorie`). Aan
+ * beide kanten, ook bij de eigenaar. Lineair in termen maal de merkwoorden van de campagnenamen. Puur.
  */
 export function vreemdeTermen(
   termen: ReadonlyArray<{ search_term: string; campaign_name: string; cost: number | string }>,
@@ -519,8 +550,15 @@ export function vreemdeTermen(
   lopend: readonly string[],
   merkwoorden: ReadonlySet<string>,
   naamWoorden: (naam: string) => ReadonlySet<string>,
+  categorie: ReadonlySet<string> = new Set(),
 ): VreemdeTermen[] {
   const woordenVan = (t: string) => new Set(t.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter(Boolean));
+  const noemt = (w: ReadonlySet<string>, woord: string) => {
+    if (w.has(woord)) return true;
+    if (woord.length < MERK_VARIANT_MIN_LENGTE) return false;
+    for (const x of w) if (x.length >= 4 && eenBewerking(x, woord) && !categorie.has(enkelvoud(x))) return true;
+    return false;
+  };
   const eigen = new Map(lopend.map((c) => [c, [...naamWoorden(c)].filter((w) => merkwoorden.has(w))]));
   const totaal = new Map<string, number>();
   const per = new Map<string, VreemdeTermen>();
@@ -532,7 +570,7 @@ export function vreemdeTermen(
     if (breed.has(t.campaign_name)) totaal.set(t.campaign_name, (totaal.get(t.campaign_name) ?? 0) + k);
     for (const [eigenaar, ws] of eigen) {
       for (const woord of ws) {
-        if (!w.has(woord)) continue;
+        if (!noemt(w, woord)) continue;
         if (t.campaign_name === eigenaar) eigenaarOp.set(`${eigenaar}|${woord}`, (eigenaarOp.get(`${eigenaar}|${woord}`) ?? 0) + k);
         else if (breed.has(t.campaign_name) && !naamWoorden(t.campaign_name).has(woord)) {
           const sleutel = `${t.campaign_name}|${eigenaar}|${woord}`;
@@ -561,9 +599,11 @@ export interface SearchPmaxOverlap {
 }
 
 /**
- * De zoektermen met kosten in een lopende zoekcampagne EN in PMax in hetzelfde venster (jury 18 december 2026: honderden gedeelde
- * termen met aan beide kanten veel kosten, en #27 keek alleen naar producten). Met kosten en waarde aan beide kanten, over
- * de gedeelde termen. Puur.
+ * De zoektermen die in hetzelfde venster in een lopende zoekcampagne EN in PMax voorkwamen (jury 18 december 2026: honderden
+ * gedeelde termen met aan beide kanten veel kosten, en #27 keek alleen naar producten). Een term telt als hij aan beide kanten
+ * in het zoektermrapport staat, ook met 0 kosten aan één kant (dan deden beide campagnes mee in de veiling); met 0 kosten aan
+ * beide kanten niet. Review 18 december 2026: eerst telde alleen een term met kosten aan BEIDE kanten, en dat gaf een kwart
+ * van de termen die de jury telde; de jury telde op aanwezigheid. Met kosten en waarde aan beide kanten. Puur.
  */
 export function searchPmaxOverlap(
   search: ReadonlyArray<{ search_term: string; campaign_name: string; cost: number | string; conversions_value?: number | string | null }>,
@@ -574,7 +614,7 @@ export function searchPmaxOverlap(
     const m = new Map<string, { kosten: number; waarde: number }>();
     for (const r of rijen) {
       const k = Number(r.cost) || 0;
-      if (!(k > 0) || !filter(r)) continue;
+      if (!filter(r)) continue;
       const t = r.search_term.toLowerCase().trim();
       const v = m.get(t) ?? { kosten: 0, waarde: 0 };
       v.kosten += k; v.waarde += Number(r.conversions_value) || 0;
@@ -588,7 +628,7 @@ export function searchPmaxOverlap(
   const gedeeld: Array<[string, number]> = [];
   for (const [t, a] of s) {
     const b = p.get(t);
-    if (!b) continue;
+    if (!b || !(a.kosten + b.kosten > 0)) continue;
     uit.termen++;
     uit.search.kosten += a.kosten; uit.search.waarde += a.waarde;
     uit.pmax.kosten += b.kosten; uit.pmax.waarde += b.waarde;
@@ -617,7 +657,7 @@ const dagVan = (d: string) => Date.parse(`${d.slice(0, 10)}T00:00:00Z`);
 /**
  * Per campagne: de wijzigingen in de laatste BUDGET_INSTABIEL_DAGEN tot `vandaag`, of het budget daarin heen en weer ging
  * (minstens BUDGET_INSTABIEL_MIN wijzigingen met zowel een verhoging als een verlaging), en de GATEN in de reeks: een
- * wijziging waarvan het oude budget niet het nieuwe van de vorige is (jury 18 december 2026: na een verhoging naar 380 begon
+ * wijziging waarvan het oude budget niet het nieuwe van de vorige is (jury 18 december 2026: na een verhoging begon
  * de volgende wijziging bij 150; de stap ertussen kwam niet in de wijzigingsgeschiedenis, bijvoorbeeld via Editor). Puur.
  */
 export function budgetReeksen(wijzigingen: readonly BudgetWijziging[], vandaag: string): Array<{ campagne: string; recent: BudgetWijziging[]; instabiel: boolean; gaten: Array<{ na: BudgetWijziging; voor: BudgetWijziging }> }> {
@@ -643,7 +683,7 @@ export function budgetReeksen(wijzigingen: readonly BudgetWijziging[], vandaag: 
 /** Een nieuwe campagne die zoveel dagen voor of na een budgetverlaging begint, kan een splitsing zijn. */
 export const SPLITSING_MAX_DAGEN = 3;
 
-/** Het deel van een campagnenaam vóór het eerste "[" of "|"-blok, kaal: "DW - Merk Editions [TOF] 2025" -> "dw merk editions". */
+/** Het deel van een campagnenaam vóór het eerste "[" of "|"-blok, kaal: "ZK - Merk Edities [TOF] 2025" -> "zk merk edities". */
 export function naamVoorvoegsel(naam: string): string {
   return naam.split(/[[(|]/)[0].toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }

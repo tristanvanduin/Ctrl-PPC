@@ -99,7 +99,7 @@ export function beschrijvendeMerken(rijen: ReadonlyArray<{ search_term: string; 
 
 /**
  * Verschillen twee woorden precies één bewerking (een letter erbij, eraf of anders, of twee buren verwisseld)? "kopkiup" en
- * "kopkuip", "omnir" en "omnira", "slofo" en "slfoo". Gelijke woorden: false. Puur.
+ * "kopkuip", "zettor" en "zettora", "brimvo" en "bmrivo". Gelijke woorden: false. Puur.
  */
 export function eenBewerking(a: string, b: string): boolean {
   if (a === b) return false;
@@ -121,7 +121,7 @@ export function eenBewerking(a: string, b: string): boolean {
 export const MERK_VARIANT_MIN_LENGTE = 5;
 
 /** Een woord in enkelvoud, grof: "bottles" -> "bottle", "boxes" -> "box"; korte woorden blijven. */
-function enkelvoud(w: string): string {
+export function enkelvoud(w: string): string {
   if (w.length > 4 && w.endsWith("es") && /(x|ch|sh|ss)es$/.test(w)) return w.slice(0, -2);
   if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
   return w;
@@ -135,18 +135,56 @@ const GEEN_CATEGORIE = new Set([
 ]);
 
 /**
- * De productsoortwoorden uit de eigen feed: de woorden (enkelvoud) die in de titels van minstens twee producten staan, zonder
- * de eigen merken, cijfers, kleuren en maten. "Kopkuip 1L Geïsoleerde Drinkfles - Zwart" levert "geisoleerde", "drinkfles". Voor isMerkterm: een merkvariant telt alleen met zo'n woord erachter. Lineair in het aantal producten. Puur.
+ * Woorden voor wie het product is (geslacht, doelgroep). Een spelvariant van het merk met zo'n woord erin is eerder een
+ * gewone omschrijving dan het merk (review 18 december 2026: "<merk met y> thongs for women" telde als merk; dat is een
+ * soort ondergoed, geen merkzoekopdracht). "kids" staat er bewust niet in: dat is vaak een productlijn.
  */
-export function categorieWoorden(producten: ReadonlyArray<{ title?: string | null }>, merken: readonly string[]): Set<string> {
+const DOELGROEP_WOORDEN = new Set([
+  "women", "womens", "woman", "ladies", "lady", "men", "mens", "man", "girl", "girls", "boy", "boys",
+  "dames", "heren", "vrouwen", "mannen", "meisjes", "jongens",
+]);
+
+/** Woorden zonder productbetekenis die in een merkzoekterm mogen staan ("<merk> drinkfles kopen"). */
+const MERK_TERM_NEUTRAAL = new Set([
+  "buy", "shop", "online", "sale", "review", "reviews", "price", "prices", "cheap", "best", "official",
+  "kopen", "winkel", "prijs", "prijzen", "goedkoop", "beste", "aanbieding", "officieel",
+]);
+
+/** Een woord dat ook in een merknaam van de feed staat, is pas een productsoort in de titels van zoveel ANDERE merken. */
+const MERKWOORD_SOORT_MIN_MERKEN = 2;
+
+/**
+ * De productsoortwoorden uit de eigen feed: de woorden (enkelvoud) die in de titels van minstens twee producten staan, zonder
+ * de eigen merken, cijfers, kleuren en maten. "Kopkuip 1L Geïsoleerde Drinkfles - Zwart" levert "geisoleerde", "drinkfles".
+ * De woorden van het MERK van elk product (ads_shopping_products.brand) tellen bij dat product niet mee: een merk dat in zijn
+ * eigen titels staat, is geen productsoort (review 18 december 2026). Een woord dat in een merknaam van de feed voorkomt
+ * ("leder" in "Leder Italia"), is alleen een productsoort als het ook in de titels van minstens MERKWOORD_SOORT_MIN_MERKEN
+ * ANDERE merken staat ("leder" bij banken van drie merken: wel; een fabrikant die in de titels van de eigen huislijn van de
+ * winkel staat: niet, dat blijft een merk). Voor isMerkterm (een merkvariant telt alleen met zo'n woord erachter) en voor de
+ * feedmerken (een productsoortwoord is nooit een feedmerk). Lineair in het aantal producten. Puur.
+ */
+export function categorieWoorden(producten: ReadonlyArray<{ title?: string | null; brand?: string | null }>, merken: readonly string[]): Set<string> {
   const tel = new Map<string, number>();
+  const merkWoorden = new Set<string>();
+  // Per woord: in de titels van welke andere (benoemde) merken.
+  const bijMerken = new Map<string, Set<string>>();
   for (const p of producten) {
-    const eigen = new Set(woorden(String(p.title ?? "")).map(enkelvoud));
-    for (const w of eigen) tel.set(w, (tel.get(w) ?? 0) + 1);
+    const merk = String(p.brand ?? "").trim().toLowerCase();
+    const vanMerk = new Set(woorden(merk).map(enkelvoud));
+    for (const w of vanMerk) merkWoorden.add(w);
+    const eigen = new Set(woorden(String(p.title ?? "")).map(enkelvoud).filter((w) => !vanMerk.has(w)));
+    for (const w of eigen) {
+      tel.set(w, (tel.get(w) ?? 0) + 1);
+      if (!merk) continue;
+      const b = bijMerken.get(w) ?? new Set<string>();
+      b.add(merk);
+      bijMerken.set(w, b);
+    }
   }
   const uit = new Set<string>();
   for (const [w, n] of tel) {
     if (n < 2 || w.length < 3 || /\d/.test(w) || GEEN_CATEGORIE.has(w) || merken.some((m) => m === w || eenBewerking(m, w))) continue;
+    if (merkWoorden.has(w) && (bijMerken.get(w)?.size ?? 0) < MERKWOORD_SOORT_MIN_MERKEN) continue;
     uit.add(w);
   }
   return uit;
@@ -155,14 +193,67 @@ export function categorieWoorden(producten: ReadonlyArray<{ title?: string | nul
 /**
  * Een SPELVARIANT van het merk vooraan, gevolgd door een productsoort uit de eigen feed: "kopkiup drinkfles" bij het merk
  * "kopkuip" en een feed met drinkflessen (jury 18 december 2026: een spelvariant werd niet herkend, en zo stond de
- * PMax-campagne zonder merk op ~4x in plaats van ~2,6x). "kopkiup slippers" telt niet: de feed verkoopt geen slippers, en zonder productsoort is
- * het een gewoon woord. Alleen het eerste woord (na www) en alleen bij een merk van MERK_VARIANT_MIN_LENGTE tekens. Puur.
+ * PMax-campagne zonder merk veel te hoog). Alleen het eerste woord (na www) en alleen bij een merk van
+ * MERK_VARIANT_MIN_LENGTE tekens. Niet als variant (review 18 december 2026, het merk schoot door):
+ *   - zonder productsoort uit de feed ("kopkiup slippers": de feed verkoopt geen slippers);
+ *   - met een woord dat geen productsoort, maat, kleur of koopwoord is: een ander merk ("kopkiup bekers by zonnemerk"), of
+ *     iets wat de feed niet kent;
+ *   - met een geslacht of doelgroep ("kopkiup slippers for women"): dan is de variant meestal een gewoon woord.
+ * GRENS (vastgelegd in __so_data_merk_top5_1218_test.ts, M9): een variant die toevallig zelf een gewoon woord is, gevolgd
+ * door alleen een productsoort die de feed ook verkoopt, telt wel als merk ("<variant> sandalen" bij een feed met sandalen
+ * van het eigen merk). Zonder woordenboek is dat niet van een merkzoekopdracht te scheiden; zulke termen zijn klein naast
+ * het merk zelf. Puur.
  */
 export function isMerkVariant(term: string, merk: string, categorie: ReadonlySet<string>): boolean {
   if (merk.length < MERK_VARIANT_MIN_LENGTE || categorie.size === 0) return false;
   const w = woorden(term).filter((x) => !VOOR_MERK_NEUTRAAL.has(x));
   if (w.length < 2 || !eenBewerking(w[0], merk)) return false;
-  return w.slice(1).some((x) => categorie.has(enkelvoud(x)));
+  const rest = w.slice(1);
+  if (rest.some((x) => DOELGROEP_WOORDEN.has(x))) return false;
+  const productsoort = (x: string) => categorie.has(enkelvoud(x));
+  if (!rest.every((x) => productsoort(x) || GEEN_CATEGORIE.has(x) || MERK_TERM_NEUTRAAL.has(x) || DOMEIN_WOORDEN.has(x) || /\d/.test(x))) return false;
+  return rest.some(productsoort);
+}
+
+/**
+ * Achtervoegsels van een merknaam die zelf niets onderscheiden: bij "Vuurmerk Editions" of "Kopkuip Design" telt het eerste
+ * woord los ook als het merk.
+ */
+const MERK_ACHTERVOEGSEL = new Set([
+  "edition", "editions", "design", "designs", "collection", "collections", "home", "living", "inc", "co", "company", "group",
+  "brand", "brands", "international", "usa", "europe", "global", "ltd", "llc", "bv", "gmbh", "official", "store", "shop",
+]);
+
+/**
+ * De merken uit de eigen feed (ads_shopping_products.brand, compact) en de productsoortwoorden ernaast (categorieWoorden). Een
+ * merk van meer woorden geeft ook zijn eerste woord als de rest alleen een achtervoegsel is ("vuurmerk" uit "Vuurmerk
+ * Editions"), en dat eerste woord geen productsoort uit de eigen titels is. Review 18 december 2026: van elk merk van meer
+ * woorden werd het eerste woord een feedmerk, zo ook "leder" uit "Leder Italia" (en elke lederen bank telde als merkterm) en
+ * gewone woorden als "american" of "classic" uit een merk als "American Firestone". Zo'n merk telt alleen in zijn geheel
+ * ("american firestone", ook als twee losse woorden). Een merk van één woord dat zelf een productsoort is, telt niet. Lineair in
+ * het aantal producten. Puur.
+ */
+export function feedMerken(producten: ReadonlyArray<{ title?: string | null; brand?: string | null }>): { merken: Set<string>; categorie: Set<string>; naamWoorden: Set<string> } {
+  const categorie = categorieWoorden(producten, []);
+  const merken = new Set<string>();
+  // Voor CAMPAGNENAMEN (herstarts, #40) ook het eerste woord van elk merk van meer woorden: een campagnenaam kiest de
+  // adverteerder zelf ("Merk - PMax - Feed Only"), een zoekterm niet. Geen productsoort.
+  const naamWoorden = new Set<string>();
+  const gezien = new Set<string>();
+  for (const p of producten) {
+    const merk = String(p.brand ?? "").trim().toLowerCase();
+    if (!merk || gezien.has(merk)) continue;
+    gezien.add(merk);
+    const ws = woorden(merk);
+    const m = compact(merk);
+    if (m.length >= 4 && !(ws.length === 1 && categorie.has(enkelvoud(m)))) merken.add(m);
+    const eerste = ws[0] ?? "";
+    const eersteBruikbaar = ws.length > 1 && eerste.length >= 5 && eerste !== m && !categorie.has(enkelvoud(eerste));
+    if (eersteBruikbaar && ws.slice(1).every((x) => MERK_ACHTERVOEGSEL.has(x))) merken.add(eerste);
+    if (eersteBruikbaar) naamWoorden.add(eerste);
+  }
+  for (const m of merken) naamWoorden.add(m);
+  return { merken, categorie, naamWoorden };
 }
 
 /**
