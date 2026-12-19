@@ -62,7 +62,9 @@ check(`hooguit ${MAX_ACTIES}, de rest staat in het lot`, veel.rijen.length === M
 const cijferregels = ["- november 2026: kosten 28.758, 80,6 conversies, conversiewaarde 3.861, ROAS 0,13.", "- ROAS valt binnen de spreiding van de 12 maanden ervoor."];
 const md = renderKlantFormat({ cijferregels, diagnoses: D, acties: keuze, onbesprokenVerliesposten: onbesproken, blad });
 // Jury maandrun 17 december 2026, verbeterpunt 10: de klantversie van één pagina staat bovenaan, dan de samenvatting.
-const samenvatting = md.slice(md.indexOf(SAMENVATTING_KOP), md.indexOf(ACTIES_KOP));
+// Jury maandrun 18 december 2026, verbeterpunt 3: de Samenvatting herhaalt "In het kort" niet meer; de samenvatting van het
+// document is dus de kern bovenaan plus wat de Samenvatting daarna nog toevoegt (samen dezelfde regels als voorheen, één keer).
+const samenvatting = `${md.slice(0, md.indexOf("**Wat we gaan doen**"))}\n${md.slice(md.indexOf(SAMENVATTING_KOP), md.indexOf(ACTIES_KOP))}`;
 const regels = samenvatting.split("\n").filter((x) => x.trim() && !x.startsWith("#"));
 check("de klantversie staat eerst, de samenvatting direct erna", md.startsWith(KLANTVERSIE_KOP) && md.indexOf(SAMENVATTING_KOP) > 0 && md.indexOf(SAMENVATTING_KOP) < md.indexOf(ACTIES_KOP));
 check(`samenvatting hooguit ${MAX_SAMENVATTING_REGELS} regels`, regels.length <= MAX_SAMENVATTING_REGELS && regels.length >= 4, String(regels.length));

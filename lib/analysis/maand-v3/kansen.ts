@@ -37,6 +37,7 @@ import { maandPlus } from "@/lib/eval/cijfercontrole";
 import { formatBedrag } from "@/lib/format/bedrag";
 import { addDays } from "@/lib/reporting-date";
 import { DREMPELS } from "./drempels";
+import { accountStandUit } from "./accountstand";
 import { BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT } from "./diagnose-feiten";
 import type { Diagnose } from "./diagnose-types";
 import type { FeitenBlad } from "./feitenblad";
@@ -326,6 +327,24 @@ export function breakEvenOordeel(roas: number, band: readonly number[]): BreakEv
 const MAANDEN = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
 const maandTekst = (m: string) => `${MAANDEN[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 
+/**
+ * Of een campagne nog loopt: met metadata moet ze erin staan als aan (ads_campaign_metadata bevat alleen ingeschakelde
+ * campagnes; markeerVerouderdeMeta zet een verouderde rij op niet ingeschakeld), en met maandcijfers van de focusmaand moet
+ * ze kosten hebben. Zonder metadata of zonder cijfers van de focusmaand: geen oordeel (loopt). Zuiver.
+ */
+export function lopendeCampagnes(invoer: Pick<KansenInvoer, "campagnes" | "campagneMeta" | "focusMaand">): (naam: string) => boolean {
+  // Eén regel met de actiepoort (accountstand.ts): niet actief alleen met bewijs (metadata bekend en de campagne staat er
+  // niet in, of staat op NIET_INGESCHAKELD); een rij zonder status is geen bewijs. Geen kosten alleen met maandcijfers van
+  // de focusmaand.
+  const stand = accountStandUit({ focusMaand: invoer.focusMaand, meta: invoer.campagneMeta, campagneMaanden: invoer.campagnes });
+  const per = new Map(stand.campagnes.map((c) => [c.naam.trim().toLowerCase(), c] as const));
+  return (naam: string) => {
+    const c = per.get(naam.trim().toLowerCase());
+    if (!c) return true;
+    return c.actief !== false && (c.kostenFocus === null || c.kostenFocus > 0);
+  };
+}
+
 /** De kansen, in rangorde (rendement en budget eerst, dan assortiment en doelgroepen), hoogstens MAX_KANSEN. */
 export function bouwKansen(invoer: KansenInvoer): Kans[] {
   const uit: Kans[] = [];
@@ -385,8 +404,12 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
   }
 
   // 1. Rendement op verkopen: de bovenste drie, met het aantal verkopen en hun plaats.
+  // Jury maandrun 18 december 2026, verbeterpunt 1: een kans op een campagne die niet meer loopt (niet aan in de laatste
+  // sync, of zonder kosten in de focusmaand) is geen kans. De rangorde zelf blijft over alle campagnes (de plaats klopt).
+  const lopend = lopendeCampagnes(invoer);
   if (metVerkopen.length >= 2) {
-    for (const [i, x] of metVerkopen.slice(0, 3).entries()) {
+    for (const x of metVerkopen.filter((y) => lopend(y.campagne)).slice(0, 3)) {
+      const i = metVerkopen.indexOf(x);
       uit.push({
         soort: "rendement_verkopen", object: x.campagne, titel: "Rendement op verkopen",
         onderbouwing: `Plaats ${i + 1} van ${metVerkopen.length} campagnes met minstens ${MIN_VERKOPEN_RANGORDE} verkopen op rendement (${venster}): ROAS op verkopen ${nl(x.roas ?? 0, 2)} op ${verkopenTekst(x.verkopen)}${bedrag(x)}${tegenBreakEven(x.roas, x.campagne)}. Een rangorde, geen omzetbelofte${x.verkopen < DREMPELS.kansMinVerkopen ? `: onder ${DREMPELS.kansMinVerkopen} verkopen kan een enkele order de volgorde omdraaien` : ""}.`,

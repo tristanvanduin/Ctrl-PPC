@@ -33,7 +33,9 @@ import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stan
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { breukZinGedragen, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
-import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas } from "@/lib/analysis/maand-v3/format";
+import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas, zonderDatabasis } from "@/lib/analysis/maand-v3/format";
+import { accountStandUit } from "@/lib/analysis/maand-v3/accountstand";
+import { stapTekstVoorReden } from "@/lib/analysis/maand-v3/actieregels";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
@@ -4134,7 +4136,15 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const cijferregels = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: [], stappenZonderData: legeStappen, valuta })
       .split("\n").filter((r) => r.startsWith("- "));
     const onbesproken = onbesprokenVerliesposten(diagnoses, parsedSteps);
-    const actieKeuze = kiesActies({ aanbevelingen: structured.final_sop.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken });
+    // Jury maandrun 18 december 2026, verbeterpunten 1 en 5: de acties tegen de stand van het account (metadata, maandcijfers,
+    // conversieacties en de catalogus die al geladen zijn: geen extra lezing), en een reden uit de stap zelf.
+    const accountStand = accountStandUit({
+      focusMaand: analysisMonth, meta: campaignMetaData as Record<string, unknown>[], campagneMaanden: campaignData as Record<string, unknown>[],
+      acties: conversieRes.acties as Record<string, unknown>[] | null, actieMaanden: conversieRes.maanden as Record<string, unknown>[] | null, catalogus: syncStand.catalogus,
+    });
+    const stapteksten = parsedSteps.filter((step) => !legeStappen.some((l) => l.nummer === step.stepNumber))
+      .map((step) => ({ stepNumber: step.stepNumber, tekst: stapTekstVoorReden(step) }));
+    const actieKeuze = kiesActies({ aanbevelingen: structured.final_sop.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken, stand: accountStand, stapteksten });
     // Blok C10: de stapacties die de actiepoort als verboden actie weigerde, staan onder "Wat we nu
     // bewust niet doen" met de reden; blok C9: de vaste vragen die het blad niet beantwoordt.
     // Jury 12 december, fout a: een stapactie die een recente eigen wijziging terugdraait, staat als evaluatiepunt met datum.
@@ -4187,7 +4197,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const technischBreuk = haalBreuktaalWeg(nabewerkMaandrapport([STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"), nabewerking), { ...k9Ctx, vrijeBlokken: ["samenvatting", "beursedities"] });
     const technischMarkdown = technischBreuk.tekst;
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [berekendBovenaan([googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort, verboden: new Set(diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden)) })].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking ? zonderDatabasis(googleDekking) : googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort, verboden: new Set(diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden)) })].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.

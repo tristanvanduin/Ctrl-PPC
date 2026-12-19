@@ -56,7 +56,9 @@ import { CATCH_VRAAG_KERN } from "./detector-catch";
 import { genoemdeCampagnes, isPortfolio, keurBiedOverstap, stapOverOpSlimBieden, strengsteBand } from "./biedlat";
 import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
-import { diagnoseVoorLaag, legLangsEigenRegels } from "./actieregels";
+import { diagnoseVoorLaag, legLangsEigenRegels, stapzinVoorObject, wanneerVolgtStand } from "./actieregels";
+import { toetsActieOpStand, type AccountStand } from "./accountstand";
+import { AUTO_APPLY_OBJECT } from "./detectoren-sync-stand";
 import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
 import { GOOGLE_KLANT_ID_BRON } from "@/lib/tenancy/google-klant-id";
 
@@ -124,11 +126,15 @@ const WAAROM_VRAAG: Partial<Record<ActieLaag, RegExp>> = {
 export const WAAROM_NIET_GENOEMD = "niet genoemd: de stap geeft geen reden en de data zegt het niet";
 
 /** De tekst voor "waarom het nu zo is": het veld zelf, of een verwijzing naar een gestelde vraag. */
-export function waaromNuTekst(r: Pick<Actierij, "laag" | "waaromNuZo">, vragen: readonly string[]): string {
+export function waaromNuTekst(r: Pick<Actierij, "laag" | "waaromNuZo"> & Partial<Pick<Actierij, "waarom" | "bron">>, vragen: readonly string[]): string {
   if (r.waaromNuZo.trim()) return r.waaromNuZo;
   const re = WAAROM_VRAAG[r.laag];
   const i = re ? vragen.findIndex((q) => re.test(q)) : -1;
-  return i >= 0 ? `onbekend; zie vraag ${i + 1} aan de klant` : WAAROM_NIET_GENOEMD;
+  if (i >= 0) return `onbekend; zie vraag ${i + 1} aan de klant`;
+  // Jury maandrun 18 december 2026, verbeterpunt 5: een actie die een diagnose aandroeg, heeft haar reden in die diagnose;
+  // "de data zegt het niet" was daar onwaar. Alleen een modelactie zonder enige reden houdt de eerlijke zin.
+  if (r.bron?.startsWith("diagnose") && r.waarom?.trim()) return `Uit de diagnose: ${r.waarom.trim()}`;
+  return WAAROM_NIET_GENOEMD;
 }
 
 export const WIE_BUREAU = "Bureau";
@@ -145,7 +151,7 @@ const kort = (t: string, max = 160) => { const z = t.replace(/\s+/g, " ").trim()
 // Jury maandrun 17 december 2026, verbeterpunt 10: een "|" in een campagnenaam ESCAPEN, niet vervangen: "Shopping / IMG"
 // is in Google Ads niet terug te vinden. In een markdowntabel (GFM) toont "\|" een gewone "|".
 const pijp = (t: string) => t.replace(/\\?\|/g, "\\|");
-const cel = (t: string) => pijp(kort(t, 260));
+const cel = (t: string) => pijp(kort(nlProcent(t), 260));
 // De ingreep en het moment worden nooit afgekapt: "eerst per…" midden in een woord liet de lezer raden wat de actie was
 // (jury maandrun 11 december 2026, punt i). Liever een lange cel dan een halve actie.
 const celHeel = (t: string) => pijp(t.replace(/\s+/g, " ").trim());
@@ -203,6 +209,18 @@ export function kiesActies(opts: {
   aanbevelingen: readonly Aanbeveling[];
   diagnoses: readonly Diagnose[];
   onbesprokenVerliesposten?: readonly string[];
+  /**
+   * De stand van het account (accountstand.ts; jury maandrun 18 december 2026, verbeterpunt 1): een actie die niet klopt
+   * met wat er staat (doel al gelijk, campagne uit of zonder kosten, al secundair, eigen merk uitsluiten) gaat weg of wordt
+   * herschreven. Weggelaten: geen toets op de stand.
+   */
+  stand?: AccountStand | null;
+  /**
+   * De tekst van de stappen na de cijferpoort (conclusie en verhaal), voor de reden van een actie zonder diagnose
+   * (verbeterpunt 5). Gegeven: een actie zonder diagnose en zonder stapzin over haar object komt niet in de tabel.
+   * Weggelaten: de oude terugval ("Advies uit stap N").
+   */
+  stapteksten?: ReadonlyArray<{ stepNumber: number; tekst: string }>;
 }): ActieKeuze {
   const lot: string[] = [];
   const geweigerd: GeweigerdeActie[] = [];
@@ -222,7 +240,14 @@ export function kiesActies(opts: {
   const rijen: Actierij[] = [];
   // De campagnenamen die de diagnoses kennen: voor merk met generiek en de labelstrategie (actiepoort, vraag 16 en 17).
   const campagneNamen = [...new Set([...opts.diagnoses.flatMap((d) => d.campagnes ?? []), ...(bieden?.biedbanden ?? []).map((b) => b.campagne)])];
-  for (const a of opts.aanbevelingen) {
+  const campagneType = (naam: string) => opts.stand?.campagnes.find((c) => gelijk(c.naam, naam))?.type || null;
+  for (const a0 of opts.aanbevelingen) {
+    const weg0 = (reden: string) => lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): weg, ${reden}`);
+    // Jury maandrun 18 december 2026, verbeterpunt 1: eerst de stand van het account.
+    const stand = toetsActieOpStand({ campagne: a0.object, ingreep: a0.handeling }, opts.stand);
+    if (stand.soort === "weg") { weg0(`de stand van het account (${stand.regel}): ${stand.reden}`); continue; }
+    if (stand.soort === "herschreven") lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): herschreven (${stand.regel}): ${stand.reden}`);
+    const a: Aanbeveling = stand.soort === "herschreven" ? { ...a0, handeling: stand.ingreep } : a0;
     const weg = (reden: string) => lot.push(`"${kort(a.handeling, 80)}" (${a.object}): weg, ${reden}`);
     // C10: een verboden actie, ook als ze niet door de actiepoort van de stapacties ging (oude opbouw).
     const verbod = verbodenActie(a.handeling, { metingRood, afspraken, object: a.object, lageRoasGeenBewijs: verboden.has("geen_budget_weg_op_lage_roas"), campagneNamen });
@@ -278,9 +303,13 @@ export function kiesActies(opts: {
     // Waarom: de diagnose die bij de LAAG van deze actie hoort (actieregels.ts). Op 11 december kregen vier van de vijf
     // acties "versnipperd" als reden, ook een doelgroep- en een productactie, omdat de structuurdiagnose hun campagne noemde.
     const dWaarom = diagnoseVoorLaag(a.object, laag, opts.diagnoses);
+    // Verbeterpunt 5 (jury 18 december): zonder diagnose de zin uit de stap die het object noemt, met een getal; zonder die
+    // ook niet: geen reden, dus geen actie ("Advies uit de stappen" of "de data zegt het niet" is geen reden).
+    const stapzin = !dWaarom && opts.stapteksten ? stapzinVoorObject(a.object, a.handeling, a.bronstap, opts.stapteksten) : null;
+    if (opts.stapteksten && !dWaarom && !stapzin && !zelfde?.waaromNuZo) { weg("geen reden: geen diagnose voor deze laag en geen zin met een getal over dit object in de stap"); continue; }
     rijen.push({
       laag,
-      waaromNuZo: zelfde?.waaromNuZo ?? "",
+      waaromNuZo: zelfde?.waaromNuZo || (stapzin ? `Stap ${a.bronstap}: ${stapzin}` : dWaarom && opts.stapteksten ? `Uit de diagnose ${dWaarom.id}: ${dWaarom.label}` : ""),
       conflicten: [...(zelfde?.conflicten ?? [])],
       bijSucces: a.doel || zelfde?.bijSucces || "",
       // De beslisregel van de stap is de terugweg ("Als X niet verbetert, dan terugdraaien").
@@ -288,7 +317,7 @@ export function kiesActies(opts: {
       campagne: a.object,
       ingreep: a.handeling,
       // Zonder diagnose: waar het advies vandaan komt, niet de beslisregel ("Als X niet verbetert ..." is geen reden).
-      waarom: dWaarom ? dWaarom.label : a.bronstap ? `Advies uit stap ${a.bronstap}; de onderbouwing staat in die stap (bijlage)` : "Advies uit de stappen; de onderbouwing staat in de bijlage",
+      waarom: dWaarom ? dWaarom.label : stapzin ?? (a.bronstap ? `Advies uit stap ${a.bronstap}; de onderbouwing staat in die stap (bijlage)` : "Advies uit de stappen; de onderbouwing staat in de bijlage"),
       verwachtEffect: a.doel,
       risico: [a.risico, biedRisico, stapZin].filter(Boolean).join(" ") || a.risico,
       // Een uitgestelde afspraak bepaalt het "wanneer" altijd, ook als het model een eigen voorwaarde noemde (review C-d, punt 7).
@@ -317,7 +346,8 @@ export function kiesActies(opts: {
   // "Remarketing #2 pauzeren" op dezelfde campagne is afbouw, geen opbouw (T05), ook als een zin met het
   // werkwoord achteraan ooit weer in de laag doelgroepen belandt (review C-b, punt 1).
   const gedekt = (k: KandidaatActie) => rijen.some((r) => (gelijk(r.campagne, k.object) && (k.laag !== "doelgroepen" || (r.laag === "doelgroepen" && bouwtOp(r.ingreep))))
-    || (k.object.startsWith("Conversiemeting") && /conversiemeting/i.test(r.campagne)));
+    || (k.object.startsWith("Conversiemeting") && /conversiemeting/i.test(r.campagne))
+    || (k.object === AUTO_APPLY_OBJECT && /\bauto-?apply\b|automatisch toegepaste aanbeveling/i.test(r.ingreep)));
   // Een verplichte actie (de meting, de opbouw van C3, de bundel van een rode structuur) gaat niet verloren
   // aan het maximum: bij vijf acties vervangt zij de zwakste rij BUITEN de keten (bijsturing, hygiëne of
   // evaluatie die niet zelf verplicht is), de laatst toegevoegde eerst. Zonder deze regel viel bij vijf de
@@ -351,13 +381,36 @@ export function kiesActies(opts: {
   // direct na de meting: in de top drie, niet als aanvulling achteraan of in de overloop.
   const voorrang = new Set<Actierij>();
   for (const { d, k } of kandidaten.filter((x) => x.k.voorrang)) {
-    if (gedekt(k)) { for (const r of rijen) if (gelijk(r.campagne, k.object)) { voorrang.add(r); beschermd.add(r); } continue; }
+    if (gedekt(k)) {
+      for (let i = 0; i < rijen.length; i++) {
+        if (!gelijk(rijen[i].campagne, k.object)) continue;
+        // Jury maandrun 18 december 2026 (actie 2 op een van de accounts): de modeltekst zei "of pauzeer deze campagnes" met
+        // "Minder spend op wat niet rendeert", terwijl het mechanisme het herstel van de vertoningen van de hoofdcampagnes
+        // is. Raakt de modelrij dezelfde knop (prioriteit, bod, pauzeren), dan de tekst van de detector.
+        if (d.catchOpzet && /\bprioriteit\w*|\bbod\b|\bbied\w*|\bpauzeer\w*|\bpauzeren\b/i.test(rijen[i].ingreep)) {
+          lot.push(`"${kort(rijen[i].ingreep, 80)}" (${rijen[i].campagne}): de tekst van de Catch-diagnose (${d.id}): herstel van de vertoningen van de hoofdcampagnes, geen pauze`);
+          rijen[i] = { ...rijen[i], ingreep: k.ingreep, waarom: d.label, verwachtEffect: k.verwachtEffect, risico: k.risico, wanneer: k.wanneer, laag: k.laag, waaromNuZo: k.waaromNuZo, bijSucces: k.bijSucces, bijMislukking: k.bijMislukking, wie: k.wie ?? rijen[i].wie, bron: `${rijen[i].bron}, ${d.id}` };
+        }
+        voorrang.add(rijen[i]); beschermd.add(rijen[i]);
+      }
+      continue;
+    }
     if (!maakRuimte(`een vastgesteld mechanisme (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
     const rij = naarRij(d, k);
     beschermd.add(rij);
     voorrang.add(rij);
     rijen.push(rij);
     lot.push(`${d.id} "${k.object}": toegevoegd met voorrang (vastgesteld mechanisme)`);
+  }
+  // Jury maandrun 18 december 2026, verbeterpunt 5: een beschermde kandidaat (Auto-Apply uit) gaat niet verloren aan het
+  // maximum; bij vijf vervangt hij de zwakste rij buiten de keten, zoals de meting.
+  for (const { d, k } of kandidaten.filter((x) => x.k.beschermd && !x.k.voorrang && x.k.laag !== "meting")) {
+    if (gedekt(k)) { for (const r of rijen) if (gelijk(r.campagne, k.object) || (k.object === AUTO_APPLY_OBJECT && /\bauto-?apply\b|automatisch toegepaste aanbeveling/i.test(r.ingreep))) beschermd.add(r); continue; }
+    if (!maakRuimte(`een beschermde actie (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
+    const rij = naarRij(d, k);
+    beschermd.add(rij);
+    rijen.push(rij);
+    lot.push(`${d.id} "${k.object}": toegevoegd (beschermd)`);
   }
   // C3 (R13, T05): pauzeren of afschalen is nooit de enige remarketingactie. Staat er een afbouw van een
   // remarketingcampagne in de tabel, dan komt de opbouw erbij, ook boven het minimum en bij vijf in plaats
@@ -393,18 +446,37 @@ export function kiesActies(opts: {
   // De acties langs de eigen regels (actieregels.ts): uitsluiten wordt een eigen groep, een oordeel op conversies wacht op
   // de meetfix en de piek, en wat er al staat wordt "evalueer vanaf <datum>" (jury maandrun 11 december 2026, fout d).
   for (let i = 0; i < rijen.length; i++) {
-    const r = legLangsEigenRegels(rijen[i], { verboden, naPiek, diagnoses: opts.diagnoses });
+    const r = legLangsEigenRegels(rijen[i], { verboden, naPiek, diagnoses: opts.diagnoses, campagneType });
     if (beschermd.has(rijen[i])) beschermd.add(r.rij);
     if (voorrang.has(rijen[i])) voorrang.add(r.rij);
     rijen[i] = r.rij;
     lot.push(...r.notities);
   }
+  // Jury maandrun 18 december 2026, verbeterpunt 2: "wanneer" volgt de piek en de eigen wijzigingen (actieregels.ts).
+  for (let i = rijen.length - 1; i >= 0; i--) {
+    const w = wanneerVolgtStand(rijen[i], { naPiek, diagnoses: opts.diagnoses, voorrang: voorrang.has(rijen[i]), vanDiagnose: rijen[i].bron.startsWith("diagnose") });
+    lot.push(...w.notities);
+    if (!w.rij) { rijen.splice(i, 1); continue; }
+    if (beschermd.has(rijen[i])) beschermd.add(w.rij);
+    if (voorrang.has(rijen[i])) voorrang.add(w.rij);
+    rijen[i] = w.rij;
+  }
   // C2: in de volgorde van de lagen; wat na de vijfde valt, is de latere laag.
   const opLaag = sorteerOpLaag(rijen);
   // Voorrang direct na de meting (verbeterpunt 5).
   const gesorteerd = [...opLaag.filter((r) => r.laag === "meting"), ...opLaag.filter((r) => r.laag !== "meting" && voorrang.has(r)), ...opLaag.filter((r) => r.laag !== "meting" && !voorrang.has(r))];
-  for (const r of gesorteerd.slice(MAX_ACTIES)) lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): niet opgenomen, al ${MAX_ACTIES} acties (laag ${LAAG_NAAM[r.laag]})`);
-  const gekozen = gesorteerd.slice(0, MAX_ACTIES);
+  // Jury maandrun 18 december 2026, verbeterpunt 5: een beschermde actie (de meting, Auto-Apply uit, een vastgesteld
+  // mechanisme) gaat ook bij het afkappen niet verloren: eerst valt de laatste rij die niet beschermd is.
+  const lijst = [...gesorteerd];
+  while (lijst.length > MAX_ACTIES) {
+    let i = lijst.length - 1;
+    while (i >= 0 && (beschermd.has(lijst[i]) || voorrang.has(lijst[i]) || lijst[i].laag === "meting")) i--;
+    if (i < 0 || !lijst.slice(MAX_ACTIES).some((r) => beschermd.has(r) || voorrang.has(r))) break;
+    const [weg] = lijst.splice(i, 1);
+    lot.push(`"${kort(weg.ingreep, 80)}" (${weg.campagne}): niet opgenomen, al ${MAX_ACTIES} acties (laag ${LAAG_NAAM[weg.laag]}; een beschermde actie gaat voor)`);
+  }
+  for (const r of lijst.slice(MAX_ACTIES)) lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): niet opgenomen, al ${MAX_ACTIES} acties (laag ${LAAG_NAAM[r.laag]})`);
+  const gekozen = lijst.slice(0, MAX_ACTIES);
   const wijzigingen = opts.diagnoses.filter((d) => d.detector === "wijzigingen" && d.uitkomst === "oranje");
   const metingIndex = gekozen.findIndex((r) => r.laag === "meting");
   const uit = gekozen.map((r, i): Actierij => {
@@ -588,12 +660,23 @@ export function actieTabel(rijen: readonly Actierij[]): string {
 }
 
 /**
+ * Het blok "[Databasis: ...]" dat de prompt van een stap meekreeg, hoort niet in de klantlaag (jury maandrun 18 december
+ * 2026, verbeterpunt 3: het stond in de stapalinea's en in de dekking). Zuiver.
+ */
+export function zonderDatabasis(t: string): string {
+  return t.replace(/\s*\[Databasis:[^\]]*\]\s*/g, " ").replace(/[ \t]{2,}/g, " ").replace(/ +([.,;:])/g, "$1").trim();
+}
+
+/** "93.0%" is in het Nederlands "93,0%" (jury maandrun 18 december 2026, verbeterpunt 3). Alleen met één of twee decimalen. */
+export const nlProcent = (t: string): string => t.replace(/(\d)\.(\d{1,2})\s?%/g, "$1,$2%");
+
+/**
  * Tekst voor de klant: geen regelcodes (zonderRegelcodes), geen interne sleutels (de klant-id "gads-123", namen als
  * geen_roas_advies), geen "Thread:" en geen losse "null" ("Search IS - null"). De jury van 11 december las ze allemaal
  * in het document dat naar de klant zou gaan.
  */
 export function klantTekst(t: string): string {
-  return zonderRegelcodes(t)
+  return nlProcent(zonderDatabasis(zonderRegelcodes(t)))
     // "account gads-123: x" is "het account: x", niet "account Account: x" (review ronde 3, klein 4).
     // Ook het formaat van een nieuwe klant, gads-<nummer>-<sleutel> (lib/tenancy/google-klant-id.ts).
     .replace(new RegExp(`\\baccount\\s+${GOOGLE_KLANT_ID_BRON}\\b`, "gi"), "het account")
@@ -998,7 +1081,32 @@ export function kiesVragen(diagnoses: readonly Diagnose[], vasteVragen: readonly
   // Jury 12 december, verbeterpunt 4: een vastgesteld Catch-mechanisme is een harde vraag in de top drie, na de eerste meetvraag.
   const hard = uit(false).filter((q) => q.includes(CATCH_VRAAG_KERN));
   const volgorde = [...new Set([...meet.slice(0, 1), ...hard, ...meet.slice(1, MAX_MEETVRAGEN_VOORAAN), ...doel, ...vasteVragen, ...meet.slice(MAX_MEETVRAGEN_VOORAAN), ...uit(false)])];
-  return { vragen: volgorde.slice(0, MAX_VRAGEN), overloop: volgorde.slice(MAX_VRAGEN) };
+  // Jury maandrun 18 december 2026, verbeterpunt 3: per onderwerp hoogstens één vraag ("marge en doel komen 5 keer terug").
+  // Een vraag over een onderwerp dat al gevraagd is, gaat naar de overloop (de bijlage), niet weg.
+  const gevraagd = new Set<string>();
+  const eerst: string[] = [];
+  const dubbel: string[] = [];
+  for (const q of volgorde) {
+    const o = vraagOnderwerpen(q);
+    // Een vraag met een onderwerp dat al gevraagd is, staat dubbel (ook als ze er een tweede onderwerp bij neemt): naar de
+    // overloop (de bijlage), niet weg.
+    if (o.some((x) => gevraagd.has(x))) { dubbel.push(q); continue; }
+    for (const x of o) gevraagd.add(x);
+    eerst.push(q);
+  }
+  return { vragen: eerst.slice(0, MAX_VRAGEN), overloop: [...eerst.slice(MAX_VRAGEN), ...dubbel] };
+}
+
+/** De onderwerpen van een vraag aan de klant (voor het ontdubbelen). Zuiver. */
+const VRAAG_ONDERWERPEN: ReadonlyArray<readonly [string, RegExp]> = [
+  ["marge", /\b(?:bruto)?marge\b/i],
+  ["doel", /\bwelk doel\b|\b(?:kosten per lead of verkoop|ROAS-doel|doel-?ROAS|doel-?CPA)\b[^.?]*\?/i],
+  ["orderwaarde", /\borderwaarde\b/i],
+  ["autoapply", /\bautomatisch toegepaste aanbeveling\w*|\bauto-?apply\b/i],
+  ["upload", /\bge(?:ü|u)pload\b|\bupload\w*/i],
+];
+export function vraagOnderwerpen(q: string): string[] {
+  return VRAAG_ONDERWERPEN.filter(([, re]) => re.test(q)).map(([o]) => o);
 }
 
 export interface KlantFormatInvoer {
@@ -1044,16 +1152,89 @@ export const KLANTVERSIE_MAX_TEKENS = 2600;
 export const KLANTVERSIE_SLOT = "_Hieronder het werkdocument met de onderbouwing, de bijlagen en de diagnoses._";
 
 /**
+ * De haakjesgroepen van een tekst (begin, eind inclusief, diepte), van binnen naar buiten. Zuiver.
+ */
+function haakjes(t: string): Array<{ van: number; tot: number; diepte: number }> {
+  const uit: Array<{ van: number; tot: number; diepte: number }> = [];
+  const stapel: number[] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "(") stapel.push(i);
+    else if (t[i] === ")" && stapel.length > 0) { const van = stapel.pop()!; uit.push({ van, tot: i, diepte: stapel.length }); }
+  }
+  return uit;
+}
+const zonderStuk = (t: string, van: number, tot: number) => `${t.slice(0, van).trimEnd()}${t.slice(tot + 1)}`.replace(/\s+([.,;:?!])/g, "$1").replace(/\s{2,}/g, " ").trim();
+
+/**
+ * Een klantzin van hoogstens `max` tekens, NOOIT afgekapt midden in een zin (jury maandrun 18 december 2026, verbeterpunt 3:
+ * "uit van…", "op gelijke def…", "Di…"). In deze volgorde, tot hij past:
+ *   1. "(het voorstel was: ...)" eruit (altijd: dat hoort in de bijlage, niet bij de klant);
+ *   2. de langste haakjesgroep eruit, steeds weer (een groep is een heel stuk, nooit een half woord); nooit een groep die
+ *      deel is van een naam (een `namen`-naam, of een groep met " - " erna: "Merk (Productlijn) - tROAS 4.2");
+ *   3. hele zinnen: bij een vraag de zinnen met het vraagteken (de vraag is de kern), anders van voren af;
+ *   4. bij één lange zin (geen vraag) de leidende delen tot een puntkomma.
+ * Past ook dat niet: null, en de aanroeper laat het hele punt weg. Zuiver.
+ */
+export function klantZin(t: string, max: number, namen: readonly string[] = []): string | null {
+  let z = t.replace(/\s+/g, " ").trim();
+  for (;;) {
+    const g = haakjes(z).find((h) => /^\(\s*het voorstel was\b/i.test(z.slice(h.van, h.van + 25)));
+    if (!g) break;
+    z = zonderStuk(z, g.van, g.tot);
+  }
+  const inNaam = (h: { van: number; tot: number }) => {
+    if (/^\s+-\s/.test(z.slice(h.tot + 1, h.tot + 4))) return true;
+    const k = z.toLowerCase();
+    return namen.some((n) => {
+      if (n.length < 4) return false;
+      for (let i = k.indexOf(n.toLowerCase()); i >= 0; i = k.indexOf(n.toLowerCase(), i + 1)) if (i <= h.tot && i + n.length > h.van) return true;
+      return false;
+    });
+  };
+  while (z.length > max) {
+    const g = haakjes(z).filter((h) => !inNaam(h) && h.tot - h.van >= 12).sort((a, b) => (b.tot - b.van) - (a.tot - a.van))[0];
+    if (!g) break;
+    z = zonderStuk(z, g.van, g.tot);
+  }
+  if (z.length <= max) return z;
+  const zinnen = z.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/);
+  const vragen = zinnen.filter((x) => x.trim().endsWith("?"));
+  const bron = vragen.length > 0 ? vragen : zinnen;
+  const gekozen: string[] = [];
+  for (const x of bron) { if ([...gekozen, x].join(" ").length > max) break; gekozen.push(x); }
+  if (gekozen.length > 0) return gekozen.join(" ");
+  // 4. Eén lange zin (geen vraag): de leidende delen tot een puntkomma, als hele zin afgesloten. Een vraag wordt nooit zo
+  // ingekort (zonder het vraagteken is het geen vraag meer).
+  if (vragen.length > 0) return null;
+  const delen = (bron[0] ?? "").split(/;\s+/);
+  let kop = "";
+  for (const d of delen) { const n = kop ? `${kop}; ${d}` : d; if (n.length + 1 > max) break; kop = n; }
+  return kop.length >= 20 ? `${kop.replace(/[.,:]+$/, "")}.` : null;
+}
+
+/** Hoogstens zoveel tekens per punt in de klantversie (samenvatting, actie, vraag); daarboven valt het punt heel weg. */
+export const KLANTVERSIE_MAX_REGEL = 360;
+export const KLANTVERSIE_MAX_ACTIE = 260;
+export const KLANTVERSIE_MAX_VRAAG = 300;
+
+/**
  * De klantversie (jury maandrun 17 december 2026, verbeterpunt 10: het stuk was 48 KB met interne codes): hoogstens vier
  * regels uit de samenvatting, de eerste drie acties met één datum, de eerste drie vragen, en nooit langer dan
- * KLANTVERSIE_MAX_TEKENS; wat niet past, valt van achteren weg (de vragen eerst). Zuiver.
+ * KLANTVERSIE_MAX_TEKENS; wat niet past, valt van achteren weg (de vragen eerst). Jury 18 december, verbeterpunt 3: elk
+ * punt is een hele klantzin (klantZin), nooit een tekst die op "…" eindigt; past een punt niet, dan valt het heel weg.
+ * `getoond` zegt welke samenvattingsregels erin staan, zodat de Samenvatting ze niet herhaalt. Zuiver.
  */
-export function klantversie(opts: { samenvatting: readonly string[]; acties: readonly Actierij[]; vragen: readonly string[] }): string {
-  const kern = opts.samenvatting.slice(0, 4).map((r) => `- ${kort(r.replace(/^-\s*/, ""), 300)}`);
-  const acties = opts.acties.slice(0, 3).map((r, i) => `${i + 1}. **${r.campagne}**: ${kort(zonderRegelcodes(r.ingreep.replace(/\s+/g, " ").trim()), 180)} (${wanneerCel(r.wanneer).replace(` ${MEETVENSTER_MERK}`, "")})`);
-  const vragen = opts.vragen.slice(0, 3).map((q, i) => `${i + 1}. ${kort(q, 220)}`);
-  const bouw = (v: string[], a: string[], k: string[]) => [
-    KLANTVERSIE_KOP, "", ...k,
+export function klantversieMetRegels(opts: { samenvatting: readonly string[]; acties: readonly Actierij[]; vragen: readonly string[]; namen?: readonly string[] }): { tekst: string; getoond: string[] } {
+  // De campagnenamen: een haakjesgroep in een naam ("Merk (Productlijn)") is geen uitleg om weg te laten.
+  const namen = [...new Set([...(opts.namen ?? []), ...opts.acties.flatMap((r) => r.campagne.split(/\s+\+\s+/))])];
+  const kern = opts.samenvatting.slice(0, 4).map((r) => ({ bron: r, tekst: klantZin(nlProcent(zonderDatabasis(r.replace(/^-\s*/, ""))), KLANTVERSIE_MAX_REGEL, namen) }))
+    .filter((x): x is { bron: string; tekst: string } => x.tekst !== null);
+  const acties = opts.acties.slice(0, 3).map((r) => ({ r, zin: klantZin(nlProcent(zonderDatabasis(zonderRegelcodes(r.ingreep))), KLANTVERSIE_MAX_ACTIE, namen) }))
+    .filter((x) => x.zin !== null)
+    .map((x, i) => `${i + 1}. **${x.r.campagne}**: ${x.zin} (${wanneerCel(x.r.wanneer).replace(` ${MEETVENSTER_MERK}`, "")})`);
+  const vragen = opts.vragen.slice(0, 3).map((q) => klantZin(nlProcent(zonderDatabasis(q)), KLANTVERSIE_MAX_VRAAG, namen)).filter((q): q is string => q !== null).map((q, i) => `${i + 1}. ${q}`);
+  const bouw = (v: string[], a: string[], k: typeof kern) => [
+    KLANTVERSIE_KOP, "", ...k.map((x) => `- ${x.tekst}`),
     ...(a.length > 0 ? ["", "**Wat we gaan doen**", ...a] : []),
     ...(v.length > 0 ? ["", "**Wat we van u willen weten**", ...v] : []),
     "", KLANTVERSIE_SLOT,
@@ -1066,7 +1247,15 @@ export function klantversie(opts: { samenvatting: readonly string[]; acties: rea
     else a = a.slice(0, -1);
     tekst = bouw(v, a, k);
   }
-  return tekst;
+  // Alleen een regel die er ONVERKORT staat, telt als getoond: een ingekorte regel (een kanttekening tussen haakjes viel weg)
+  // staat in de Samenvatting nog heel, zodat de kanttekening niet verdwijnt.
+  const heel = (r: string) => nlProcent(zonderDatabasis(r.replace(/^-\s*/, ""))).replace(/\s+/g, " ").trim();
+  return { tekst, getoond: k.filter((x) => x.tekst === heel(x.bron)).map((x) => x.bron) };
+}
+
+/** De klantversie als tekst (zie klantversieMetRegels). Zuiver. */
+export function klantversie(opts: { samenvatting: readonly string[]; acties: readonly Actierij[]; vragen: readonly string[] }): string {
+  return klantversieMetRegels(opts).tekst;
 }
 
 export const EVALUEREN_KOP = "## Eerst evalueren (recente eigen wijzigingen)";
@@ -1157,10 +1346,16 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
     ...(overloop.length > 0 ? ["", `Vragen die niet in de ${MAX_VRAGEN} pasten:`, ...overloop.map((q) => `- ${q}`)] : []),
     ...(nietDoenAlle.length > MAX_NIET_DOEN ? ["", "Ook bewust niet (pasten niet in de lijst bovenaan):", ...nietDoenAlle.slice(MAX_NIET_DOEN).map(zonderRegelcodes)] : []),
   ];
+  // Verbeterpunt 10: een klantversie van hoogstens één pagina bovenaan; daaronder het werkdocument. Jury 18 december,
+  // verbeterpunt 3: de Samenvatting herhaalt niet wat bovenaan al staat; wat er dan nog is, blijft (de aanname, de rest van
+  // wat speelt), en zonder rest één verwijzing.
+  const samenRegels = zonderRegelcodes(samenvatting.join("\n")).split("\n").filter((r) => r.startsWith("- "));
+  const kv = klantversieMetRegels({ samenvatting: samenRegels, acties: invoer.acties.rijen, vragen, namen: invoer.diagnoses.flatMap((d) => d.campagnes ?? []) });
+  const getoond = new Set(kv.getoond);
+  const rest = samenRegels.filter((r) => !getoond.has(r));
   return [
-    // Verbeterpunt 10: een klantversie van hoogstens één pagina bovenaan; daaronder het werkdocument.
-    klantversie({ samenvatting: zonderRegelcodes(samenvatting.join("\n")).split("\n").filter((r) => r.startsWith("- ")), acties: invoer.acties.rijen, vragen }),
-    zonderRegelcodes(samenvatting.join("\n")),
+    kv.tekst,
+    ["## Samenvatting", "", ...(rest.length > 0 ? rest : ["- De kern staat hierboven onder \"In het kort\"; hieronder de acties en de onderbouwing."])].join("\n"),
     actieTabel(invoer.acties.rijen.map((r) => ({ ...r, waarom: zonderRegelcodes(r.waarom), wanneer: zonderRegelcodes(r.wanneer), risico: zonderRegelcodes(r.risico) }))),
     evaluatieSectie(invoer.evaluatiepunten),
     kansenTekst ? zonderRegelcodes(kansenTekst) : "",

@@ -336,6 +336,19 @@ export function autoApplyWijzigingenLijst(ws: readonly AutoApplyWijziging[]): st
   return ws.map((w) => `${w.aantal}x ${w.soort}${w.voorbeeld ? `, bijv. "${w.voorbeeld}"` : ""}`).join("; ");
 }
 
+const MAANDNAAM_AA = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
+/**
+ * De toegestane wijzigingen die Auto-Apply WEL deed, met campagne en dag (jury 17 december 2026, derde ronde): geen
+ * bevinding, maar een verwijderde uitsluiting laat zoektermen weer toe. Eén zin voor de Second Opinion (#41) en de
+ * maandanalyse (AA-01; jury maandrun 18 december 2026, verbeterpunt 5: vijf merkuitsluitingen in Brand stonden nergens).
+ * Leeg zonder detail. Begint met een spatie. Puur.
+ */
+export function autoApplyToegestaanZin(detail: NonNullable<AutoApplyGeschiedenis["toegestaanDetail"]>): string {
+  if (detail.length === 0) return "";
+  const dag = (iso: string) => `${Number(iso.slice(8, 10))} ${MAANDNAAM_AA[Number(iso.slice(5, 7)) - 1] ?? ""}`;
+  return ` Toegestane wijzigingen die Auto-Apply deed: ${detail.slice(0, 3).map((d) => `${d.aantal}x ${d.soort}${d.campagne ? ` in ${d.campagne}` : ""} op ${dag(d.datum)}${d.voorbeelden.length > 0 ? ` (bijv. ${d.voorbeelden.map((v) => `"${v}"`).join(", ")})` : ""}`).join("; ")}${detail.length > 3 ? ` (+${detail.length - 3} meer)` : ""}.${detail.some((d) => /uitsluiting/.test(d.soort)) ? " Een verwijderde uitsluiting laat die zoektermen weer toe: kijk de zoektermen van die campagne sinds die dag na, vóór een besluit over haar budget of bod." : ""}`;
+}
+
 /**
  * Het oordeel over alles wat bekend is (kop: twee bronnen). Een bevinding uit één bron is genoeg; "goed" alleen met
  * beide bronnen gemeten en niets ongewensts; anders niet beoordeeld, nooit goed. Puur.

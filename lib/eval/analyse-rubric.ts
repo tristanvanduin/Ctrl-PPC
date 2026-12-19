@@ -228,7 +228,9 @@ export const HOOFDDIAGNOSE_TERMEN: Readonly<Record<string, RegExp>> = {
  * tekst ZONDER "Wat we nu bewust niet doen" (de vaste niet-doenregel "Geen campagnes samenvoegen zonder
  * voorwaarde" is geen structuurdiagnose; review C-c, punt 8).
  */
-export const SAMENVATTING_KOP = /^##\s+(?:Samenvatting|Wat er speelt|Primary thread|Root cause|Supporting evidence)\b/i;
+// Jury maandrun 18 december 2026, verbeterpunt 3: de klantversie ("In het kort") is ook een samenvatting; de Samenvatting
+// herhaalt haar regels niet meer.
+export const SAMENVATTING_KOP = /^##\s+(?:Samenvatting|In het kort|Wat er speelt|Primary thread|Root cause|Supporting evidence)\b/i;
 export function samenvattingVan(tekst: string): string {
   const secties = tekst.split(/^(?=##\s)/m);
   const kop = secties.filter((d) => SAMENVATTING_KOP.test(d));

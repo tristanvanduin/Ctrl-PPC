@@ -144,6 +144,12 @@ export interface KandidaatActie {
    * het format neemt hem altijd op en zet hem direct na de meting, in de top drie.
    */
   voorrang?: boolean;
+  /**
+   * Een actie die niet aan het maximum verloren mag gaan (jury maandrun 18 december 2026, verbeterpunt 5: Auto-Apply uit, een
+   * stap zonder risico, viel weg). Het format neemt haar op zoals de meting: bij vijf acties vervangt zij de zwakste rij
+   * buiten de keten.
+   */
+  beschermd?: boolean;
 }
 
 export interface Diagnose {
@@ -205,7 +211,16 @@ export interface Diagnose {
    * het op conversies te beoordelen is. De actieregels (actieregels.ts) maken van een advies om iets te bouwen dat er al
    * staat "evalueer vanaf <datum>" (jury maandrun 11 december 2026, fout d).
    */
-  recent?: { nieuweCampagnes: string[]; gewijzigd: string[]; evaluatieVanaf: string };
+  recent?: {
+    nieuweCampagnes: string[];
+    gewijzigd: string[];
+    evaluatieVanaf: string;
+    /**
+     * Per campagne de laatste eigen wijziging (YYYY-MM-DD), wat er veranderde en vanaf wanneer het verkeer te beoordelen is
+     * (jury maandrun 18 december 2026, verbeterpunt 2: "wanneer" van een actie op zo'n campagne volgt die datum).
+     */
+    perCampagne?: Array<{ campagne: string; datum: string; soorten: string[]; verkeerVanaf: string; conversiesVanaf: string; voorbij?: boolean }>;
+  };
   gevolgen: {
     verboden: PoortRegelId[];
     verplicht: PoortRegelId[];

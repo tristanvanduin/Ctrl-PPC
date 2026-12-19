@@ -155,7 +155,10 @@ const dBevinding = diagnoseAutoApply(blad(fBevinding), bewijs(stand, geenGesch))
 check("M3 bevinding: oranje, regel AA-01, met de vraag aan de klant", dBevinding.uitkomst === "oranje" && dBevinding.regel === "AA-01" && dBevinding.detector === "autoapply" && dBevinding.gevolgen.vragen.includes(AUTO_APPLY_VRAAG));
 check("M4 de toelichting noemt wat aan staat en verwijst naar de feiten", dBevinding.toelichting.includes("CAMPAIGN_BUDGET") && /\{A9\d\}/.test(dBevinding.toelichting) && dBevinding.bewijs.length === 2, dBevinding.toelichting);
 check("M5 geen getal in het label", !/\d/.test(dBevinding.label));
-check("M6 geen kandidaatactie: de vraag gaat eerst", dBevinding.gevolgen.kandidaatActies.length === 0);
+// Jury maandrun 18 december 2026, verbeterpunt 5: Auto-Apply uit viel weg (geen campagne, geen kandidaat). Nu een beschermde
+// kandidaatactie op het account, maar de vraag gaat nog steeds eerst: "na de bevestiging", en de vraag staat er nog.
+const aaActie = dBevinding.gevolgen.kandidaatActies[0];
+check("M6 een kandidaatactie (Auto-Apply uit, beschermd), en de vraag gaat eerst", dBevinding.gevolgen.kandidaatActies.length === 1 && !!aaActie?.beschermd && /uitzetten/i.test(aaActie.ingreep) && /na de bevestiging/.test(aaActie.wanneer) && dBevinding.gevolgen.vragen.length === 1, JSON.stringify(aaActie));
 const dNiet = diagnoseAutoApply(blad(feiten(null)), null)!;
 check("M7 zonder iets: niet beoordeeld, nooit groen", dNiet.uitkomst === "niet_beoordeeld" && !!dNiet.redenNietBeoordeeld && dNiet.bewijs.length === 0);
 const goedB = bewijs({ actief: ["OPTIMIZE_AD_ROTATION"], opgehaaldOp: GISTEREN }, alleenToegestaneGesch);

@@ -71,7 +71,9 @@ const DELIVERABLE = rapport(schoon);
 const CTX: KeuringContext = { stappenZonderData: [], maandreeks: MAANDREEKS, breukBevestigd: false, weekdataPerEntiteit: false, targetsIngesteld: true, eisSamenvatting: true };
 
 console.log("De oorzaak: de jaarregel die de code schrijft, met de kanttekening over de meetbreuk");
-const jaarregel = DELIVERABLE.split("\n").find((r) => r.startsWith("- Tegen")) ?? "";
+// Jury maandrun 18 december 2026, verbeterpunt 3: "In het kort" bovenaan toont een te lange regel zonder de kanttekening
+// tussen haakjes (geen afkapping op "…"); de hele regel, met de kanttekening, staat dan in de Samenvatting eronder.
+const jaarregel = DELIVERABLE.split("\n").filter((r) => r.startsWith("- Tegen")).at(-1) ?? "";
 check("de jaarregel staat in het berekende deel en noemt de types van de hertest", /de grootste daling in impressies zit in DISPLAY, in conversies in SHOPPING/.test(jaarregel), jaarregel);
 check("de kanttekening plakt 'meetbreuk' achter de jaarregel, voorbij teken 90 (buiten de oude excerpt)", jaarregel.indexOf("meetbreuk") > 90, String(jaarregel.indexOf("meetbreuk")));
 check("de jaarregel zelf is volgens de oude regel 'breuktaal'", vindOnterechteBreuktaal(jaarregel, MAANDREEKS).length === 1);

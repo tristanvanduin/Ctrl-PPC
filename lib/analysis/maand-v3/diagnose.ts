@@ -514,7 +514,10 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     object: "Conversiemeting (account)",
     ingreep: eerstImport + (concreet ?? (verkeerd.length > 0
       ? `De conversieacties op "verkeerd ingesteld" herstellen (${opsomming(verkeerd.map((x) => `"${x.actie}"`))}), dan de primaire acties${namen} nalopen: één leidende aankoopactie met de echte orderwaarde${leads ? ", leads en verkopen gescheiden" : ""}${buitenWebsite ? `, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`
-      : `Primaire conversieacties${namen} nalopen: leads en verkopen scheiden, een leadwaarde die niet 0 is${buitenWebsite ? `, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`)),
+      // Jury maandrun 18 december 2026 (webshop): leadteksten alleen als het account leads heeft.
+      : leads
+        ? `Primaire conversieacties${namen} nalopen: leads en verkopen scheiden, een leadwaarde die niet 0 is${buitenWebsite ? `, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`
+        : `Primaire conversieacties${namen} nalopen: één leidende aankoopactie met de echte orderwaarde, en acties die geen aankoop zijn (winkelwagen, bekeken pagina's) uit de kolom Conversies${buitenWebsite ? `; verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`)),
     waarom: waardeBruikbaar ? "De kolom Conversies telt leads en verkopen even zwaar: het bieden op conversies stuurt zo op leads van een paar tientjes naast orders van duizenden; de waarde komt al uit verkopen"
       : verdwenen.length > 0 ? `${opsomming(verdwenen.map((a) => `"${a.naam}"`))} leverde in ${maandTekst(blad.focusMaand)} niets, terwijl daar eerder het grootste deel van de conversiewaarde uit kwam: zonder die conversies zijn de waarde en de ROAS van de maand niet te lezen`
       : verkeerd.length > 0 ? "Primaire aankoopacties staan op \"verkeerd ingesteld\": de kolom Conversies en de waarde zijn geen betrouwbare stuurmaat"
@@ -542,7 +545,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   // Vraag 7 (C): de meetfix in drie stappen bij een rode uitkomst; bij oranje alleen het nalopen.
   // Een leidende verkoopactie met echte waarde bestaat al (waardeBruikbaar): geen nieuwe aankoopactie naast de oude (stap 2
   // en 3 van de meetfix), alleen de concrete herstelactie.
-  gevolgen.kandidaatActies.push(...(uitkomst === "rood" && !waardeBruikbaar ? meetfixActies(herstel, { naPiek, vandaag: ctx.vandaag ?? `${maandPlus(blad.focusMaand, 1)}-01` }) : [{ ...herstel, wanneer: uitkomst === "rood" ? "nu" : herstel.wanneer }]), ...aanvulling.acties);
+  gevolgen.kandidaatActies.push(...(uitkomst === "rood" && !waardeBruikbaar ? meetfixActies(herstel, { naPiek, vandaag: ctx.vandaag ?? `${maandPlus(blad.focusMaand, 1)}-01` }) : [{ ...herstel, wanneer: uitkomst === "rood" && !naPiek ? "nu" : herstel.wanneer }]), ...aanvulling.acties);
   gevolgen.vragen.push(...aanvulling.vragen);
   // Vraag 7 (C) en vraag 1: de uitsluiting van de kapotte periode (bij slim bieden en een afgebakende storing) en de
   // handmatige cijfers bij een kapotte telling, als vraag.
@@ -1189,6 +1192,17 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
       nieuweCampagnes: [...new Set([...nieuwNa, ...wijzigingen.filter((w) => w.campagne && /^nieuw: /.test(w.soort) && /campagne/i.test(w.soort)).map((w) => w.campagne as string)])],
       gewijzigd: [...new Set(wijzigingen.map((w) => w.campagne).filter((c): c is string => !!c))],
       evaluatieVanaf: datumTekst(conversies),
+      perCampagne: [...wijzigingen.reduce((m, w) => {
+        if (!w.campagne) return m;
+        const e = m.get(w.campagne);
+        if (!e || w.datum > e.datum) m.set(w.campagne, { campagne: w.campagne, datum: w.datum, soorten: [...new Set([...(e && e.datum === w.datum ? e.soorten : []), w.soort])] });
+        else if (w.datum === e.datum) e.soorten = [...new Set([...e.soorten, w.soort])];
+        return m;
+      }, new Map<string, { campagne: string; datum: string; soorten: string[] }>()).values()].map((x) => ({
+        ...x, verkeerVanaf: datumTekst(plusDagen(x.datum, DREMPELS.evaluatieVerkeerDagen)), conversiesVanaf: datumTekst(plusDagen(x.datum, DREMPELS.evaluatieConversiesDagen)),
+        // Op de rapportdatum al te beoordelen (het verkeersvenster is voorbij): geen reden meer om een actie uit te stellen.
+        voorbij: plusDagen(x.datum, DREMPELS.evaluatieVerkeerDagen) <= vandaag,
+      })),
     },
     gevolgen: {
       verboden: ["evalueer_niet_opnieuw_adviseren", "geen_leerfase_claims"],

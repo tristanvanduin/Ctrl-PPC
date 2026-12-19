@@ -13,7 +13,7 @@ import { volledigheidVoorAnalyse } from "@/lib/sync/volledigheid-lezen";
 import { databasisRedenVoorBronnen } from "@/lib/sync/volledigheid";
 import {
   AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, AUTO_APPLY_VRAAG_GESCHIEDENIS, autoApplyBronZin, autoApplyDekkingZin,
-  autoApplyLijst, autoApplyVensterTekst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs,
+  autoApplyLijst, autoApplyToegestaanZin, autoApplyVensterTekst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs,
 } from "@/lib/analysis/auto-apply";
 import { laadAutoApplyBewijs } from "@/lib/analysis/auto-apply-laden";
 import { logger } from "@/lib/logger";
@@ -1089,12 +1089,7 @@ export function autoApplyOordeel(bewijs: AutoApplyBewijs | null): Oordeel {
   const o = beoordeelAutoApply(bewijs);
   // De toegestane wijzigingen die Auto-Apply wel deed, met campagne en dag (jury 17 december 2026, derde ronde): geen
   // bevinding, maar een verwijderde uitsluiting laat zoektermen weer toe, en dat hoort bij het oordeel over die campagne.
-  const detail = bewijs?.geschiedenis?.toegestaanDetail ?? [];
-  const MAANDNAAM = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
-  const dag = (iso: string) => `${Number(iso.slice(8, 10))} ${MAANDNAAM[Number(iso.slice(5, 7)) - 1] ?? ""}`;
-  const uitgevoerd = detail.length > 0
-    ? ` Toegestane wijzigingen die Auto-Apply deed: ${detail.slice(0, 3).map((d) => `${d.aantal}x ${d.soort}${d.campagne ? ` in ${d.campagne}` : ""} op ${dag(d.datum)}${d.voorbeelden.length > 0 ? ` (bijv. ${d.voorbeelden.map((v) => `"${v}"`).join(", ")})` : ""}`).join("; ")}${detail.length > 3 ? ` (+${detail.length - 3} meer)` : ""}.${detail.some((d) => /uitsluiting/.test(d.soort)) ? " Een verwijderde uitsluiting laat die zoektermen weer toe: kijk de zoektermen van die campagne sinds die dag na, vóór een besluit over haar budget of bod." : ""}`
-    : "";
+  const uitgevoerd = autoApplyToegestaanZin(bewijs?.geschiedenis?.toegestaanDetail ?? []);
   if (o.status === "niet_beoordeeld") return { score: "Niet beoordeeld", comments: `${AUTO_APPLY_NIET_GEMETEN}${uitgevoerd}`, confidence: "low" };
   const toegestaan = o.toegestaan.length > 0 ? `Toegestaan en aan: ${autoApplyLijst(o.toegestaan)}.` : "";
   if (o.status === "goed") {

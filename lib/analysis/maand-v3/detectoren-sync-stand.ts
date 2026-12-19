@@ -28,7 +28,7 @@ import {
 } from "./diagnose-feiten";
 import {
   AUTO_APPLY_GRENS, AUTO_APPLY_NIET_GEMETEN, AUTO_APPLY_VRAAG, AUTO_APPLY_VRAAG_GESCHIEDENIS, autoApplyBronZin, autoApplyDekkingZin,
-  autoApplyLijst, autoApplyVensterTekst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs,
+  autoApplyLijst, autoApplyToegestaanZin, autoApplyVensterTekst, autoApplyWijzigingenLijst, beoordeelAutoApply, type AutoApplyBewijs,
 } from "@/lib/analysis/auto-apply";
 import type { Conversieactie } from "./detectoren-blok-c-data";
 import type { Diagnose, KandidaatActie } from "./diagnose-types";
@@ -557,6 +557,32 @@ export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string; metin
 
 // ── Auto-Apply (besluit eigenaar 11 december 2026; lib/analysis/auto-apply.ts) ──────────────────
 
+/** Het object van de Auto-Apply-actie: het account, geen campagne (jury maandrun 18 december 2026, verbeterpunt 5). */
+export const AUTO_APPLY_OBJECT = "Account (Auto-Apply)";
+
+/** De kandidaatactie bij AA-01: de ongewenste typen uitzetten, beschermd, na de bevestiging (de vraag gaat eerst). Puur. */
+export function autoApplyUitActie(typen: string | null, merkUitsluitingen: ReadonlyArray<{ campagne: string | null; aantal: number; voorbeelden: string[] }> = []): KandidaatActie {
+  const terug = merkUitsluitingen.length > 0
+    ? `; daarna de ${merkUitsluitingen.reduce((x, d) => x + d.aantal, 0)} uitsluitingen die Auto-Apply in ${opsomming([...new Set(merkUitsluitingen.map((d) => `"${d.campagne}"`))])} verwijderde${merkUitsluitingen.some((d) => d.voorbeelden.length > 0) ? ` (bijv. ${merkUitsluitingen.flatMap((d) => d.voorbeelden).slice(0, 5).map((x) => `"${x}"`).join(", ")})` : ""} terugzetten als ze bedoeld waren`
+    : "";
+  return {
+    object: AUTO_APPLY_OBJECT,
+    ingreep: `Automatisch toepassen uitzetten${typen ? ` voor ${typen}` : " voor elk type behalve advertentierotatie en conflicterende uitsluitingen"} (Aanbevelingen, Automatisch toepassen)${terug}`,
+    waarom: "Google past deze aanbevelingen zonder controle toe; alleen advertentierotatie en het verwijderen van conflicterende uitsluitingen horen aan te staan",
+    verwachtEffect: "Geen wijzigingen meer in het account zonder dat het bureau ze ziet; geen bedrag",
+    risico: "Laag: één instelling, met één klik terug te zetten",
+    wanneer: "nu, na de bevestiging",
+    laag: "hygiene",
+    beschermd: true,
+    waaromNuZo: "Gemeten in de Auto-Apply-instellingen en de wijzigingsgeschiedenis van Google",
+    conflicten: [],
+    bijSucces: "Elke wijziging in het account komt van het bureau of de klant",
+    bijMislukking: "Het type weer aanzetten als de klant het bewust zo wil",
+    bewijs: [],
+    wie: "Bureau, met de klant",
+  };
+}
+
 /**
  * De automatisch toegepaste aanbevelingen van Google. Alleen geoptimaliseerde advertentierotatie en het verwijderen van
  * conflicterende uitsluitingszoekwoorden mogen aan; elk ander actief type, en elke andere wijziging die Auto-Apply in het
@@ -564,8 +590,11 @@ export function diagnoseGrenzen(blad: FeitenBlad, opts: { wanneer: string; metin
  * (oranje) met de vraag of de klant dit bewust aan heeft, en de lijst. Komt de bevinding alleen uit de geschiedenis, dan
  * in de verleden tijd: dat het nu nog aan staat, is niet gemeten. Groen alleen met BEIDE bronnen gemeten en niets
  * ongewensts (review B1), en de geschiedenis over het hele venster gesynchroniseerd. Anders NIET BEOORDEELD, nooit groen (GO7). Zonder tabel 141 en zonder bevinding uit de geschiedenis: null, geen diagnose (review K6: anders
- * stond er tot 141 in elke maandanalyse een "niet beoordeeld" met een controle-instructie). Geen kandidaatactie: of het
- * uit moet, beslist de klant; de vraag gaat eerst. Puur.
+ * stond er tot 141 in elke maandanalyse een "niet beoordeeld" met een controle-instructie).
+ * Jury maandrun 18 december 2026, verbeterpunt 5: bij een bevinding een kandidaatactie (Auto-Apply uit, beschermd), want de
+ * actie van de stappen viel weg (geen campagne) en dit is een stap zonder risico; de vraag gaat nog steeds eerst ("na de
+ * bevestiging"). En de toegestane wijzigingen die Auto-Apply wel deed (verwijderde uitsluitingen) staan in de toelichting:
+ * in een merkcampagne zijn ze iets om terug te zetten. Puur.
  */
 export function diagnoseAutoApply(blad: FeitenBlad, bewijs: AutoApplyBewijs | null | undefined): Concept | null {
   const o = beoordeelAutoApply(bewijs);
@@ -583,6 +612,10 @@ export function diagnoseAutoApply(blad: FeitenBlad, bewijs: AutoApplyBewijs | nu
   });
   const toegestaan = o.toegestaan.length > 0 ? ` Toegestaan en aan: ${autoApplyLijst(o.toegestaan)}.` : "";
   const abBevinding = abGemeten && o.ongewenst.length > 0;
+  const detail = gs?.toegestaanDetail ?? [];
+  // Verwijderde uitsluitingen in een merkcampagne: toegestaan type, maar ze beschermden het merkverkeer.
+  const merkUitsluitingen = detail.filter((d) => /uitsluiting/.test(d.soort) && d.campagne && /\b(?:brand|merk)\b/i.test(d.campagne));
+  const toegestaanGedaan = `${autoApplyToegestaanZin(detail)}${merkUitsluitingen.length > 0 ? ` In ${opsomming([...new Set(merkUitsluitingen.map((d) => `"${d.campagne}"`))])} (een merkcampagne): zet die uitsluitingen terug als ze bedoeld waren.` : ""}`;
   const gsBevinding = !!gs && !!fWijz && o.ongewensteWijzigingen.length > 0;
   if (abBevinding || gsBevinding) {
     const delen: string[] = [];
@@ -594,9 +627,12 @@ export function diagnoseAutoApply(blad: FeitenBlad, bewijs: AutoApplyBewijs | nu
       regel: "AA-01", detector: "autoapply", uitkomst: "oranje",
       // Alleen uit de geschiedenis: verleden tijd (review 11 december 2026), de instellingen zeggen niet dat het nu aan staat.
       label: abBevinding ? "automatisch toegepaste aanbevelingen aan die uit horen" : "Auto-Apply paste aanbevelingen toe die uit horen",
-      toelichting: `Gemeten (stand van de laatste sync): ${delen.join(" ")} Google past deze zonder controle toe; een wijziging in de cijfers kan daarvan komen. ${AUTO_APPLY_GRENS}`,
+      toelichting: `Gemeten (stand van de laatste sync): ${delen.join(" ")} Google past deze zonder controle toe; een wijziging in de cijfers kan daarvan komen.${toegestaanGedaan} ${AUTO_APPLY_GRENS}`,
       bewijs: ids(abBevinding ? fActief : null, abBevinding ? fOngewenst : null, gsBevinding ? fWijz : null), zekerheid: "hoog",
-      gevolgen: { ...geenGevolgen(), vragen: [abBevinding ? AUTO_APPLY_VRAAG : AUTO_APPLY_VRAAG_GESCHIEDENIS] },
+      gevolgen: {
+        ...geenGevolgen(), vragen: [abBevinding ? AUTO_APPLY_VRAAG : AUTO_APPLY_VRAAG_GESCHIEDENIS],
+        kandidaatActies: [autoApplyUitActie(abBevinding ? autoApplyLijst(o.ongewenst) : null, merkUitsluitingen)],
+      },
     };
   }
   if (!abGemeten || !gsGemeten) {
@@ -611,7 +647,7 @@ export function diagnoseAutoApply(blad: FeitenBlad, bewijs: AutoApplyBewijs | nu
   return {
     regel: "AA-01", detector: "autoapply", uitkomst: "groen",
     label: o.toegestaan.length > 0 ? "alleen de toegestane automatisch toegepaste aanbevelingen aan" : "geen automatisch toegepaste aanbevelingen aan",
-    toelichting: `Gemeten (stand van de laatste sync): ${v(fActief)} aan, ${v(fOngewenst)} die uit horen, en ${v(fWijz)} ongewenste Auto-Apply-wijzigingen ${gs ? autoApplyVensterTekst(gs) : ""}.${toegestaan} ${AUTO_APPLY_GRENS}`,
+    toelichting: `Gemeten (stand van de laatste sync): ${v(fActief)} aan, ${v(fOngewenst)} die uit horen, en ${v(fWijz)} ongewenste Auto-Apply-wijzigingen ${gs ? autoApplyVensterTekst(gs) : ""}.${toegestaan}${toegestaanGedaan} ${AUTO_APPLY_GRENS}`,
     bewijs: ids(fActief, fOngewenst, fWijz), zekerheid: "middel", gevolgen: geenGevolgen(),
   };
 }
