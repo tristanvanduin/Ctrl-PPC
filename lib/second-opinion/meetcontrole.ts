@@ -20,7 +20,8 @@ import { safeDiv } from "../util/math";
 import { formatRoas } from "../forecast-format";
 import type { AuditScore } from "./types";
 import { maandBereik, maandNaam } from "./venster";
-import { type CampagneMaand, type MaandCijfers, datumTekst, maandVergelijking } from "./recente-stand";
+import { type CampagneMaand, type DagRij, type MaandCijfers, datumTekst, maandVergelijking, roasDalingOntleed } from "./recente-stand";
+import { geenVertragingZin, kantelpunt, kantelZin, vertragingSpeeltMee } from "./stilval";
 import { DREMPELS } from "../analysis/maand-v3/drempels";
 import {
   type ActieInfo,
@@ -36,6 +37,8 @@ import {
   accountSoort,
   campagneDoelBreuken,
   importBreuken,
+  importHapert,
+  importPerCampagne,
   soortVanActie,
   actieveMaanden,
   kolomUitNaVenster,
@@ -110,9 +113,25 @@ export interface MeetcontroleOpties {
     leverTot?: string | null;
     /** De eerste dag van een stilval (recente-stand.ts), of null. */
     stilSinds?: string | null;
+    /**
+     * Het kantelpunt (stilval.ts, jury 19 december 2026): ads_account_daily met de waarde (de lopende maand mag erin zitten
+     * tussen andere dagen), dezelfde maand vorig jaar, en de normale kosten per dag (Levering.normDag). Ontbreekt: geen kantelpunt.
+     */
+    dagen?: readonly DagRij[] | null;
+    dagenVorigJaar?: readonly DagRij[] | null;
+    normDag?: number | null;
   } | null;
   /** De campagnes in de venstermaand en in dezelfde maand vorig jaar (ads_campaign_monthly), voor de recente stand. */
   campagnes?: { venster: readonly CampagneMaand[]; vorigJaar: readonly CampagneMaand[] } | null;
+  /**
+   * De campagnes over de twaalf maanden van het venster (`nu`, met maand) en de twaalf ervoor (`toen`), voor de ontleding van een
+   * ROAS-daling jaar op jaar (jury 19 december 2026). `toen` null: niet gelezen (dan de oude zin).
+   */
+  campagnes12?: { nu: readonly CampagneMaand[]; toen: readonly CampagneMaand[] | null } | null;
+  /** De herstartketens van #40 (namen, oud naar nieuw): een opvolger is geen nieuwe campagne. */
+  ketens?: ReadonlyArray<readonly string[]>;
+  /** De kosten per campagne per maand in het venster (ads_campaign_monthly), voor de importbreuk per campagne. */
+  campagneKosten?: ReadonlyArray<{ campaign_name: string; month: string; cost: number | string | null }> | null;
 }
 
 export interface Meetcontrole {
@@ -408,7 +427,12 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     // De vensterdag is een kalenderdag, de lopende dag een dag met levering; en de lopende maand mist nog conversies
     // (review 18 december 2026: dat stond er niet bij).
     const kalender = lopend.leverDagen != null ? `; ${maandNaam(eindMaandKort)} per kalenderdag, ${maandNaam(volgendeMaand)} per dag met levering` : "";
-    return ` Aankopen per dag: ${een(venster / dagenVenster)} in ${maandNaam(eindMaandKort)} tegen ${een(nu / dagenNu)} in ${maandNaam(volgendeMaand)} (${bereik}${kalender}); de laatste dagen van ${maandNaam(volgendeMaand)} missen nog aankopen door de conversievertraging: het getal van ${maandNaam(volgendeMaand)} komt nog wat hoger uit.`;
+    // De vertragingszin alleen als de laatste leverdag dicht bij de sync ligt (jury 19 december 2026: ruim een week na de laatste
+    // leverdag verklaart de vertraging niets meer).
+    const vertraging = vertragingSpeeltMee(lopend.leverTot, lopend.tot)
+      ? `de laatste dagen van ${maandNaam(volgendeMaand)} missen nog aankopen door de conversievertraging: het getal van ${maandNaam(volgendeMaand)} komt nog wat hoger uit`
+      : geenVertragingZin(lopend.leverTot!, lopend.tot!);
+    return ` Aankopen per dag: ${een(venster / dagenVenster)} in ${maandNaam(eindMaandKort)} tegen ${een(nu / dagenNu)} in ${maandNaam(volgendeMaand)} (${bereik}${kalender}); ${vertraging}.`;
   })();
   const breukNaVenster = (ks: readonly KolomUit[], namen: boolean) => {
     const aandeel = ks.reduce((s2, k) => s2 + k.aandeel, 0);
@@ -485,7 +509,19 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     const zAantal = b.zuster.voor > 0 ? b.zuster.na / b.zuster.voor - 1 : null;
     const zStabiel = zAantal != null && Math.abs(zAantal) <= 0.15 && Math.abs(b.zuster.perBedrag) <= 0.15;
     const zTekst = zStabiel ? "bleef in die maanden stabiel" : zAantal != null && Math.abs(zAantal) <= 0.15 ? "bleef in die maanden stabiel in aantal" : "daalde in die maanden veel minder";
-    meetSignalen.push(`'${b.naam}' (offline import) ${b.na / b.voor <= 0.6 ? "halveerde ongeveer" : "zakte sterk"} rond ${maandNaam(b.maand)}: alle conversies (ook buiten de kolom) van ${eenDecimaal(b.voor)} in ${voorM} naar ${eenDecimaal(b.na)} in ${naM} (${procent(b.na / b.voor - 1)}; per uitgegeven bedrag ${procent(b.perBedrag)}), en ${eenDecimaal(b.laatste)} in ${maandNaam(eindMaandKort)}. '${b.zuster.naam}' (dezelfde soort, zonder import) ${zTekst}: ${eenDecimaal(b.zuster.voor)} naar ${eenDecimaal(b.zuster.na)} (${zAantal != null ? `${procent(zAantal)}; ` : ""}${procent(b.zuster.perBedrag)} per uitgegeven bedrag). Dat wijst op een haperende of gewijzigde import, niet op minder vraag: controleer de upload (de koppeling met het CRM of de belregistratie).`);
+    // Per campagne (jury 19 december 2026): "niet op minder vraag" stond er op een som over het account, terwijl de GA4-actie in de
+    // grootste campagnes ook flink daalde en daar de kosten zakten. "Haperende import" alleen als de import in de meeste
+    // campagnes daalde en de zuster daar niet meedaalde; anders deels vraag en budget, deels mogelijk de import.
+    const perCampagne = opties.campagneKosten && perActie ? importPerCampagne(b, perActie.rijen, opties.campagneKosten) : [];
+    const hapert = importHapert(perCampagne);
+    const campTekst = (x: (typeof perCampagne)[number]) => `${x.campagne}: ${eenDecimaal(x.importVoor)} naar ${eenDecimaal(x.importNa)}, '${b.zuster.naam}' ${eenDecimaal(x.zusterVoor)} naar ${eenDecimaal(x.zusterNa)}, kosten ${geld(x.kostenVoor)} naar ${geld(x.kostenNa)}`;
+    const meeDalend = perCampagne.filter((x) => x.importDaalt && x.zusterDaaltMee);
+    const conclusie = hapert === true
+      ? `Per campagne daalde de import in ${perCampagne.filter((x) => x.importDaalt).length} van de ${perCampagne.length} campagnes, en '${b.zuster.naam}' daalde daar niet mee (${perCampagne.filter((x) => x.importDaalt && !x.zusterDaaltMee).slice(0, 2).map(campTekst).join("; ")}). Dat wijst op een haperende of gewijzigde import, niet op minder vraag: controleer de upload (de koppeling met het CRM of de belregistratie).`
+      : hapert === false
+        ? `Per campagne daalde '${b.zuster.naam}' ${meeDalend.length > 0 ? `in ${meeDalend.length} van de ${perCampagne.filter((x) => x.importDaalt).length} campagnes waar de import daalde mee` : "niet in de meeste campagnes waar de import daalde mee, maar de import daalde ook niet in de meeste campagnes"}${meeDalend.length > 0 ? ` (${meeDalend.slice(0, 3).map(campTekst).join("; ")})` : ""}. Dat is deels vraag en budget, deels mogelijk de import: controleer ook de upload (de koppeling met het CRM of de belregistratie).`
+        : "Dat kan een haperende of gewijzigde import zijn: controleer de upload (de koppeling met het CRM of de belregistratie); per campagne is het niet na te gaan.";
+    meetSignalen.push(`'${b.naam}' (offline import) ${b.na / b.voor <= 0.6 ? "halveerde ongeveer" : "zakte sterk"} rond ${maandNaam(b.maand)}: alle conversies (ook buiten de kolom) van ${eenDecimaal(b.voor)} in ${voorM} naar ${eenDecimaal(b.na)} in ${naM} (${procent(b.na / b.voor - 1)}; per uitgegeven bedrag ${procent(b.perBedrag)}), en ${eenDecimaal(b.laatste)} in ${maandNaam(eindMaandKort)}. '${b.zuster.naam}' (dezelfde soort, zonder import) ${zTekst} over het hele account: ${eenDecimaal(b.zuster.voor)} naar ${eenDecimaal(b.zuster.na)} (${zAantal != null ? `${procent(zAantal)}; ` : ""}${procent(b.zuster.perBedrag)} per uitgegeven bedrag). ${conclusie}`);
   }
   // Geen fout op zich, wel nodig om de cijfers te lezen: een notitie, geen bevinding.
   const notities: string[] = [];
@@ -621,7 +657,10 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
 
   // 4. Het rendement jaar op jaar (jury 17 december 2026: -30% en "Goed"). Alleen als vorig jaar vergelijkbaar is.
   if (ecommerce && roas12 != null && roasVJ != null && roasVJ > 0 && roas12 < roasVJ * ROAS_DALING_FACTOR) {
-    signalen.push(`De ROAS daalde jaar op jaar van ${formatRoas(roasVJ)} naar ${formatRoas(roas12)} (${procent(roas12 / roasVJ - 1)}; kosten ${procent(tVJ.kosten > 0 ? t12.kosten / tVJ.kosten - 1 : 0)}, waarde ${procent(tVJ.waarde > 0 ? t12.waarde / tVJ.waarde - 1 : 0)}): een signaal over het rendement. Zoek de oorzaak in de mix van campagnes, het aandeel merkverkeer en de biedingen.`);
+    // Ontleed per campagne (jury 19 december 2026: "Zoek de oorzaak in de mix" was huiswerk voor de klant), met de ketens van #40.
+    const c12 = opties.campagnes12;
+    const ontleed = c12 && c12.toen ? roasDalingOntleed(c12.nu, c12.toen, roasVJ, opties.ketens ?? [], geld, { bereikToen: maandBereik(beginVJ, eindVJ) }) : null;
+    signalen.push(`De ROAS daalde jaar op jaar van ${formatRoas(roasVJ)} naar ${formatRoas(roas12)} (${procent(roas12 / roasVJ - 1)}; kosten ${procent(tVJ.kosten > 0 ? t12.kosten / tVJ.kosten - 1 : 0)}, waarde ${procent(tVJ.waarde > 0 ? t12.waarde / tVJ.waarde - 1 : 0)}): een signaal over het rendement. ${ontleed ? `${ontleed} Kijk daarnaast naar het aandeel merkverkeer en de biedingen.` : "Zoek de oorzaak in de mix van campagnes, het aandeel merkverkeer en de biedingen."}`);
   }
 
   // 5. De recente stand (jury 18 december 2026: de venstermaand stond nergens naast dezelfde maand vorig jaar, de lopende
@@ -638,6 +677,13 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
       return r ? { kosten: n(r.cost), waarde: n(r.conversions_value), conversies: conversiesIn(m, n(r.conversions)) } : null;
     };
     const vensterC = cijfersIn(eindMaandKort);
+    // Het kantelpunt in de lopende maand (stilval.ts, jury 19 december 2026), alleen met dagen met waarde en dezelfde maand vorig jaar.
+    const kantelTekst = (lopendTot: string): string | null => {
+      const lo = opties.lopend;
+      if (!lo || !lo.dagen || !lo.leverTot || !(lo.normDag && lo.normDag > 0)) return null;
+      const k = kantelpunt(lo.dagen, lo.dagenVorigJaar ?? null, { maand: volgendeMaand, leverTot: lo.leverTot, tot: lopendTot, normDag: lo.normDag });
+      return k ? kantelZin(k, geld, { stilSinds: lo.stilSinds ?? null, tot: lopendTot }) : null;
+    };
     if (vensterC) {
       const vj = plusMaanden(eindMaandKort, -12);
       const vorige = plusMaanden(eindMaandKort, -1);
@@ -652,7 +698,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
         venster: { maand: eindMaandKort, c: vensterC },
         vorigJaar: cijfersIn(vj) ? { maand: vj, c: cijfersIn(vj)! } : null,
         vorigeMaand: cijfersIn(vorige) ? { maand: vorige, c: cijfersIn(vorige)! } : null,
-        lopend: lopendeRij && lopendTot ? { maand: volgendeMaand, c: lopendeRij, tot: lopendTot, dagen: lopendDagen, stilSinds: opties.lopend?.stilSinds ?? null, leverDagen: opties.lopend?.leverDagen ?? null } : null,
+        lopend: lopendeRij && lopendTot ? { maand: volgendeMaand, c: lopendeRij, tot: lopendTot, dagen: lopendDagen, stilSinds: opties.lopend?.stilSinds ?? null, leverDagen: opties.lopend?.leverDagen ?? null, leverTot: opties.lopend?.leverTot ?? null, kantel: kantelTekst(lopendTot) } : null,
         lopendVorigJaar: cijfersIn(lopendVJ) ? { maand: lopendVJ, c: cijfersIn(lopendVJ)! } : null,
         ecommerce,
         cpaLabel: microVoorCpa ? (alleenAankoop ? "per aankoop" : "per conversie zonder micro-acties") : (soort === "gemengd" || soort === "lead") && nietAankoop ? `per conversie (vooral ${nietAankoop})` : "per conversie",
@@ -660,8 +706,9 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
         waardeAchteraf: !!dominant && dominant.import && pa!.totaalWaarde12 > 0 && dominant.waarde12 / pa!.totaalWaarde12 >= 0.2,
         campagnesVenster: opties.campagnes?.venster ?? [],
         campagnesVorigJaar: opties.campagnes?.vorigJaar ?? [],
+        ketens: opties.ketens ?? [],
       }, geld);
-      if (v.daling) signalen.push(v.tekst);
+      if (v.daling || v.kantel) signalen.push(v.tekst);
       else notities.push(v.tekst);
     }
   }

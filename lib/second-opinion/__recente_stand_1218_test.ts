@@ -305,7 +305,9 @@ async function blokStilval() {
   check("#50 schrapt 'zonder dat de vraag verandert'", !t50.includes("zonder dat de vraag verandert"), t50);
   check("#50 heeft een recente stand met de venstermaand tegen dezelfde maand vorig jaar", t50.includes("Recente stand") && t50.includes("november 2025"), t50);
   check("#50 rekent de kosten per dag van december over de dagen met levering", /per dag met levering, 11 van de 17 dagen/.test(t50), t50);
-  check("#50 zet bij de aankopen per dag het voorbehoud van de conversievertraging", /Aankopen per dag[^]*conversievertraging/.test(t50), t50);
+  // Jury 19 december 2026: de laatste leverdag (11 december) ligt zes dagen voor de sync, dus GEEN "missen nog aankopen" meer,
+  // wel de zin dat de vertraging dit niet verklaart (__stilval_ontleding_1219_test.ts houdt het tegenvoorbeeld: levering tot de sync).
+  check("#50 zegt bij de aankopen per dag dat de conversievertraging het niet verklaart (laatste leverdag 6 dagen voor de sync)", /Aankopen per dag[^]*conversievertraging verklaart dit niet/.test(t50) && !/missen nog aankopen door de conversievertraging/.test(t50), t50);
 }
 
 async function blokBenutting() {
