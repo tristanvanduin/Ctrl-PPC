@@ -1663,6 +1663,16 @@ const NAAMRIJ = new RegExp(String.raw`(${CITAAT})((?:\s*,\s*${CITAAT})+\s+en\s+$
  * een verwijzing naar de tabel. Zuiver.
  */
 export function klantKortVan(r: Pick<Actierij, "ingreep" | "laag"> & { klantKort?: string }, namen: readonly string[] = []): string {
+  // Merge r12: het product (de regel zet "(product: X)" achter de ingreep) valt bij het inkorten weg; dan staat het er
+  // achter, zodat de klant ziet welk product het is (jury 19 december, punt 1b).
+  const product = /\(product: [^)]+\)/.exec(r.ingreep)?.[0];
+  const k = klantKortZonderProduct(r, namen);
+  if (!product || k.includes(product)) return k;
+  const met = `${k.replace(/[.!?]$/, "")} ${product}.`;
+  return met.length <= KLANTKORT_MAX + product.length + 2 ? met : k;
+}
+
+function klantKortZonderProduct(r: Pick<Actierij, "ingreep" | "laag"> & { klantKort?: string }, namen: readonly string[]): string {
   const schoon = (t: string) => nlProcent(zonderDatabasis(zonderRegelcodes(t))).replace(/\s+/g, " ").trim();
   const eigen = r.klantKort ? schoon(r.klantKort) : "";
   if (eigen && eigen.length <= KLANTKORT_MAX) return eigen;

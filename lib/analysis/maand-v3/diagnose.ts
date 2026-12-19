@@ -71,7 +71,6 @@ import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, telKl
 import type { AutoApplyBewijs } from "@/lib/analysis/auto-apply";
 import { afspraakVoor, uitgesteldeAfspraak, zodraAfspraak } from "@/lib/analysis/actiepoort";
 import { budgetKetenGaten, budgetVerhogingenIn, pauzeTegenAfspraak, statusNa, wijzigingWaarde, type KetenGat, type PauzeTegenAfspraak } from "./wijziging-waarden";
-import { formatBedrag } from "@/lib/format/bedrag";
 import { diagnoseApparaten } from "./detector-segmenten";
 
 type Rij = Record<string, unknown>;
