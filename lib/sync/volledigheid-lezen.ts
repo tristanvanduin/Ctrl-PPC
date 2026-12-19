@@ -14,7 +14,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { laagStandUitRuns, MAANDLAAG, LAAG_STAND_RUNS } from "./wekelijkse-laag";
 import {
   VERWACHT, beoordeelVolledigheid, analyseStartbesluit, databasisBlok, maandTerugVan, poortOntbreekt, profielUitTypen, afsluitOordeel,
-  type Bereik, type Cadans, type DatasetOordeel, type Startbesluit, type VolledigheidInvoer,
+  type Bereik, type Cadans, type PoortOpties, type DatasetOordeel, type Startbesluit, type VolledigheidInvoer,
 } from "./volledigheid";
 import { tijdzoneUitRun } from "./nacht-tijdzone";
 import { addDays, today } from "@/lib/reporting-date";
@@ -178,9 +178,9 @@ export function poortVoorAnalyse(v: VolledigheidVoorAnalyse | undefined, trigger
  * de regel uit het Databasis-blok (poortOntbreekt), en bij een handmatige run met een gat staat de vaste regel bovenaan.
  * Zonder volledigheid (demo, terugtest) ongewijzigd. Zuiver.
  */
-export function bewaakUitvoer(tekst: string, v: VolledigheidVoorAnalyse | undefined, cadans: Cadans): { tekst: string; vervangen: number } {
+export function bewaakUitvoer(tekst: string, v: VolledigheidVoorAnalyse | undefined, cadans: Cadans, opties: PoortOpties = {}): { tekst: string; vervangen: number } {
   if (!v) return { tekst, vervangen: 0 };
-  const { tekst: schoon, vervangen } = poortOntbreekt(tekst, v.oordelen, cadans);
+  const { tekst: schoon, vervangen } = poortOntbreekt(tekst, v.oordelen, cadans, opties);
   const regel = v.besluit.regel;
   return { tekst: regel ? `> ${regel}\n\n${schoon}` : schoon, vervangen: vervangen.length };
 }

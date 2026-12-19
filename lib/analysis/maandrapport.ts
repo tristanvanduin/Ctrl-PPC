@@ -454,7 +454,8 @@ export const STAP_ZONDER_VASTSTELLING = "Geen vaststelling buiten de acties en k
  * Haalt de onterechte breukzinnen uit de modeltekst; een vrij berekend blok blijft ongewijzigd, koppen en merktekens
  * ook (K9 houdt een kop met breuktaal tegen). Een blok waarvan niets overblijft, gaat weg; een stapalinea ("**Stap 2,
  * ...**") houdt dan zijn kop met STAP_ZONDER_VASTSTELLING, zodat de stap niet spoorloos verdwijnt. Wat er van een
- * stapalinea overblijft zonder enig getal, gaat weg (de regel van stapAlineas: geen indruk zonder bron). Een kop met
+ * stapalinea overblijft zonder enig getal, gaat weg (de regel van stapAlineas: geen indruk zonder bron); de kop blijft dan
+ * ook met de vaste zin (jury 19 december 2026). Een kop met
  * breuktaal neemt zijn blok mee. Een tabelrij met breuktaal gaat weg; de kopregel van een tabel niet (K9 houdt hem
  * tegen). `kernWeg`: er was modeltekst en er is er na het weghalen geen meer over (de vaste stapzin telt niet); dan
  * blokkeert de route (K9), anders wordt het rapport geleverd met de weggehaalde zinnen in de keuring.
@@ -485,7 +486,9 @@ export function haalBreuktaalWeg(markdown: string, ctx: BreukContext): { tekst: 
       const rest = blijft.join(" ").trim();
       const stap = STAPKOP.test(e.kop);
       if (rest === "") { if (stap) regels.push(`${e.kop.trimEnd()} ${STAP_ZONDER_VASTSTELLING}`); continue; }
-      if (stap && !/\d/.test(rest)) continue;
+      // Jury maandrun 19 december 2026, punt 3: de stap verdwijnt niet (zoals in stapAlineas): de indruk zonder getal gaat
+      // weg, de kop blijft met de vaste zin.
+      if (stap && !/\d/.test(rest)) { regels.push(`${e.kop.trimEnd()} ${STAP_ZONDER_VASTSTELLING}`); continue; }
       regels.push(`${e.kop}${rest}`);
       inhoudNa++;
     }

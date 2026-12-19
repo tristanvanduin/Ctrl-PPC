@@ -34,7 +34,9 @@ import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stan
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { breukZinGedragen, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
-import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas, waardeVerborgen, zonderDatabasis } from "@/lib/analysis/maand-v3/format";
+import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAP_NAAM_NL, STAPPEN_KOP, stapAlineas, waardeVerborgen, zonderDatabasis } from "@/lib/analysis/maand-v3/format";
+import { isCodezinGeenData, klantlaagSchoon } from "@/lib/analysis/maand-v3/klantlaag";
+import { opslagUitActietabel } from "@/lib/analysis/maand-v3/actie-opslag";
 import { accountStandUit } from "@/lib/analysis/maand-v3/accountstand";
 import { stapTekstVoorReden } from "@/lib/analysis/maand-v3/actieregels";
 import { meetLichtenUit } from "@/lib/analysis/maand-v3/meting-lichten";
@@ -4128,9 +4130,12 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       weekdataPerEntiteit,
     });
     const officialStepValidations = stepValidations.filter((validation) => validation.stepNumber >= 1 && validation.stepNumber <= 13);
+    // Jury 19 december 2026, punt 3: de Nederlandse stapnaam, zoals onder "Per stap in het kort". Eén naam voor de
+    // dekkingsregel EN voor AC-19 (die eist dat de naam van een stap zonder data in het document staat): met de Engelse naam
+    // hier en de Nederlandse in de dekking zou AC-19 elke run met een lege stap tegenhouden.
     const googleNarrativeSteps = parsedSteps.map((step) => ({
       stepNumber: step.stepNumber,
-      stepName: step.stepName,
+      stepName: STAP_NAAM_NL[step.stepNumber] ?? step.stepName,
       output: step.narrative,
       model: steps.find((candidate) => candidate.stepNumber === step.stepNumber)?.model ?? steps[0]?.model ?? "unknown",
       tokensUsed: steps.find((candidate) => candidate.stepNumber === step.stepNumber)?.tokensUsed ?? 0,
@@ -4336,7 +4341,13 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     Object.assign(structured, zetBedragtekensOmDiep({ ...structured }, valuta));
     curatedFindings.splice(0, curatedFindings.length, ...zetBedragtekensOmDiep(curatedFindings, valuta));
     // De tekstpoort: nooit "data ontbreekt" voor wat er staat (lib/sync/volledigheid.ts, poortOntbreekt).
-    const fullOutput = bewaakUitvoer(sanitizeOutput(structured.deliverable_markdown), enrichment.volledigheid, "monthly").tekst;
+    // Jury maandrun 19 december 2026, punt 3: de zinnen die de code zelf schrijft over wat deze analyse niet bekeek, blijven
+    // (isCodezinGeenData), en ná de poort gaat het Databasis-blok er nog één keer uit, met de codes van Google
+    // (klantlaagSchoon): de poort zette het blok terug in een document dat al opgeschoond was.
+    const fullOutput = klantlaagSchoon(
+      bewaakUitvoer(sanitizeOutput(structured.deliverable_markdown), enrichment.volledigheid, "monthly", { vrij: isCodezinGeenData }).tekst,
+      { namen: allCampaignNames },
+    );
     // Het technische deel ook in structured_monthly_v2 (technisch_markdown): de PDF-export valideert en leest dat, want
     // het klantdocument heeft de koppen van final_sop en operating_detail niet meer (review ronde 3, B1).
     const technischVoorOpslag = bewaakOpslag(sanitizeOutput(zetBedragtekensOm(technischMarkdown, valuta)));
@@ -4603,10 +4614,17 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       throw new Error("Opslaan structured_monthly_v2 leverde geen save receipt op.");
     }
 
+    // Jury maandrun 19 december 2026, punt 9: de aanbevelingen en taken komen uit de uiteindelijke actietabel (één bron), niet
+    // uit de synthese ("Containment: ..."/"Recovery: ..." die de actiekeuze juist schrapte). Wat de synthese voorstelde en niet
+    // gekozen is, staat in structured_monthly_v2 en onder "Keuze van de acties", niet als open taak.
+    const uitTabel = opslagUitActietabel(actieKeuze.rijen, { vandaag: analyseNu().toISOString().slice(0, 10), namen: allCampaignNames });
+    const nietGekozen = structured.tasks.length;
+    if (nietGekozen > 0) logger.info(`[monthly] ${nietGekozen} taken uit de synthese niet als open taak geschreven; ${uitTabel.tasks.length} uit de actietabel`, { clientId });
     const opslag = await persistMonthlyStructuredData({
       supabase, clientId, analysisId, sopType: adapter.sopTypeKey, analysisDate,
       // Review van 19 december 2026, punt 3: ook een ingevoerd jaardoel (conversies of omzet in kpi_targets) is een doel van de klant.
-      curatedFindings, structured, klantdoelIngesteld: targetsIngesteld || klantJaardoelIngevoerd(targetResult),
+      curatedFindings, structured: { recommendations: uitTabel.recommendations, tasks: uitTabel.tasks, clusters: structured.clusters },
+      klantdoelIngesteld: targetsIngesteld || klantJaardoelIngevoerd(targetResult),
     });
     if (!opslag.ok) {
       return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag });

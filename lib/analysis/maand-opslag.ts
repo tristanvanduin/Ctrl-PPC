@@ -59,7 +59,17 @@ export function koppelAanbevelingIds(verstuurd: readonly string[], terug: Readon
   });
 }
 
-type MaandStructuur = Pick<ReturnType<typeof buildStructuredMonthlyOutput>, "recommendations" | "tasks" | "clusters">;
+type Uitvoer = ReturnType<typeof buildStructuredMonthlyOutput>;
+type Aanbeveling = Pick<Uitvoer["recommendations"][number], "cluster_id" | "thread_id" | "phase" | "hypothesis" | "expected_result" | "measurement_metric" | "timeframe" | "rationale" | "ice_impact" | "ice_confidence" | "ice_ease" | "ice_total">;
+type Taak = Pick<Uitvoer["tasks"][number], "recommendation_index" | "thread_id" | "phase" | "title" | "description" | "action_type" | "affected_campaign" | "affected_adgroup" | "affected_keyword" | "current_value" | "target_value" | "priority" | "frequency" | "due_date_days"> & {
+  /** Een vaste vervaldatum ("YYYY-MM-DD", de datum uit de actietabel); gaat voor due_date_days. */
+  due_date?: string;
+};
+/**
+ * Wat er wordt opgeslagen. Het Google-pad geeft sinds 19 december 2026 de aanbevelingen en taken uit de actietabel
+ * (lib/analysis/maand-v3/actie-opslag.ts, jury maandrun 19 december 2026, punt 9); de kanaalpaden die van de synthese.
+ */
+type MaandStructuur = { recommendations: Aanbeveling[]; tasks: Taak[]; clusters: Uitvoer["clusters"] };
 
 export async function persistMonthlyStructuredData(opts: {
   supabase: SupabaseClient;
@@ -148,6 +158,7 @@ export async function persistMonthlyStructuredData(opts: {
     const taskRows = tasks.map((task) => {
       const dueDate = analyseNu();
       dueDate.setDate(dueDate.getDate() + task.due_date_days);
+      const vast = task.due_date && /^\d{4}-\d{2}-\d{2}$/.test(task.due_date) ? task.due_date : null;
       const recommendationId = gekoppeld[task.recommendation_index] ?? null;
       if (recommendationId === null) zonderAanbeveling += 1;
       const ookVoor = task.ook_voor_recommendation_indexes
@@ -170,7 +181,7 @@ export async function persistMonthlyStructuredData(opts: {
         priority: task.priority,
         frequency: task.frequency,
         status: "open",
-        due_date: dueDate.toISOString().split("T")[0],
+        due_date: vast ?? dueDate.toISOString().split("T")[0],
       };
     });
     if (zonderAanbeveling > 0) {

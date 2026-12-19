@@ -205,7 +205,8 @@ console.log("11. kleine punten");
   check("11c tegenvoorbeeld: alleen een id blijft het id", R.productUitTekst("Sluit SKU vt-glas01 uit") === "vt-glas01");
   const rij = (campagne: string, ingreep: string): F.Actierij => ({ campagne, ingreep, waarom: "w", verwachtEffect: "e", risico: "r", wanneer: "nu", wie: "Bureau", bron: "stap 1", laag: "bijsturing", waaromNuZo: "", conflicten: [], bijSucces: "", bijMislukking: "" });
   const kv = F.klantversie({ samenvatting: ["- a"], acties: [rij("Een.example", "Eerste actie."), rij("Twee.example", `Zonder zinsgrens ${"x".repeat(400)}`), rij("Drie.example", "Derde actie.")], vragen: [] });
-  check("11d de nummering volgt de actietabel: actie 2 valt niet weg, 3 blijft 3", /1\. \*\*Een\.example\*\*/.test(kv) && /2\. \*\*Twee\.example\*\*: de ingreep staat volledig in de actietabel/.test(kv) && /3\. \*\*Drie\.example\*\*/.test(kv), kv);
+  // Jury maandrun 19 december 2026, punt 3: niet meer de terugvalzin "staat volledig in de actietabel", maar een eigen klantzin.
+  check("11d de nummering volgt de actietabel: actie 2 valt niet weg (met een eigen klantzin), 3 blijft 3", /1\. \*\*Een\.example\*\*/.test(kv) && /2\. \*\*Twee\.example\*\*: \S/.test(kv) && !/actietabel/.test(kv) && !/…/.test(kv) && /3\. \*\*Drie\.example\*\*/.test(kv), kv);
   const kop = readFileSync("lib/analysis/maand-v3/accountstand.ts", "utf8").slice(0, 3000);
   check("11e de kop van accountstand.ts verwijst niet naar een test die niet bestaat", !/__accountstand_test\.ts/.test(kop));
 }

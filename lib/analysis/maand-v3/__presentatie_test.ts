@@ -99,12 +99,14 @@ check("10: tegenvoorbeeld: een werkwijze met 'begin' of 'volgende' blijft 'nu'",
 check("10: een moment of voorwaarde blijft staan", ["na de piek, vanaf 2026-12-30", "Pas na de controle van de conversiemeting", "zodra de meetfix klaar is", "2026-12-15"].every((t) => alsMoment(t) === t));
 check("10: een diagnosenummer tussen haakjes gaat uit de klanttekst", zonderRegelcodes("recent zelf gewijzigd (D10): eerst die wijziging evalueren") === "recent zelf gewijzigd: eerst die wijziging evalueren", zonderRegelcodes("recent zelf gewijzigd (D10): eerst die wijziging evalueren"));
 check("10: 'structuurvenster' en 'klantfeit' in gewone taal", klantTekst("conversies over het structuurvenster (klantfeit: marge 30%)") === "conversies over het venster (opgave van de klant: marge 30%)", klantTekst("conversies over het structuurvenster (klantfeit: marge 30%)"));
-check("10: een stapsamenvatting zonder getal gaat eruit, met een getal blijft", (() => {
+// Jury maandrun 19 december 2026, punt 3: de indruk zonder getal komt er nog steeds niet in, maar de stap verdwijnt niet meer
+// (stap 7 en 8 vielen zo weg terwijl hun verhaal cijfers had): de kop blijft met de vaste zin.
+check("10: een stapsamenvatting zonder getal komt er niet in (de stap blijft met de vaste zin), met een getal blijft", (() => {
   const md = stapAlineas([
     { stepNumber: 8, stepName: "Creative", step_conclusion: "De advertenties kampen met slijtage en een lagere conversieratio." },
     { stepNumber: 9, stepName: "Doelgroepen", step_conclusion: "98,6% van de doelgroepkosten zit op één brede lijst." },
   ]);
-  return !/Stap 8/.test(md) && /Stap 9, Doelgroepen en regio's\.\*\* 98,6%/.test(md);
+  return !/slijtage/.test(md) && /Stap 8, Advertenties\.\*\* Geen vaststelling buiten de acties/.test(md) && /Stap 9, Doelgroepen en regio's\.\*\* 98,6%/.test(md);
 })());
 
 console.log(`presentatie: ${passed} geslaagd, ${failed} gefaald`);

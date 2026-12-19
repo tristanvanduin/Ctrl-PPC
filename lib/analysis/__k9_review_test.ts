@@ -101,7 +101,8 @@ if (haal) {
   check("een stap waarvan alles weg is, houdt zijn kop met de vaste stapzin", typeof STAPZIN === "string" && leeg.tekst.includes(`**Stap 2, Campagnes.** ${STAPZIN}`), leeg.tekst);
   check("en telt niet als modeltekst die overblijft", leeg.kernWeg === false && haal([BOVEN, "", "**Stap 2, Campagnes.** Een acute daling van 30%."].join("\n"), CTX).kernWeg === true);
   const zonderGetal = haal([BOVEN, "", "**Stap 2, Campagnes.** Er was een acute daling van 30%. De vraag bleef zwak.", "", "**Stap 4, Shopping.** Shopping haalde 30 conversies."].join("\n"), CTX);
-  check("wat er van een stapalinea overblijft zonder getal, gaat weg (de regel van stapAlineas)", !/Stap 2/.test(zonderGetal.tekst) && zonderGetal.tekst.includes("Shopping haalde 30 conversies."), zonderGetal.tekst);
+  // Jury maandrun 19 december 2026, punt 3: de indruk zonder getal gaat weg, de stap niet (kop met de vaste zin).
+  check("wat er van een stapalinea overblijft zonder getal, gaat weg (de regel van stapAlineas); de kop blijft met de vaste zin", !/De vraag bleef zwak/.test(zonderGetal.tekst) && zonderGetal.tekst.includes(`**Stap 2, Campagnes.** ${STAPZIN}`) && zonderGetal.tekst.includes("Shopping haalde 30 conversies."), zonderGetal.tekst);
 }
 
 console.log("\nPunt 6: K9 laat door wat de diagnosepoort draagt");
