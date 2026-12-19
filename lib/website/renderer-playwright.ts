@@ -17,12 +17,14 @@
 import { geregistreerdDomein } from "@/lib/kanaal-koppelen/domein";
 import { extractieConfig, extractieExpressie, alsPaginaFeiten, type ExtractieConfig } from "./extractie-dom";
 import { magOphalen, NIETS_TOEGESTAAN, SITE_AUDIT_UA } from "./robots";
-import { isTracker } from "./signalen";
+import { acceptLanguage, isTracker } from "./signalen";
 import { VIEWPORTS } from "./types";
 import { veiligAdres, type AdresOordeel } from "./veilig-adres";
 import type { Renderer, RenderUitkomst, RenderVerzoek } from "./renderer";
 import type { NietLeesbaarReden } from "./types";
 
+/** Zonder markt (geen valuta of landextensie bekend): Nederlands, zoals vóór 18 december 2026. */
+const STANDAARD_LOCALE = "nl-NL";
 const NAVIGATIE_MAX_MS = 20_000;
 /** Hoogstens zo lang voor het sluiten van een context: een vastgelopen pagina mag de run niet ophouden. */
 const SLUITEN_MAX_MS = 3_000;
@@ -161,7 +163,10 @@ export async function startPlaywrightRenderer(opties: PlaywrightOpties = {}): Pr
     try {
       context = await binnenTijd(browser.newContext({
         viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch, deviceScaleFactor: 1,
-        userAgent: SITE_AUDIT_UA, acceptDownloads: false, serviceWorkers: "block", locale: "nl-NL", javaScriptEnabled: true,
+        userAgent: SITE_AUDIT_UA, acceptDownloads: false, serviceWorkers: "block", locale: v.locale ?? STANDAARD_LOCALE, javaScriptEnabled: true,
+        // De markt van het account (jury 18 december 2026): met nl-NL toonde een Australische winkel een prijs in een andere
+        // valuta. De winkel kan het land ook op het IP-adres kiezen; #5 vergelijkt daarom alleen een bedrag dat bij de offer past.
+        extraHTTPHeaders: { "Accept-Language": acceptLanguage(v.locale ?? STANDAARD_LOCALE) },
       }), 10_000, "context openen");
     } catch (e) {
       return niet("renderer_onbeschikbaar", (e instanceof Error ? e.message : String(e)).slice(0, 160));

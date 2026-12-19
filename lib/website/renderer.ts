@@ -23,6 +23,8 @@ export interface RenderVerzoek {
   /** Alleen voor het beeldoordeel; de afbeelding blijft in het geheugen en wordt nooit opgeslagen. */
   schermafbeelding: boolean;
   deadlineMs: number;
+  /** De taal en het land waarmee de browser de site opent (locale en Accept-Language); zonder: nl-NL. */
+  locale?: string;
 }
 
 export type RenderUitkomst =

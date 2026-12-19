@@ -9,7 +9,7 @@
 //   - een eigen tijdbudget: wat niet past, wordt niet gemeten en staat in `beperking`.
 
 import { geregistreerdDomein } from "@/lib/kanaal-koppelen/domein";
-import { vasteControles, type PaginaMeting, type WebsiteMeting } from "./controles";
+import { isFeedProduct, vasteControles, type PaginaMeting, type WebsiteMeting } from "./controles";
 import { MAX_PAGINAS, isCategorie, isCategorieAdres, isOverslaanPad, isProduct, kandidaatPdp, kandidaatPlp, lageDomeinDekking, normaliseerUrl, type Startkeuze } from "./paginakeuze";
 import { MAX_CRAWL_DELAY_S, NIETS_TOEGESTAAN, type RobotsRegels } from "./robots";
 import type { Renderer, RenderUitkomst } from "./renderer";
@@ -54,6 +54,27 @@ export interface AuditUitkomst {
 }
 
 const standaardWacht = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** De tegels van meer pagina's als één lijst (eerst de PLP), voor de keuze van de PDP. */
+function samengevoegdeTegels(feiten: readonly PaginaFeiten[]): PaginaFeiten {
+  const links = feiten.flatMap((f) => f.tegels?.links ?? []);
+  const eerste = feiten[0];
+  return { ...eerste, tegels: { ...(eerste.tegels ?? { aantal: 0, metPrijs: 0, metAfbeelding: 0, eersteY: null, elementId: null }), links } };
+}
+
+/**
+ * De feedgegevens van het product dat bij de GEMETEN productpagina hoort (een van de top 3 op kosten), zodat #5 de prijs
+ * van de pagina tegen de feed van datzelfde product legt. Past geen enkel product, dan blijven de kenmerken zoals ze waren
+ * (nummer 1; isFeedProduct in #5 vergelijkt dan niet).
+ */
+export function kenmerkenVoorPdp(k: KlantKenmerken, m: WebsiteMeting): KlantKenmerken {
+  const pdp = m.paginas.find((p) => p.type === "pdp" && (p.feiten.desktop || p.feiten.mobiel));
+  const f = pdp?.feiten.desktop ?? pdp?.feiten.mobiel;
+  if (!f || !k.topProducten || k.topProducten.length === 0) return k;
+  const p = k.topProducten.find((x) => isFeedProduct(x.titel, f));
+  if (!p) return k;
+  return { ...k, feedTitel: p.titel, feedId: p.id, feedPrijs: p.prijs, feedValuta: p.valuta, feedPrijsProbleem: p.prijsProbleem };
+}
 
 /** Een oordeel "Niet beoordeeld" voor alle acht punten, met dezelfde reden. */
 export function allesNietBeoordeeld(reden: string): Record<WebsitePunt, WebsiteOordeel> {
@@ -119,6 +140,7 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
       const u: RenderUitkomst = await dep.renderer.render({
         url, viewport: vp, toegestaanDomein: domein, robots, robotsVoor: (origin) => robotsVoor(origin), schermafbeelding: beeldAan && type !== "concurrent",
         deadlineMs: Math.min(30_000, resterend() - 5_000),
+        ...(kenmerken.markt?.locale ? { locale: kenmerken.markt.locale } : {}),
       }).catch((e: unknown): RenderUitkomst => ({ status: "niet_leesbaar", url, viewport: vp, reden: "renderer_onbeschikbaar", detail: e instanceof Error ? e.message.slice(0, 160) : String(e).slice(0, 160) }));
       if (u.status === "gerenderd") {
         meting.feiten[vp] = u.feiten;
@@ -160,9 +182,14 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
         else gehad.add(kandidaat);
       }
     }
+    // De PDP: de tegel die het best past bij een van de producten met de meeste kosten (jury 18 december 2026: gemeten werd
+    // een fles van een paar euro kosten, omdat de tegel met twee gedeelde woorden met nummer 1 won). Tegels van de PLP en
+    // van de homepage tellen allebei.
     const plp = paginas.find((p) => p.type === "plp" && (p.feiten.desktop || p.feiten.mobiel));
-    if (kenmerken.webshop && !paginas.some((p) => p.type === "pdp") && plp && paginas.length < MAX_PAGINAS) {
-      const kandidaat = kandidaatPdp((plp.feiten.desktop ?? plp.feiten.mobiel)!, start.hoofddomein, invoer.duursteProduct);
+    const metTegels = [plp, paginas[0]].map((p) => p?.feiten.desktop ?? p?.feiten.mobiel).filter((f): f is PaginaFeiten => !!f?.tegels?.links.length);
+    if (kenmerken.webshop && !paginas.some((p) => p.type === "pdp") && metTegels.length > 0 && paginas.length < MAX_PAGINAS) {
+      const titels = (kenmerken.topProducten ?? []).map((p) => p.titel).filter(Boolean);
+      const kandidaat = kandidaatPdp(samengevoegdeTegels(metTegels), start.hoofddomein, titels.length > 0 ? titels : invoer.duursteProduct);
       if (kandidaat && !gehad.has(kandidaat)) voegToe(await renderPagina(kandidaat, "pdp", start.hoofddomein, beide));
     }
   }
@@ -186,7 +213,7 @@ export async function voerWebsiteAuditUit(invoer: AuditInvoer, dep: AuditAfhanke
   }
 
   const meting: WebsiteMeting = { paginas };
-  const vast = vasteControles(meting, kenmerken);
+  const vast = vasteControles(meting, kenmerkenVoorPdp(kenmerken, meting));
   const klantFeiten = paginas.filter((p) => p.type !== "plp").map((p) => p.feiten.desktop).filter((f): f is PaginaFeiten => !!f);
   let oordelen: Record<WebsitePunt, WebsiteOordeel> = { ...vast, 7: vergelijkUsps({ klant: klantFeiten, concurrenten, usps: vast[8] }) };
   let beeldoordeel: WebsiteAuditResultaat["beeldoordeel"] = "uit";

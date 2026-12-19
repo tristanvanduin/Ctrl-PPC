@@ -187,7 +187,8 @@ async function main() {
   const veelItems = { ...homeD, zoekveld: null, nav: { ...homeD.nav, topItems: 15 } };
   const navZonderMobiel = zie(controleerNavigatie(m(pagina("https://www.demo-winkel.example/", "home", veelItems, null)), shop));
   assert(navZonderMobiel.score === "voldoende" && (navZonderMobiel.opmerkingen ?? []).some((o) => /Mobiel niet gemeten/.test(o)), `#1 twee echte afwijkingen en mobiel niet geladen: Voldoende (${navZonderMobiel.score})`);
-  const plpElders = pagina("https://www.demo-winkel.example/verborgen-categorie", "plp", plpD, null);
+  // Het eindadres hoort bij de gemeten pagina: sinds 18 december 2026 telt ook het adres na een doorverwijzing (apex/www).
+  const plpElders = pagina("https://www.demo-winkel.example/verborgen-categorie", "plp", { ...plpD, url: "https://www.demo-winkel.example/verborgen-categorie", eindUrl: "https://www.demo-winkel.example/verborgen-categorie" }, null);
   const navPlpElders = zie(controleerNavigatie(m(pagina("https://www.demo-winkel.example/", "home", homeD, homeM), plpElders, pagina("https://www.demo-winkel.example/vijgenboom-120", "pdp", pdpD, null)), shop));
   assert(navPlpElders.score === "goed" && (navPlpElders.opmerkingen ?? []).some((o) => /klikdiepte/.test(o)), `#1 categoriepagina niet in het menu: kanttekening, geen afwijking (${navPlpElders.score})`);
   const plpZonderMobiel = zie(controleerPlp(m(pagina(`${D}/planten`, "plp", plpD, null)), shop));

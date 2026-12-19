@@ -1,13 +1,21 @@
 // Wat de website-analyse uit de database nodig heeft (alleen SELECTs, 0 Google-operaties): de eindadressen, de
 // kosten per landingspagina, het duurste Shopping-product met zijn feedprijs, de klantkenmerken (webshop, conversietype)
 // en de opgegeven website en concurrenten (klantfeiten van soort `website` en `concurrent`, migratie 144; zonder 144
-// bestaan die soorten niet en is de lijst leeg).
+// bestaan die soorten niet en is de lijst leeg). Sinds 18 december 2026 ook de kosten per apparaat (het scherm dat weegt
+// in #3 en #4), de valuta van het account (de markt waarin de renderer de site opent) en de drie producten met de meeste
+// kosten (de keuze van de PDP).
+//
+// Schaal (AGENTS.md): dit draait één keer per website-meting van één klant (hoogstens eens per 30 dagen per klant, via de
+// Second Opinion), met tien begrensde SELECTs (de twee nieuwe: hoogstens 200 apparaatrijen en 5 accountrijen). Bij 2000
+// accounts is dat gemiddeld ~67 metingen per dag, ~670 kleine query's: ver onder de grens van Supabase. Wat eerst knelt
+// is de renderer (één browser per meting, AUDIT_BUDGET_MS per meting), niet deze lezing.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afgeslotenMaandenTerugStart, alleRijen, laatsteAfgeslotenMaandStart } from "@/lib/analysis/db-veilig";
 import { kiesStartpaginas, type CampagneKostenRij, type CreatieKostenRij, type EindadresRij, type Startkeuze } from "./paginakeuze";
 import type { KlantKenmerken } from "./types";
 import { MAX_CONCURRENTEN } from "./usp-vergelijk";
+import { marktVan } from "./signalen";
 
 /** De klantfeiten die alleen de website-analyse leest; nooit op het feitenblad of in een prompt. */
 export const WEBSITE_KLANTFEIT_SOORTEN = ["website", "concurrent"] as const;
@@ -54,7 +62,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
   // advertenties: dat telde campagnes mee die al jaren gestopt zijn (jury 17 december 2026). Met 12 terug waren het er 14
   // (review 17 december 2026).
   const van13 = afgeslotenMaandenTerugStart(11);
-  const [feiten, eind, creaties13, campagnes13, producten, feed, acties, metadata] = await Promise.all([
+  const [feiten, eind, creaties13, campagnes13, producten, feed, acties, metadata, apparaten, account] = await Promise.all([
     leesWebsiteFeiten(supabase, clientId),
     alleRijen<EindadresRij>((a, b) => supabase.from("google_ads_ad_meta").select("final_url, status, campaign_name").eq("client_id", clientId).order("ad_id").range(a, b), "google_ads_ad_meta", { max: 20_000 }),
     alleRijen<CreatieKostenRij & { month: string }>((a, b) => supabase.from("ads_creative_performance").select("final_urls, cost, month, campaign_name").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_creative_performance", { max: 50_000 }),
@@ -63,6 +71,10 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
     supabase.from("ads_shopping_products").select("item_id, title, price, currency_code, issues").eq("client_id", clientId).limit(50_000),
     supabase.from("ads_conversion_actions").select("category, status").eq("client_id", clientId).limit(1000),
     supabase.from("ads_campaign_metadata").select("campaign_name, serving_status, primary_status").eq("client_id", clientId).limit(5000),
+    // De kosten per apparaat (accountniveau, de laatste drie afgesloten maanden): het scherm dat weegt in #3 en #4.
+    supabase.from("ads_device_performance_monthly").select("device, cost").eq("client_id", clientId).eq("level", "account").gte("month", van).lte("month", tot).limit(200),
+    // De valuta van het account: de markt waarin de renderer de site opent.
+    supabase.from("accounts").select("currency").eq("client_id", clientId).limit(5),
   ]);
   if (creaties13.afgekapt) console.warn(`[website] ${clientId}: creaties van 13 maanden afgekapt op 50.000 rijen; het hoofddomein rust op een deel`);
   const creaties = creaties13.rijen.filter((r) => String(r.month).slice(0, 10) >= van && String(r.month).slice(0, 10) <= tot);
@@ -80,9 +92,25 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
     const oud = kostenPerProduct.get(k) ?? { titel: p.product_title, kosten: 0 };
     kostenPerProduct.set(k, { titel: oud.titel ?? p.product_title, kosten: oud.kosten + (Number(p.cost) || 0) });
   }
-  const duurste = [...kostenPerProduct.entries()].sort((a, b) => b[1].kosten - a[1].kosten)[0];
+  const opKosten = [...kostenPerProduct.entries()].filter(([, v]) => v.kosten > 0).sort((a, b) => b[1].kosten - a[1].kosten || a[0].localeCompare(b[0]));
+  const duurste = opKosten[0];
   const feedRijen = (feed.error ? [] : (feed.data ?? [])) as Array<{ item_id: string; title: string | null; price: number | null; currency_code?: string | null; issues?: string | null }>;
-  const feedItem = duurste ? feedRijen.find((r) => r.item_id === duurste[0] || r.item_id?.toLowerCase() === duurste[0].toLowerCase()) : undefined;
+  const feedVan = (id: string) => feedRijen.find((r) => r.item_id === id || r.item_id?.toLowerCase() === id.toLowerCase());
+  const feedItem = duurste ? feedVan(duurste[0]) : undefined;
+  // De drie producten met de meeste kosten (jury 18 december 2026: de gemeten PDP hoort bij een van deze).
+  const topProducten = opKosten.slice(0, 3).map(([id, v]) => {
+    const r = feedVan(id);
+    return {
+      titel: r?.title ?? v.titel ?? "", id: r?.item_id ?? id, prijs: r?.price != null ? Number(r.price) : null,
+      valuta: r?.currency_code ? String(r.currency_code).toUpperCase() : null, prijsProbleem: /price/i.test(String(r?.issues ?? "")),
+    };
+  }).filter((p) => p.titel);
+  const apparaatRijen = (apparaten.error ? [] : apparaten.data ?? []) as Array<{ device: string | null; cost: number | null }>;
+  const kostenTotaal = apparaatRijen.reduce((t, r) => t + Math.max(0, Number(r.cost) || 0), 0);
+  const kostenVan = (device: string) => apparaatRijen.filter((r) => String(r.device ?? "").toUpperCase() === device).reduce((t, r) => t + Math.max(0, Number(r.cost) || 0), 0);
+  const kostenMobiel = kostenVan("MOBILE");
+  const kostenDesktop = kostenVan("DESKTOP");
+  const valuta = ((account.error ? [] : account.data ?? []) as Array<{ currency: string | null }>).map((r) => r.currency).find((c) => !!c) ?? feedItem?.currency_code ?? null;
 
   const categorieen = ((acties.error ? [] : acties.data ?? []) as Array<{ category: string | null; status: string | null }>)
     .filter((a) => String(a.status ?? "").toUpperCase() === "ENABLED").map((a) => String(a.category ?? "").toUpperCase());
@@ -101,6 +129,10 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
       feedTitel: feedItem?.title ?? null,
       feedId: feedItem?.item_id ?? null,
       feedPrijsProbleem: /price/i.test(String(feedItem?.issues ?? "")),
+      mobielAandeel: kostenTotaal > 0 ? Math.round((kostenMobiel / kostenTotaal) * 1000) / 1000 : null,
+      desktopAandeel: kostenTotaal > 0 ? Math.round((kostenDesktop / kostenTotaal) * 1000) / 1000 : null,
+      markt: marktVan({ valuta, domein: start.hoofddomein }),
+      ...(topProducten.length > 0 ? { topProducten } : {}),
     },
     duursteProduct: feedItem?.title ?? duurste?.[1].titel ?? null,
   };

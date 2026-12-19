@@ -157,6 +157,52 @@ dat de concurrent het niet biedt). Een viewport die niet laadde, is nooit een ge
 ("Mobiel niet gemeten (reden)") en houdt alleen "Goed" tegen. Een drempel wijzigen: eerst hier, dan in de code, en meten
 tegen de lat.
 
+### Bijgesteld na de jury van 18 december 2026
+
+- **Vouw en scherm (#3, #4).** Een knop telt alleen als boven de vouw als minstens de helft van zijn hoogte in beeld staat
+  (`echtBovenVouw`, `ZICHTBAAR_DEEL_MIN`). Het scherm met het grootste deel van de advertentiekosten weegt: het grootste van
+  mobiel en desktop (`mobielAandeel` en `desktopAandeel` uit `ads_device_performance_monthly`, de laatste drie afgesloten
+  maanden, tablet en tv bij geen van beide; `wegendScherm`), met het echte aandeel in de tekst. Zonder `desktopAandeel`
+  (oudere invoer) weegt mobiel boven 50% en heet de rest "desktop en tablet". #3 beoordeelt de POSITIE: een
+  knop onder de vouw op het wegende scherm is Onvoldoende als dat mobiel is (desktop pas voorbij 1,5 schermhoogte), met
+  wat er tussen de productprijs en de knop staat (keuzes, een upsellblok als "Complete your set", extra producten) en het
+  advies. #4 beoordeelt het BESTAAN en de DUIDELIJKHEID op het wegende scherm; een knop die daar niet boven de vouw staat
+  houdt alleen "Goed" tegen (Voldoende, met het advies van een vaste koopknop op mobiel). Beide citeren per viewport
+  dezelfde knop. Een accordeon- of tabknop is geen concurrerende actie, een tel- of mailto-link ook niet (een parallel
+  pad). Met een bekend kostenaandeel telt de vouw op beide schermen samen als één afwijking (desktop weegt en staat binnen
+  een halve schermhoogte onder de vouw: Voldoende, ook als de knop op mobiel ook onder de vouw staat); een knop onder de
+  vouw op het wegende mobiele scherm, of op mobiel pas na twee schermhoogtes, blijft ernstig.
+- **Vertrouwen buiten Nederland (#2).** Ratingzinnen in het Engels ("4.8 from 212 Google reviews", "Rated 4.9"),
+  telefoonnummers per land (`telefoonIn`: NL, Noord-Amerika, Australië, VK, +landcode; een nationaal nummer alleen met een
+  scheidingsteken in het nummer of direct na "bel", "tel", "phone" of "call", met +landcode ook aan elkaar),
+  BBB/accredited, Australian Made en B Corp als keurmerk in tekst ("bbb" in een bestandsnaam alleen als los woord; "A+ rated"
+  alleen is een energielabel), en de eerste ZICHTBARE tel-link (`telLink`; alle tel-links in `telLinks`, maar een verborgen
+  link is nooit contactbewijs). Een score of aantal van 0 ("0 reviews") is geen beoordeling.
+- **USP's (#8).** Een tekst met een kortingscode of einddatum is een promotie (`isPromotie`), geen USP; hij staat als
+  opmerking. Een weekdag, "middernacht" of "dit weekend" is alleen een einddatum naast een actiewoord (sale, korting, deal,
+  save, een percentage) en nooit in een reeks ("ma t/m vr"): "Vandaag besteld, morgen in huis (ma t/m vrijdag)" is een
+  belofte. Toonde de winkel een andere valuta dan die van het account, dan noemt een doorgestreepte prijs alleen het
+  percentage. Herkomst en een benoemd keurmerk zijn concreet. "Trusted by N" telt (klantvertrouwen), een doorgestreepte prijs
+  naast de prijs van het product zelf telt als korting, en korte beloften in een trust-, garantie- of voordelenblok tellen.
+  Een drempel voor gratis verzending onder 10% van de mediane productprijs (`VERZENDDREMPEL_ONDERSCHEID`) is geen
+  onderscheid. De afteller en "Live Chat" uit het menu tellen nog steeds niet.
+- **Markt en prijs (#5).** De renderer opent de site met de locale en Accept-Language van de markt van het account
+  (`marktVan`: landextensie van het domein, anders de valuta van het account). Met een bekende offer is alleen een bedrag
+  dat er gelijk aan is (ook naast een doorgestreepte prijs) prijsbewijs, met de valuta erbij; een ander bedrag, of een winkel
+  die de meting een andere valuta toonde dan die van het account (`weergaveValuta`, Shopify), is "Niet vastgesteld" met de
+  reden, niet "geen prijs". Staat er alleen ONDER de vouw een (afwijkend) bedrag, dan is het "de prijs staat niet boven de
+  vouw", met de afwijking erbij.
+- **Afbeeldingen (#5).** De productgalerij telt ook lui geladen beelden en verborgen dia's (`afbeeldingen.galerij`); minder
+  dan drie zonder getelde galerij is "Niet vastgesteld".
+- **Navigatie (#1).** Apex en www en een slash aan het eind zijn hetzelfde adres, ook het eindadres na een doorverwijzing.
+  Het hoofdmenu is de lijst met de meeste items, submenu's en categorielinks, niet een servicebalk met telefoon of
+  inloggen (een tel-, mailto-, account- of loginlink in een item van de lijst zelf kost punten, maar zet de lijst niet op 0);
+  het citaat is een item van dat menu (`menuItems`).
+- **Keuzes vóór de knop.** Een houder met meer keuzes (Shopify `variant-radios` met een fieldset per optie) telt elke keuze
+  apart.
+- **De PDP.** De tegel (op de PLP of de homepage) die sterk past (60% van de woorden) bij een van de drie producten met de
+  meeste kosten; anders de oude regel.
+
 ## Concurrenten en website-adres (migratie 144, GEDRAAID op 17 december 2026)
 
 `scripts/migrations/144_klantfeiten_website_concurrent.sql` voegt de klantfeiten `website` (sleutel "1") en `concurrent`
@@ -286,3 +332,9 @@ Bestaand risico, niet in deze bouw opgelost: `app/api/analysis/meta-creatives/ro
     eigenaar.
 15. Het websitevoorstel in Instellingen (`websiteVoorstel` in `concurrent-voorstellen.ts`) telt nog eindadressen, niet
     kosten: bij een account met veel oude advertenties naar andere domeinen geeft het geen voorstel.
+16. De markt van de meting (jury 18 december 2026): de locale is een hint; een winkel met landinstellingen (Shopify Markets)
+    kiest het land vaak op het IP-adres van de meting. Naspel 19 december: een Australische winkel toonde de meting USD.
+    #5 zegt dat nu ("Niet vastgesteld"), maar de prijs in de markt van het account meten vraagt een meting vanuit dat land
+    of een landkeuze van de winkel (cookie of adres); niet gebouwd.
+17. De PDP op kosten: zonder productadres in de data (de feed heeft geen link) kiest de meting een TEGEL die bij de top 3
+    past. Staat geen van de drie op de gemeten PLP of de homepage, dan blijft de oude regel.
