@@ -318,6 +318,29 @@ export const DREMPELS = {
   kansMinVerkopen: 30,
   /** Een kans op een campagne die de eigenaar in de laatste zoveel dagen wijzigde, draait die wijziging niet terug. */
   kansWijzigingDagen: 14,
+
+  // Jury maandrun 18 december 2026 (punten 4, 6 en 7 van het overkoepelende plan): budget en rendement, de meting uit de
+  // tellingen. Herkomst in HERKOMST.
+  /** Marginaal rendement: pas als de kosten van de focusmaand zoveel procent boven die van de maand ervoor liggen. */
+  marginaalMinKostenStijging: 50,
+  /** Budgetplafond: de kosten van de focusmaand zijn minstens zoveel procent van dagbudget maal dagen. */
+  budgetplafondMinBenutting: 95,
+  /** Een campagne in de top drie op verkopen die meer dan zoveel procent op budget verliest, is nooit "geen kans". */
+  budgetTopVerliesMin: 50,
+  /** Een (import)actie telt als verkoopactie (drager) vanaf zoveel procent van de waarde. */
+  verkoopDragerMinAandeel: 5,
+  /** De waarde is schoon als minstens zoveel procent uit aankoopacties komt (de telling mag dan vervuild zijn). */
+  aankoopWaardeMinAandeel: 95,
+  /** Niet-aankoopacties met minstens zoveel procent van de kolom Conversies maken de telling "gemengd" (oranje). */
+  aankoopTellingVervuildMin: 20,
+  /** Waardebieden zonder doel: een campagne met minstens zoveel procent van de kosten van de focusmaand. */
+  waardebiedenZonderDoelMinAandeel: 15,
+  /** Herstructurering: een nieuwe campagne start hooguit zoveel maanden voor of na de laatste maand van een gestopte. */
+  herstructureringMaanden: 2,
+  /** ... en de nieuwe campagnes dragen meer dan zoveel procent van de kosten van dat type in de focusmaand. */
+  herstructureringNieuwMinAandeel: 50,
+  /** Eén type: een type met minstens zoveel procent van de kosten; dan ontleedt de mix per campagne, niet per type. */
+  mixEenTypeKostenAandeel: 95,
 } as const;
 
 /**
@@ -430,6 +453,16 @@ export const HERKOMST: Record<keyof typeof DREMPELS, string> = {
   weekPiekMinAandeel: "eigen afleiding: een hele week is ongeveer een kwart van de maand; 40% is anderhalf keer zijn deel, en bij een lager aandeel is er geen week die eruit springt",
   kansMinVerkopen: "specialist 8c (30 conversies per maand is de standaardlat voor slim bieden); daaronder is een omzetbedrag per kans schijnprecisie (jury maandrun 11 december 2026)",
   kansWijzigingDagen: "eigen afleiding: dezelfde 14 dagen als de regel van de actiepoort voor recente wijzigingen (geen actie tegen een wijziging van de laatste twee weken; leerfase slim bieden ~1-2 weken)",
+  marginaalMinKostenStijging: "eigen afleiding: pas bij anderhalf keer de kosten van de maand ervoor is de extra uitgave groot genoeg om haar eigen rendement te lezen (jury maandrun 18 december 2026, punt 4)",
+  budgetplafondMinBenutting: "eigen afleiding: Google mag op een dag tot twee keer het dagbudget uitgeven maar niet meer dan dagbudget maal dagen per maand (https://support.google.com/google-ads/answer/2375423); op 95% of meer is het budget de grens",
+  budgetTopVerliesMin: "eigen afleiding: meer dan de helft van de vertoningen op budget kwijt is de hoofdzaak van die campagne, niet een signaal (jury maandrun 18 december 2026, punt 4)",
+  verkoopDragerMinAandeel: "eigen afleiding: een actie met minder dan 5% van de importwaarde draagt geen verkopen (jury maandrun 18 december 2026: een telefoonimport met een verwaarloosbaar deel van de importwaarde heette een verkoop)",
+  aankoopWaardeMinAandeel: "eigen afleiding: bij 95% of meer uit aankoopacties verschuift de rest de ROAS met hooguit 5%, minder dan de spreiding tussen twee maanden",
+  aankoopTellingVervuildMin: "eigen afleiding: een vijfde van de kolom Conversies uit acties die geen aankoop zijn, verschuift de kosten per conversie meer dan de gewone maandruis",
+  waardebiedenZonderDoelMinAandeel: "eigen afleiding: vanaf 15% van de kosten weegt één campagne zonder doel zichtbaar op het rendement van het account (jury maandrun 18 december 2026, punt 4)",
+  herstructureringMaanden: "eigen afleiding: 60 dagen tussen stoppen en starten, op maandcijfers twee maanden (jury maandrun 18 december 2026, punt 7)",
+  herstructureringNieuwMinAandeel: "eigen afleiding: een meerderheid van de kosten in nieuwe campagnes maakt de vergelijking per type een vergelijking tussen verschillende campagnes",
+  mixEenTypeKostenAandeel: "eigen afleiding: bij 95% of meer van de kosten in één type is \"zit in dat type\" een tautologie; dan zegt alleen de ontleding per campagne iets",
 };
 
 /**

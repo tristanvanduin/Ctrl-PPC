@@ -516,6 +516,21 @@ export function normaliseerDoelVeld(f: Finding): Finding {
   return { ...f, target_value: f.previous_value, previous_value: null };
 }
 
+/** De maatstaven die een doel zijn (van de klant of een prognose), geen eerdere meting of benchmark. */
+const DOEL_MAATSTAVEN: ReadonlySet<BenchmarkType> = new Set<BenchmarkType>(["monthly_target", "pace_target", "annual_goal"]);
+const VOLUMEMETRIEK = /\b(?:conversi|conversion|omzet|revenue|leads?\b|verkopen|sales|orders?\b|aankopen)/i;
+
+/**
+ * Jury maandrun 18 december 2026, punt 6: zonder doel van de klant (client_targets leeg) is een "maanddoel" een prognose, geen
+ * doel. Dan geen maatstaf "maanddoel", "benodigd tempo" of "jaardoel" in de opslag (target_value en benchmark_type leeg), en
+ * geen KRITIEK op een volume tegen die prognose (hoogstens hoog). Met een doel van de klant ongewijzigd. Puur.
+ */
+export function zonderDoelZonderKlantdoel(f: Finding, klantdoelIngesteld: boolean): Finding {
+  if (klantdoelIngesteld || !f.benchmark_type || !DOEL_MAATSTAVEN.has(f.benchmark_type)) return f;
+  const volume = VOLUMEMETRIEK.test(String(f.metric ?? ""));
+  return { ...f, benchmark_type: null, target_value: null, severity: f.severity === "critical" && volume ? "high" : f.severity };
+}
+
 /**
  * Parse and validate findings from LLM output (step 7).
  * Returns validated findings array or error details.

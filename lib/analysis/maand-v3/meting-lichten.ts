@@ -152,11 +152,14 @@ export function waardeLicht(reeks: readonly WaardeMaand[]): WaardeLicht {
  * De twee lichten samen. Vraag 2 (C): W hoogstens oranje zolang de conversieacties niet bekend zijn. W is nooit beter
  * dan T bij een rode telling: de waarde is waarde gedeeld door telling (beslisboom meting, M15).
  */
-export function stelLichtenSamen(v: { tel: Licht; waarde: Licht; actiesBekend: boolean; waardeTelt: boolean }): MeetLichten {
+export function stelLichtenSamen(v: { tel: Licht; waarde: Licht; actiesBekend: boolean; waardeTelt: boolean; waardeSchoon?: boolean }): MeetLichten {
   let waarde = v.waarde;
   if (!v.actiesBekend && waarde === "groen") waarde = "oranje";
-  if (v.tel === "rood") waarde = "rood";
-  return { telling: v.tel, waarde, waardeTelt: v.waardeTelt, actiesBekend: v.actiesBekend };
+  // Jury maandrun 18 december 2026, punt 6: komt de waarde schoon uit aankoopacties, dan is de ROAS waarde gedeeld door
+  // KOSTEN en hangt hij niet aan de telling; een rode telling maakt de waarde dan niet rood (wel per conversie, en dat
+  // verbiedt geen_conversieoordeel al). Zonder schone waarde: M15 zoals het was.
+  if (v.tel === "rood" && !v.waardeSchoon) waarde = "rood";
+  return { telling: v.tel, waarde, waardeTelt: v.waardeTelt, actiesBekend: v.actiesBekend, ...(v.waardeSchoon ? { waardeSchoon: true } : {}) };
 }
 
 /** De uitkomst van de meetdiagnose: het slechtste van de lichten die tellen (T altijd, W alleen als waardeTelt). */
@@ -178,7 +181,10 @@ export function uitkomstUitLichten(l: MeetLichten): DiagnoseUitkomst {
 export function meetgevolgen(l: MeetLichten): { verboden: PoortRegelId[]; verplicht: PoortRegelId[] } {
   const verboden: PoortRegelId[] = [];
   const verplicht: PoortRegelId[] = [];
-  if (l.telling === "rood") verboden.push("geen_conversieoordeel", "geen_roas_advies", "geen_waardebieden_advies", "geen_budget_weg_op_lage_roas");
+  // Een rode telling met een SCHONE waarde (punt 6 van de jury van 18 december 2026): geen oordeel op de kolom Conversies,
+  // wel op de ROAS (waarde gedeeld door kosten); de verboden op de waarde volgen dan het licht W zoals bij een goede telling.
+  if (l.telling === "rood" && !(l.waardeSchoon && l.waarde !== "rood")) verboden.push("geen_conversieoordeel", "geen_roas_advies", "geen_waardebieden_advies", "geen_budget_weg_op_lage_roas");
+  else if (l.telling === "rood") verboden.push("geen_conversieoordeel", ...(l.waarde !== "groen" ? ["geen_roas_per_maand", "geen_waardebieden_advies", "geen_budget_weg_op_lage_roas"] as const : []));
   else if (l.waarde !== "groen") verboden.push("geen_roas_per_maand", "geen_waardebieden_advies", "geen_budget_weg_op_lage_roas");
   if (uitkomstUitLichten(l) === "rood") {
     verboden.push("geen_samenvoegen_zonder_voorwaarde");

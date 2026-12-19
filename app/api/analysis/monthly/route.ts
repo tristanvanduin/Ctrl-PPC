@@ -37,6 +37,7 @@ import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantForm
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
+import { campagneMaandenUitRijen, herstructureringen, isOmgebouwd } from "@/lib/analysis/maand-v3/detectoren-rendement";
 import { eigenWijzigingen, negatievenNaFocus } from "@/lib/analysis/maand-v3/recente-wijzigingen";
 import { productKostenUit } from "@/lib/analysis/maand-aanbevelingen";
 import { geenSchaalkansUit, margeVoorKansen } from "@/lib/analysis/maand-v3/kansen";
@@ -2568,6 +2569,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       // C6: het aandeel per conversieactie; C5: de custom labels over ALLE productrijen (laadProductLabels), niet de
       // 300 duurste die stap 6 krijgt (review C-c, punt 6).
       conversieactieMaanden: conversieRes.maanden ?? undefined,
+      // Jury maandrun 18 december 2026, punt 6: de aankopen uit de categorieën (aankoopfeiten).
+      conversieactieCategorieen: conversieRes.acties ?? null,
       // Ronde 3: de hele weken van de focusmaand als niveau "week" (weekverdeling.ts), zodat de poort weekgetallen kent.
       weken: weeklyData as Record<string, unknown>[],
       weekCampagnes: weekPerCampagne,
@@ -4131,7 +4134,9 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Het vaste format bovenaan (blok B2, lib/analysis/maand-v3/format.ts): samenvatting van hooguit
     // tien regels uit code, 3 tot 5 acties met campagne, ingreep, waarom, effect, risico en wanneer,
     // de vragen, wat we niet zagen en de diagnoses; de stappen als bijlage eronder.
-    const cijferregels = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: [], stappenZonderData: legeStappen, valuta })
+    // Jury maandrun 18 december 2026, punt 7: een omgebouwd campagnetype heet in de kopregel "omgebouwd", niet "daling in TYPE".
+    const omgebouwd = herstructureringen(campagneMaandenUitRijen(campaignData as Record<string, unknown>[]), analysisMonth).filter(isOmgebouwd);
+    const cijferregels = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: [], stappenZonderData: legeStappen, valuta, omgebouwd })
       .split("\n").filter((r) => r.startsWith("- "));
     const onbesproken = onbesprokenVerliesposten(diagnoses, parsedSteps);
     const actieKeuze = kiesActies({ aanbevelingen: structured.final_sop.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken });
@@ -4530,7 +4535,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
 
     const opslag = await persistMonthlyStructuredData({
       supabase, clientId, analysisId, sopType: adapter.sopTypeKey, analysisDate,
-      curatedFindings, structured,
+      curatedFindings, structured, klantdoelIngesteld: targetsIngesteld,
     });
     if (!opslag.ok) {
       return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag });

@@ -59,6 +59,7 @@ import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
 import { diagnoseVoorLaag, legLangsEigenRegels } from "./actieregels";
 import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
 import { GOOGLE_KLANT_ID_BRON } from "@/lib/tenancy/google-klant-id";
+import { AFSCHALEN } from "./detectoren-rendement";
 
 export const ACTIES_KOP = "## Acties";
 export const VRAGEN_KOP = "## Vragen aan de klant";
@@ -213,6 +214,8 @@ export function kiesActies(opts: {
   const afspraken = opts.diagnoses.flatMap((d) => d.afspraken ?? []);
   // A-13: campagnes met budgetverlies maar zonder kans om op te schalen (de diagnose "geen kans").
   const geenKans = opts.diagnoses.filter((d) => d.detector === "budget" && d.regel === "A-13" && d.uitkomst === "groen").flatMap((d) => d.campagnes ?? []);
+  // BP-01: de campagnes op het budgetplafond.
+  const plafond = opts.diagnoses.filter((d) => d.regel === "BP-01").flatMap((d) => d.campagnes ?? []);
   const geenRoas = metingRood || verboden.has("geen_roas_advies") || verboden.has("geen_roas_per_maand") || verboden.has("geen_roas_als_rendement");
   // De lat per campagne (biedlat.ts) en de meetlichten; de piek uit de seizoensdiagnose (A-11).
   const bieden = opts.diagnoses.find((d) => d.detector === "bieden");
@@ -227,6 +230,13 @@ export function kiesActies(opts: {
     // C10: een verboden actie, ook als ze niet door de actiepoort van de stapacties ging (oude opbouw).
     const verbod = verbodenActie(a.handeling, { metingRood, afspraken, object: a.object, lageRoasGeenBewijs: verboden.has("geen_budget_weg_op_lage_roas"), campagneNamen });
     if (verbod) { weg(`verboden actie (${verbod.regel})`); geweigerd.push({ actie: a.handeling, object: a.object, regel: verbod.regel, reden: verbod.reden }); continue; }
+    // Jury maandrun 18 december 2026, punt 4 (BP-01): het budget is de grens en het rendement ligt boven break-even; dan geen
+    // "beperk verdere schaal" of budgetverlaging op een campagne op het plafond of op het hele account.
+    if (verboden.has("geen_afschalen_op_budgetplafond") && AFSCHALEN.test(a.handeling) && (plafond.some((c) => gelijk(c, a.object)) || !campagneNamen.some((c) => gelijk(c, a.object)))) {
+      weg("afschalen terwijl het budget de grens is en het rendement boven break-even ligt (BP-01: geen_afschalen_op_budgetplafond)");
+      geweigerd.push({ actie: a.handeling, object: a.object, regel: "BP-01", reden: "Het budget is de grens (de campagnes gaven hun hele dagbudget uit) en het rendement ligt boven break-even: afschalen kost rendabele verkopen." });
+      continue;
+    }
     if (geenRoas && WAARDEBIEDEN.test(a.handeling)) { weg(metingRood ? "waardebieden terwijl de meting rood is (A-01)" : "waardebieden terwijl ROAS hier geen rendement is (L-01)"); continue; }
     // Het verbod zelf, niet alleen via de rode meting: een diagnose die het zet, wordt ook gehoord als de
     // meting groen is (review C-c, punt 2).
@@ -781,7 +791,7 @@ export function actiesUitgewerkt(rijen: readonly Actierij[], vragen: readonly st
  * budget, wijzigingen, de orderwaarde naast de CPA (C7), de opbouw van remarketing (C3), naam tegen
  * inhoud (C13), wat ontbreekt (PMax) en als laatste de uitsluitingen (C4: opruimwerk, een bijzaak).
  */
-const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "bieden", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "afspraken", "orderwaarde", "productdata", "remarketing", "overlap", "pmax", "uitsluitingen"];
+const VOLGORDE: Diagnose["detector"][] = ["meting", "rendement", "structuur", "bieden", "verlies", "mix", "breuk", "aanbod", "seizoen", "budget", "wijzigingen", "afspraken", "orderwaarde", "productdata", "remarketing", "overlap", "pmax", "uitsluitingen"];
 
 /**
  * C14: welke detectoren een hoofddiagnose mogen geven, in volgorde (de meting eerst, dan de
@@ -790,7 +800,9 @@ const VOLGORDE: Diagnose["detector"][] = ["meting", "structuur", "bieden", "verl
  * detector hem rood maakt. Het accounttype, het seizoen, de mix, budget en wijzigingen ook niet: die
  * beschrijven of verklaren, ze zijn geen probleem op zich.
  */
-export const HOOFD_DETECTOREN: readonly Diagnose["detector"][] = ["meting", "structuur", "verlies", "breuk", "aanbod"];
+// Jury maandrun 18 december 2026, punt 4: het rendement van een opschaling onder break-even (MR-01, detector "rendement") is
+// een hoofdzaak: de grootste geldstroom van de maand, direct na de meting.
+export const HOOFD_DETECTOREN: readonly Diagnose["detector"][] = ["meting", "rendement", "structuur", "verlies", "breuk", "aanbod"];
 
 /**
  * Bij een rode meting is alleen de structuur een tweede hoofddiagnose (lessen C14: "bij meting rood en
@@ -800,7 +812,7 @@ export const HOOFD_DETECTOREN: readonly Diagnose["detector"][] = ["meting", "str
  * Open: de specialist sprak zich niet uit over een ingestort aanbod naast een kapotte meting; dat
  * staat nu als gewone regel, niet als tweede hoofddiagnose.
  */
-const NAAST_RODE_METING: readonly Diagnose["detector"][] = ["structuur"];
+const NAAST_RODE_METING: readonly Diagnose["detector"][] = ["structuur", "rendement"];
 
 /**
  * De hoofddiagnoses: de rode detectoren uit HOOFD_DETECTOREN, in die volgorde, hooguit twee. Bij een
@@ -813,7 +825,7 @@ export function hoofddiagnoses(diagnoses: readonly Diagnose[]): Diagnose["detect
 }
 
 /** De regels "wat speelt" voor de samenvatting: de hoofddiagnoses eerst, dan wat rood of oranje is, plus de schommeling en de mix. */
-export function speeltRegels(diagnoses: readonly Diagnose[], onbesproken: readonly string[], max: number): string[] {
+export function speeltRegels(diagnoses: readonly Diagnose[], onbesproken: readonly string[], max: number, render: (t: string) => string = (t) => t): string[] {
   // Een groene "schommeling binnen de spreiding" naast een rode meting of een ingestort aanbod leest als "niets aan de
   // hand" (jury maandrun 11 december 2026, verbeterpunt 6): dan staat hij alleen in de bijlage.
   const roodElders = diagnoses.some((d) => (d.detector === "meting" || d.detector === "aanbod") && d.uitkomst === "rood");
@@ -839,7 +851,9 @@ export function speeltRegels(diagnoses: readonly Diagnose[], onbesproken: readon
     }
     for (const d of [...lijst].sort((a, b) => ERNST[a.uitkomst] - ERNST[b.uitkomst])) {
       // Alleen de rode diagnose van een hoofddetector krijgt het voorvoegsel.
-      const tekst = `${d.label}${d.campagnes && d.campagnes.length > 0 ? ` (${d.campagnes.slice(0, 3).join(", ")})` : ""}.`;
+      // De kern (jury 18 december 2026, punt 4): de getallen achter het label, ingevuld (render), zodat "marginale ROAS ... tegen
+      // break-even ..." in de samenvatting staat terwijl het label zonder getallen blijft.
+      const tekst = `${d.label}${d.kern ? `: ${render(d.kern)}` : ""}${d.campagnes && d.campagnes.length > 0 ? ` (${d.campagnes.slice(0, 3).join(", ")})` : ""}.`;
       regels.push(d.uitkomst === "rood" ? regel(detector, tekst) : `- ${tekst.charAt(0).toUpperCase()}${tekst.slice(1)}`);
     }
   }
@@ -886,8 +900,12 @@ const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
   geen_slim_bieden_zonder_volume: "Niet overstappen op slim bieden met een doel (Doel-CPA, Doel-ROAS) bij campagnes onder vijftien conversies per maand; tussen vijftien en dertig kan het, met risico (dertig is veilig). Max. conversies zonder doel alleen als het hele account dertig per maand haalt op dezelfde acties (A-06).",
   geen_handmatig_verouderd: "Handmatige CPC niet afdoen als verouderd: met zo weinig conversies per campagne is handmatig bieden verdedigbaar (A-06, L-03).",
   // C7 (8b): de band is afgeleid uit de gemiddelde productprijs en een marge, geen doel; binnen de band is "te hoog" niet waar.
+  geen_afschalen_op_budgetplafond: "Niet afschalen of \"de schaal beperken\": het budget is de grens (de campagnes gaven hun hele dagbudget uit) en het rendement ligt boven break-even (BP-01).",
   geen_cpa_te_hoog_binnen_band: "De kosten per order niet \"te hoog\" noemen: ze liggen binnen de CPA-bandbreedte die uit de gemiddelde productprijs en de marge volgt (afgeleid, geen doel).",
 };
+
+/** geen_roas_advies als de waarde zelf uit verkopen komt: het verbod gaat over de kolom Conversies, niet over de waarde. */
+export const GEEN_ROAS_OP_KOLOM = "Geen ROAS-doel en geen advies op de ROAS per conversie uit de kolom Conversies: die telt nu meer dan verkopen. De ROAS op verkopen (bij de kansen) is wel bruikbaar (A-01).";
 
 /**
  * "Wat we nu bewust niet doen" uit de verboden van de diagnoses (ontwerp 5.2), in een vaste volgorde,
@@ -895,6 +913,9 @@ const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
  */
 export function nietDoenRegels(diagnoses: readonly Diagnose[], geweigerd: readonly GeweigerdeActie[] = []): string[] {
   const verboden = new Set(diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden));
+  // Jury maandrun 18 december 2026, punt 6: één waarheid over de ROAS. Komt de waarde uit verkopen of aankopen, dan zegt "bewust
+  // niet" niet dat de waarde "geen bruikbare stuurmaat" is terwijl de meetdiagnose haar bruikbaar noemt.
+  const waardeUitVerkopen = diagnoses.some((d) => d.detector === "meting" && (!!d.waardeUitVerkopenSinds || !!d.waardeUitAankopen));
   const gezien = new Set<string>();
   const acties = geweigerd.filter((g) => {
     const sleutel = g.actie.trim().toLowerCase();
@@ -911,7 +932,7 @@ export function nietDoenRegels(diagnoses: readonly Diagnose[], geweigerd: readon
   return [
     ...afspraken,
     ...acties.slice(0, 5).map((g) => `- Voorgesteld, maar niet gedaan: "${kort(g.actie, 120)}"${g.object ? ` (${g.object})` : ""}. ${g.reden}`),
-    ...(Object.keys(NIET_DOEN) as PoortRegelId[]).filter((r) => verboden.has(r)).map((r) => `- ${NIET_DOEN[r]}`),
+    ...(Object.keys(NIET_DOEN) as PoortRegelId[]).filter((r) => verboden.has(r)).map((r) => `- ${r === "geen_roas_advies" && waardeUitVerkopen ? GEEN_ROAS_OP_KOLOM : NIET_DOEN[r]}`),
   ];
 }
 
@@ -938,11 +959,28 @@ export function bronstatusRegel(blad: FeitenBlad): string {
 // Besluit eigenaar (13 december 2026): het AANTAL conversies blijft altijd staan, ook bij een kapotte telling; bij een
 // waardegat verdwijnen alleen de conversiewaarde en de ROAS.
 const ROAS_REGEL = /^-\s*ROAS\b/i;
-const ROAS_DEEL = /,\s*ROAS\s+(?:n\.v\.t(?:\.(?=\.))?|[-\d.,]*\d)/gi;
-const WAARDE_DEEL = /,\s*conversiewaarde\s+(?:[^\d\s,]+\s?)?(?:n\.v\.t|\d(?:[\d.]*\d)?(?:,\d+)?)/gi;
+// "%?" en "+": de kopregel tegen vorig jaar noemt ROAS en conversiewaarde als verandering ("ROAS -29,6%", "conversiewaarde
+// +8,7%"; jury maandrun 18 december 2026, punt 7); zonder bleef er een los "%" staan.
+const ROAS_DEEL = /,\s*ROAS\s+(?:n\.v\.t(?:\.(?=[.,]))?|[-+]?[\d.,]*\d%?)/gi;
+const WAARDE_DEEL = /,\s*conversiewaarde\s+(?:[^\d\s,]+\s?)?(?:n\.v\.t(?:\.(?=[.,]))?|\d(?:[\d.]*\d)?(?:,\d+)?%?)/gi;
 /** Waarde en ROAS zijn geen stuurmaat: bij een rode meting, een rode telling, of een waarde die niet groen is en telt. */
 export function waardeVerborgen(metingRood: boolean, lichten?: MeetLichten | null): boolean {
+  // Jury maandrun 18 december 2026, punt 6: een schone waarde (vrijwel helemaal uit aankoopacties) met een groen licht W is
+  // een stuurmaat, ook naast een rode of gemengde telling: de ROAS is waarde gedeeld door kosten.
+  if (lichten?.waardeSchoon && lichten.waarde === "groen") return false;
   return metingRood || lichten?.telling === "rood" || !!(lichten && lichten.waarde !== "groen" && lichten.waardeTelt);
+}
+
+/**
+ * De regel met de aankopen (jury maandrun 18 december 2026, punt 6: de aankopen en de ROAS op aankopen in de samenvatting) als de
+ * waarde schoon uit aankoopacties komt; null anders. Kale waarden van het blad ({id:waarde}).
+ */
+export function aankoopRegel(meting: Diagnose | undefined, blad: FeitenBlad): string | null {
+  const a = meting?.waardeUitAankopen;
+  if (!a) return null;
+  const w = (id: string | null) => (id ? vulVerwijzingenIn(`{${id}:waarde}`, blad).tekst : null);
+  const delen = [`aankopen ${w(a.aankopen)}`, `aankoopwaarde ${w(a.waarde)}`, a.roas ? `ROAS op aankopen ${w(a.roas)}` : "", a.cpa ? `kosten per aankoop ${w(a.cpa)}` : ""].filter(Boolean);
+  return `- Op aankopen (${w(a.aandeelWaarde)} van de conversiewaarde): ${delen.join(", ")}${a.vervuilers.length > 0 ? `; de kolom Conversies telt daarnaast ${a.vervuilers.slice(0, 2).map((x) => `"${x}"`).join(" en ")}` : ""}.`;
 }
 export function cijferregelsVoorMeting(regels: readonly string[], metingRood: boolean, lichten?: MeetLichten | null): string[] {
   if (!waardeVerborgen(metingRood, lichten)) return [...regels];
@@ -1127,14 +1165,15 @@ export function renderKlantFormat(invoer: KlantFormatInvoer): string {
     // Jury 17 december, fout e: de waarde zelf is bruikbaar (vrijwel helemaal verkopen); alleen per conversie niet.
     ? `- Conversiewaarde en ROAS per conversie staan hier bewust niet: de kolom Conversies mengt leads en verkopen. De waarde zelf komt sinds ${maandTekst(metingDiag.waardeUitVerkopenSinds)} vrijwel helemaal uit verkopen: de ROAS op verkopen staat bij de kansen.`
     : waardeRegel && hoofd[0] === "meting" ? "- Conversiewaarde en ROAS staan hier bewust niet: ze zijn nu niet te vertrouwen (zie de hoofddiagnose)." : waardeRegel;
-  const cijfers = [...kiesCijferregels(metJaar(metTelKanttekening(cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu), kanttekening)), 2), ...(waardeKort ? [waardeKort] : [])];
+  const aankopen = aankoopRegel(metingDiag, invoer.blad);
+  const cijfers = [...kiesCijferregels(metJaar(metTelKanttekening(cijferregelsVoorMeting(invoer.cijferregels, metingRood, lichtenNu), kanttekening)), 2), ...(aankopen ? [aankopen] : waardeKort ? [waardeKort] : [])];
   // De klantversie (jury 12 december, punt 10): hoogstens MAX_KLANT_SAMENVATTING regels, met hoogstens één aanname; de
   // rest van de aannames staat onder "Wat we niet konden zien", de rest van wat speelt in de bijlage (de diagnoses).
   const aanname = aannames.slice(0, 1);
   const ruimte = Math.max(0, MAX_KLANT_SAMENVATTING - cijfers.length - aanname.length);
   const samenvatting = [
     "## Samenvatting", "",
-    ...[...cijfers, ...speeltRegels(invoer.diagnoses, invoer.onbesprokenVerliesposten, ruimte), ...aanname].slice(0, MAX_KLANT_SAMENVATTING),
+    ...[...cijfers, ...speeltRegels(invoer.diagnoses, invoer.onbesprokenVerliesposten, ruimte, (t) => vulVerwijzingenIn(t, invoer.blad).tekst), ...aanname].slice(0, MAX_KLANT_SAMENVATTING),
   ];
   const nietDoenAlle = nietDoenRegels(invoer.diagnoses, [...invoer.acties.geweigerd, ...(invoer.geweigerdeActies ?? [])]);
   // Hoogstens MAX_NIET_DOEN in de klanttekst (afspraken eerst, dan de verboden); de rest in de bijlage (punt 10).

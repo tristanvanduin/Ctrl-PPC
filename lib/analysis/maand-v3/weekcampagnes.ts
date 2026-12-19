@@ -38,9 +38,10 @@ export const OVERIGE = "overige campagnes";
 const n = (v: unknown): number => { const x = typeof v === "number" ? v : Number(v); return Number.isFinite(x) ? x : 0; };
 const s = (v: unknown): string => (v === null || v === undefined ? "" : String(v)).trim();
 
-interface Som { kosten: number; klikken: number; conversies: number }
-const nul = (): Som => ({ kosten: 0, klikken: 0, conversies: 0 });
-const plus = (a: Som, r: Rij) => { a.kosten += n(r.cost); a.klikken += n(r.clicks); a.conversies += n(r.conversions); };
+/** De waarde staat er alleen voor de ROAS per week (diagnose-feiten.ts, weekRoasFeiten); de weektabel zelf toont hem niet. */
+interface Som { kosten: number; klikken: number; conversies: number; waarde: number }
+const nul = (): Som => ({ kosten: 0, klikken: 0, conversies: 0, waarde: 0 });
+const plus = (a: Som, r: Rij) => { a.kosten += n(r.cost); a.klikken += n(r.clicks); a.conversies += n(r.conversions); a.waarde += n(r.conversions_value); };
 
 const laatsteDag = (maand: string) => new Date(Date.UTC(Number(maand.slice(0, 4)), Number(maand.slice(5, 7)), 0)).toISOString().slice(0, 10);
 const weekdag = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay(); // 0 = zondag
@@ -112,7 +113,7 @@ export function weekCampagnes(dagRijen: readonly Rij[], focusMaand: string, max 
   if (rest.length > 0) {
     const opgeteld = (kant: "nu" | "vj") => {
       const m = new Map<string, Som>();
-      for (const [, t] of rest) for (const [w, x] of t[kant]) { const a = m.get(w) ?? nul(); a.kosten += x.kosten; a.klikken += x.klikken; a.conversies += x.conversies; m.set(w, a); }
+      for (const [, t] of rest) for (const [w, x] of t[kant]) { const a = m.get(w) ?? nul(); a.kosten += x.kosten; a.klikken += x.klikken; a.conversies += x.conversies; a.waarde += x.waarde; m.set(w, a); }
       return m;
     };
     nu.set(OVERIGE, opgeteld("nu"));

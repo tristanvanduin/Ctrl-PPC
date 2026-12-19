@@ -203,6 +203,14 @@ export function diagnoseStructuur(blad: FeitenBlad, opts: StructuurOpties): Conc
   const labelZin = labelCampagnes.length > 0 ? `labelstrategie (niet samenvoegen, vraag 17): ${labelCampagnes.map((l) => q(l.naam)).join(", ")}${labelKlein.length > 0 ? `; de bakken onder vijftien per maand (${labelKlein.map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ")}) krijgen te weinig conversies om iets te doen (vraag 19)` : ""}` : "";
   const labelVragen = labelCampagnes.length > 0 ? [LABELSTRATEGIE_VRAAG] : [];
   if (onder.length < DREMPELS.structuurMinCampagnesOnder && pmaxBundels.length === 0) {
+    // Jury maandrun 18 december 2026, punt 7: zonder één campagne buiten Performance Max is er niets getoetst; dan geen groen
+    // oordeel "elke campagne haalde dertig" met een lege lijst ("de minste: .").
+    if (leden.length === 0 && labelKlein.length === 0) {
+      const reden = alle.length > 0
+        ? "Alle campagnes met noemenswaardige kosten zijn Performance Max: die hoort niet in een bundel (geen portfoliostrategie, B-06); of hun volume genoeg is voor slim bieden, staat bij de biedendiagnose."
+        : "Geen campagne met een noemenswaardig deel van de kosten over het venster.";
+      return { ...nietBeoordeeld("structuur", "B-06", "versnippering niet beoordeeld: geen campagne buiten Performance Max om te bundelen", reden), gevolgen: { ...geenGevolgen(), vragen: labelVragen } };
+    }
     // 8b: één campagne onder de lat is geen versnippering. Wel kritisch op slim bieden (C6b, detector bieden).
     const basis = onder.length === 0
       ? `Over ${venster}; de minste: ${[...leden].sort((a, b) => a.perMaand - b.perMaand).slice(0, 3).map((l) => `${q(l.naam)} ${v(l.conv)}`).join(", ")}.`
