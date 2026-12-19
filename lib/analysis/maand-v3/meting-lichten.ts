@@ -241,13 +241,24 @@ const plusDagen = (iso: string, dagen: number) => {
  * Uitzondering, akkoord eigenaar 17 december 2026: bij "telling gemengd" (de verkoopactie bestaat al en draagt de
  * waarde) vervallen stap 2 en 3 (geen nieuwe aankoopactie naast de oude); alleen de meetactie op de leads blijft.
  */
-export function meetfixActies(basis: KandidaatActie, opts: { naPiek: string | null; vandaag: string }): KandidaatActie[] {
+export function meetfixActies(basis: KandidaatActie, opts: {
+  naPiek: string | null;
+  vandaag: string;
+  /**
+   * Review r11, punt 6: de tekst van stap 1 (NU), alleen het herstel (de tag, "verkeerd ingesteld", de import). Wat
+   * verandert welke acties primair tellen ("uit de kolom Conversies", leads en verkopen scheiden), hoort in stap 3, na de
+   * piek: stap 1 draagt het risico "verandert niet welke acties primair tellen" en staat op "nu". Weggelaten: basis.ingreep.
+   */
+  herstelIngreep?: string;
+  /** Wat stap 3 erbij doet (", en acties die geen aankoop zijn uit de kolom Conversies"). */
+  primairAanvulling?: string;
+}): KandidaatActie[] {
   const na = plusDagen(opts.vandaag, DREMPELS.meetfixNaastElkaarDagen);
   const primairWanneer = opts.naPiek
     ? `na de piek, vanaf ${opts.naPiek}, en na ${DREMPELS.meetfixNaastElkaarDagen} dagen naast de oude actie`
     : `na ${DREMPELS.meetfixNaastElkaarDagen} dagen naast de oude actie (vanaf ${na})`;
   return [
-    { ...basis, wanneer: "nu", risico: "Laag: herstellen wat kapot is verandert niet welke acties primair tellen" },
+    { ...basis, ...(opts.herstelIngreep ? { ingreep: opts.herstelIngreep } : {}), wanneer: "nu", risico: "Laag: herstellen wat kapot is verandert niet welke acties primair tellen" },
     {
       ...basis,
       ingreep: "Een nieuwe leidende aankoopactie met de echte orderwaarde aanmaken als SECUNDAIRE actie, naast de huidige",
@@ -261,7 +272,7 @@ export function meetfixActies(basis: KandidaatActie, opts: { naPiek: string | nu
     },
     {
       ...basis,
-      ingreep: "De nieuwe actie primair zetten en de oude secundair, als ze twee weken dezelfde aankopen telde",
+      ingreep: `De nieuwe actie primair zetten en de oude secundair, als ze twee weken dezelfde aankopen telde${opts.primairAanvulling ?? ""}`,
       waarom: "Pas na de vergelijking stuurt het bieden op de nieuwe actie",
       verwachtEffect: "Een kolom Conversies die verkopen met hun echte waarde telt",
       risico: "Een wijziging van de primaire acties kan de leerfase van slim bieden starten: buiten de piek doen",

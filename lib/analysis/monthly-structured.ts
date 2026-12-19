@@ -194,6 +194,25 @@ export interface MonthlyStructuredOutput {
    * klanttaal zonder ids). Alleen gezet met de stapacties.
    */
   actie_loten?: ActieLot[];
+  /**
+   * De bronstap per eindaanbeveling (zelfde volgorde als final_sop.recommendations), alleen als die uit de stapacties
+   * komen. De eindaanbevelingen dragen hem zelf niet (het opgeslagen formaat blijft gelijk); de maandroute legt hem er voor
+   * kiesActies weer naast (aanbevelingenMetBronstap). Review r11, punt 1: zonder bronstap kreeg in productie geen enkele
+   * modelactie een reden uit haar stap.
+   */
+  bronstap_per_aanbeveling?: number[];
+}
+
+/**
+ * De eindaanbevelingen met hun bronstap ernaast (voor kiesActies). Zonder bronstappen, of bij een ander aantal: de
+ * aanbevelingen zoals ze zijn (kiesActies zoekt dan in alle stappen). Zuiver.
+ */
+export function aanbevelingenMetBronstap(
+  recommendations: readonly FinalSopRecommendation[],
+  bronstappen: readonly number[] | undefined
+): Array<FinalSopRecommendation & { bronstap?: number }> {
+  if (!bronstappen || bronstappen.length !== recommendations.length) return [...recommendations];
+  return recommendations.map((r, i) => (bronstappen[i] > 0 ? { ...r, bronstap: bronstappen[i] } : r));
 }
 
 export type FinalSopRoute = "validation" | "containment" | "recovery" | "controlled scale";
@@ -5373,6 +5392,7 @@ export function buildStructuredMonthlyOutput(opts: {
     // Alleen met inhoud: een leeg veld zou de opgeslagen JSON van elke klant zonder beurs veranderen.
     ...(editieFeitenMarkdown ? { editie_feiten_markdown: editieFeitenMarkdown } : {}),
     ...(metLot ? { actie_loten: metLot.loten } : {}),
+    ...(aanbevelingenUitStappen ? { bronstap_per_aanbeveling: (stapAanbevelingen ?? []).slice(0, finalSop.recommendations.length).map((a) => a.bronstap) } : {}),
   };
   const consistencyErrors = validateStructuredOutputConsistency(output);
   if (consistencyErrors.length > 0) {

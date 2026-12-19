@@ -46,6 +46,13 @@ const STUURT_OP_ROAS = /\b(?:roas|omzet|conversiewaarde|budget|bod\b|bied|tcpa|t
 const EVALUATIE_ZONDER_HANDELING = /^(?:evalueer|monitor|bekijk)\b|^controleer\s+(?:resultaten|performance|uitkomst)\b/i;
 
 export const MEETOBJECT = "Conversiemeting (primaire conversieacties en hun waarde)";
+/**
+ * Het object van een actie op het hele account (jury maandrun 18 december 2026, verbeterpunt 5): "Auto-Apply uit" en
+ * "een conversieactie op secundair" vielen weg omdat ze geen campagne noemen. Alleen voor acties die per definitie op het account
+ * zitten (ACCOUNT_ACTIE); een andere actie zonder campagne blijft "geen concreet object".
+ */
+export const ACCOUNTOBJECT = "Account";
+export const ACCOUNT_ACTIE = /\bauto-?apply\b|\bautomatisch toegepaste aanbeveling\w*|\bconversie-?actie\w*|\bconversie-?instelling\w*|\baccount-?instelling\w*|\baccount-?niveau\b|\baccount-?level\b|\baccount-?breed\b|\baanbevelingenbeheer\b|\bproductfeed\b|\bmerchant center\b|\bcustom[_ ]label\w*/i;
 
 function eersteZin(tekst: string): string {
   const zin = tekst.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? tekst;
@@ -232,8 +239,33 @@ function normaal(tekst: string): string {
   return tekst.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function routeVoor(actie: string): FinalSopRoute {
+// Jury maandrun 18 december 2026, verbeterpunt 2: de richting van een doel. Een HOGER ROAS-doel of een LAGER CPA-doel remt
+// het bieden af (afschalen, containment); "verhoog de tROAS" kreeg het risico "Opschalen op een onbetrouwbare meting".
+const DOEL_ROAS_TEKST = /\bt-?roas\b|\bdoel-?roas\b|\broas-?doel\w*|\btarget[- ]roas\b/i;
+const DOEL_CPA_TEKST = /\bt-?cpa\b|\bdoel-?cpa\b|\bcpa-?doel\w*|\btarget[- ]cpa\b/i;
+const OMHOOG = /\b(?:verhoog\w*|verhogen|ophogen|omhoog)\b/i;
+const OMLAAG = /\b(?:verlaag\w*|verlagen|omlaag)\b/i;
+/**
+ * De richting van het werkwoord dat bij de doelterm hoort: in HETZELFDE zinsdeel, anders het laatste werkwoord ervoor
+ * ("verhoog het budget en de tROAS"). Review r11, punt 7: "Verhoog het dagbudget met 20% en verlaag de tROAS naar 4" werd
+ * containment omdat "verhoog" ergens in de zin stond; de doelterm hoort bij "verlaag" (opschalen). Zuiver.
+ */
+export function doelRichting(actie: string, doel: RegExp): "omhoog" | "omlaag" | null {
+  let vorige: "omhoog" | "omlaag" | null = null;
+  for (const deel of actie.split(/;|\.(?!\d)|,?\s+(?:en|maar|terwijl)\s+/i)) {
+    const o = deel.search(OMHOOG), l = deel.search(OMLAAG);
+    const eigen = o < 0 && l < 0 ? null : o < 0 ? "omlaag" : l < 0 ? "omhoog" : o < l ? "omhoog" : "omlaag";
+    if (doel.test(deel)) return eigen ?? vorige;
+    if (eigen) vorige = eigen;
+  }
+  return null;
+}
+export function routeVoor(actie: string): FinalSopRoute {
   if (/\b(?:valideer|controleer|verifieer|check)\b/i.test(actie)) return "validation";
+  const roas = DOEL_ROAS_TEKST.test(actie) ? doelRichting(actie, DOEL_ROAS_TEKST) : null;
+  if (roas) return roas === "omhoog" ? "containment" : "controlled scale";
+  const cpa = DOEL_CPA_TEKST.test(actie) ? doelRichting(actie, DOEL_CPA_TEKST) : null;
+  if (cpa) return cpa === "omlaag" ? "containment" : "controlled scale";
   if (/\b(?:pauzeer|verlaag|sluit\b[^.]*\buit|uitsluit|beperk|stop|zet [^.]*op -)/i.test(actie)) return "containment";
   if (/\b(?:verhoog|verplaats|schaal|vergroot|breid)\b/i.test(actie)) return "controlled scale";
   return "recovery";
@@ -439,7 +471,8 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
     // De meetcontrole staat er al bovenaan; een tweede validatie van de meting is dubbel.
     if (meetEerst && routeVoor(handeling) === "validation" && MEETPROBLEEM.test(handeling)) { noteer("opgenomen in de meetcontrole (aanbeveling 1)"); continue; }
     const object = (b.campagne && !GENERIEK_OBJECT.test(b.campagne.trim()) ? b.campagne.trim() : null)
-      ?? campagneUitTekst(handeling, campagnes);
+      ?? campagneUitTekst(handeling, campagnes)
+      ?? (ACCOUNT_ACTIE.test(handeling) ? ACCOUNTOBJECT : null);
     if (!object) { noteer("geen aanbeveling: geen concreet object (campagne)"); continue; }
     const poort = opties.keurActie?.({ handeling: b.actie, campagne: object, impact: b.verwachte_impact });
     if (poort?.uitkomst === "weg") { noteer(`geweigerd door de actiepoort (${poort.regel}): ${poort.reden}`); continue; }

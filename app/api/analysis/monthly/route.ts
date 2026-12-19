@@ -34,7 +34,9 @@ import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stan
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { breukZinGedragen, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
-import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas } from "@/lib/analysis/maand-v3/format";
+import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas, zonderDatabasis } from "@/lib/analysis/maand-v3/format";
+import { accountStandUit } from "@/lib/analysis/maand-v3/accountstand";
+import { stapTekstVoorReden } from "@/lib/analysis/maand-v3/actieregels";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
@@ -101,7 +103,7 @@ import { datastandVoorKlant, datastandBlokkade } from "@/lib/sync/datastand";
 import { kanaalMaandDataOntbreekt } from "@/lib/analysis/kanaal-datapoort";
 import { canonicalizeFindings, clusterFindings, type CoverageDimension, type NormalizedFinding, type IssueCluster } from "@/lib/analysis/canonicalize";
 import { enforceSopCoverage, deriveDimensionAvailabilityFromClusters } from "@/lib/analysis/coverage-enforcer";
-import { buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
+import { aanbevelingenMetBronstap, buildStructuredMonthlyOutput, type ParsedStepOutput } from "@/lib/analysis/monthly-structured";
 import { buildStep12AvailabilityInstruction, reconcileStep12Output } from "@/lib/analysis/stap12-beschikbaarheid";
 import { persistMonthlyStructuredData, maandOpslagMelding, type MaandOpslag } from "@/lib/analysis/maand-opslag";
 import { metValutateken, zetBedragtekensOm, zetBedragtekensOmDiep } from "@/lib/format/bedrag";
@@ -2048,9 +2050,14 @@ async function postAnalyse(request: NextRequest) {
       // Alleen hele weken tot en met het einde van de focusmaand, met waarde (ronde 3): de week van 30 november liep
       // anders als week van november mee, en de weekverdeling binnen de maand had geen waarde.
       laadAccountWeken(supabase, clientId, monthsAgo(2), periodEnd).catch(leesFout("accountweken")),
+      // Review r11, punt 4: gepagineerd op een unieke volgorde (maand, campagne). Zonder range stopte PostgREST op 1.000 rijen,
+      // en op volgorde van maand valt dan de NIEUWSTE maand (de focusmaand) het eerst weg: campagnes met kosten kregen zo
+      // "geen kosten in de focusmaand". Kan de lezing toch afgekapt zijn, dan geeft de stand van het account geen kostenoordeel.
       usePreparedSummary
-        ? Promise.resolve({ data: [] as Record<string, unknown>[] })
-        : supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month"),
+        ? Promise.resolve({ data: [] as Record<string, unknown>[], afgekapt: false })
+        : alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_campaign_monthly").select("*").eq("client_id", clientId).gte("month", periodStart).lte("month", periodEnd).order("month").order("campaign_id").range(van, tot), "ads_campaign_monthly")
+          .then(({ rijen, afgekapt }) => { if (afgekapt) logger.warn("[monthly] campagnemaanden afgekapt", { clientId, rijen: rijen.length }); return { data: rijen, afgekapt }; })
+          .catch(leesFout("campagnemaanden")),
       // Gepagineerd: bij 1.084 rijen stopte PostgREST op 1.000 en kwam van november maar 75 van de 159
       // groepen binnen (review B1, GO4). Het feitenblad rekent met deze rijen.
       laadAdvertentiegroepenMaanden(supabase, clientId, periodStart, periodEnd),
@@ -4143,7 +4150,18 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const cijferregels = bouwSamenvatting({ maandreeks, types: typeYoy, aanbevelingen: [], stappenZonderData: legeStappen, valuta })
       .split("\n").filter((r) => r.startsWith("- "));
     const onbesproken = onbesprokenVerliesposten(diagnoses, parsedSteps);
-    const actieKeuze = kiesActies({ aanbevelingen: structured.final_sop.recommendations, diagnoses, onbesprokenVerliesposten: onbesproken });
+    // Jury maandrun 18 december 2026, verbeterpunten 1 en 5: de acties tegen de stand van het account (metadata, maandcijfers,
+    // conversieacties en de catalogus die al geladen zijn: geen extra lezing), en een reden uit de stap zelf.
+    const accountStand = accountStandUit({
+      focusMaand: analysisMonth, meta: campaignMetaData as Record<string, unknown>[], campagneMaanden: campaignData as Record<string, unknown>[],
+      campagneMaandenAfgekapt: "afgekapt" in campaignRes ? campaignRes.afgekapt === true : false,
+      acties: conversieRes.acties as Record<string, unknown>[] | null, actieMaanden: conversieRes.maanden as Record<string, unknown>[] | null, catalogus: syncStand.catalogus,
+    });
+    const stapteksten = parsedSteps.filter((step) => !legeStappen.some((l) => l.nummer === step.stepNumber))
+      .map((step) => ({ stepNumber: step.stepNumber, tekst: stapTekstVoorReden(step) }));
+    // Review r11, punt 1: de bronstap per aanbeveling gaat mee (de eindaanbevelingen dragen hem niet), anders kreeg geen
+    // enkele modelactie een reden uit haar stap.
+    const actieKeuze = kiesActies({ aanbevelingen: aanbevelingenMetBronstap(structured.final_sop.recommendations, structured.bronstap_per_aanbeveling), diagnoses, onbesprokenVerliesposten: onbesproken, stand: accountStand, stapteksten });
     // Blok C10: de stapacties die de actiepoort als verboden actie weigerde, staan onder "Wat we nu
     // bewust niet doen" met de reden; blok C9: de vaste vragen die het blad niet beantwoordt.
     // Jury 12 december, fout a: een stapactie die een recente eigen wijziging terugdraait, staat als evaluatiepunt met datum.
@@ -4196,7 +4214,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const technischBreuk = haalBreuktaalWeg(nabewerkMaandrapport([STAPPEN_KOP, structured.deliverable_markdown].filter(Boolean).join("\n\n"), nabewerking), { ...k9Ctx, vrijeBlokken: ["samenvatting", "beursedities"] });
     const technischMarkdown = technischBreuk.tekst;
     structured.deliverable_markdown = nabewerkMaandrapport(
-      [berekendBovenaan([googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort, verboden: new Set(diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden)) })].filter(Boolean).join("\n\n"),
+      [berekendBovenaan([googleDekking ? zonderDatabasis(googleDekking) : googleDekking, samenvatting]), stapAlineas(parsedSteps.map((step) => ({ ...step, zonderData: legeStappen.some((l) => l.nummer === step.stepNumber) })), { metingRood: metingRoodVoorPoort, verboden: new Set(diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld").flatMap((d) => d.gevolgen.verboden)) })].filter(Boolean).join("\n\n"),
       nabewerking
     );
     // Dezelfde nabewerking op de delen die de PDF los leest.

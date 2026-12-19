@@ -87,8 +87,10 @@ const rij = (over: Partial<Actierij>): Actierij => ({
 
 // ── De klantversie ──────────────────────────────────────────────────────────
 {
-  const lang = "x".repeat(400);
-  const kv = klantversie({ samenvatting: ["- a", "- b", "- c", "- d", "- e"], acties: [1, 2, 3, 4].map((i) => rij({ campagne: `Campagne ${i}`, ingreep: `Ingreep ${i} ${lang}` })), vragen: [1, 2, 3, 4].map((i) => `Vraag ${i}? ${lang}`) });
+  // Jury maandrun 18 december 2026, verbeterpunt 3: een punt dat niet past valt heel weg (geen "…"); de lange tekst bestaat
+  // daarom uit hele zinnen, zodat de eerste zin van elke actie past. Een punt van 400 letters zonder zinsgrens valt weg.
+  const lang = "Met een lange toelichting erachter die de klant niet op pagina één nodig heeft. ".repeat(6);
+  const kv = klantversie({ samenvatting: ["- a", "- b", "- c", "- d", "- e"], acties: [1, 2, 3, 4].map((i) => rij({ campagne: `Campagne ${i}`, ingreep: `Ingreep ${i} op de campagne zelf. ${lang}` })), vragen: [1, 2, 3, 4].map((i) => `Vraag ${i}? ${lang}`) });
   check("+ de klantversie: kop, hoogstens vier kernregels, drie acties, en nooit langer dan één pagina", kv.startsWith(KLANTVERSIE_KOP) && kv.length <= KLANTVERSIE_MAX_TEKENS && !/- e\b/.test(kv) && /1\. \*\*Campagne 1\*\*/.test(kv) && !/Campagne 4/.test(kv), `${kv.length}`);
   const blad = bouwFeitenblad(lfBlokCInvoer());
   const u = stelDiagnoses(blad, ctx());
