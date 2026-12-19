@@ -497,7 +497,10 @@ function pureWebshop(opts: { aov?: (m: string) => number; maanden?: readonly str
     cijferregels: ["- November 2026: kosten 2.376, conversies 600.", "- Tegen 2025-11: conversies -50,0%, kosten -52,0%."],
     diagnoses: u.diagnoses, acties: kiesActies({ aanbevelingen: [], diagnoses: u.diagnoses }), onbesprokenVerliesposten: [], blad,
   });
-  const samenvatting = tekst.split("## Samenvatting")[1]?.split("\n## ")[0] ?? "";
+  // Sinds de samenvoeging met verbeterpunt 3 (de Samenvatting herhaalt "In het kort" niet) staat een regel die bovenaan
+  // al getoond wordt NIET nog eens onder "## Samenvatting": de klantsamenvatting is dus In het kort plus de Samenvatting.
+  const delen = tekst.split("## Samenvatting");
+  const samenvatting = `${delen[0] ?? ""}\n${delen[1]?.split("\n## ")[0] ?? ""}`;
   check("R2: het budgetplafond (BP-01, rood) staat in de Samenvatting", /budgetplafond/i.test(samenvatting), samenvatting);
   check("R2: de aankoopregel staat er bij een gemengde telling wel", /Op aankopen/.test(samenvatting), samenvatting);
   const regels = speeltRegels(u.diagnoses, [], 3);
