@@ -221,12 +221,44 @@ export function productEffect(handeling: string, kosten: ProductKosten | undefin
   return `${zacht ? "Hoogstens de" : "De"} kosten van ${sleutels.length === 1 ? "dit product" : `deze ${sleutels.length} producten`}${waar}: €${nl2(focus)}${focusMaand ? ` in ${focusMaand}` : " in de focusmaand"} (berekend uit de productrijen, niet uit de campagne)${kosten.lopend && kosten.lopendTot ? `; in de lopende maand tot ${kosten.lopendTot} al €${nl2(lopend)}` : ""}${zacht ? "; met een laag bod blijft een deel van die kosten, dit is een bovengrens" : ""}, tenzij een ander product of een andere campagne dat verkeer overneemt.`;
 }
 
+// ── Wat een pauze raakt (jury maandrun 19 december 2026, verbeterpunt 1) ──────────────────────────────────────────────
+//
+// Op een van de accounts zeiden twee acties op dezelfde campagne allebei "Bespaart de kosten van <campagne>: US$ <de hele
+// campagne>": "Pauzeer RSA ... in advertentiegroep ..." en "Pauzeer non-converterende zoekwoorden in ad groups ...". Samen
+// twee keer de campagne, voor één advertentie en een paar zoekwoorden. Het bedrag van de campagne hoort alleen bij een pauze
+// van de campagne ZELF; een kind (advertentie, advertentiegroep, zoekwoord, product, asset, doelgroep, plaatsing, ...)
+// krijgt nooit het bedrag van zijn ouder.
+
+/** Een deel van een campagne als object van een pauze. */
+const DEELOBJECT = /\b(?:rsa'?s?|advertentie\w*|ads?|ad\s*groups?|adgroup\w*|advertentiegroep\w*|zoekwoord\w*|keywords?|zoekterm\w*|search\s*terms?|product\w*|sku'?s?|items?|asset\w*|assetgroep\w*|doelgroep\w*|audiences?|locatie\w*|regio\w*|plaatsing\w*|placements?|apparaat\w*|extensie\w*|labels?|groep\w*)\b/i;
+
+/**
+ * Pauzeert deze handeling de campagne zelf (het object), en geen deel ervan? Gekeken wordt naar wat er direct na "pauzeer"
+ * staat, zonder de naam van de campagne en zonder de reden ("ter voorkoming van", "om ...", "zodat ..."): noemt dat een
+ * deel van de campagne, dan niet. Zuiver; getest in lib/analysis/maand-v3/__jury_1219_maand_object_test.ts.
+ */
+export function pauzeertCampagneZelf(handeling: string, object: string): boolean {
+  const instructie = instructieDeel(handeling, object);
+  const m = /\bpauzeer\w*\b([\s\S]*)$/i.exec(instructie);
+  if (!m) return false;
+  // Alleen het lijdend voorwerp van "pauzeer": tot de reden of een volgende handeling ("Pauzeer campagne X en sluit de
+  // audience Y uit" pauzeert de campagne; de audience hoort bij "sluit uit").
+  const rest = m[1].split(/\s(?:ter|om|zodat|want|omdat|tot|totdat|en|of)\s/i)[0];
+  return !DEELOBJECT.test(rest);
+}
+
+/** De verwachte uitkomst van een pauze van een deel van de campagne: geen bedrag, en zeker niet dat van de hele campagne. */
+export const DEEL_ZONDER_BEDRAG = (object: string) =>
+  `Minder kosten op dit deel van ${object}; geen bedrag: de kosten van alleen dit deel zijn niet berekend, en die van de hele campagne horen hier niet.`;
+
 function doelVoor(handeling: string, object: string, impact: string, metriek: string, kosten: ReadonlyMap<string, number> | undefined, focusMaand: string | undefined, productKosten?: ProductKosten): string {
   const generiek = `Beter resultaat op ${object}, gemeten via ${metriek}.`;
   // Een actie op producten krijgt nooit het bedrag van de campagne (het kind draagt geen bedrag van zijn ouder).
   const product = productEffect(handeling, productKosten, focusMaand, object);
   if (product) return product;
   const pauze = /\bpauzeer\b/i.test(handeling);
+  // Jury maandrun 19 december 2026, verbeterpunt 1: alleen een pauze van de campagne zelf krijgt het bedrag van de campagne.
+  if (pauze && !pauzeertCampagneZelf(handeling, object)) return DEEL_ZONDER_BEDRAG(object);
   const k = kosten?.get(object);
   if (pauze && k != null && k > 0) {
     return `Bespaart de kosten van ${object}: €${nl2(k)}${focusMaand ? ` in ${focusMaand}` : " in de focusmaand"} (berekend uit de maandtabel), tenzij een andere campagne dat verkeer overneemt.`;

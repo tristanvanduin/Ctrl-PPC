@@ -240,12 +240,123 @@ export function stapUitTekst(tekst: string): number | null {
   if (!/(?:budget\w*|\bdoel-?(?:cpa|roas)|\bcpa-?doel|\broas-?doel|\btarget\s+(?:cpa|roas))\b/i.test(tekst)) return null;
   const pct = /(?:met|by|\+|-)\s*(\d+(?:[.,]\d+)?)\s*%/i.exec(tekst);
   if (pct) return Number(pct[1].replace(",", "."));
-  const van = /\bvan\s+(?:€\s*)?(\d+(?:[.,]\d+)?)\s+(?:naar|tot)\s+(?:€\s*)?(\d+(?:[.,]\d+)?)/i.exec(tekst);
+  // Ook met een valutateken ("van AU$40 naar AU$60"): dat las als geen stap, zodat een stap van 50% geen leerfasezin kreeg.
+  const van = new RegExp(String.raw`\bvan\s+${VALUTA}?(\d+(?:[.,]\d+)?)\s+(?:naar|tot)\s+${VALUTA}?(\d+(?:[.,]\d+)?)`, "i").exec(tekst);
   if (van) {
     const a = Number(van[1].replace(",", ".")), b = Number(van[2].replace(",", "."));
     return a > 0 ? Math.abs(b - a) / a * 100 : null;
   }
   return null;
+}
+
+/** Een valutateken vóór een bedrag ("€ ", "US$", "AU$", "£"), niet gevangen. */
+const VALUTA = String.raw`(?:(?:[A-Z]{1,3})?\$\s?|€\s?|£\s?)`;
+
+/** Een budget OMHOOG in een actietekst: "verhoog het dagbudget", "budget ... verhogen", "meer budget", "opschalen". */
+export const BUDGET_OMHOOG = /\b(?:verhoog|verhogen|ophogen|verdubbel\w*)\s+(?:\w+\s+){0,4}(?:dag)?budget\w*|\b(?:dag)?budget\w*\b[^.;]{0,60}?\b(?:verhogen|verhoogd|ophogen|omhoog|verdubbelen)\b|\bmeer\s+budget\b|\bopschal(?:en|t)\b|\bschaal\s+\w*\s*op\b/i;
+/** Een budget OMLAAG in dezelfde tekst ("verlaag", "terugbrengen"): dan is het geen verhoging, ook als "opschalen" erin staat. */
+const BUDGET_OMLAAG = /\bverlag\w*|\bverlaag\w*|\bterug(?:brengen|zetten|draaien)\b|\bafschal\w*|\bhalveer\w*/i;
+/**
+ * Verhoogt deze tekst een budget (en verlaagt hij het niet)? Alleen de handeling telt, niet de reden ("... om het verlies door
+ * budget terug te dringen"). Zuiver.
+ */
+export const verhoogtBudget = (t: string): boolean => {
+  const handeling = t.split(/\s(?:om|zodat|omdat|want|ter|aangezien)\s/i)[0];
+  return BUDGET_OMHOOG.test(handeling) && !BUDGET_OMLAAG.test(handeling);
+};
+
+const nlBedrag = (x: number) => x.toLocaleString("nl-NL", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+/**
+ * Jury maandrun 19 december 2026, verbeterpunt 2: een budgetbedrag van het model gaat door budgetstap(). Op een van de
+ * accounts schreef de detector "in stappen van hooguit 20%", en de modeltekst ernaast een verhoging van 50% in één
+ * stap). Een verhoging van meer dan DREMPELS.budgetWijzigingMin procent wordt de EERSTE stap van budgetstap(); het einddoel
+ * van het model valt weg (dat is een verwachting, geen stap), met de zin dat een volgende stap pas na de wachttijd komt en
+ * alleen als het rendement boven break-even blijft. Een verlaging blijft zoals het model haar schreef (eigenaar, vraag 12:
+ * meer dan 20% mag, met de leerfasezin; een verliespost terugbrengen wacht niet op stappen). Null: niets te begrenzen. Zuiver.
+ */
+export function begrensBudgetVerhoging(tekst: string): { tekst: string; van: number; naar: number; eerste: number } | null {
+  if (!/budget/i.test(tekst) || !verhoogtBudget(tekst)) return null;
+  const getal = (t: string) => Number(t.replace(/\.(?=\d{3}\b)/g, "").replace(",", "."));
+  const na = ` (eerste stap van hooguit ${DREMPELS.budgetWijzigingMin}%; een volgende stap pas na ${DREMPELS.stapWachtDagenVeilig} dagen, en alleen als de ROAS boven break-even blijft)`;
+  const van = new RegExp(String.raw`(\bvan\s+(${VALUTA})?(\d+(?:[.,]\d+)?)\s+(?:naar|tot)\s+)(${VALUTA})?(\d+(?:[.,]\d+)?)`, "i").exec(tekst);
+  if (van) {
+    const a = getal(van[3]), b = getal(van[5]);
+    if (!(a > 0) || !(b > a) || ((b - a) / a) * 100 <= DREMPELS.budgetWijzigingMin + 1e-9) return null;
+    const eerste = budgetstap(a, b).stappen[0];
+    const valuta = van[4] ?? van[2] ?? "";
+    const nieuw = `${van[1]}${valuta}${nlBedrag(eerste)}${na}`;
+    return { tekst: tekst.slice(0, van.index) + nieuw + tekst.slice(van.index + van[0].length), van: a, naar: b, eerste };
+  }
+  const pct = /(\bmet\s+|\+\s*)(\d+(?:[.,]\d+)?)\s*%/i.exec(tekst);
+  if (pct) {
+    const p = getal(pct[2]);
+    if (!(p > DREMPELS.budgetWijzigingMin)) return null;
+    const nieuw = `${pct[1]}${DREMPELS.budgetWijzigingMin}%${na}`;
+    return { tekst: tekst.slice(0, pct.index) + nieuw + tekst.slice(pct.index + pct[0].length), van: 100, naar: 100 + p, eerste: 100 + DREMPELS.budgetWijzigingMin };
+  }
+  return null;
+}
+
+/** Het rendement van één campagne tegen break-even, voor een budgetverhoging (jury maandrun 19 december 2026, verbeterpunt 2). */
+export interface BudgetRendement {
+  /** ROAS van de campagne zelf in de focusmaand; null: niet te berekenen. */
+  focus: number | null;
+  /** ROAS van de campagne zelf in de lopende maand; null: geen kosten in de lopende maand. */
+  lopend: number | null;
+}
+
+/**
+ * Mag het budget van deze campagne omhoog? Alleen als de campagne ZELF in de focusmaand en in de lopende maand boven break-even
+ * rendeert (jury maandrun 19 december 2026, verbeterpunt 2: de verhoging op een van de accounts stond op een campagne die in
+ * de lopende maand op de helft van break-even zat). Zonder lopende maand (nog geen dag geladen) telt alleen de focusmaand; een
+ * campagne zonder kosten in een geladen lopende maand rendeert daar niet. Null: mag; anders de reden. Zuiver.
+ */
+export function budgetOmhoogBesluit(v: { campagne: string; breakEven: number; rendement: BudgetRendement | null; lopendGeladen: boolean; lopendTot?: string | null }): string | null {
+  const nl2 = (x: number) => x.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const be = nl2(v.breakEven);
+  if (!v.rendement || v.rendement.focus === null) return `het rendement van "${v.campagne}" zelf is niet te berekenen; zonder eigen ROAS boven break-even (${be}) geen budget omhoog`;
+  if (v.rendement.focus < v.breakEven) return `"${v.campagne}" zat zelf in de focusmaand onder break-even (ROAS ${nl2(v.rendement.focus)} tegen ${be})`;
+  if (v.lopendGeladen) {
+    if (v.rendement.lopend === null) return `"${v.campagne}" heeft in de lopende maand${v.lopendTot ? ` (t/m ${v.lopendTot})` : ""} geen kosten: eerst nagaan waarom, geen budget omhoog`;
+    if (v.rendement.lopend < v.breakEven) return `"${v.campagne}" zit in de lopende maand${v.lopendTot ? ` (t/m ${v.lopendTot})` : ""} onder break-even (ROAS ${nl2(v.rendement.lopend)} tegen ${be}); dat de focusmaand erboven lag, bewijst niet dat meer budget rendeert`;
+  }
+  return null;
+}
+
+/**
+ * Het rendement per campagne voor budgetOmhoogBesluit: de focusmaand uit de maandrijen (ads_campaign_monthly), de lopende maand
+ * uit de dagrijen na de focusmaand (ads_campaign_daily; de route leest ze al voor "Sinds de focusmaand"). Geen extra lezing:
+ * één doorloop over rijen die al geladen zijn, per analyse. Zuiver.
+ */
+export function budgetRendementUit(v: { focusMaand: string; campagneMaanden: readonly Record<string, unknown>[]; dagRijen: readonly Record<string, unknown>[] }): { perCampagne: (naam: string) => BudgetRendement | null; lopendGeladen: boolean; lopendTot: string | null } {
+  const som = (rijen: readonly Record<string, unknown>[], hoort: (r: Record<string, unknown>) => boolean) => {
+    const m = new Map<string, { kosten: number; waarde: number }>();
+    for (const r of rijen) {
+      if (!hoort(r)) continue;
+      const k = String(r.campaign_name ?? "").trim().toLowerCase();
+      if (!k) continue;
+      const t = m.get(k) ?? { kosten: 0, waarde: 0 };
+      t.kosten += Number(r.cost) || 0;
+      t.waarde += Number(r.conversions_value) || 0;
+      m.set(k, t);
+    }
+    return m;
+  };
+  const focus = som(v.campagneMaanden, (r) => String(r.month ?? "").slice(0, 7) === v.focusMaand);
+  const naFocus = (r: Record<string, unknown>) => String(r.date ?? "").slice(0, 7) > v.focusMaand;
+  const lopend = som(v.dagRijen, naFocus);
+  const datums = v.dagRijen.filter(naFocus).map((r) => String(r.date).slice(0, 10)).sort();
+  const roas = (t: { kosten: number; waarde: number } | undefined) => (t && t.kosten > 0 ? t.waarde / t.kosten : null);
+  return {
+    perCampagne: (naam) => {
+      const k = naam.trim().toLowerCase();
+      const f = focus.get(k), l = lopend.get(k);
+      return f || l ? { focus: roas(f), lopend: roas(l) } : null;
+    },
+    lopendGeladen: datums.length > 0,
+    lopendTot: datums.at(-1) ?? null,
+  };
 }
 
 // ── Herverdelen (vraag 15) ──────────────────────────────────────────────────

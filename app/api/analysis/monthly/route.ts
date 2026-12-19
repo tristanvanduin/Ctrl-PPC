@@ -42,7 +42,8 @@ import { accountDagenUitCampagnes, lopendeMaandBlok } from "@/lib/analysis/maand
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
-import { campagneMaandenUitRijen, herstructureringen, isOmgebouwd } from "@/lib/analysis/maand-v3/detectoren-rendement";
+import { breakEven, campagneMaandenUitRijen, herstructureringen, isOmgebouwd } from "@/lib/analysis/maand-v3/detectoren-rendement";
+import { budgetRendementUit } from "@/lib/analysis/maand-v3/budgetlat";
 import { eigenWijzigingen, evaluatiepuntOpDatum, negatievenNaFocus, RECENT_DAGEN } from "@/lib/analysis/maand-v3/recente-wijzigingen";
 import { productKostenUit } from "@/lib/analysis/maand-aanbevelingen";
 import { geenSchaalkansUit, margeVoorKansen } from "@/lib/analysis/maand-v3/kansen";
@@ -4080,6 +4081,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       phaseKey: "build_recommendations",
       message: "Threads, aanbevelingen en taakladder opbouwen...",
     });
+    // De kosten per product (focusmaand en lopende maand): voor het effect van een productactie en welk product een actie noemt.
+    const productKostenMaand = productKostenUit(enrichedProductData as Record<string, unknown>[], analysisMonth, lopendeProductRijen);
     const structured = buildStructuredMonthlyOutput({
       parsedSteps,
       extraQaRedFlags: goalsTargetsImplausible
@@ -4110,7 +4113,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
         },
         kostenFocusmaand: kostenPerCampagneInMaand(campaignData as Record<string, unknown>[], analysisMonth),
         // Jury 12 december, fout b: een actie op producten krijgt alleen de kosten van die producten (focusmaand en lopende maand).
-        productKosten: productKostenUit(enrichedProductData as Record<string, unknown>[], analysisMonth, lopendeProductRijen),
+        productKosten: productKostenMaand,
         focusMaand: analysisMonth,
         // Jury 17 december, fout e: de concrete meetactie van de meetdiagnose ("waarde bruikbaar, telling gemengd").
         meetcontrole: (() => {
@@ -4177,9 +4180,6 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     });
     const stapteksten = parsedSteps.filter((step) => !legeStappen.some((l) => l.nummer === step.stepNumber))
       .map((step) => ({ stepNumber: step.stepNumber, tekst: stapTekstVoorReden(step) }));
-    // Review r11, punt 1: de bronstap per aanbeveling gaat mee (de eindaanbevelingen dragen hem niet), anders kreeg geen
-    // enkele modelactie een reden uit haar stap.
-    const actieKeuze = kiesActies({ aanbevelingen: aanbevelingenMetBronstap(structured.final_sop.recommendations, structured.bronstap_per_aanbeveling), diagnoses, onbesprokenVerliesposten: onbesproken, stand: accountStand, stapteksten });
     // Blok C10: de stapacties die de actiepoort als verboden actie weigerde, staan onder "Wat we nu
     // bewust niet doen" met de reden; blok C9: de vaste vragen die het blad niet beantwoordt.
     // Jury 12 december, fout a: een stapactie die een recente eigen wijziging terugdraait, staat als evaluatiepunt met datum.
@@ -4202,6 +4202,17 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
           (e: unknown) => { logger.warn("[monthly] dagcijfers voor de lopende maand niet geladen", { clientId, fout: e instanceof Error ? e.message : String(e) }); return [] as Record<string, unknown>[]; })
       : [];
     const evaluatiepunten = evaluatiesRuw.map((e) => ({ ...e, ...evaluatiepuntOpDatum(e, vandaagRapport, { dagRijen: lopendeDagRijen, valuta }) }));
+    // Review r11, punt 1: de bronstap per aanbeveling gaat mee (de eindaanbevelingen dragen hem niet), anders kreeg geen
+    // enkele modelactie een reden uit haar stap.
+    // Jury maandrun 19 december 2026, verbeterpunt 2: een budget omhoog alleen op een campagne die zelf in de focusmaand en in
+    // de lopende maand boven break-even rendeert; de dagrijen hierboven en de maandrijen zijn al geladen (geen extra lezing).
+    // Verbeterpunt 1: een naam tussen aanhalingstekens is alleen een product als hij in de productrijen staat.
+    const breakEvenRoas = breakEven(feitenblad)?.feit.waarde ?? null;
+    const budgetRendement = budgetRendementUit({ focusMaand: analysisMonth, campagneMaanden: campaignData as Record<string, unknown>[], dagRijen: lopendeDagRijen });
+    const actieKeuze = kiesActies({ aanbevelingen: aanbevelingenMetBronstap(structured.final_sop.recommendations, structured.bronstap_per_aanbeveling), diagnoses, onbesprokenVerliesposten: onbesproken, stand: accountStand, stapteksten,
+      rendement: { breakEven: breakEvenRoas, ...budgetRendement },
+      productBekend: (sleutel) => productKostenMaand.focus.has(sleutel) || !!productKostenMaand.lopend?.has(sleutel),
+    });
     const lopendeMaand = lopendeMaandBlok({
       focusMaand: analysisMonth, vandaag: vandaagRapport, dagen: accountDagenUitCampagnes(lopendeDagRijen), wijzigingen: eigenRecent, valuta,
       toonWaarde: !waardeVerborgen(metingRoodVoorPoort, meetLichtenUit(diagnoses)),

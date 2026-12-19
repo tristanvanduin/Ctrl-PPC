@@ -48,6 +48,11 @@ export interface RegelContext {
    * productgroep.
    */
   campagneType?: (naam: string) => string | null;
+  /**
+   * Is dit (id of titel, kleine letters) een product uit de productrijen? Gegeven: een naam tussen aanhalingstekens telt
+   * alleen als product als hij daar staat (jury maandrun 19 december 2026, verbeterpunt 1). Weggelaten: geen toets.
+   */
+  productBekend?: (sleutel: string) => boolean;
 }
 
 export interface RegelUitkomst<T extends RegelRij> {
@@ -60,13 +65,30 @@ const kortNaam = (t: string) => (t.length > 80 ? `${t.slice(0, 79).trimEnd()}…
 
 // ── Uitsluiten van een product ───────────────────────────────────────────────
 
-const PRODUCT = /\bproduct\w*|\bitem\s*id\b|\bartikel\w*|\bSKU\b|\bshopify_/i;
-/** Het id van het product dat een ingreep noemt: een id (shopify_..., "Item ID x", "SKU x") of de eerste naam tussen aanhalingstekens. */
-export function productIdUitTekst(t: string): string | null {
+// Jury maandrun 19 december 2026, verbeterpunt 1: "item_id" (met een liggend streepje) telde niet als item-id, en dan nam de
+// code de eerste tekst tussen aanhalingstekens: "Sluit item_id <product> uit ... of ken custom_label_0 'bleeder' toe" gaf
+// "(product: bleeder)", een labelwaarde in plaats van het product.
+const ITEM_ID = String.raw`item[\s_-]*id`;
+const PRODUCT = new RegExp(String.raw`\bproduct\w*|\b${ITEM_ID}\b|\bartikel\w*|\bSKU\b|\bshopify_`, "i");
+/** Vlak vóór een waarde tussen aanhalingstekens: een label of een labelveld ("custom_label_0 'x'", "label 'x'"), geen product. */
+const LABEL_VOOR = /\b(?:custom[\s_-]*label\w*|aangepast(?:e)?\s+label\w*|label\w*|categor\w*|merk|brand|productgroep\w*|productfilter\w*)\s*[:=]?\s*$/i;
+
+/**
+ * Het id van het product dat een ingreep noemt: een id (shopify_..., "item_id x", "Item ID x", "SKU x"), anders de eerste
+ * naam tussen aanhalingstekens die geen labelwaarde is. Met `bekend` (de productrijen: id of titel, in kleine letters) telt
+ * een naam tussen aanhalingstekens alleen als hij een bekend product is. Zuiver.
+ */
+export function productIdUitTekst(t: string, bekend?: (sleutel: string) => boolean): string | null {
   const id = /\b(shopify_[\w-]+)/i.exec(t)?.[1]
-    ?? /\b(?:item\s*id|SKU|artikel(?:nummer)?)\s+['"‘“]?([\w.-]{2,60})/i.exec(t)?.[1]
-    ?? /['"‘“]([^'"’”]{2,60})['"’”]/.exec(t)?.[1];
-  return id ? id.trim() : null;
+    ?? new RegExp(String.raw`\b(?:${ITEM_ID}|SKU|artikel(?:nummer)?)\s*[:=]?\s+['"‘“]?([\w.-]{2,60})`, "i").exec(t)?.[1];
+  if (id) return id.trim();
+  for (const m of t.matchAll(/['"‘“]([^'"’”]{2,60})['"’”]/g)) {
+    if (LABEL_VOOR.test(t.slice(0, m.index ?? 0))) continue;
+    const naam = m[1].trim();
+    if (bekend && !bekend(naam.toLowerCase())) continue;
+    return naam;
+  }
+  return null;
 }
 
 /**
@@ -74,11 +96,11 @@ export function productIdUitTekst(t: string): string | null {
  * ("Sluit product Bank Alfa.example (shopify_us_1_2) uit" -> "Bank Alfa.example (shopify_us_1_2)"); anders het id (review
  * r11, klein punt: in de klantlaag stond alleen "shopify_us_..."). Zuiver.
  */
-export function productUitTekst(t: string): string | null {
-  const id = productIdUitTekst(t);
+export function productUitTekst(t: string, bekend?: (sleutel: string) => boolean): string | null {
+  const id = productIdUitTekst(t, bekend);
   if (!id) return null;
   const esc = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const naam = new RegExp(`\\b(?:product|artikel)\\s+(?:['"‘“])?([^()'"‘’“”]{3,80}?)(?:['"’”])?\\s*\\(\\s*(?:item\\s*id\\s*)?${esc}\\s*\\)`, "i").exec(t)?.[1]?.trim();
+  const naam = new RegExp(`\\b(?:product|artikel)\\s+(?:['"‘“])?([^()'"‘’“”]{3,80}?)(?:['"’”])?\\s*\\(\\s*(?:item[\\s_-]*id\\s*:?\\s*)?${esc}\\s*\\)`, "i").exec(t)?.[1]?.trim();
   return naam && !/^(?:id|item|sku)$/i.test(naam) ? `${naam} (${id})` : id;
 }
 const UITSLUITEN = /\buitsluit\w*|\bsluit\b[^.;]*\buit\b|\bexclu\w*/i;
@@ -210,7 +232,7 @@ export function legLangsEigenRegels<T extends RegelRij>(rij: T, ctx: RegelContex
     const pmax = isPmax(rij.campagne, ctx.campagneType);
     notities.push(`"${rij.ingreep.replace(/\s+/g, " ").trim()}" (${rij.campagne}): uitsluiten wordt ${pmax ? "een aangepast label naar een eigen assetgroep of campagne (Performance Max kent geen bod per productgroep)" : "een eigen productgroep met een laag bod"} (geen_producten_verwijderen)`);
     // Welk product: zonder het voorstel moet de ingreep het product nog wel noemen (anders "het product" zonder object).
-    const welk = productUitTekst(uit.ingreep);
+    const welk = productUitTekst(uit.ingreep, ctx.productBekend);
     uit = {
       ...uit,
       ingreep: (pmax

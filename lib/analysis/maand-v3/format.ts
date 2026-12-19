@@ -54,9 +54,10 @@ import { VRAAG_VERDWENEN_KERN } from "./detectoren-blok-c-data";
 import { BASIS_YOY_GELIJKE_DEFINITIE } from "./diagnose-feiten";
 import { CATCH_VRAAG_KERN } from "./detector-catch";
 import { genoemdeCampagnes, isPortfolio, keurBiedOverstap, stapOverOpSlimBieden, strengsteBand } from "./biedlat";
-import { LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst } from "./budgetlat";
+import { begrensBudgetVerhoging, budgetOmhoogBesluit, verhoogtBudget, LEERFASE_BIJ_GROTE_STAP, stapRisico, stapUitTekst, type BudgetRendement } from "./budgetlat";
+import { DREMPELS } from "./drempels";
 import { DOELVRAAG, UITKOMST_LABEL } from "./diagnose";
-import { diagnoseVoorLaag, legLangsEigenRegels, stapzinMetStap, wanneerVolgtStand } from "./actieregels";
+import { diagnoseVoorLaag, legLangsEigenRegels, stapzinMetStap, wanneerVolgtStand, zonderNamen } from "./actieregels";
 import { toetsActieOpStand, type AccountStand } from "./accountstand";
 import { AUTO_APPLY_OBJECT } from "./detectoren-sync-stand";
 import { inKeten, isAfbouw, LAAG_NAAM, LAAG_RANG, laagVoorHandeling, naActie, sorteerOpLaag, wachtOpMeetfix, type ActieLaag } from "./actielagen";
@@ -200,6 +201,44 @@ export interface ActieKeuze {
 const OPBOUW = /\bverbre\w*|\bbreder\b|\buitbrei\w*|\bopbouw\w*|\bbouw\w*\s+(?:\w+\s+){0,4}op\b|\bdynamisch\w*|\bRLSA\b|\blijst\w*|\bproductkijker\w*|\bwinkelwagen\w*|\bklantenlijst\w*|\bfeed\w*/i;
 export const bouwtOp = (ingreep: string): boolean => !isAfbouw(ingreep) && OPBOUW.test(ingreep);
 
+// ── De hefboom van een ingreep (jury maandrun 19 december 2026, verbeterpunt 2) ──────────────────────────────────────
+//
+// Twee teksten op hetzelfde object zijn dezelfde ingreep als ze aan dezelfde knop zitten (budget, bod, prioriteit, doel,
+// pauze, uitsluiting, label of assetgroep, conversieactie, doelgroep, advertentie). Dan wint de regel van de detector van de
+// modeltekst (ingreep, voorwaarde, risico en evaluatie), en dekt de ene de andere. Op een van de accounts bleef de modeltekst
+// "Zet de campagneprioriteit van Hoog naar Laag" staan naast de Catch-regel "Bevestigen of de opzet bewust is; zo niet ...",
+// en kreeg ze het moment van de regel ("na de bevestiging") zonder de voorwaarde; op een ander stond een verhoging van 50% in één stap
+// waar de regel "in stappen van hooguit 20%" zei, en dekte een doelgroepactie de merkactie omdat ze dezelfde campagne noemde.
+
+const HEFBOMEN: ReadonlyArray<readonly [string, RegExp]> = [
+  ["budget", /\b(?:dag)?budget(?!verlies)\w*/i],
+  ["prioriteit", /prioriteit/i],
+  ["doel", /\bt-?roas\b|\bt-?cpa\b|\bdoel-?(?:roas|cpa)\b|\b(?:roas|cpa)-?doel\w*|\bbiedstrategie\w*|\btarget[- ](?:roas|cpa)\b/i],
+  ["bod", /\bbod\b|\w*bodaanpassing\w*|\bbiedingen\b|\bbied(?!strategie)\w*|\bcpc\b|\bondergrens\b/i],
+  ["pauze", /\bpauzeer\w*|\bpauzeren\b|\bheractiveer\w*/i],
+  ["uitsluiting", /\buitsluit\w*|\bsluit\b[^.;]*\buit\b|\bnegative\w*|\bnegatie\w*|\bexclu\w*/i],
+  ["label", /\bcustom[\s_-]*label\w*|\baangepast\w*\s+label\w*|\bproductgroep\w*|\bassetgroep\w*|\basset\s*groups?\b/i],
+  ["conversie", /\bconversieactie\w*|\bprimair\w*|\bsecundair\w*|\bconversiedoel\w*|\bcampagnedoel\w*/i],
+  ["doelgroep", /\bdoelgroep\w*|\baudience\w*|\bklantenlijst\w*|\bremarketinglijst\w*|\bRLSA\b/i],
+  ["advertentie", /\badvertentie(?!groep)\w*|\bRSA\b|\bkoppen\b|\bheadlines?\b/i],
+];
+/** Het instructiedeel van een ingreep: zonder de reden ("om ...", "zodat ...", "ter ..."). */
+const zonderReden = (t: string) => t.split(/\s(?:om|zodat|ter|omdat|want|aangezien)\s/i)[0];
+/** De hefbomen die een ingreep raakt. Zuiver. */
+export function hefboomVan(t: string): Set<string> {
+  const deel = zonderReden(t);
+  return new Set(HEFBOMEN.filter(([, re]) => re.test(deel)).map(([naam]) => naam));
+}
+/**
+ * Zitten twee ingrepen aan dezelfde knop? true: een gedeelde hefboom; false: allebei een hefboom, maar geen gedeelde; null:
+ * een van beide noemt geen herkenbare hefboom (dan weet de code het niet). Zuiver.
+ */
+export function zelfdeHefboom(a: string, b: string): boolean | null {
+  const x = hefboomVan(a), y = hefboomVan(b);
+  if (x.size === 0 || y.size === 0) return null;
+  return [...x].some((h) => y.has(h));
+}
+
 /**
  * De 3 tot 5 acties: eerst de aanbevelingen uit de stapacties (de synthese koos ze), dan de
  * kandidaat-acties van de detectoren, op laag. Een kandidaat uit de laag meting gaat altijd mee als
@@ -235,6 +274,13 @@ export function kiesActies(opts: {
    * Weggelaten: de oude terugval ("Advies uit stap N").
    */
   stapteksten?: ReadonlyArray<{ stepNumber: number; tekst: string }>;
+  /**
+   * Het rendement per campagne voor een budget omhoog (jury maandrun 19 december 2026, verbeterpunt 2): break-even (ROAS) en per
+   * campagne haar eigen ROAS in de focusmaand en in de lopende maand. Weggelaten: geen toets op het rendement (wel de stapgrootte).
+   */
+  rendement?: { breakEven: number | null; perCampagne: (naam: string) => BudgetRendement | null; lopendGeladen: boolean; lopendTot?: string | null } | null;
+  /** Is dit (id of titel, kleine letters) een product uit de productrijen? Voor het product van een productactie (actieregels.ts). */
+  productBekend?: (sleutel: string) => boolean;
 }): ActieKeuze {
   const lot: string[] = [];
   const geweigerd: GeweigerdeActie[] = [];
@@ -327,7 +373,14 @@ export function kiesActies(opts: {
     const laag = eigenLaag === "hygiene" && k ? k.laag : eigenLaag;
     // C11: de velden van de kandidaat alleen als het dezelfde soort ingreep is (dezelfde laag). "Pauzeer
     // Alfa" van het model is niet de ontleding van de verliespost Alfa die de detector voorstelde.
-    const zelfde = k && k.laag === laag ? k : undefined;
+    const hefboomK = k ? zelfdeHefboom(a.handeling, k.ingreep) : null;
+    const zelfde = k && k.laag === laag && hefboomK !== false ? k : undefined;
+    // Jury maandrun 19 december 2026, verbeterpunt 2: zit de modeltekst aan DEZELFDE knop als de regel van de diagnose op dit
+    // object, dan wint de regel: zijn ingreep (met de voorwaarde), zijn risico, zijn moment en zijn evaluatie. De modeltekst
+    // staat in de bijlage (Keuze van de acties), niet in de tabel.
+    // De knop beslist, niet de laag: de laag van de modeltekst leest ook de campagnenaam ("... PMax ..."), de knop niet.
+    const regel = k && d && hefboomK === true && k.ingreep.trim() !== a.handeling.trim() ? k : undefined;
+    if (regel && d) lot.push(`"${eersteZin(a.handeling)}" (${a.object}): de regel van ${d.id} wint (ingreep, voorwaarde, risico en evaluatie)`);
     // Waarom: de diagnose die bij de LAAG van deze actie hoort (actieregels.ts). Op 11 december kregen vier van de vijf
     // acties "versnipperd" als reden, ook een doelgroep- en een productactie, omdat de structuurdiagnose hun campagne noemde.
     const dWaarom = diagnoseVoorLaag(a.object, laag, opts.diagnoses);
@@ -336,6 +389,15 @@ export function kiesActies(opts: {
     // Zonder bronstap (review r11, punt 1): in alle stappen.
     const gevonden = !dWaarom && opts.stapteksten ? stapzinMetStap(a.object, a.handeling, a.bronstap, opts.stapteksten) : null;
     const stapzin = gevonden?.zin ?? null;
+    if (regel && d) {
+      rijen.push({
+        laag: regel.laag, waaromNuZo: regel.waaromNuZo, conflicten: [...regel.conflicten], bijSucces: regel.bijSucces, bijMislukking: regel.bijMislukking,
+        campagne: a.object, ingreep: regel.ingreep, waarom: d.label, verwachtEffect: regel.verwachtEffect, risico: regel.risico,
+        wanneer: ((u) => (u ? zodraAfspraak(u) : regel.wanneer))(uitgesteldeAfspraak(regel.ingreep, a.object, afspraken)),
+        wie: regel.wie ?? WIE_BUREAU, bron: a.bronstap ? `stap ${a.bronstap}, ${d.id}` : d.id,
+      });
+      continue;
+    }
     if (opts.stapteksten && !dWaarom && !stapzin && !zelfde?.waaromNuZo) { weg("geen reden: geen diagnose voor deze laag en geen zin met een getal over dit object in de stappen"); continue; }
     rijen.push({
       laag,
@@ -353,7 +415,9 @@ export function kiesActies(opts: {
       // Een uitgestelde afspraak bepaalt het "wanneer" altijd, ook als het model een eigen voorwaarde noemde (review C-d, punt 7).
       // Daarna vraag 6 (B): extra budget, een nieuwe campagne of een biedstrategie op conversies wacht bij een rode meting op
       // de meetfix, ook als het model "deze maand" schreef (review beslisbomen, punt 5).
-      wanneer: ((u) => (u ? zodraAfspraak(u) : biedWanneer ?? wachtOpMeetfix(a.handeling, metingRood) ?? k?.wanneer ?? alsMoment(eersteZin(a.voorwaarde))))(uitgesteldeAfspraak(a.handeling, a.object, afspraken)),
+      // Het moment van de kandidaat alleen als die aan dezelfde knop zit (of de knop niet te herkennen is): op een van de
+      // accounts kreeg een productactie "na controle van de lopende maand" van de budgetregel op dezelfde campagne.
+      wanneer: ((u) => (u ? zodraAfspraak(u) : biedWanneer ?? wachtOpMeetfix(a.handeling, metingRood) ?? (hefboomK !== false ? k?.wanneer : undefined) ?? alsMoment(eersteZin(a.voorwaarde))))(uitgesteldeAfspraak(a.handeling, a.object, afspraken)),
       wie: a.object === MEETOBJECT || /conversiemeting/i.test(a.object) ? WIE_MET_KLANT : WIE_BUREAU,
       bron: a.bronstap ? `stap ${a.bronstap}${d ? `, ${d.id}` : ""}` : d ? d.id : "stapacties",
     });
@@ -375,16 +439,53 @@ export function kiesActies(opts: {
   // Een opbouw in de laag doelgroepen (remarketing verbreden, C3) dekt alleen een rij die zelf opbouwt:
   // "Remarketing #2 pauzeren" op dezelfde campagne is afbouw, geen opbouw (T05), ook als een zin met het
   // werkwoord achteraan ooit weer in de laag doelgroepen belandt (review C-b, punt 1).
-  const gedekt = (k: KandidaatActie) => rijen.some((r) => (gelijk(r.campagne, k.object) && (k.laag !== "doelgroepen" || (r.laag === "doelgroepen" && bouwtOp(r.ingreep))))
+  // Jury maandrun 19 december 2026, verbeterpunt 2: dezelfde campagne is niet genoeg. Een rij dekt een kandidaat alleen als
+  // ze in dezelfde laag staat, uit dezelfde detector komt (haar reden is het label van een diagnose van die detector) of aan
+  // dezelfde knop zit: op een van de accounts dekte een doelgroepactie de merkactie (merkverkeer in Performance Max), omdat
+  // beide de grootste Performance Max-campagne noemden, en viel de merkactie zonder regel weg.
+  const kandidaatDetector = new Map<KandidaatActie, Diagnose["detector"]>(opts.diagnoses.flatMap((d) => d.gevolgen.kandidaatActies.map((k) => [k, d.detector] as const)));
+  const detectorVan = (r: Actierij) => opts.diagnoses.find((x) => x.label === r.waarom)?.detector ?? null;
+  const dektRij = (r: Actierij, k: KandidaatActie, det: Diagnose["detector"] | null) =>
+    // Een opbouw van remarketing (C3) wordt gedekt door elke opbouw op dezelfde campagne: één opbouw is genoeg, wat de knop ook is.
+    (gelijk(r.campagne, k.object) && k.laag === "doelgroepen" && r.laag === "doelgroepen" && bouwtOp(r.ingreep))
+    || (gelijk(r.campagne, k.object) && k.laag !== "doelgroepen"
+      // Laag en detector tellen niet als de knoppen verschillen: een modelrij in de laag hygiëne krijgt de laag van de
+      // kandidaat op haar campagne (zie hierboven), en daarmee ook een reden uit diens detector; "uitsluitingen toevoegen"
+      // dekte zo de Catch-regel (bod of prioriteit).
+      && zelfdeHefboom(r.ingreep, k.ingreep) !== false
+      && (r.laag === k.laag || (!!det && detectorVan(r) === det) || zelfdeHefboom(r.ingreep, k.ingreep) === true))
     || (k.object.startsWith("Conversiemeting") && /conversiemeting/i.test(r.campagne))
-    || (k.object === AUTO_APPLY_OBJECT && /\bauto-?apply\b|automatisch toegepaste aanbeveling/i.test(r.ingreep)));
+    || (k.object === AUTO_APPLY_OBJECT && /\bauto-?apply\b|automatisch toegepaste aanbeveling/i.test(r.ingreep));
+  const dekker = (k: KandidaatActie, d?: Diagnose) => rijen.find((r) => dektRij(r, k, d?.detector ?? kandidaatDetector.get(k) ?? null)) ?? null;
+  const gedekt = (k: KandidaatActie, d?: Diagnose) => !!dekker(k, d);
+  // Elke kandidaat die niet in de tabel komt, krijgt een regel in de bijlage (Keuze van de acties), één keer.
+  const behandeld = new Set<KandidaatActie>();
+  const lotGedekt = (d: Diagnose, k: KandidaatActie) => {
+    if (behandeld.has(k)) return;
+    behandeld.add(k);
+    const r = dekker(k, d);
+    const regel = r ? `${d.id} "${k.object}": niet apart opgenomen, gedekt door "${kort(r.ingreep, 80)}" (${r.campagne})` : "";
+    if (r && r.ingreep !== k.ingreep && !lot.includes(regel)) lot.push(regel);
+  };
   // Een verplichte actie (de meting, de opbouw van C3, de bundel van een rode structuur) gaat niet verloren
   // aan het maximum: bij vijf acties vervangt zij de zwakste rij BUITEN de keten (bijsturing, hygiëne of
   // evaluatie die niet zelf verplicht is), de laatst toegevoegde eerst. Zonder deze regel viel bij vijf de
   // structuur na het sorteren weg en bleef "Verlaag het bod op mobiel" staan (review C-b, punt 5).
   const beschermd = new Set<Actierij>();
+  // Jury maandrun 19 december 2026, verbeterpunt 2: een modelrij zonder diagnose (geen D-reden, niet uit een detector) gaat als
+  // eerste opzij voor een verplichte kandidaat; pas daarna de zwakste rij buiten de keten.
+  const zonderDiagnose = (r: Actierij) => !r.bron.startsWith("diagnose") && !opts.diagnoses.some((x) => x.label === r.waarom || new RegExp(`\\b${x.id}\\b`).test(r.bron));
   const maakRuimte = (voor: string): boolean => {
     if (rijen.length < MAX_ACTIES) return true;
+    // Opruimwerk (hygiëne) gaat eerst, dan een evaluatie, dan bijsturing; binnen een laag de laatst toegevoegde.
+    const opzij = [...rijen.keys()].reverse().filter((i) => !inKeten(rijen[i].laag) && !beschermd.has(rijen[i]) && zonderDiagnose(rijen[i]))
+      .sort((x, y) => ["hygiene", "evaluatie", "bijsturing"].indexOf(rijen[x].laag) - ["hygiene", "evaluatie", "bijsturing"].indexOf(rijen[y].laag));
+    for (const i of opzij.slice(0, 1)) {
+      const r = rijen[i];
+      rijen.splice(i, 1);
+      lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): vervangen door ${voor}, al ${MAX_ACTIES} acties (een actie zonder diagnose gaat eerst opzij)`);
+      return true;
+    }
     for (let i = rijen.length - 1; i >= 0; i--) {
       const r = rijen[i];
       if (inKeten(r.laag) || beschermd.has(r)) continue;
@@ -400,7 +501,8 @@ export function kiesActies(opts: {
   });
   // De meting eerst, ook als de stappen haar niet als actie gaven (A-01: eerste bevinding is de meting).
   for (const { d, k } of kandidaten.filter((x) => x.k.laag === "meting")) {
-    if (gedekt(k)) continue;
+    if (gedekt(k, d)) { lotGedekt(d, k); continue; }
+    behandeld.add(k);
     maakRuimte(`de meting (${d.id})`);
     const rij = naarRij(d, k);
     beschermd.add(rij);
@@ -411,13 +513,15 @@ export function kiesActies(opts: {
   // direct na de meting: in de top drie, niet als aanvulling achteraan of in de overloop.
   const voorrang = new Set<Actierij>();
   for (const { d, k } of kandidaten.filter((x) => x.k.voorrang)) {
-    if (gedekt(k)) {
+    behandeld.add(k);
+    if (gedekt(k, d)) {
       for (let i = 0; i < rijen.length; i++) {
         if (!gelijk(rijen[i].campagne, k.object)) continue;
         // Jury maandrun 18 december 2026 (actie 2 op een van de accounts): de modeltekst zei "of pauzeer deze campagnes" met
         // "Minder spend op wat niet rendeert", terwijl het mechanisme het herstel van de vertoningen van de hoofdcampagnes
         // is. Raakt de modelrij dezelfde knop (prioriteit, bod, pauzeren), dan de tekst van de detector.
-        if (d.catchOpzet && /\bprioriteit\w*|\bbod\b|\bbied\w*|\bpauzeer\w*|\bpauzeren\b/i.test(rijen[i].ingreep)) {
+        // Jury maandrun 19 december 2026: "campagneprioriteit" (zonder woordgrens voor "prioriteit") viel erbuiten.
+        if (d.catchOpzet && rijen[i].ingreep !== k.ingreep && (zelfdeHefboom(rijen[i].ingreep, k.ingreep) === true || /prioriteit|\bbod\b|\bbied\w*|\bpauzeer\w*|\bpauzeren\b/i.test(rijen[i].ingreep))) {
           lot.push(`"${kort(rijen[i].ingreep, 80)}" (${rijen[i].campagne}): de tekst van de Catch-diagnose (${d.id}): herstel van de vertoningen van de hoofdcampagnes, geen pauze`);
           rijen[i] = { ...rijen[i], ingreep: k.ingreep, waarom: d.label, verwachtEffect: k.verwachtEffect, risico: k.risico, wanneer: k.wanneer, laag: k.laag, waaromNuZo: k.waaromNuZo, bijSucces: k.bijSucces, bijMislukking: k.bijMislukking, wie: k.wie ?? rijen[i].wie, bron: `${rijen[i].bron}, ${d.id}` };
         }
@@ -435,7 +539,8 @@ export function kiesActies(opts: {
   // Jury maandrun 18 december 2026, verbeterpunt 5: een beschermde kandidaat (Auto-Apply uit) gaat niet verloren aan het
   // maximum; bij vijf vervangt hij de zwakste rij buiten de keten, zoals de meting.
   for (const { d, k } of kandidaten.filter((x) => x.k.beschermd && !x.k.voorrang && x.k.laag !== "meting")) {
-    if (gedekt(k)) { for (const r of rijen) if (gelijk(r.campagne, k.object) || (k.object === AUTO_APPLY_OBJECT && /\bauto-?apply\b|automatisch toegepaste aanbeveling/i.test(r.ingreep))) beschermd.add(r); continue; }
+    behandeld.add(k);
+    if (gedekt(k, d)) { for (const r of rijen) if (gelijk(r.campagne, k.object) || (k.object === AUTO_APPLY_OBJECT && /\bauto-?apply\b|automatisch toegepaste aanbeveling/i.test(r.ingreep))) beschermd.add(r); continue; }
     if (!maakRuimte(`een beschermde actie (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
     const rij = naarRij(d, k);
     beschermd.add(rij);
@@ -446,11 +551,12 @@ export function kiesActies(opts: {
   // remarketingcampagne in de tabel, dan komt de opbouw erbij, ook boven het minimum en bij vijf in plaats
   // van een rij buiten de keten (maakRuimte); de afbouw zelf blijft staan, want juist het paar telt.
   for (const { d, k } of kandidaten.filter((x) => x.d.detector === "remarketing" && x.k.laag === "doelgroepen")) {
-    if (gedekt(k)) continue;
+    if (gedekt(k, d)) { lotGedekt(d, k); continue; }
     const afbouwRijen = rijen.filter((r) => (r.laag === "bijsturing" || isAfbouw(r.ingreep)) && (gelijk(r.campagne, k.object) || (d.campagnes ?? []).some((c) => gelijk(c, r.campagne)) || /\bremarketing\w*|\bretarget\w*/i.test(`${r.campagne} ${r.ingreep}`)));
     const afbouw = afbouwRijen.length > 0;
     for (const r of afbouwRijen) beschermd.add(r);
     if (!afbouw) continue;
+    behandeld.add(k);
     if (!maakRuimte(`de opbouw van remarketing (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
     const rij = naarRij(d, k);
     beschermd.add(rij);
@@ -460,24 +566,75 @@ export function kiesActies(opts: {
   // Een verliespost die geen stap noemt (#40), en de bundel van een rode structuurdiagnose (C1: de tweede
   // hoofddiagnose krijgt zijn actie, in de laag structuur, met "na actie N"); daarna aanvullen tot het minimum.
   const onbesproken = new Set((opts.onbesprokenVerliesposten ?? []).map((n) => n.toLowerCase()));
-  for (const { d, k } of kandidaten) {
-    if (gedekt(k) || k.laag === "meting") continue;
+  // Jury maandrun 19 december 2026, verbeterpunt 2: de eerste kandidaat van een HOOFDDIAGNOSE (rood, zie hoofddiagnoses) is
+  // verplicht, net als een onbesproken verliespost en de bundel van een rode structuur. Op een van de accounts viel de actie
+  // van de rode hoofddiagnose (opschalen onder break-even) stil weg omdat er al drie modelacties waren. Bewust niet elke rode
+  // diagnose: op de vorm van het leadaccount (vier rode diagnoses naast de meting) verdrongen hun kandidaten dan elke keuze
+  // van de synthese. Een rode diagnose die geen hoofddiagnose is, vult aan en staat anders met haar reden in de bijlage.
+  // Eerst de verplichte, dan de aanvulling tot het minimum; elke kandidaat die niet in de tabel komt, krijgt een regel.
+  const hoofd = hoofddiagnoses(opts.diagnoses);
+  const isVerplicht = (d: Diagnose, k: KandidaatActie) => (d.detector === "verlies" && onbesproken.has(k.object.toLowerCase()))
+    || (d.uitkomst === "rood" && k === d.gevolgen.kandidaatActies[0] && (hoofd.includes(d.detector) || d.detector === "structuur"));
+  const volgorde = [...kandidaten.filter((x) => isVerplicht(x.d, x.k)), ...kandidaten.filter((x) => !isVerplicht(x.d, x.k))];
+  const hoofdRij = new Set<Actierij>();
+  for (const { d, k } of volgorde) {
+    if (k.laag === "meting" || behandeld.has(k)) continue;
+    if (gedekt(k, d)) { lotGedekt(d, k); continue; }
+    behandeld.add(k);
     const verliespost = d.detector === "verlies" && onbesproken.has(k.object.toLowerCase());
     const structuur = d.detector === "structuur" && d.uitkomst === "rood" && k === d.gevolgen.kandidaatActies[0];
-    const verplicht = verliespost || structuur;
-    if (!verplicht && rijen.length >= MIN_ACTIES) continue;
-    if (structuur && !maakRuimte(`de structuur (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten`); continue; }
-    if (rijen.length >= MAX_ACTIES) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties`); continue; }
+    const verplicht = isVerplicht(d, k);
+    if (!verplicht && rijen.length >= MIN_ACTIES) { lot.push(`${d.id} "${k.object}": niet opgenomen (${d.uitkomst}, ${d.uitkomst === "rood" && hoofd.includes(d.detector) ? "niet de eerste actie van de hoofddiagnose" : "geen hoofddiagnose"}), al ${rijen.length} acties: "${kort(k.ingreep, 100)}"`); continue; }
+    // Alleen de structuur en een rode hoofddiagnose dringen voor (een onbesproken verliespost die niet rood is, vult zoals vroeger).
+    const dringt = structuur || (verplicht && d.uitkomst === "rood");
+    if (dringt && !maakRuimte(`${structuur ? "de structuur" : verliespost ? "een onbesproken verliespost" : "een hoofddiagnose"} (${d.id})`)) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties in de keten of met een diagnose: "${kort(k.ingreep, 100)}"`); continue; }
+    if (rijen.length >= MAX_ACTIES) { lot.push(`${d.id} "${k.object}": niet opgenomen, al ${MAX_ACTIES} acties: "${kort(k.ingreep, 100)}"`); continue; }
     const rij = naarRij(d, k);
-    if (structuur) beschermd.add(rij);
+    if (dringt) beschermd.add(rij);
+    // De actie van een hoofddiagnose buiten de keten (bijsturing, hygiëne, evaluatie) staat in de top drie, direct na de meting
+    // en een vastgesteld mechanisme: het is de ingreep van de maand. Een structuuractie volgt de lagen (C2) en blijft achteraan.
+    if (d.uitkomst === "rood" && hoofd.includes(d.detector) && !inKeten(k.laag)) hoofdRij.add(rij);
     rijen.push(rij);
-    lot.push(`${d.id} "${k.object}": toegevoegd${verliespost ? " (verliespost die geen stap noemt)" : structuur ? " (de structuur is een hoofddiagnose)" : " (aanvulling tot het minimum)"}`);
+    lot.push(`${d.id} "${k.object}": toegevoegd${verliespost ? " (verliespost die geen stap noemt)" : structuur ? " (de structuur is een hoofddiagnose)" : verplicht ? " (hoofddiagnose: verplicht)" : " (aanvulling tot het minimum)"}`);
+  }
+  // Jury maandrun 19 december 2026, verbeterpunt 2: een budget omhoog alleen op een campagne die ZELF in de focusmaand en in
+  // de lopende maand boven break-even rendeert (budgetOmhoogBesluit), en elk bedrag van het model door budgetstap(): hooguit
+  // 20% per stap (begrensBudgetVerhoging). Op een van de accounts stond een verhoging van 50% in één stap op een campagne die in de
+  // lopende maand op de helft van break-even zat. Alleen met opts.rendement en een bruikbare waarde (geen geenRoas); de
+  // regeltekst van een detector (in stappen van hooguit 20%) wordt niet herschreven, wel getoetst.
+  if (opts.rendement && opts.rendement.breakEven !== null && opts.rendement.breakEven > 0 && !geenRoas) {
+    const be = opts.rendement.breakEven;
+    for (let i = rijen.length - 1; i >= 0; i--) {
+      const r = rijen[i];
+      if (r.laag === "meting" || r.laag === "evaluatie" || !verhoogtBudget(zonderNamen(r.ingreep, [r.campagne]))) continue;
+      if (OP_ACCOUNTNIVEAU.test(r.campagne)) continue;
+      const reden = budgetOmhoogBesluit({ campagne: r.campagne, breakEven: be, rendement: opts.rendement.perCampagne(r.campagne), lopendGeladen: opts.rendement.lopendGeladen, lopendTot: opts.rendement.lopendTot ?? null });
+      if (reden) {
+        lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): weg, geen budget omhoog: ${reden}`);
+        rijen.splice(i, 1);
+        continue;
+      }
+    }
+  }
+  for (let i = 0; i < rijen.length; i++) {
+    const r = rijen[i];
+    if (r.bron.startsWith("diagnose") || opts.diagnoses.some((x) => x.label === r.waarom && x.gevolgen.kandidaatActies.some((k) => k.ingreep === r.ingreep))) continue;
+    const begrensd = begrensBudgetVerhoging(r.ingreep);
+    if (!begrensd) continue;
+    lot.push(`"${kort(r.ingreep, 80)}" (${r.campagne}): budgetstap begrensd tot hooguit ${DREMPELS.budgetWijzigingMin}% (eerste stap ${begrensd.eerste.toLocaleString("nl-NL", { maximumFractionDigits: 2 })} in plaats van ${begrensd.naar.toLocaleString("nl-NL", { maximumFractionDigits: 2 })})`);
+    // De leerfasezin bij een grotere stap blijft in het risico (eigenaar, vraag 12: in één keer mag ook, met die melding).
+    const nieuw = { ...r, ingreep: begrensd.tekst };
+    if (beschermd.has(r)) beschermd.add(nieuw);
+    if (voorrang.has(r)) voorrang.add(nieuw);
+    if (hoofdRij.has(r)) hoofdRij.add(nieuw);
+    rijen[i] = nieuw;
   }
   // De acties langs de eigen regels (actieregels.ts): uitsluiten wordt een eigen groep, een oordeel op conversies wacht op
   // de meetfix en de piek, en wat er al staat wordt "evalueer vanaf <datum>" (jury maandrun 11 december 2026, fout d).
   for (let i = 0; i < rijen.length; i++) {
-    const r = legLangsEigenRegels(rijen[i], { verboden, naPiek, diagnoses: opts.diagnoses, campagneType });
+    const r = legLangsEigenRegels(rijen[i], { verboden, naPiek, diagnoses: opts.diagnoses, campagneType, productBekend: opts.productBekend });
     if (beschermd.has(rijen[i])) beschermd.add(r.rij);
+    if (hoofdRij.has(rijen[i])) hoofdRij.add(r.rij);
     if (voorrang.has(rijen[i])) voorrang.add(r.rij);
     rijen[i] = r.rij;
     lot.push(...r.notities);
@@ -488,13 +645,15 @@ export function kiesActies(opts: {
     lot.push(...w.notities);
     if (!w.rij) { rijen.splice(i, 1); continue; }
     if (beschermd.has(rijen[i])) beschermd.add(w.rij);
+    if (hoofdRij.has(rijen[i])) hoofdRij.add(w.rij);
     if (voorrang.has(rijen[i])) voorrang.add(w.rij);
     rijen[i] = w.rij;
   }
   // C2: in de volgorde van de lagen; wat na de vijfde valt, is de latere laag.
   const opLaag = sorteerOpLaag(rijen);
   // Voorrang direct na de meting (verbeterpunt 5).
-  const gesorteerd = [...opLaag.filter((r) => r.laag === "meting"), ...opLaag.filter((r) => r.laag !== "meting" && voorrang.has(r)), ...opLaag.filter((r) => r.laag !== "meting" && !voorrang.has(r))];
+  const gesorteerd = [...opLaag.filter((r) => r.laag === "meting"), ...opLaag.filter((r) => r.laag !== "meting" && voorrang.has(r)),
+    ...opLaag.filter((r) => r.laag !== "meting" && !voorrang.has(r) && hoofdRij.has(r)), ...opLaag.filter((r) => r.laag !== "meting" && !voorrang.has(r) && !hoofdRij.has(r))];
   // Jury maandrun 18 december 2026, verbeterpunt 5: een beschermde actie (de meting, Auto-Apply uit, een vastgesteld
   // mechanisme) gaat ook bij het afkappen niet verloren: eerst valt de laatste rij die niet beschermd is.
   const lijst = [...gesorteerd];

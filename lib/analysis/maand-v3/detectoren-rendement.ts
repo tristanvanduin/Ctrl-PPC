@@ -257,7 +257,7 @@ export function diagnoseBudgetplafond(blad: FeitenBlad, opts: PlafondOpties): Co
   const dagen = dagenIn(blad.focusMaand);
   const accKosten = kaal(blad, "account", "account", "kosten");
   if (!accKosten || !(accKosten.waarde > 0)) return null;
-  type Rij = { naam: string; kosten: BladFeit; budget: BladFeit; benutting: number; aanbevolen: BladFeit | null; verlies: BladFeit | null; beperkt: boolean };
+  type Rij = { naam: string; kosten: BladFeit; budget: BladFeit; benutting: number; aanbevolen: BladFeit | null; verlies: BladFeit | null; beperkt: boolean; roas: BladFeit | null };
   const rijen: Rij[] = [];
   for (const c of opts.strategieen ?? []) {
     if (!c.actief) continue;
@@ -270,7 +270,7 @@ export function diagnoseBudgetplafond(blad: FeitenBlad, opts: PlafondOpties): Co
     if (benutting < DREMPELS.budgetplafondMinBenutting || !beperkt) continue;
     if (benutting > PLAFOND_MAX_BENUTTING || opts.budgetGewijzigd?.has(c.naam)) continue;
     const aanbevolen = blad.feiten.find((f) => f.niveau === "campagne" && f.naam === c.naam && f.metriek === "budget" && f.basis === BASIS_AANBEVOLEN_BUDGET) ?? null;
-    rijen.push({ naam: c.naam, kosten, budget, benutting, aanbevolen, verlies, beperkt: (c.primaireStatusRedenen ?? []).some((r) => /BUDGET_CONSTRAINED/i.test(r)) });
+    rijen.push({ naam: c.naam, kosten, budget, benutting, aanbevolen, verlies, beperkt: (c.primaireStatusRedenen ?? []).some((r) => /BUDGET_CONSTRAINED/i.test(r)), roas: kaal(blad, "campagne", c.naam, "roas") });
   }
   if (rijen.length === 0) return null;
   rijen.sort((a, b) => b.kosten.waarde - a.kosten.waarde);
@@ -279,22 +279,40 @@ export function diagnoseBudgetplafond(blad: FeitenBlad, opts: PlafondOpties): Co
   const be = breakEven(blad);
   const aankoopRoas = opBasis(blad, BASIS_AANKOOP_ROAS, (f) => f.periode === blad.focusMaand);
   const roasFeit = opts.waardeSchoon && aankoopRoas ? aankoopRoas : opts.lichten?.waarde === "groen" ? kaal(blad, "account", "account", "roas") : null;
-  const rendeert = !!roasFeit && !!be && roasFeit.waarde >= be.feit.waarde;
+  // Jury maandrun 19 december 2026, verbeterpunt 1: "rendeert" gaat over de campagne ZELF, niet over het account. Het oordeel
+  // over elke campagne op het plafond rustte op de ROAS van het hele account: een campagne onder break-even "remde rendabele
+  // verkopen" omdat de rest van het account het gemiddelde optilde. Nu: de eigen ROAS van de campagne in de focusmaand (de
+  // conversiewaarde van de campagne gedeeld door haar kosten; alleen als de waarde bruikbaar is, zie roasFeit), tegen break-even.
+  // Zonder eigen ROAS geen oordeel over die campagne.
+  const waardeBruikbaar = !!roasFeit;
+  const rendeertCampagne = (r: Rij) => waardeBruikbaar && !!be && !!r.roas && r.roas.waarde >= be.feit.waarde;
+  const rendabel = rijen.filter(rendeertCampagne);
+  const rendeert = rendabel.length > 0;
   // Alleen met een gemeten rendement boven break-even (en geen opschaling die marginaal onder break-even rendeerde) een
   // budgetverhoging en een verbod op afschalen; anders het plafond als observatie met de vraag (les vorige ronde: niet doorschieten).
   const bovenBreakEven = rendeert && !opts.marginaalOnder;
   const vorigJaar = kaal(blad, "account", "account", "kosten", "waarde", maandPlus(blad.focusMaand, -12));
   const kostenYoy = kaal(blad, "account", "account", "kosten", "yoy");
   const rood = opts.piek && aandeel > 50;
-  const regels = rijen.map((r) => `${q(r.naam)}: kosten ${v(r.kosten)}, ${nl(r.benutting)}% van het dagbudget ${v(r.budget)} maal ${dagen} dagen${r.beperkt ? ", Google: beperkt door budget" : ""}${r.verlies ? `, verloren op budget ${v(r.verlies)}` : ""}${r.aanbevolen ? `, aanbevolen ${v(r.aanbevolen)}` : ""}`);
-  const toelichting = `${regels.join("; ")}. Samen ${nl(aandeel)}% van de kosten van het account${opts.piek ? " in de piekmaand" : ""}.${opts.marginaalOnder ? " De opschaling van deze maand rendeerde marginaal onder break-even (zie het rendement van de opschaling): extra budget is hier geen vanzelfsprekendheid." : ""}${vorigJaar ? ` Dezelfde maand vorig jaar: kosten ${v(vorigJaar)}${kostenYoy ? ` (nu ${v(kostenYoy)})` : ""}.` : ""}${roasFeit && be ? ` ROAS ${opts.waardeSchoon && aankoopRoas ? "op aankopen " : ""}${v(roasFeit)} tegen break-even ${v(be.feit)}: ${rendeert ? (opts.marginaalOnder ? "erboven gemiddeld, maar de extra kosten van deze maand renderden eronder" : "erboven, dus het budget remde rendabele verkopen") : "eronder, dus extra budget is geen vanzelfsprekendheid"}.` : ""}`;
-  const bewijs = [...rijen.flatMap((r) => ids(r.kosten, r.budget, r.aanbevolen, r.verlies)), ...ids(vorigJaar, kostenYoy, roasFeit, be?.feit)];
-  const eerste = rijen[0];
+  const eigenRoas = (r: Rij) => (waardeBruikbaar && be && r.roas ? `, ROAS van de campagne zelf ${v(r.roas)} (${r.roas.waarde >= be.feit.waarde ? "boven" : "onder"} break-even)` : "");
+  const regels = rijen.map((r) => `${q(r.naam)}: kosten ${v(r.kosten)}, ${nl(r.benutting)}% van het dagbudget ${v(r.budget)} maal ${dagen} dagen${r.beperkt ? ", Google: beperkt door budget" : ""}${r.verlies ? `, verloren op budget ${v(r.verlies)}` : ""}${r.aanbevolen ? `, aanbevolen ${v(r.aanbevolen)}` : ""}${eigenRoas(r)}`);
+  // Jury maandrun 19 december 2026, verbeterpunt 2: "het budget remde rendabele verkopen" is een hypothese, geen vaststelling:
+  // of extra budget rendeert, laat pas een stap van hooguit 20% met een meetpunt zien (de extra kosten renderen lager dan het
+  // gemiddelde).
+  const oordeel = !rendeert
+    ? "geen campagne op het plafond rendeert zelf boven break-even, dus extra budget is geen vanzelfsprekendheid"
+    : opts.marginaalOnder
+      ? "erboven gemiddeld, maar de extra kosten van deze maand renderden eronder"
+      : `${rendabel.length === rijen.length ? "de campagnes op het plafond renderen zelf erboven" : `alleen ${opsomming(rendabel.map((r) => q(r.naam)))} rendeert zelf erboven`}; of meer budget ook rendabele verkopen oplevert, is een vraag die pas een stap van hooguit ${DREMPELS.budgetWijzigingMin}% met een meetpunt beantwoordt (extra kosten renderen lager dan het gemiddelde)`;
+  const toelichting = `${regels.join("; ")}. Samen ${nl(aandeel)}% van de kosten van het account${opts.piek ? " in de piekmaand" : ""}.${opts.marginaalOnder ? " De opschaling van deze maand rendeerde marginaal onder break-even (zie het rendement van de opschaling): extra budget is hier geen vanzelfsprekendheid." : ""}${vorigJaar ? ` Dezelfde maand vorig jaar: kosten ${v(vorigJaar)}${kostenYoy ? ` (nu ${v(kostenYoy)})` : ""}.` : ""}${roasFeit && be ? ` ROAS van het account ${opts.waardeSchoon && aankoopRoas ? "op aankopen " : ""}${v(roasFeit)} tegen break-even ${v(be.feit)}; ${oordeel}.` : ""}`;
+  const bewijs = [...rijen.flatMap((r) => ids(r.kosten, r.budget, r.aanbevolen, r.verlies, waardeBruikbaar ? r.roas : null)), ...ids(vorigJaar, kostenYoy, roasFeit, be?.feit)];
+  // De verhoging alleen op een campagne die zelf boven break-even rendeert (de grootste daarvan); de rest staat als observatie.
+  const eerste = rendabel[0] ?? rijen[0];
   const kandidaat: KandidaatActie = {
     object: eerste.naam,
     // Review van 19 december 2026, punt 7 (les #50: geen advies tegen de lopende stand in): het oordeel rust op de focusmaand;
     // eerst de lopende maand nalopen, pas dan verhogen.
-    ingreep: `Eerst de lopende maand nalopen (ROAS${opts.waardeSchoon ? " op aankopen" : ""} boven break-even, geen dagen zonder conversies); dan het dagbudget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% verhogen${eerste.aanbevolen ? " richting het aanbevolen budget" : ""}${rijen.length > 1 ? ` (ook ${opsomming(rijen.slice(1, 3).map((r) => q(r.naam)))})` : ""}, zolang de ROAS${opts.waardeSchoon ? " op aankopen" : ""} boven break-even blijft; ${DREMPELS.stapWachtDagenVeilig} dagen tussen de stappen`,
+    ingreep: `Eerst de lopende maand nalopen (ROAS${opts.waardeSchoon ? " op aankopen" : ""} boven break-even, geen dagen zonder conversies); dan het dagbudget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% verhogen${eerste.aanbevolen ? " richting het aanbevolen budget" : ""}${rendabel.length > 1 ? ` (ook ${opsomming(rendabel.slice(1, 3).map((r) => q(r.naam)))})` : ""}, zolang de ROAS${opts.waardeSchoon ? " op aankopen" : ""} boven break-even blijft; ${DREMPELS.stapWachtDagenVeilig} dagen tussen de stappen`,
     waarom: "De campagne gaf haar hele dagbudget uit en Google meldt dat het budget haar beperkt",
     verwachtEffect: "Meer vertoningen en verkopen op het moment dat er vraag is; de marginale opbrengst ligt lager dan het gemiddelde",
     risico: "Extra budget levert minder op dan het gemiddelde; ook een budgetwijziging kan een leerfase geven",
@@ -308,8 +326,10 @@ export function diagnoseBudgetplafond(blad: FeitenBlad, opts: PlafondOpties): Co
   };
   return {
     regel: "BP-01", detector: "budget", uitkomst: rood ? "rood" : "oranje",
-    label: `budgetplafond${opts.piek ? " in de piek" : ""}: de campagnes gaven hun hele dagbudget uit en ${rijen.some((r) => r.beperkt) ? "Google meldt dat het budget ze beperkt" : "verliezen vertoningen op budget"}${bovenBreakEven ? "; het rendement ligt boven break-even" : ""}`,
-    toelichting, bewijs, zekerheid: roasFeit ? "hoog" : "middel", campagnes: rijen.map((r) => r.naam),
+    label: `budgetplafond${opts.piek ? " in de piek" : ""}: de campagnes gaven hun hele dagbudget uit en ${rijen.some((r) => r.beperkt) ? "Google meldt dat het budget ze beperkt" : "verliezen vertoningen op budget"}${bovenBreakEven ? (rendabel.length === rijen.length ? "; het rendement ligt boven break-even" : `; alleen ${opsomming(rendabel.map((r) => r.naam))} rendeert zelf boven break-even`) : ""}`,
+    toelichting, bewijs, zekerheid: roasFeit ? "hoog" : "middel",
+    // De campagnes die zelf boven break-even renderen eerst: het verbod op afschalen (BP-01, format.ts) geldt alleen voor hen.
+    campagnes: bovenBreakEven ? rendabel.map((r) => r.naam) : rijen.map((r) => r.naam),
     gevolgen: {
       ...leeg(),
       // De les van de vorige ronde: afschalen staat er niet in zolang de ROAS boven break-even ligt.
