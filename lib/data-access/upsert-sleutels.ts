@@ -110,6 +110,7 @@ export const KLAARGEZETTE_TABELLEN: Readonly<Record<string, string>> = {
   ads_account_instellingen: "migratie 135 (GEDRAAID op 10 december 2026); zonder tabel schrijft de sync er niets in (lib/sync/pakket1.ts, bestaandeTabellen)",
   ads_auto_apply_abonnementen: "migratie 141 (NIET GEDRAAID); zonder tabel vraagt en schrijft de sync niets (lib/sync/pakket1.ts, bestaandeTabellen). Sleutel: de primaire sleutel client_id",
   meta_verwijderbevestigingen: "migratie 112; de verwijderroute antwoordt 503 zonder tabel (lib/meta/gegevensverwijdering.ts)",
+  analyse_wachtrij: "migratie 145 (NIET GEDRAAID); zonder tabel draait trigger-sops het oude pad en claimt niemand (lib/scheduler/wachtrij-db.ts, beschikbaarheid). Sleutel: unique (client_id, channel, soort, cyclus) in 145",
 };
 
 // ── De bron lezen ───────────────────────────────────────────────────────────
