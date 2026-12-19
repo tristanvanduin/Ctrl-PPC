@@ -10,6 +10,7 @@
 
 import { headlineH1Overlap } from "@/lib/analysis/landing-message-match";
 import { median } from "@/lib/util/stats";
+import { formatBedrag } from "@/lib/format/bedrag";
 import { normaliseerUrl } from "./paginakeuze";
 import {
   CTA_KIEZER, CTA_KOOP, GEEN_CTA, GEEN_INFO, menuknopBovenaan, zonderAfteller, MANDJE_HREF, NIET_CTA, PRIJS_BRON, REVIEW_HOSTS, TEKST, ctaIntentie, isConcreet, isPromotie,
@@ -17,7 +18,7 @@ import {
   type CtaIntentie,
 } from "./signalen";
 import {
-  nietLeesbaarTekst, type Bewijs, type ElementFeit, type JsonLdOffer, type KlantKenmerken, type NietLeesbaarReden, type PaginaFeiten,
+  nietLeesbaarTekst, TELEFOON_PRIMAIR_AANDEEL, type Bewijs, type ElementFeit, type JsonLdOffer, type KlantKenmerken, type NietLeesbaarReden, type PaginaFeiten,
   type PaginaType, type Viewport, type WebsiteOordeel, type WebsitePunt, type WebsiteScore,
 } from "./types";
 
@@ -297,6 +298,15 @@ export function menuSleutel(url: string | null | undefined): string | null {
   return u.toString();
 }
 
+/**
+ * Staan de broodkruimels zichtbaar op de pagina? Nee bij alleen een BreadcrumbList in de JSON-LD (`alleenJsonLd`, of bij een
+ * oudere meting de tekst "BreadcrumbList (JSON-LD)"). Jury 19 december 2026.
+ */
+export function zichtbareBroodkruimels(bk: PaginaFeiten["broodkruimels"]): boolean {
+  if (!bk) return false;
+  return !bk.alleenJsonLd && !/\(JSON-LD\)\s*$/i.test(bk.tekst);
+}
+
 export function controleerNavigatie(m: WebsiteMeting, k: KlantKenmerken): WebsiteOordeel {
   const home = vanType(m, "home")[0];
   const d = home?.feiten.desktop;
@@ -338,8 +348,12 @@ export function controleerNavigatie(m: WebsiteMeting, k: KlantKenmerken): Websit
   const diep = vanType(m, "pdp", "plp").filter(gerenderd);
   if (diep.length > 0) {
     vereist.push("broodkruimels");
-    const metBk = diep.map((p) => p.feiten.desktop ?? p.feiten.mobiel!).find((f) => f.broodkruimels);
+    // Alleen ZICHTBARE broodkruimels tellen (jury 19 december 2026: een BreadcrumbList in de JSON-LD gaf "Goed", terwijl er op de
+    // pagina niets stond). Die van alleen de JSON-LD staan erbij als afwijking.
+    const diepeFeiten = diep.map((p) => p.feiten.desktop ?? p.feiten.mobiel!);
+    const metBk = diepeFeiten.find((f) => f.broodkruimels && zichtbareBroodkruimels(f.broodkruimels));
     if (metBk) bewijs.push(element(metBk, metBk.broodkruimels!.elementId) ? bewijsEl(metBk, "broodkruimels", element(metBk, metBk.broodkruimels!.elementId), metBk.broodkruimels!.tekst) : bewijsTekst(metBk, "broodkruimels", metBk.broodkruimels!.tekst));
+    else if (diepeFeiten.some((f) => f.broodkruimels)) afwijkingen.push("broodkruimels alleen in de productgegevens (JSON-LD), niet zichtbaar op de product- of categoriepagina");
     else afwijkingen.push("geen broodkruimels op de product- of categoriepagina");
   }
   const plp = vanType(m, "plp").find(gerenderd);
@@ -477,6 +491,11 @@ export function wegendScherm(k: KlantKenmerken | null | undefined): Viewport | n
 }
 
 /** "mobiel draagt 68%", "desktop draagt 49%", of zonder desktopaandeel "desktop en tablet dragen 52%". */
+/** " in sep t/m nov 2026": over welke maanden het kostenaandeel gaat (jury 19 december 2026), of leeg als onbekend. */
+function vensterZin(k: KlantKenmerken): string {
+  return k.aandeelVenster ? ` in ${k.aandeelVenster}` : "";
+}
+
 function aandeelZin(k: KlantKenmerken, vp: Viewport): string {
   const a = k.mobielAandeel ?? 0;
   if (vp === "mobiel") return `mobiel draagt ${Math.round(a * 100)}%`;
@@ -519,6 +538,45 @@ function voorDeKnopTekst(v: { keuzes: ElementFeit[]; upsell: ElementFeit[]; extr
   return delen.length > 0 ? delen.join(" en ") : null;
 }
 
+// ── De telefoon als hoofdpad (#3, #4; jury 19 december 2026) ────────────────
+
+/** Brengt de telefoon het grootste deel van de conversiewaarde (TELEFOON_PRIMAIR_AANDEEL)? */
+export function telefoonIsHoofdpad(k: KlantKenmerken | null | undefined): boolean {
+  const a = k?.telefoonAandeel;
+  return a !== null && a !== undefined && Number.isFinite(a) && a >= TELEFOON_PRIMAIR_AANDEEL;
+}
+
+/** De zichtbare tel-link (of het zichtbare contactelement) op deze pagina, of null. */
+function belknop(f: PaginaFeiten): ElementFeit | null {
+  const c = metSoort(f, "contact").filter((e) => e.zichtbaar);
+  return c.find((e) => /^tel:/i.test(e.href ?? "")) ?? c[0] ?? null;
+}
+
+/** "tel:+10000000000" of het nummer zoals het op de pagina staat. */
+function belTekst(f: PaginaFeiten | undefined, e: ElementFeit | null): string | null {
+  return e?.href && /^tel:/i.test(e.href) ? e.href : e?.tekst || f?.telLink || null;
+}
+
+/**
+ * Bij een klant die vooral via de telefoon verkoopt: staat het nummer op mobiel klikbaar en groot genoeg (44 px) boven de
+ * vouw? Het advies is dan een vaste belbalk, geen vaste koopknop (jury 19 december 2026: "een vaste koopknop" bij een winkel
+ * waar het grootste deel van de waarde uit telefonische verkopen komt).
+ */
+function belpad(k: KlantKenmerken, mob: PaginaFeiten | undefined, d: PaginaFeiten | undefined): { advies: string; afwijking: string | null; bewijs: Bewijs | null; tel: string | null; boven: boolean } {
+  const pct = Math.round((k.telefoonAandeel ?? 0) * 100);
+  const el = mob ? belknop(mob) : null;
+  const tel = belTekst(mob, el) ?? belTekst(d, d ? belknop(d) : null);
+  const boven = !!el && !!mob && echtBovenVouw(el, mob) && el.hoogte >= 44 && /^tel:/i.test(el.href ?? "");
+  const advies = `geef mobiel een vaste belbalk die in beeld blijft (${tel ? `${tel}, ` : "het nummer "}als klikbare knop van minstens 44 px): ${pct}% van de conversiewaarde komt via de telefoon`;
+  const afwijking = !mob ? null
+    : !el ? "op mobiel staat geen klikbaar telefoonnummer, terwijl de telefoon het hoofdpad is"
+    : !/^tel:/i.test(el.href ?? "") ? `het telefoonnummer staat op mobiel niet als klikbare link ("${el.tekst.slice(0, 30)}")`
+    : !echtBovenVouw(el, mob) ? `het telefoonnummer (${tel}) staat op mobiel ${vouwTekst(el, mob)}`
+    : el.hoogte < 44 ? `het telefoonnummer (${tel}) is op mobiel ${el.hoogte} px hoog (minder dan 44)`
+    : null;
+  return { advies, afwijking, bewijs: mob && el ? bewijsEl(mob, "belknop_mobiel", el, tel ?? el.tekst) : null, tel, boven };
+}
+
 export function controleerFrictie(m: WebsiteMeting, k: KlantKenmerken): WebsiteOordeel {
   const p = conversiePagina(m);
   if (!p) return nietBeoordeeld(3, nietGeladenReden(m, ["lp", "pdp"], "landings- of productpagina"));
@@ -558,10 +616,10 @@ export function controleerFrictie(m: WebsiteMeting, k: KlantKenmerken): WebsiteO
       const schermen = vp === "mobiel" && e.y > 2 * f.hoogte ? `, pas na ${Math.floor(e.y / f.hoogte)} schermhoogtes` : "";
       // Het scherm met het grootste kostenaandeel weegt: daar is een knop onder de vouw een ernstig gebrek.
       // Desktop binnen een halve schermhoogte onder de vouw blijft een afwijking (jury 18 december 2026).
-      if (weging === vp && (vp === "mobiel" || e.y > 1.5 * f.hoogte)) ernstig.push(`${zin}${schermen}, en ${aandeelZin(k, vp)} van de advertentiekosten`);
+      if (weging === vp && (vp === "mobiel" || e.y > 1.5 * f.hoogte)) ernstig.push(`${zin}${schermen}, en ${aandeelZin(k, vp)} van de advertentiekosten${vensterZin(k)}`);
       else if (schermen) ernstig.push(`${zin}${schermen}`);
       else vouw.push(zin);
-      if (vp === "mobiel") advies.push("geef mobiel een vaste koopknop die in beeld blijft");
+      if (vp === "mobiel" && !telefoonIsHoofdpad(k)) advies.push("geef mobiel een vaste koopknop die in beeld blijft");
     }
     if (vp === "mobiel" && e.hoogte < 44) afwijkingen.push(`de CTA is op mobiel ${e.hoogte} px hoog (minder dan 44)`);
   }
@@ -575,6 +633,13 @@ export function controleerFrictie(m: WebsiteMeting, k: KlantKenmerken): WebsiteO
   }
   if (weging && vouw.length > 1) afwijkingen.unshift(vouw.join("; "));
   else afwijkingen.unshift(...vouw);
+  // De telefoon als hoofdpad: het nummer op mobiel telt mee, en het advies is een belbalk.
+  if (telefoonIsHoofdpad(k)) {
+    const bp = belpad(k, mob, d);
+    if (bp.afwijking) afwijkingen.push(bp.afwijking);
+    bewijs.push(bp.bewijs);
+    if (bp.afwijking || (ctaM && mob && !echtBovenVouw(ctaM.dominant, mob))) advies.push(bp.advies);
+  }
   if (mob?.horizontaleScroll) afwijkingen.push("de pagina scrolt op mobiel zijwaarts");
   const form = (d ?? mob)!.formulieren.reduce((a, f) => Math.max(a, f.velden), 0);
   if (k.conversie !== "transactie" && form > 10) ernstig.push(`het formulier heeft ${form} velden`);
@@ -628,13 +693,21 @@ export function controleerCta(m: WebsiteMeting, k: KlantKenmerken): WebsiteOorde
   const bewijs: Array<Bewijs | null> = [bewijsEl(f, "primaire_cta", e, e.tekst), ander && anderF ? bewijsEl(anderF, "primaire_cta", ander.dominant, ander.dominant.tekst) : null];
   const boven = echtBovenVouw(e, f);
   const anderBoven = ander && anderF ? echtBovenVouw(ander.dominant, anderF) : null;
-  const gewogen = weging === hoofd ? ` (${aandeelZin(k, hoofd)} van de advertentiekosten)` : "";
+  const gewogen = weging === hoofd ? ` (${aandeelZin(k, hoofd)} van de advertentiekosten${vensterZin(k)})` : "";
   // Op een scherm helemaal geen CTA en op het andere alleen onder de vouw: de bezoeker ziet nergens een actie.
   if (anderF && !ander && !boven) {
     return uitkomst(4, "onvoldoende", `Op ${p.url} staat op ${anderVp} geen CTA en op ${hoofd} alleen ${vouwTekst(e, f)} ("${e.tekst}").`, bewijs);
   }
   const mobielOnder = (hoofd === "mobiel" && !boven) || (anderVp === "mobiel" && anderBoven === false);
-  const adviesMobiel = mobielOnder ? " Advies: een vaste koopknop op mobiel die in beeld blijft." : "";
+  // Verkoopt de klant vooral via de telefoon, dan is het nummer het hoofdpad en het advies een belbalk (jury 19 december 2026).
+  const bp = telefoonIsHoofdpad(k) ? belpad(k, mob, d) : null;
+  if (bp) bewijs.push(bp.bewijs);
+  const belZin = bp ? ` De telefoon brengt ${Math.round((k.telefoonAandeel ?? 0) * 100)}% van de conversiewaarde: het nummer${bp.tel ? ` (${bp.tel})` : ""} is hier de primaire CTA, naast "${e.tekst}"${bp.boven ? "; het staat op mobiel klikbaar boven de vouw." : bp.afwijking ? `, maar ${bp.afwijking.replace(/, terwijl de telefoon het hoofdpad is$/, "").replace(/^het telefoonnummer \([^)]*\) /, "het ")}.` : "."}` : "";
+  const adviesMobiel0 = bp ? `${belZin}${bp.boven && !mobielOnder ? "" : ` Advies: ${bp.advies}.`}` : mobielOnder ? " Advies: een vaste koopknop op mobiel die in beeld blijft." : "";
+  // Weegt desktop en staat de knop daar onder de vouw, dan ook een advies voor desktop (jury 19 december 2026: alleen een
+  // advies voor mobiel bij een oordeel over desktop).
+  const adviesDesktop = hoofd === "desktop" && !boven && weging === "desktop" ? ` Advies voor desktop: zet wat tussen de prijs en de knop staat (zie #3) onder de knop, zodat hij op een laptopscherm (${f.hoogte} px hoog) boven de vouw staat.` : "";
+  const adviesMobiel = `${adviesDesktop}${adviesMobiel0}`;
   const positieZin = !boven
     ? `${e.bovenVouw ? `${netBovenVouw(e, f)}${gewogen}` : `; hij staat op ${hoofd}${gewogen} ${vouwTekst(e, f)}`}; zie #3 voor wat ervoor staat`
     : "";
@@ -780,6 +853,16 @@ function infoSignaal(f: PaginaFeiten, re: RegExp, sitebreed: readonly string[]):
   return balk ? `${balk.tekst.slice(0, 90)} (sitebrede balk bovenaan de pagina)` : null;
 }
 
+/** Een product dat op bestelling gemaakt wordt: dan is "op voorraad" geen feit (jury 19 december 2026). */
+const OP_BESTELLING = /\b(made[- ]to[- ]order|built[- ]to[- ]order|custom[- ]made to order|made on demand|op bestelling (?:gemaakt|geproduceerd|vervaardigd)|wordt (?:voor u )?op maat gemaakt)\b/i;
+
+/** De zin "Made to order" uit de hoofdinhoud van de pagina (of de hele tekst zonder main), of null. */
+export function opBestelling(f: PaginaFeiten): string | null {
+  const bron = f.hoofdTekst ?? f.tekst;
+  const m = bron.match(OP_BESTELLING);
+  return m ? m[0] : null;
+}
+
 const BESCHRIJVING_KOP = /(specificaties|kenmerken|productinformatie|productbeschrijving|beschrijving|omschrijving|afmetingen|description|specifications|specs|dimensions|product details|details|about this|overview|features)/i;
 
 function pdpOordeel(p: PaginaMeting, k: KlantKenmerken, sitebreed: readonly string[]): WebsiteOordeel {
@@ -835,9 +918,11 @@ function pdpOordeel(p: PaginaMeting, k: KlantKenmerken, sitebreed: readonly stri
   // Het kopwoord alleen ("Overview") bewijst weinig: met de hoeveelheid tekst op de pagina erbij (review 17 december 2026).
   const beschrijving = beschrijvingKop ? bewijsTekst(f, "beschrijving", `kop "${beschrijvingKop.replace(/ \(sitebreed.*$/, "").slice(0, 60)}" met ${f.tekstLengte} tekens tekst op de pagina`)
     : (f.jsonLd.productBeschrijving ?? 0) >= 200 ? bewijsTekst(f, "beschrijving", `beschrijving van ${f.jsonLd.productBeschrijving} tekens in de productgegevens (JSON-LD)`) : null;
+  const maatwerk = opBestelling(f);
   const signalen: Array<{ naam: string; bewijs: Bewijs | null }> = [
     { naam: "prijs", bewijs: prijsBewijs },
-    { naam: "voorraad", bewijs: f.jsonLd.beschikbaarheid ? bewijsTekst(f, "voorraad", `${f.jsonLd.beschikbaarheid} (JSON-LD)`) : bewijsTekst(f, "voorraad", info(TEKST.voorraad)) },
+    // "Made to order" op de pagina: dan is InStock in de JSON-LD geen bewijs van voorraad (jury 19 december 2026).
+    { naam: "voorraad", bewijs: maatwerk ? null : f.jsonLd.beschikbaarheid ? bewijsTekst(f, "voorraad", `${f.jsonLd.beschikbaarheid} (JSON-LD)`) : bewijsTekst(f, "voorraad", info(TEKST.voorraad)) },
     { naam: "levertijd", bewijs: bewijsTekst(f, "levertijd", info(TEKST.levertijd)) },
     { naam: "verzending", bewijs: bewijsTekst(f, "verzending", info(TEKST.verzending)) },
     { naam: "retour", bewijs: bewijsTekst(f, "retour", info(TEKST.retour)) },
@@ -852,10 +937,14 @@ function pdpOordeel(p: PaginaMeting, k: KlantKenmerken, sitebreed: readonly stri
   const nietVastgesteld = new Map<string, string>();
   if (andereMarkt && (prijsEl || afwijkend)) nietVastgesteld.set("prijs", `de winkel toonde prijzen in ${toonValuta}, het account adverteert in ${marktValuta}`);
   else if (afwijkend) nietVastgesteld.set("prijs", `zichtbaar bedrag "${afwijkend.tekst.slice(0, 30)}" past niet bij de productgegevens`);
+  if (maatwerk) nietVastgesteld.set("voorraad", `de pagina zegt "${maatwerk}"${f.jsonLd.beschikbaarheid ? `, de productgegevens ${f.jsonLd.beschikbaarheid}` : ""}`);
   if (afbeeldingenOnbekend) nietVastgesteld.set("afbeeldingen", `${f.afbeeldingen.groot} grote afbeelding${f.afbeeldingen.groot === 1 ? "" : "en"} gezien, geen productgalerij herkend`);
   const aanwezig = signalen.filter((s) => s.bewijs);
   const ontbreekt = signalen.filter((s) => !s.bewijs && !nietVastgesteld.has(s.naam)).map((s) => s.naam);
   const opmerkingen: string[] = [];
+  if (maatwerk && /instock/i.test(f.jsonLd.beschikbaarheid ?? "")) {
+    opmerkingen.push(`De productgegevens (JSON-LD) melden ${f.jsonLd.beschikbaarheid}, terwijl de pagina zegt dat het product op bestelling gemaakt wordt ("${maatwerk}"). Controleer of de beschikbaarheid in de productfeed daarbij past (bij een lange levertijd: backorder met een leverdatum); een beschikbaarheid die niet bij de site past, kan Merchant Center afkeuren.`);
+  }
   if (andereMarkt && (prijsEl || afwijkend)) {
     opmerkingen.push(`De winkel toonde de meting prijzen in ${toonValuta}, terwijl het account in ${marktValuta} adverteert (de winkel kiest het land vaak op het IP-adres van de bezoeker); de zichtbare prijs is daarom niet beoordeeld. Controleer de prijs op de pagina in de markt van het account.`);
   } else if (afwijkend && offer) {
@@ -1007,6 +1096,121 @@ export interface GevondenUsp {
   concreet: boolean;
   bovenVouw: boolean;
   bewijs: Bewijs;
+  /**
+   * Een tijdelijke prijsactie (een doorgestreepte vergelijkingsprijs): een promotie, geen vaste belofte. Sinds 19 december 2026
+   * (jury): de doorgestreepte prijs telde als concrete USP, en bij twee accounts was dat de enige "concrete" belofte.
+   */
+  promotie?: boolean;
+}
+
+// ── Claims die niet bij het product of de winkel passen (jury 19 december 2026) ──
+
+/**
+ * Materiaalgroepen. Een USP op een productpagina die een materiaal uit een groep noemt die in de productgegevens niet voorkomt,
+ * terwijl die gegevens wel een ander materiaal noemen, is een claim uit een ander domein (een sjabloonblok van een ander
+ * product: "100% katoen, zacht voor de babyhuid" onder de koopknop van een stalen beker).
+ */
+const MATERIAAL_GROEPEN: ReadonlyArray<{ groep: string; re: RegExp }> = [
+  { groep: "textiel", re: /\b(cotton|katoen|wool|wol|linen|linnen|silk|zijde|merino|cashmere|kasjmier|fibres?|fibers?|vezels?|fabric|polyester|nylon|fleece|denim|garments?|kleding\w*|embroider\w*|borduur\w*)\b/gi },
+  { groep: "metaal", re: /\b(steel|stainless|staal|rvs|aluminium|aluminum|copper|koper|iron|ijzer|titanium|metal|metaal)\b/gi },
+  { groep: "leer", re: /\b(leather|leer|leder|suede|su[eè]de)\b/gi },
+  { groep: "hout", re: /\b(wood|wooden|hout|houten|oak|eiken|teak|walnut|bamboo|bamboe|pine|grenen|acacia)\b/gi },
+  { groep: "glas", re: /\b(glass|glas|crystal|kristal)\b/gi },
+  { groep: "keramiek", re: /\b(ceramic|keramiek|porcelain|porselein|stoneware|aardewerk)\b/gi },
+  { groep: "steen", re: /\b(stone|steen|marble|marmer|granite|graniet|concrete|beton|travertine|travertin)\b/gi },
+  { groep: "kunststof", re: /\b(plastic|kunststof|silicone|siliconen|rubber|resin|acrylic|acryl|polypropylene)\b/gi },
+];
+
+/** Een materiaal dat ontkend wordt ("plastic free", "BPA-vrij", "no plastic") is geen claim over het materiaal. */
+function ontkend(tekst: string, index: number, lengte: number): boolean {
+  const voor = tekst.slice(Math.max(0, index - 8), index).toLowerCase();
+  const na = tekst.slice(index + lengte, index + lengte + 6).toLowerCase();
+  return /(\bno|\bnon|\bgeen|\bzonder|\bwithout)[\s-]*$/.test(voor) || /^[\s-]*(free|vrij)\b/.test(na);
+}
+
+/** De materiaalgroepen die een tekst noemt (niet ontkend). */
+export function materiaalGroepen(tekst: string): Set<string> {
+  const uit = new Set<string>();
+  for (const { groep, re } of MATERIAAL_GROEPEN) {
+    for (const m of tekst.matchAll(new RegExp(re.source, re.flags))) if (!ontkend(tekst, m.index ?? 0, m[0].length)) { uit.add(groep); break; }
+  }
+  return uit;
+}
+
+/** Een herkomstclaim met een plaats: "Designed and made in X, Y", "Made in X", "Gemaakt in X". De plaats, of null. */
+const HERKOMST_PLAATS = /\b(?:designed and made|designed & made|made|manufactured|produced|crafted|handmade|hand made|gemaakt|geproduceerd|vervaardigd)\s+(?:in|op)\s+([^.;|•\n]{2,60})/i;
+/** Landen en landsdelen die geen plaats zijn: een claim op landniveau ("Made in the USA") wordt niet tegen een adres gelegd. */
+const LANDEN = /^(the )?(usa|u\.s\.a\.?|us|u\.s\.?|america|united states( of america)?|australia|new zealand|nederland|the netherlands|netherlands|holland|belgi[eë]|belgium|germany|duitsland|deutschland|uk|u\.k\.|united kingdom|great britain|britain|england|engeland|scotland|wales|ireland|ierland|italy|italia|itali[eë]|france|frankrijk|spain|spanje|portugal|europe|europa|eu|canada|china|denmark|denemarken|sweden|zweden|norway|noorwegen|finland|austria|oostenrijk|switzerland|zwitserland|poland|polen|japan|india|vietnam|mexico|turkey|turkije)$/i;
+
+/** De plaatsdelen van een herkomstclaim zonder de landen ("Kalkwijk, Westerland" -> ["kalkwijk", "westerland"]). */
+function plaatsDelen(plaats: string): string[] {
+  // Per deel alleen de woorden met een hoofdletter vooraan ("Zandhoven since 1990" -> "Zandhoven").
+  const kop = (d: string) => {
+    const w = d.replace(/[^\p{L}\s'’.-]/gu, " ").split(/\s+/).filter(Boolean);
+    const i = w.findIndex((x) => !/^\p{Lu}/u.test(x));
+    return (i < 0 ? w : w.slice(0, i)).join(" ").trim();
+  };
+  return plaats.split(/,|\band\b|\ben\b|&|\//i).map(kop)
+    .filter((d) => d.length >= 3 && !LANDEN.test(d)).map((d) => d.toLowerCase());
+}
+
+export interface ClaimProbleem {
+  tekst: string;
+  soort: "ander_materiaal" | "herkomst";
+  /** Voor de lezer: welk materiaal de productgegevens noemen, of welke adressen de site geeft. */
+  reden: string;
+  bewijs: Bewijs;
+}
+
+/**
+ * Het probleem met een USP-tekst op deze pagina, of null: een materiaal uit een andere groep dan het product (alleen op een
+ * pagina met productgegevens die zelf een materiaal noemen), of een herkomstplaats die niet in de adressen van de site staat
+ * (alleen als de JSON-LD adressen geeft). Zonder die gegevens: nooit een probleem (een oudere meting, een site zonder
+ * adressen: "Designed and made in Ohio" blijft gewoon concreet).
+ */
+export function claimProbleem(tekst: string, f: PaginaFeiten): Omit<ClaimProbleem, "tekst" | "bewijs"> | null {
+  const product = f.jsonLd.productTekst ?? "";
+  if (f.jsonLd.typen.includes("Product") && product.length >= 80) {
+    const vanProduct = materiaalGroepen(product);
+    const vanUsp = materiaalGroepen(tekst);
+    const vreemd = [...vanUsp].filter((g) => !vanProduct.has(g));
+    if (vanProduct.size > 0 && vreemd.length > 0) {
+      return { soort: "ander_materiaal", reden: `noemt ${vreemd.join(" en ")}, terwijl de productgegevens ${[...vanProduct].join(" en ")} noemen` };
+    }
+  }
+  const adressen = f.jsonLd.adressen ?? [];
+  const m = tekst.match(HERKOMST_PLAATS);
+  if (m && adressen.length > 0) {
+    const delen = plaatsDelen(m[1]);
+    const adres = adressen.join(" | ").toLowerCase();
+    if (delen.length > 0 && !delen.some((d) => adres.includes(d))) {
+      return { soort: "herkomst", reden: `noemt ${m[1].trim()}, een plaats die niet in de bedrijfsadressen op de site staat (${adressen.slice(0, 2).join("; ")})` };
+    }
+  }
+  return null;
+}
+
+/**
+ * De USP- en vinklijstteksten op een pagina met een claimprobleem (claimProbleem), elk één keer: een blok en zijn kop of
+ * regel tellen samen één keer (het langste citaat). Niet uit menu, footer, kop of mandje.
+ */
+export function claimsOp(f: PaginaFeiten): ClaimProbleem[] {
+  const uit: ClaimProbleem[] = [];
+  for (const e of f.elementen) {
+    if (!(e.soorten.includes("usp") || e.soorten.includes("vinklijst")) || !e.zichtbaar) continue;
+    const ctx = e.context ?? [];
+    if (ctx.includes("footer") || ctx.includes("nav") || ctx.includes("mandje")) continue;
+    const t = e.tekst.replace(/^[✓✔☑✅·•|–\-\s]+/, "").replace(/\s+/g, " ").trim();
+    if (t.length < 4) continue;
+    const p = claimProbleem(t, f);
+    if (!p) continue;
+    const b = bewijsEl(f, `claim_${p.soort}`, e, t);
+    if (!b) continue;
+    const zelfde = uit.findIndex((x) => x.soort === p.soort && (x.tekst.includes(t) || t.includes(x.tekst)));
+    if (zelfde >= 0) { if (t.length > uit[zelfde].tekst.length) uit[zelfde] = { tekst: t, ...p, bewijs: b }; continue; }
+    uit.push({ tekst: t, ...p, bewijs: b });
+  }
+  return uit;
 }
 
 /** Een tekst om USP's mee te vergelijken: kleine letters, zonder leestekens en dubbele spaties. */
@@ -1099,13 +1303,16 @@ export function uspsOp(f: PaginaFeiten, marktValuta: string | null = null): Gevo
     if (isPromotie(t)) continue;
     const cats = uspCategorieenIn(t).map((c) => c.sleutel);
     if (cats.length === 0) continue;
+    // Een claim die niet bij het product of de winkel past, is geen USP (claimsOp meldt hem apart).
+    if (claimProbleem(t, f)) continue;
     const b = bewijsEl(f, "usp", e, t);
     if (!b) continue;
     voegUspToe(uit, { tekst: t, categorieen: cats, concreet: isConcreet(t), bovenVouw: e.bovenVouw && e.zichtbaar, bewijs: b });
   }
   for (const k of doorgestreepteKortingen(f, marktValuta)) {
     const b = bewijsEl(f, "usp", k.el, k.tekst);
-    if (b) voegUspToe(uit, { tekst: k.tekst, categorieen: ["korting"], concreet: true, bovenVouw: k.bovenVouw, bewijs: b });
+    // Een promotie, geen vaste belofte (jury 19 december 2026): niet concreet, en controleerUsps telt hem niet als USP.
+    if (b) voegUspToe(uit, { tekst: k.tekst, categorieen: ["korting"], concreet: false, bovenVouw: k.bovenVouw, bewijs: b, promotie: true });
   }
   return uit;
 }
@@ -1137,7 +1344,10 @@ export const VERZENDDREMPEL_ONDERSCHEID = 0.1;
 
 export function controleerUsps(m: WebsiteMeting, k?: KlantKenmerken | null): WebsiteOordeel {
   const marktValuta = k?.markt?.valuta ?? null;
-  const op = (f: PaginaFeiten) => uspsOp(f, marktValuta);
+  const opAlles = (f: PaginaFeiten) => uspsOp(f, marktValuta);
+  // Een doorgestreepte prijs is een promotie (jury 19 december 2026): apart, niet in de telling of de concrete beloften.
+  const promoUsps: GevondenUsp[] = [];
+  const op = (f: PaginaFeiten) => opAlles(f).filter((u) => { if (u.promotie) { voegUspToe(promoUsps, u); return false; } return true; });
   const home = vanType(m, "home").find(gerenderd);
   const conv = vanType(m, "pdp", "lp").filter(gerenderd);
   if (!home && conv.length === 0) return nietBeoordeeld(8, nietGeladenReden(m, ["home", "pdp", "lp"], "homepage, product- of landingspagina"));
@@ -1149,39 +1359,72 @@ export function controleerUsps(m: WebsiteMeting, k?: KlantKenmerken | null): Web
   const alle: GevondenUsp[] = [];
   for (const u of [...homeUsps, ...convUsps, ...[home?.feiten.mobiel, ...conv.map((p) => p.feiten.mobiel)].filter((f): f is PaginaFeiten => !!f).flatMap(op)]) voegUspToe(alle, u);
   const opmerkingen: string[] = [];
-  // Een drempel voor gratis verzending ver onder de prijs van wat de winkel verkoopt, onderscheidt niets: elke bestelling
-  // haalt hem (jury 18 december 2026: gratis verzending vanaf een paar tientjes bij een product van duizenden
-  // dollars heette de concrete USP).
-  const mediaan = medianeProductprijs(m);
+  const valuta = (k?.feedPrijzen?.valuta ?? marktValuta) || null;
+  const fmt = (w: number) => (valuta ? formatBedrag(w, valuta, { decimalen: Number.isInteger(w) ? 0 : 2 }) : String(Math.round(w)));
+  // De drempel voor gratis verzending tegen de prijzen van wat de winkel ADVERTEERT (de feed), niet tegen de gemeten pagina's
+  // (jury 19 december 2026: "de mediane productprijs (2150), dus elke bestelling haalt hem", terwijl de feedmediaan een derde
+  // daarvan was en meer dan honderd producten onder de drempel lagen). Zonder feed (of met te weinig prijzen) de gemeten
+  // pagina's, zoals voorheen, met de bron erbij.
+  const feed = (k?.feedPrijzen?.prijzen?.length ?? 0) >= FEEDPRIJZEN_MIN ? k!.feedPrijzen! : null;
+  const mediaan = feed ? median(feed.prijzen) : medianeProductprijs(m);
   if (mediaan) {
     for (const u of [...alle, ...homeUsps, ...convUsps]) {
       const drempel = u.categorieen.includes("verzending") ? verzendDrempel(u.tekst) : null;
-      if (drempel !== null && drempel < VERZENDDREMPEL_ONDERSCHEID * mediaan && u.concreet) {
+      if (drempel === null) continue;
+      if (feed) {
+        const onder = feed.prijzen.filter((x) => x < drempel).length;
+        const n = feed.prijzen.length;
+        const wat = feed.bron === "geadverteerd" ? "geadverteerde producten (vertoningen in de laatste 30 dagen)" : "producten in de feed";
+        const basis = `"${u.tekst}": ${getalNl(onder)} van de ${getalNl(n)} ${wat} kosten minder dan ${fmt(drempel)} (mediane feedprijs ${fmt(Math.round(mediaan))})`;
+        let zin: string;
+        if (onder / n >= 0.5) zin = `${basis}; de drempel ligt boven de prijs van de meeste producten, dus één product haalt hem meestal niet: een tweede product of een bundel is de hefboom.`;
+        else if (drempel < VERZENDDREMPEL_ONDERSCHEID * mediaan && onder / n < 0.05) {
+          if (u.concreet) u.concreet = false;
+          zin = `${basis}; de drempel ligt zo ver onder de prijzen dat hij geen onderscheid maakt.`;
+        } else zin = `${basis}.`;
+        if (!opmerkingen.includes(zin)) opmerkingen.push(zin);
+      } else if (drempel < VERZENDDREMPEL_ONDERSCHEID * mediaan && u.concreet) {
         u.concreet = false;
-        const zin = `"${u.tekst}" is geen onderscheid: de drempel (${drempel}) ligt ver onder de mediane productprijs (${Math.round(mediaan)}), dus elke bestelling haalt hem.`;
+        const zin = `"${u.tekst}" is geen onderscheid: de drempel (${fmt(drempel)}) ligt ver onder de mediane prijs op de gemeten pagina's (${fmt(mediaan)}); de prijzen van de feed waren niet bekend.`;
         if (!opmerkingen.includes(zin)) opmerkingen.push(zin);
       }
     }
   }
   const promoties = [...new Set([homeD, ...convD].filter((f): f is PaginaFeiten => !!f).flatMap(promotiesOp))];
   if (promoties.length > 0) opmerkingen.push(`Promotie, geen USP: ${promoties.slice(0, 2).map((t) => `"${t.slice(0, 90)}"`).join(", ")} (een actie met een code of einddatum is geen vaste belofte).`);
+  // Claims die niet bij het product of de winkel passen (jury 19 december 2026): een sjabloonblok van een ander product, een
+  // herkomstplaats die niet in de adressen staat. Vooraan in de toelichting: de klant herkent ze direct als onwaar.
+  const claims: ClaimProbleem[] = [];
+  for (const f of [homeD, ...convD, home?.feiten.mobiel, ...conv.map((p) => p.feiten.mobiel)].filter((x): x is PaginaFeiten => !!x)) {
+    for (const c of claimsOp(f)) if (!claims.some((x) => x.soort === c.soort && (x.tekst.includes(c.tekst) || c.tekst.includes(x.tekst)))) claims.push(c);
+  }
+  const materiaal = claims.filter((c) => c.soort === "ander_materiaal");
+  const herkomst = claims.filter((c) => c.soort === "herkomst");
+  const claimZin = [
+    materiaal.length > 0 ? `Verkeerde claim op de productpagina: ${materiaal.slice(0, 2).map((c) => `"${c.tekst.slice(0, 90)}" (${c.reden})`).join("; ")}${materiaal.length > 2 ? ` (+${materiaal.length - 2} meer)` : ""}. Dat is vermoedelijk een tekstblok van een ander product; corrigeer of verwijder het.` : null,
+    herkomst.length > 0 ? `Herkomstclaim om te controleren: ${herkomst.slice(0, 2).map((c) => `"${c.tekst.slice(0, 90)}" ${c.reden}`).join("; ")}. Telt niet als USP tot hij klopt.` : null,
+  ].filter(Boolean).join(" ");
+  const claimBewijs = claims.slice(0, 2).map((c) => c.bewijs);
+  const promoZin = promoUsps.length > 0 ? ` Promotie, geen vaste USP: ${promoUsps.slice(0, 2).map((u) => `"${u.tekst}"`).join(", ")} (een tijdelijke prijsactie).` : "";
+  const metClaims = (t: string) => `${claimZin ? `${claimZin} ` : ""}${t}${promoZin}`;
   const mobielHome = home?.feiten.mobiel;
   if (homeUsps.some((u) => u.bovenVouw) && mobielHome && op(mobielHome).filter((u) => u.bovenVouw).length === 0) {
     opmerkingen.push("De USP's boven de vouw op desktop staan op mobiel niet boven de vouw (verborgen of weggevallen).");
   }
   if (alle.length === 0) {
     const inTekst = [homeD, ...convD].filter((f): f is PaginaFeiten => !!f).flatMap((f) => uspCategorieenIn(f.hoofdTekst ?? f.tekst).map((c) => ({ f, c })));
-    if (inTekst.length === 0) return uitkomst(8, "onvoldoende", "Op de gemeten pagina's is geen enkele USP gevonden (geen USP-balk, vinklijst of herkenbare belofte over verzending, levertijd, retour, garantie, korting of financiering).", [homeD ? paginaBewijs(homeD, "gemeten_pagina") : null, convD[0] ? paginaBewijs(convD[0], "gemeten_pagina") : null], [], opmerkingen);
+    if (inTekst.length === 0) return uitkomst(8, "onvoldoende", metClaims("Op de gemeten pagina's is geen enkele USP gevonden (geen USP-balk, vinklijst of herkenbare belofte over verzending, levertijd, retour, garantie, korting of financiering)."), [homeD ? paginaBewijs(homeD, "gemeten_pagina") : null, convD[0] ? paginaBewijs(convD[0], "gemeten_pagina") : null, ...claimBewijs], [], opmerkingen);
     const eerste = inTekst[0];
     const bron = eerste.f.hoofdTekst ?? eerste.f.tekst;
     const vondst = bron.match(eerste.c.patroon);
-    return uitkomst(8, "voldoende", `USP's alleen in de lopende tekst (${[...new Set(inTekst.map((x) => x.c.label))].join(", ")}), niet als USP-balk of vinklijst.`, [bewijsTekst(eerste.f, "usp", vondst ? regelRond(bron, vondst.index ?? 0) : null)], [], opmerkingen);
+    return uitkomst(8, "voldoende", metClaims(`USP's alleen in de lopende tekst (${[...new Set(inTekst.map((x) => x.c.label))].join(", ")}), niet als USP-balk of vinklijst.`), [bewijsTekst(eerste.f, "usp", vondst ? regelRond(bron, vondst.index ?? 0) : null), ...claimBewijs], [], opmerkingen);
   }
   const homeBoven = homeUsps.filter((u) => u.bovenVouw);
   const convBoven = convUsps.filter((u) => u.bovenVouw);
   const concreet = [...homeBoven, ...convBoven].find((u) => u.concreet);
-  if (homeBoven.length >= 3 && convBoven.length >= 3 && concreet) {
-    return uitkomst(8, "goed", `USP's boven de vouw op de homepage (${homeBoven.length}) en op de product- of landingspagina (${convBoven.length}), waaronder concreet: "${concreet.tekst}".`,
+  // Een verkeerde claim op de productpagina houdt "Goed" tegen.
+  if (homeBoven.length >= 3 && convBoven.length >= 3 && concreet && materiaal.length === 0) {
+    return uitkomst(8, "goed", metClaims(`USP's boven de vouw op de homepage (${homeBoven.length}) en op de product- of landingspagina (${convBoven.length}), waaronder concreet: "${concreet.tekst}".`),
       [{ ...homeBoven[0].bewijs, signaal: "usp_home" }, { ...convBoven[0].bewijs, signaal: "usp_conversiepagina" }, { ...concreet.bewijs, signaal: "concrete_usp" }],
       ["usp_home", "usp_conversiepagina", "concrete_usp"], opmerkingen);
   }
@@ -1190,6 +1433,7 @@ export function controleerUsps(m: WebsiteMeting, k?: KlantKenmerken | null): Web
     homeBoven.length < 3 ? `op de homepage ${homeBoven.length} van de 3 gewenste boven de vouw` : null,
     conv.length === 0 ? "geen product- of landingspagina gemeten" : convBoven.length < 3 ? `op de product- of landingspagina ${convBoven.length} van de 3 gewenste boven de vouw` : null,
     !concreet ? (concreteOnder.length > 0 ? `de concrete belofte ("${concreteOnder[0].tekst}") staat niet boven de vouw` : "geen concrete belofte (gratis verzending vanaf een bedrag, retour binnen een aantal dagen, garantie, financiering of korting)") : null,
+    materiaal.length > 0 && homeBoven.length >= 3 && convBoven.length >= 3 && concreet ? "een verkeerde claim op de productpagina (zie boven)" : null,
   ].filter(Boolean);
   // De opsomming volgt de telling: eerst de concrete, apart van de rest (review 17 december 2026: "waarvan 4 concreet"
   // noemde een niet-concrete belofte tussen de vier).
@@ -1201,7 +1445,15 @@ export function controleerUsps(m: WebsiteMeting, k?: KlantKenmerken | null): Web
     overig.length > 0 ? `${concreteLijst.length > 0 ? "verder o.a." : "o.a."} ${citaten(overig)}` : null,
   ].filter(Boolean).join("; ");
   const concreetTelling = `${alle.length} USP${alle.length === 1 ? "" : "'s"}, waarvan ${concreteOnder.length} concreet`;
-  return uitkomst(8, "voldoende", `${concreetTelling} (${opsomming}), maar: ${waarom.join("; ")}.`, [...concreteLijst, ...alle.filter((u) => !u.concreet)].slice(0, 3).map((u) => u.bewijs), [], opmerkingen);
+  return uitkomst(8, "voldoende", metClaims(`${concreetTelling} (${opsomming}), maar: ${waarom.join("; ")}.`), [...concreteLijst, ...alle.filter((u) => !u.concreet)].slice(0, 3).map((u) => u.bewijs).concat(claimBewijs), [], opmerkingen);
+}
+
+/** Onder dit aantal feedprijzen geen mediaan uit de feed (dan de gemeten pagina's). */
+export const FEEDPRIJZEN_MIN = 20;
+
+/** Een aantal met punten voor de duizendtallen ("2.195"). */
+function getalNl(n: number): string {
+  return new Intl.NumberFormat("nl-NL", { maximumFractionDigits: 0 }).format(n);
 }
 
 /** Alle vaste controles behalve #7 (die vergelijkt met concurrenten, usp-vergelijk.ts). */

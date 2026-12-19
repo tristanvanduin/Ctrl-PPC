@@ -13,7 +13,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afgeslotenMaandenTerugStart, alleRijen, laatsteAfgeslotenMaandStart } from "@/lib/analysis/db-veilig";
 import { kiesStartpaginas, type CampagneKostenRij, type CreatieKostenRij, type EindadresRij, type Startkeuze } from "./paginakeuze";
-import type { KlantKenmerken } from "./types";
+import { FEEDPRIJZEN_MAX, type KlantKenmerken } from "./types";
+import { FEEDPRIJZEN_MIN } from "./controles";
 import { MAX_CONCURRENTEN } from "./usp-vergelijk";
 import { marktVan } from "./signalen";
 
@@ -62,19 +63,21 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
   // advertenties: dat telde campagnes mee die al jaren gestopt zijn (jury 17 december 2026). Met 12 terug waren het er 14
   // (review 17 december 2026).
   const van13 = afgeslotenMaandenTerugStart(11);
-  const [feiten, eind, creaties13, campagnes13, producten, feed, acties, metadata, apparaten, account] = await Promise.all([
+  const [feiten, eind, creaties13, campagnes13, producten, feed, acties, metadata, apparaten, account, actieMaand] = await Promise.all([
     leesWebsiteFeiten(supabase, clientId),
     alleRijen<EindadresRij>((a, b) => supabase.from("google_ads_ad_meta").select("final_url, status, campaign_name").eq("client_id", clientId).order("ad_id").range(a, b), "google_ads_ad_meta", { max: 20_000 }),
     alleRijen<CreatieKostenRij & { month: string }>((a, b) => supabase.from("ads_creative_performance").select("final_urls, cost, month, campaign_name").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_creative_performance", { max: 50_000 }),
     alleRijen<CampagneKostenRij>((a, b) => supabase.from("ads_campaign_monthly").select("campaign_name, cost").eq("client_id", clientId).gte("month", van13).order("id").range(a, b), "ads_campaign_monthly", { max: 20_000 }),
     alleRijen<{ product_id: string | null; product_title: string | null; cost: number | null }>((a, b) => supabase.from("ads_product_performance_monthly").select("product_id, product_title, cost").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b), "ads_product_performance_monthly", { max: 50_000 }),
-    supabase.from("ads_shopping_products").select("item_id, title, price, currency_code, issues").eq("client_id", clientId).limit(50_000),
-    supabase.from("ads_conversion_actions").select("category, status").eq("client_id", clientId).limit(1000),
+    supabase.from("ads_shopping_products").select("item_id, title, price, currency_code, issues, impressions").eq("client_id", clientId).limit(50_000),
+    supabase.from("ads_conversion_actions").select("conversion_action_id, name, category, type, status, include_in_conversions_metric").eq("client_id", clientId).limit(1000),
     supabase.from("ads_campaign_metadata").select("campaign_name, serving_status, primary_status").eq("client_id", clientId).limit(5000),
     // De kosten per apparaat (accountniveau, de laatste drie afgesloten maanden): het scherm dat weegt in #3 en #4.
     supabase.from("ads_device_performance_monthly").select("device, cost").eq("client_id", clientId).eq("level", "account").gte("month", van).lte("month", tot).limit(200),
     // De valuta van het account: de markt waarin de renderer de site opent.
     supabase.from("accounts").select("currency").eq("client_id", clientId).limit(5),
+    // De conversiewaarde per actie (drie afgesloten maanden): welk deel via de telefoon komt (jury 19 december 2026).
+    alleRijen<{ conversion_action_id: string | null; conversion_action_name: string | null; conversions_value: number | string | null }>((a, b) => supabase.from("ads_conversion_action_monthly").select("conversion_action_id, conversion_action_name, conversions_value").eq("client_id", clientId).gte("month", van).lte("month", tot).order("id").range(a, b), "ads_conversion_action_monthly", { max: 20_000 }),
   ]);
   if (creaties13.afgekapt) console.warn(`[website] ${clientId}: creaties van 13 maanden afgekapt op 50.000 rijen; het hoofddomein rust op een deel`);
   const creaties = creaties13.rijen.filter((r) => String(r.month).slice(0, 10) >= van && String(r.month).slice(0, 10) <= tot);
@@ -112,7 +115,9 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
   const kostenDesktop = kostenVan("DESKTOP");
   const valuta = ((account.error ? [] : account.data ?? []) as Array<{ currency: string | null }>).map((r) => r.currency).find((c) => !!c) ?? feedItem?.currency_code ?? null;
 
-  const categorieen = ((acties.error ? [] : acties.data ?? []) as Array<{ category: string | null; status: string | null }>)
+  const actieRijen = (acties.error ? [] : acties.data ?? []) as Array<{ conversion_action_id?: string | null; name?: string | null; category: string | null; type?: string | null; status: string | null; include_in_conversions_metric?: boolean | null }>;
+  const telefoonAandeel = actieMaand.afgekapt ? null : telefoonAandeelUit(actieRijen, actieMaand.rijen);
+  const categorieen = actieRijen
     .filter((a) => String(a.status ?? "").toUpperCase() === "ENABLED").map((a) => String(a.category ?? "").toUpperCase());
   const aankoop = categorieen.some((c) => c === "PURCHASE" || c === "ADD_TO_CART" || c === "BEGIN_CHECKOUT");
   const lead = categorieen.some((c) => /LEAD|CONTACT|PHONE_CALL|SUBMIT_LEAD_FORM|BOOK_APPOINTMENT|REQUEST_QUOTE|SIGNUP/.test(c));
@@ -131,9 +136,62 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
       feedPrijsProbleem: /price/i.test(String(feedItem?.issues ?? "")),
       mobielAandeel: kostenTotaal > 0 ? Math.round((kostenMobiel / kostenTotaal) * 1000) / 1000 : null,
       desktopAandeel: kostenTotaal > 0 ? Math.round((kostenDesktop / kostenTotaal) * 1000) / 1000 : null,
+      aandeelVenster: kostenTotaal > 0 ? maandBereikKort(van, tot) : null,
       markt: marktVan({ valuta, domein: start.hoofddomein }),
       ...(topProducten.length > 0 ? { topProducten } : {}),
+      feedPrijzen: feedPrijzenUit(feedRijen),
+      telefoonAandeel,
     },
     duursteProduct: feedItem?.title ?? duurste?.[1].titel ?? null,
   };
+}
+
+/**
+ * De feedprijzen voor de drempel van gratis verzending (#8): die van de producten met vertoningen in de metingsperiode van
+ * de feed (de laatste 30 dagen), en met minder dan FEEDPRIJZEN_MIN zulke producten de hele feed. Oplopend, hoogstens
+ * FEEDPRIJZEN_MAX; null zonder genoeg prijzen. Puur.
+ */
+export function feedPrijzenUit(rijen: ReadonlyArray<{ price: number | string | null; currency_code?: string | null; impressions?: number | string | null }>): KlantKenmerken["feedPrijzen"] {
+  const metPrijs = rijen.filter((r) => Number(r.price) > 0);
+  const geadverteerd = metPrijs.filter((r) => Number(r.impressions) > 0);
+  const bron = geadverteerd.length >= FEEDPRIJZEN_MIN ? "geadverteerd" : "feed";
+  const gekozen = bron === "geadverteerd" ? geadverteerd : metPrijs;
+  if (gekozen.length < FEEDPRIJZEN_MIN) return null;
+  const prijzen = gekozen.map((r) => Number(r.price)).sort((a, b) => a - b).slice(0, FEEDPRIJZEN_MAX);
+  const valuta = gekozen.map((r) => String(r.currency_code ?? "").toUpperCase()).find((c) => /^[A-Z]{3}$/.test(c)) ?? null;
+  return { prijzen, bron, valuta };
+}
+
+/** Een belactie of een geïmporteerde telefonische verkoop, op type, categorie of naam. */
+const TELEFOON_TYPE = /^(AD_CALL|WEBSITE_CALL|UPLOAD_CALLS|CLICK_TO_CALL|STORE_CALL|CALL_FROM_ADS|GOOGLE_HOSTED_CALL)$/i;
+const TELEFOON_NAAM = /\b(phone|calls?|telefo\w*|bel(len|actie|verkoop)?|callrail)\b/i;
+
+/**
+ * Het deel van de conversiewaarde in de conversiekolom dat via de telefoon komt, of null zonder waarde. Alleen acties die in
+ * de kolom tellen (include_in_conversions_metric niet false). Puur.
+ */
+export function telefoonAandeelUit(
+  acties: ReadonlyArray<{ conversion_action_id?: string | null; name?: string | null; category?: string | null; type?: string | null; include_in_conversions_metric?: boolean | null }>,
+  maanden: ReadonlyArray<{ conversion_action_id: string | null; conversion_action_name: string | null; conversions_value: number | string | null }>,
+): number | null {
+  const perId = new Map(acties.filter((a) => a.conversion_action_id).map((a) => [String(a.conversion_action_id), a]));
+  let totaal = 0;
+  let telefoon = 0;
+  for (const r of maanden) {
+    const w = Number(r.conversions_value) || 0;
+    if (!(w > 0)) continue;
+    const a = r.conversion_action_id ? perId.get(String(r.conversion_action_id)) : undefined;
+    if (a && a.include_in_conversions_metric === false) continue;
+    totaal += w;
+    const naam = a?.name ?? r.conversion_action_name ?? "";
+    if (TELEFOON_TYPE.test(String(a?.type ?? "")) || String(a?.category ?? "").toUpperCase() === "PHONE_CALL_LEAD" || TELEFOON_NAAM.test(naam)) telefoon += w;
+  }
+  return totaal > 0 ? Math.round((telefoon / totaal) * 1000) / 1000 : null;
+}
+
+/** "sep t/m nov 2026" (of "dec 2025 t/m feb 2026") voor twee maandbegins ("2026-09-01", "2026-11-01"). Puur. */
+export function maandBereikKort(van: string, tot: string): string {
+  const M = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+  const m = (d: string) => M[Number(d.slice(5, 7)) - 1] ?? d.slice(0, 7);
+  return van.slice(0, 4) === tot.slice(0, 4) ? `${m(van)} t/m ${m(tot)} ${tot.slice(0, 4)}` : `${m(van)} ${van.slice(0, 4)} t/m ${m(tot)} ${tot.slice(0, 4)}`;
 }

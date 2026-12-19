@@ -150,7 +150,7 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   function absY(el) { return Math.round(el.getBoundingClientRect().top + window.scrollY); }
 
   // JSON-LD
-  var ld = { typen: [], productPrijs: null, productValuta: null, beschikbaarheid: null, aggregateRating: null, productOffers: [], productSku: null, productAfbeeldingen: 0, productBeschrijving: 0, breadcrumb: false, itemList: false, organisatie: false };
+  var ld = { typen: [], productPrijs: null, productValuta: null, beschikbaarheid: null, aggregateRating: null, productOffers: [], productSku: null, productAfbeeldingen: 0, productBeschrijving: 0, productTekst: null, adressen: [], breadcrumb: false, itemList: false, organisatie: false };
   // Een bedrag uit "4899.00", "$1,299.00", "€ 1.234,56" of "49,-" (de laatste punt of komma met 1-2 cijfers is de decimaal).
   function getal(p) {
     if (p == null) return null;
@@ -189,6 +189,12 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
       if (nImg > ld.productAfbeeldingen) ld.productAfbeeldingen = nImg;
       var beschr = typeof o.description === "string" ? o.description.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().length : 0;
       if (beschr > ld.productBeschrijving) ld.productBeschrijving = beschr;
+      // Naam, categorie en het begin van de description: om een USP uit een ander domein te herkennen (jury 19 december 2026).
+      if (!ld.productTekst) {
+        var pt = [o.name, o.category, typeof o.description === "string" ? o.description.replace(/<[^>]+>/g, " ") : ""].filter(function (x) { return typeof x === "string" && x; }).join(" . ");
+        pt = pt.replace(/\s+/g, " ").trim();
+        if (pt) ld.productTekst = pt.slice(0, 1500);
+      }
       var offers = Array.isArray(o.offers) ? o.offers[0] : o.offers;
       if (offers) {
         var p = offers.price != null ? offers.price : offers.lowPrice;
@@ -196,6 +202,10 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
         if (offers.priceCurrency) ld.productValuta = String(offers.priceCurrency);
         if (offers.availability) ld.beschikbaarheid = String(offers.availability).replace(/^https?:\/\/schema.org\//, "");
       }
+    }
+    if (typen.indexOf("PostalAddress") >= 0 && ld.adressen.length < 5) {
+      var adr = [o.addressLocality, o.addressRegion, typeof o.addressCountry === "string" ? o.addressCountry : o.addressCountry && o.addressCountry.name].filter(function (x) { return typeof x === "string" && x.trim(); }).join(", ");
+      if (adr && ld.adressen.indexOf(adr) < 0) ld.adressen.push(adr.slice(0, 120));
     }
     if (o.aggregateRating) {
       var ar = o.aggregateRating;
@@ -285,7 +295,7 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     return RE.breadcrumb.test(klassen(n) + " " + (n.getAttribute("aria-label") || "")) && n.querySelectorAll("a").length >= 1 && (n.innerText || "").length < 400;
   });
   if (bkEl) bk = { elementId: registreer(bkEl, "broodkruimels"), tekst: kort(bkEl.innerText, 120) };
-  else if (ld.breadcrumb) bk = { elementId: null, tekst: "BreadcrumbList (JSON-LD)" };
+  else if (ld.breadcrumb) bk = { elementId: null, tekst: "BreadcrumbList (JSON-LD)", alleenJsonLd: true };
 
   // CTA-kandidaten: knoppen en knopachtige links
   document.querySelectorAll('button, input[type="submit"], input[type="button"], a[role="button"], a[href]').forEach(function (el) {
