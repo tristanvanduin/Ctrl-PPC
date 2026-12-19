@@ -54,14 +54,17 @@ check("de plaatsingen gelezen over het venster van de dimensies, naar het blad e
 check("stap 12 valt niet terug op 'geen data' zolang er plaatsingen zijn", /checkoutData\.length === 0 && scheduleData\.length === 0 && networkData\.length === 0 && plaatsingData\.length === 0\)/.test(src));
 check("de RSA-assets gelezen, naar het blad en naar stap 8",
   /laadRsaAssets\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && /rsaAssets: rsaAssetData,/.test(src)
-  && /runNarrativeStep\(8, "Creative Performance", `[^`]*\n\$\{rsaAssetsSectie\(rsaAssetData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: rsaAssetRes\.afgekapt, leesfout: rsaAssetRes\.leesfout, campagneTypes: feitenblad\.campagneTypes \}\)\}/.test(src));
+  // Jury 19 december 2026, punt 8: het RSA-blok alleen als er RSA-assets of advertenties zijn (een PMax-account krijgt de
+  // assetgroepen, data-die-er-is.ts).
+  && /runNarrativeStep\(8, "Creative Performance", `[^`]*\n\$\{rsaAssetData\.length > 0 \|\| creativeData\.length > 0 \? rsaAssetsSectie\(rsaAssetData as Record<string, unknown>\[\], analysisMonth, \{ afgekapt: rsaAssetRes\.afgekapt, leesfout: rsaAssetRes\.leesfout, campagneTypes: feitenblad\.campagneTypes \}\) : ""\}/.test(src));
 // Review 16 december 2026, punt 9: stap 8 draait ook met alleen RSA-assets, zoals stap 12 met alleen plaatsingen.
-check("stap 8 valt niet terug op 'geen data' zolang er RSA-assets zijn", /if \(creativeData\.length === 0 && rsaAssetData\.length === 0\) \{\n\s*await pushNoDataFallbackStep\(buildStepNoDataFallback\(\{\n\s*stepNumber: 8,/.test(src));
+// Jury 19 december 2026, punt 8: en ook niet zolang er PMax-assetgroepen of -assets zijn (assetSectie).
+check("stap 8 valt niet terug op 'geen data' zolang er RSA-assets zijn", /if \(creativeData\.length === 0 && rsaAssetData\.length === 0 && !assetSectie\) \{\n\s*await pushNoDataFallbackStep\(buildStepNoDataFallback\(\{\n\s*stepNumber: 8,/.test(src));
 // Punt 1: de beschikbaarheid van stap 12 en 8 kent de plaatsingen en de assets, op beide plekken waar hij gebouwd wordt
 // (de voorbereide context en de terugval). Het gedrag zelf staat in lib/analysis/__stap12_beschikbaarheid_test.ts.
 check("de beschikbaarheid krijgt de plaatsingen en RSA-assets (voorbereide context en terugval)",
-  /placementData: plaatsingData as Record<string, unknown>\[\],\n\s*rsaAssetData: rsaAssetData as Record<string, unknown>\[\],\n\s*goalsSection,/.test(src)
-  && /searchTermData: searchData,\n\s*placementData: plaatsingData,\n\s*rsaAssetData,\n\s*\}\)\)\.map/.test(src)
+  /placementData: plaatsingData as Record<string, unknown>\[\],\n\s*rsaAssetData: rsaAssetData as Record<string, unknown>\[\],\n[^]*?assetgroepData, pmaxAssetData, doelgroeplijstData, pmaxZoektermData,\n\s*goalsSection,/.test(src)
+  && /searchTermData: searchData,\n\s*placementData: plaatsingData,\n\s*rsaAssetData,\n\s*assetgroepData, pmaxAssetData, doelgroeplijstData, pmaxZoektermData,\n\s*\}\)\)\.map/.test(src)
   && /from "@\/lib\/analysis\/stap12-beschikbaarheid"/.test(src) && !/function reconcileStep12Output\(/.test(src));
 check("de apparaten per campagne gelezen, op het blad NAAST het account (niet in deviceData) en in stap 10",
   /laadApparatenCampagne\(supabase, clientId, monthsAgo\(3\), periodEnd\)/.test(src) && /apparaten: \[\.\.\.deviceData, \.\.\.apparaatCampagneData\]/.test(src)

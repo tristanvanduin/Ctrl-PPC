@@ -64,7 +64,8 @@ import { meetaanvullingen, meetfixActies, meetfixVragen, meetgevolgen, slechtste
 import { renderFeit } from "./feit-render";
 import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { bandBij, bruikbareAov, diagnoseMerkInPmax, diagnoseNaamTegenInhoud, diagnoseOrderwaarde, diagnoseOverlap, diagnoseRemarketing, diagnoseStructuur, diagnoseUitsluitingen, type FeedStand } from "./detectoren-blok-c";
-import { batchImport, CONVERSIEACTIE_HOOFD_MIN_AANDEEL, conversieactieDeel, diagnoseProductdata, ontbrekendeTelacties, telKanttekening, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand, leadsPerVerkoop, leadVerkoopVraag } from "./detectoren-blok-c-data";
+import { diagnoseRlsa } from "./data-die-er-is";
+import { batchImport, CONVERSIEACTIE_HOOFD_MIN_AANDEEL, conversieactieDeel, type StilleActiesStand, diagnoseProductdata, ontbrekendeTelacties, telKanttekening, diagnoseSlimBieden, verdwenenVermoeden, verdwenenWaardeacties, vraagVerdwenen, vraagVerkeerdIngesteld, VERDWENEN_VENSTER_MAANDEN, type Conversieactie, type ProductdataStand, leadsPerVerkoop, leadVerkoopVraag } from "./detectoren-blok-c-data";
 import { klantfeitenVoorDiagnose, type Afspraak, type KlantfeitenVoorDiagnose } from "@/lib/memory/klantfeiten";
 import { diagnoseAutoApply, diagnoseBeleid, diagnoseGrenzen, meetSignalen, telKlantenlijsten, type MeetSignalen } from "./detectoren-sync-stand";
 import type { AutoApplyBewijs } from "@/lib/analysis/auto-apply";
@@ -159,6 +160,12 @@ export interface DiagnoseContext {
    * december 2026): alleen om "erbij gekomen" van "weer meegeteld" te onderscheiden. Weggelaten: niet geladen.
    */
   conversieactieMaandenEerder?: readonly Rij[] | null;
+  /**
+   * Jury maandrun 19 december 2026, punt 8: verkoop- en leadacties die aan staan, niet meetellen en in de hele reeks van
+   * ads_conversion_action_monthly geen enkele conversie hadden (data-die-er-is.ts, stilleVerkoopacties). Null of weggelaten:
+   * niet gelezen; dan zegt de meetdiagnose er niets over.
+   */
+  stilleVerkoopacties?: StilleActiesStand | null;
   /**
    * ads_conversion_actions als ruwe rijen (categorie, type, terugkijkvenster): welke actie een verkoop is (kansen.ts,
    * verkoopTeller) en hoe lang een import nog mag binnenkomen (click_through_lookback_window_days). Weggelaten of null:
@@ -397,7 +404,7 @@ export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string)
  * B2); hoogstens oranje zolang de acties onbekend zijn (vraag 2). De uitkomst is het slechtste licht dat telt; de verboden
  * volgen uit de lichten (meetgevolgen). De meetfix in drie stappen (vraag 7).
  */
-export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties"> & Partial<Pick<DiagnoseContext, "strategieen" | "eerVerkeer" | "vandaag" | "conversieactieMaanden" | "conversieactieCategorieen" | "accountWeken" | "syncGroei">> & { klantfeiten?: KlantfeitenVoorDiagnose | null; signalen?: MeetSignalen | null }, wanneer: string, breukRood = false, naPiek: string | null = null): Concept {
+export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties"> & Partial<Pick<DiagnoseContext, "strategieen" | "eerVerkeer" | "vandaag" | "conversieactieMaanden" | "conversieactieCategorieen" | "accountWeken" | "syncGroei" | "stilleVerkoopacties">> & { klantfeiten?: KlantfeitenVoorDiagnose | null; signalen?: MeetSignalen | null }, wanneer: string, breukRood = false, naPiek: string | null = null): Concept {
   // Pakket 1 (detectoren-sync-stand.ts, meetSignalen): gemeten redenen voor rood (auto-tagging uit, geen conversiemeting,
   // een stille tag, "verkeerd ingesteld" volgens de biedstatus) en gemeten informatie. Zonder pakket 1: leeg.
   const sig = ctx.signalen ?? { rood: [], info: [], vragen: [] };
@@ -421,7 +428,7 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   // C6a (migratie 127): de acties bij naam als de sync ze heeft. Dan vraagt de analyse niet meer WELKE
   // acties primair staan, maar wat de API niet geeft: of een actie op "verkeerd ingesteld" staat (de
   // specialist zag die melding bij beide primaire aankoopacties; antwoord van 9 december, punt 1).
-  const acties = conversieactieDeel(blad, ctx.conversieacties);
+  const acties = conversieactieDeel(blad, ctx.conversieacties, ctx.stilleVerkoopacties ?? null);
   const bekend = ctx.conversieactiesBekend || !!acties;
   const vraagActies = acties
     ? vraagVerkeerdIngesteld(acties.primair, buitenWebsite, { status: verkeerd.length > 0, ingang: (kf?.primair.length ?? 0) > 0, enhanced: !!kf?.enhancedConversions })
@@ -2254,6 +2261,10 @@ export function stelDiagnoses(blad: FeitenBlad, ctx: DiagnoseContext): DiagnoseU
   if (apparaten) concepten.push(apparaten);
   // Verbeterpunt 7: een webshop (aankoopDominant) krijgt de doelvraag zonder leads.
   if (aankoopDominant(blad)) for (const c of concepten) c.gevolgen.vragen = c.gevolgen.vragen.map((q) => (q === DOELVRAAG ? DOELVRAAG_VERKOOP : q));
+  // Jury maandrun 19 december 2026, punt 8: Search-campagnes zonder zichtbare doelgroeplijsten terwijl er lijsten met leden
+  // op Zoeken zijn (data-die-er-is.ts, R13-RLSA). Helemaal achteraan: geen ids die verschuiven.
+  const rlsa = diagnoseRlsa(blad, { lijsten: ctx.doelgroeplijsten });
+  if (rlsa) concepten.push(rlsa);
   const diagnoses = concepten.map((c, i): Diagnose => ({ id: `D${i + 1}`, ...c }));
   const klantvragen = vasteKlantvragen(blad, at.type, ctx, { metingGroen, structuurDiagnose: diagnoses.some((d) => d.detector === "structuur" && (d.uitkomst === "rood" || d.uitkomst === "oranje")) });
   return { diagnoses, periodes, wijzigingen, accounttype: at.type, klantvragen };

@@ -38,6 +38,10 @@ import { BASIS_DOEL, maandTekst, type BladFeit, type FeitenBlad } from "./feiten
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import { geldigMomentOfNull } from "@/lib/sync/lege-datum";
 import { biedStatusDeel, catalogusActie, catalogusDeel } from "./detectoren-sync-stand";
+import { stilleActiesVraag, stilleActiesZin, type StilleActie } from "./data-die-er-is";
+
+/** De stille verkoop- en leadacties (data-die-er-is.ts) met de eerste maand van de reeks ("0 conversies sinds ..."). */
+export interface StilleActiesStand { acties: StilleActie[]; sinds: string }
 
 type Concept = Omit<Diagnose, "id">;
 type Rij = Record<string, unknown>;
@@ -411,7 +415,7 @@ export interface ActieDeel {
  * diagnose-feiten.ts, BASIS_CA_*), of de hoofdactie tussen twee maanden wisselde, en of een GA4-import en een
  * Google-tag allebei primair meetellen. Null als de acties niet gesynct zijn.
  */
-export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversieactie[] | null | undefined): ActieDeel | null {
+export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversieactie[] | null | undefined, stil: StilleActiesStand | null = null): ActieDeel | null {
   if (!acties || acties.length === 0) return null;
   // Jury maandrun 18 december 2026, punt 6: meetellend uit de tellingen (teltMee), niet uit de instellingen.
   const meetellend = acties.filter(teltMee);
@@ -447,7 +451,10 @@ export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversiea
     opruim.length > 0 ? `primair in de instellingen zonder één conversie in twaalf maanden (opruimpunt, geen meetfout): ${opruim.slice(0, 5).map(q).join(", ")}${opruim.length > 5 ? " en meer" : ""}` : "",
     ga4.length > 0 && tag.length > 0 ? `een GA4-import en een Google-tag tellen allebei primair mee: kans dat dezelfde aankoop dubbel telt` : "",
     nieuw.length > 0 ? `nieuw: ${acties.filter((a) => a.actief && a.nieuw).map((a) => `${q(a.naam)}${a.nieuwVanaf ? ` (eerste conversies in ${maandTekst(a.nieuwVanaf)})` : ""}`).join(", ")}` : "",
+    // Jury maandrun 19 december 2026, punt 8: verkoop- en leadacties die aan staan zonder één conversie in de hele reeks.
+    stil && stil.acties.length > 0 ? stilleActiesZin(stil.acties, stil.sinds) : "",
   ].filter(Boolean);
+  const stilVraag = stil && stil.acties.length > 0 ? stilleActiesVraag(stil.acties, stil.sinds) : null;
   return {
     tekst: `${zinnen.join("; ")}.`,
     bewijs: [...ids(convFocus, waardeFocus, waardeTwaalf), ...wissels.flatMap((w) => w.bewijs)],
@@ -455,7 +462,7 @@ export function conversieactieDeel(blad: FeitenBlad, acties: readonly Conversiea
     zonderWaarde,
     nieuw,
     wissels,
-    vragen: [...(ga4.length > 0 && tag.length > 0 ? [vraagGa4EnTag(ga4, tag)] : []), ...wissels.slice(-1).map(vraagWissel)],
+    vragen: [...(stilVraag ? [stilVraag] : []), ...(ga4.length > 0 && tag.length > 0 ? [vraagGa4EnTag(ga4, tag)] : []), ...wissels.slice(-1).map(vraagWissel)],
     ga4EnTag: ga4.length > 0 && tag.length > 0,
   };
 }

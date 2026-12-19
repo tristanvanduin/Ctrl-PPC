@@ -96,6 +96,12 @@ export function validateMonthlyAcceptance(opts: {
    * detail van AC-21, ook als die slaagt.
    */
   rapportHersteld?: string[];
+  /**
+   * AC-22 (jury maandrun 19 december 2026, punt 8): zinnen die zeggen dat data "niet beschikbaar" is of "ontbreekt", terwijl
+   * een andere bron rijen heeft (lib/analysis/maand-v3/data-die-er-is.ts, nietBeschikbaarMaarWelRijen). Afwezig: geen AC-22,
+   * zoals voorheen. Leeg: AC-22 slaagt.
+   */
+  nietBeschikbaar?: string[];
 }): AcceptanceReport {
   const { narrativeSteps, recommendations, tasks, coverage, findings, checkpointsRun, stepValidations = [], finalSop, stepCount = 13, expectedStepNumbers, expectedCheckpointCount = 3, deliverableMarkdown } = opts;
   const criteria: AcceptanceCriterionResult[] = [];
@@ -274,6 +280,17 @@ export function validateMonthlyAcceptance(opts: {
         opts.rapportFouten.length === 0 ? "De eindtekst doorstaat de keuring." : opts.rapportFouten.slice(0, 6).join(" | "),
         ...(opts.rapportHersteld ?? []).slice(0, 3).map((h) => `Hersteld: ${h}`),
       ].join(" | "),
+    });
+  }
+
+  if (opts.nietBeschikbaar) {
+    criteria.push({
+      id: "AC-22",
+      label: "Geen \"niet beschikbaar\" voor data die er staat",
+      passed: opts.nietBeschikbaar.length === 0,
+      detail: opts.nietBeschikbaar.length === 0
+        ? "Geen zin die data niet beschikbaar noemt terwijl een andere bron rijen heeft."
+        : opts.nietBeschikbaar.slice(0, 4).join(" | "),
     });
   }
 

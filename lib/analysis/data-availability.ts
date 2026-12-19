@@ -33,6 +33,17 @@ interface AvailabilityInput {
   /** De RSA-assets (google_ads_rsa_assets, maandanalyse stap 8). Weggelaten: oud gedrag. Stap 8 draait ook met alleen
    *  assets; zonder deze dimensie stond de hele stap dan op niet beschikbaar. */
   rsaAssetData?: unknown[];
+  /**
+   * Jury maandrun 19 december 2026, punt 8 (lib/analysis/maand-v3/data-die-er-is.ts): de bronnen die er naast de oude zijn.
+   * Weggelaten: oud gedrag. Assetgroepen en PMax-assets (stap 8), de doelgroeplijsten (stap 9: het aanbod, geen cijfers per
+   * doelgroep) en de PMax-zoektermen (stap 7). Met een van deze bronnen heet de oude dimensie naar wat hij is ("cijfers per
+   * doelgroep", "advertentiecijfers (Search)", "verspillende Search-termen"), zodat de prompt niet "Audience data niet
+   * beschikbaar" zegt over een account met tientallen lijsten.
+   */
+  assetgroepData?: unknown[];
+  pmaxAssetData?: unknown[];
+  doelgroeplijstData?: unknown[];
+  pmaxZoektermData?: unknown[];
 }
 
 function dimension(name: string, rows: unknown[], note?: string) {
@@ -43,6 +54,8 @@ function dimension(name: string, rows: unknown[], note?: string) {
     note,
   };
 }
+
+const heeft = (rijen: unknown[] | undefined): boolean => !!rijen && rijen.length > 0;
 
 function renderPromptNote(step: number, dimensions: StepDataAvailability["dimensions"]): string {
   const missing = dimensions.filter((item) => !item.available);
@@ -63,8 +76,23 @@ export function checkStepDataAvailability(opts: AvailabilityInput): StepDataAvai
     { step: 4, dimensions: [] },
     { step: 5, dimensions: [dimension("Keyword data", opts.keywordData)] },
     { step: 6, dimensions: [dimension("Product data", opts.productData)] },
-    { step: 7, dimensions: [dimension("Keyword data", opts.keywordData), dimension("Product data", opts.productData), dimension("Search term waste data", opts.searchTermData)] },
-    { step: 8, dimensions: [dimension("Creative data", opts.creativeData), ...(opts.rsaAssetData ? [dimension("RSA asset data", opts.rsaAssetData)] : [])] },
+    {
+      step: 7,
+      dimensions: [
+        dimension("Keyword data", opts.keywordData), dimension("Product data", opts.productData),
+        dimension(opts.pmaxZoektermData && opts.pmaxZoektermData.length > 0 ? "Verspillende Search-termen" : "Search term waste data", opts.searchTermData),
+        ...(opts.pmaxZoektermData && opts.pmaxZoektermData.length > 0 ? [dimension("PMax-zoektermen", opts.pmaxZoektermData)] : []),
+      ],
+    },
+    {
+      step: 8,
+      dimensions: [
+        dimension(heeft(opts.assetgroepData) || heeft(opts.pmaxAssetData) ? "Advertentiecijfers (Search)" : "Creative data", opts.creativeData),
+        ...(opts.rsaAssetData ? [dimension("RSA asset data", opts.rsaAssetData)] : []),
+        ...(heeft(opts.assetgroepData) ? [dimension("PMax-assetgroepen", opts.assetgroepData!)] : []),
+        ...(heeft(opts.pmaxAssetData) ? [dimension("PMax-assets", opts.pmaxAssetData!)] : []),
+      ],
+    },
     // Live testrun 18 augustus 2026: stap 9 heet "Doelgroep- & Geosegmenten" sinds de fase4-
     // samenvoeging van oud-stap-9 (Audience) en oud-stap-11 (Geo) in één call
     // (lib/prompts/monthly-v2.ts, "F4 fase4"), maar deze lijst kende alleen de audience-bron. Bij
@@ -73,7 +101,14 @@ export function checkStepDataAvailability(opts: AvailabilityInput): StepDataAvai
     // validator keurde daardoor de wel-echte, wel-deterministische geo-findings (GB/NL/DE/BE) af
     // als "data niet beschikbaar terwijl evidence deterministic is". 100% reproductie, blokkeerde
     // elke maandanalyse. Zelfde bugklasse als de stap-7-fix van 17 augustus (masterplan 17.14).
-    { step: 9, dimensions: [dimension("Audience data", opts.audienceData), dimension("Geo data", opts.countryData)] },
+    {
+      step: 9,
+      dimensions: [
+        dimension(heeft(opts.doelgroeplijstData) ? "Cijfers per doelgroep" : "Audience data", opts.audienceData),
+        ...(heeft(opts.doelgroeplijstData) ? [dimension("Doelgroeplijsten (aanbod)", opts.doelgroeplijstData!)] : []),
+        dimension("Geo data", opts.countryData),
+      ],
+    },
     {
       step: 10,
       dimensions: [

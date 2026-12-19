@@ -64,7 +64,7 @@ console.log("\n3. Een rij zonder naam");
 console.log("\n4. Bedrading in stap 9");
 {
   const route = readFileSync(new URL("../../app/api/analysis/monthly/route.ts", import.meta.url).pathname, "utf8");
-  check("stap 9 krijgt de dekking en de benoemde rijen", /toPromptTable\(doelgroepRijenMetNaam\(audienceData/.test(route) && /\\`\\`\\`\$\{doelgroepDekkingTekst\}`/.test(route));
+  check("stap 9 krijgt de dekking en de benoemde rijen", /toPromptTable\(doelgroepRijenMetNaam\(audienceData/.test(route) && /\\`\\`\\`\$\{doelgroepDekkingTekst\}(?:\$\{lijstenSectie [^}]*\}`)?/.test(route));
 }
 
 console.log(`\n${passed} geslaagd, ${failed} gefaald`);
