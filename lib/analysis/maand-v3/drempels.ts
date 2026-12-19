@@ -333,6 +333,13 @@ export const DREMPELS = {
   aankoopWaardeMinAandeel: 95,
   /** Niet-aankoopacties met minstens zoveel procent van de kolom Conversies maken de telling "gemengd" (oranje). */
   aankoopTellingVervuildMin: 20,
+  /**
+   * De telling lijkt na de focusmaand al aangepast: de verhouding tussenstappen per aankoop in de maanden erna is hoogstens
+   * dit deel van die in de focusmaand (en het aandeel tussenstappen ligt dan onder aankoopTellingVervuildMin).
+   */
+  tellingAangepastMaxDeel: 0.5,
+  /** Pas vanaf zoveel aankopen in de kolom na de focusmaand is een verhouding per aankoop te lezen (anders ruis). */
+  tellingAangepastMinAankopen: 10,
   /** Waardebieden zonder doel: een campagne met minstens zoveel procent van de kosten van de focusmaand. */
   waardebiedenZonderDoelMinAandeel: 15,
   /** Herstructurering: een nieuwe campagne start hooguit zoveel maanden voor of na de laatste maand van een gestopte. */
@@ -459,6 +466,8 @@ export const HERKOMST: Record<keyof typeof DREMPELS, string> = {
   verkoopDragerMinAandeel: "eigen afleiding: een actie met minder dan 5% van de importwaarde draagt geen verkopen (jury maandrun 18 december 2026: een telefoonimport met een verwaarloosbaar deel van de importwaarde heette een verkoop)",
   aankoopWaardeMinAandeel: "eigen afleiding: bij 95% of meer uit aankoopacties verschuift de rest de ROAS met hooguit 5%, minder dan de spreiding tussen twee maanden",
   aankoopTellingVervuildMin: "eigen afleiding: een vijfde van de kolom Conversies uit acties die geen aankoop zijn, verschuift de kosten per conversie meer dan de gewone maandruis",
+  tellingAangepastMinAankopen: "eigen afleiding: onder tien aankopen verschuift één aankoop de verhouding met meer dan tien procent, meer dan de gewone maandruis (review van 19 december 2026, punt 8)",
+  tellingAangepastMaxDeel: "eigen afleiding: een halvering van de tussenstappen per aankoop is geen maandruis maar een andere instelling; samen met een aandeel onder de grens voor \"gemengd\" is de kolom na de focusmaand niet meer gemengd (review van 19 december 2026, punt 8)",
   waardebiedenZonderDoelMinAandeel: "eigen afleiding: vanaf 15% van de kosten weegt één campagne zonder doel zichtbaar op het rendement van het account (jury maandrun 18 december 2026, punt 4)",
   herstructureringMaanden: "eigen afleiding: 60 dagen tussen stoppen en starten, op maandcijfers twee maanden (jury maandrun 18 december 2026, punt 7)",
   herstructureringNieuwMinAandeel: "eigen afleiding: een meerderheid van de kosten in nieuwe campagnes maakt de vergelijking per type een vergelijking tussen verschillende campagnes",

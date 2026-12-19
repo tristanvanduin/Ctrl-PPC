@@ -47,7 +47,7 @@ import type { CampagneStrategie } from "@/lib/analysis/actiepoort";
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import { themaWoorden } from "@/lib/second-opinion/zoektermen";
 import { opsomming } from "@/lib/util/tekst";
-import { BASIS_AANKOOP_ROAS, BASIS_BREAKEVEN_AANNAME, BASIS_BREAKEVEN_BAND_ONDER, BASIS_BREAKEVEN_KLANT, BASIS_MARGINAAL_ROAS, BASIS_WEEK_ROAS_CAMPAGNE } from "./diagnose-feiten";
+import { BASIS_AANKOOP_ROAS, BASIS_BREAKEVEN_AANNAME, BASIS_BREAKEVEN_BAND_ONDER, BASIS_BREAKEVEN_KLANT, BASIS_MARGINAAL_ROAS, BASIS_MARGINAAL_ROAS_AANKOOP, BASIS_WEEK_ROAS_CAMPAGNE, MARGE_BAND_BOVEN } from "./diagnose-feiten";
 import type { Diagnose, KandidaatActie, MeetLichten, Wijzigingsfeit } from "./diagnose-types";
 import { DREMPELS } from "./drempels";
 import { BASIS_AANBEVOLEN_BUDGET, BASIS_BIEDSTRATEGIE, maandTekst, type BladFeit, type FeitenBlad } from "./feitenblad";
@@ -95,8 +95,16 @@ export interface MarginaalOpties {
   wanneer: string;
   /** De wijzigingsfeiten (diagnose.ts, wijzigingsfeiten): een eigen budgetverlaging na de focusmaand wordt geëvalueerd. */
   wijzigingen?: readonly Wijzigingsfeit[];
-  /** Vandaag (YYYY-MM-DD), voor de evaluatiedatum. */
+  /** Vandaag (YYYY-MM-DD), voor de evaluatiedatum: ligt die op of voor vandaag, dan "nu" (review 19 december 2026, punt 6). */
   vandaag?: string;
+  /** De waarde komt via een import in batches en is voor de focusmaand nog niet compleet (de reden bij niet beoordeeld). */
+  voorlopig?: boolean;
+  /**
+   * Review van 19 december 2026, punt 4: op welke waarde de marginale ROAS rekent. "eis": alleen op de aankoopwaarde (een
+   * leadaccount: de totale waarde telt de leadwaarde mee); zonder dat feit niet beoordeeld. "voorkeur": de aankoopwaarde als
+   * die er is, anders de hele waarde (die al vrijwel helemaal uit aankopen komt). "nee" of weggelaten: de hele waarde.
+   */
+  opAankopen?: "eis" | "voorkeur" | "nee";
 }
 
 const BUDGET_OMLAAG = /^budget van .*\(-\d/;
@@ -107,14 +115,22 @@ const plusDagen = (iso: string, dagen: number) => { const d = new Date(`${iso}T0
  * als de waarde niet bruikbaar is (dan zegt een marginale ROAS niets).
  */
 export function diagnoseMarginaalRendement(blad: FeitenBlad, opts: MarginaalOpties): Concept | null {
-  const marg = opBasis(blad, BASIS_MARGINAAL_ROAS, (f) => f.periode === blad.focusMaand);
+  const margTotaal = opBasis(blad, BASIS_MARGINAAL_ROAS, (f) => f.periode === blad.focusMaand);
+  const margAankoop = opBasis(blad, BASIS_MARGINAAL_ROAS_AANKOOP, (f) => f.periode === blad.focusMaand);
   const be = breakEven(blad);
-  if (!marg || !be) return null;
+  // Geen opschaling (de kosten stegen niet genoeg; beide feiten volgen dezelfde voorwaarde) of geen break-even: niets.
+  if (!margTotaal || !be) return null;
+  const opAankoop = opts.opAankopen === "eis" || (opts.opAankopen === "voorkeur" && !!margAankoop);
+  const marg = opAankoop ? margAankoop : margTotaal;
   const kostenMom = kaal(blad, "account", "account", "kosten", "mom");
   const waardeMom = kaal(blad, "account", "account", "waarde", "mom");
-  const roasNu = kaal(blad, "account", "account", "roas");
-  if (!waardeBruikbaarVoorRendement(opts.lichten, opts.waardeSchoon)) {
-    const reden = "De kosten stegen sterk tegen de maand ervoor, maar de conversiewaarde is nu geen bruikbare stuurmaat: het rendement van de extra uitgave is niet te lezen.";
+  const roasNu = opAankoop ? opBasis(blad, BASIS_AANKOOP_ROAS, (f) => f.periode === blad.focusMaand) : kaal(blad, "account", "account", "roas");
+  if (!waardeBruikbaarVoorRendement(opts.lichten, opts.waardeSchoon) || !marg) {
+    const reden = opts.voorlopig
+      ? "De kosten stegen sterk tegen de maand ervoor, maar de verkopen komen via een import in batches en die van deze maand zijn nog niet compleet: het rendement van de extra uitgave is nog niet te lezen."
+      : !marg
+        ? "De kosten stegen sterk tegen de maand ervoor, maar de waarde van de verkopen in de maand ervoor ontbreekt: het rendement van de extra uitgave op verkopen is niet te lezen (de hele conversiewaarde telt hier leads mee)."
+        : "De kosten stegen sterk tegen de maand ervoor, maar de conversiewaarde is nu geen bruikbare stuurmaat: het rendement van de extra uitgave is niet te lezen.";
     return { regel: "MR-01", detector: "rendement", uitkomst: "niet_beoordeeld", label: "rendement van de opschaling niet te beoordelen", toelichting: reden, bewijs: [], zekerheid: "laag", redenNietBeoordeeld: reden, gevolgen: leeg() };
   }
   // De weken van de focusmaand met een ROAS onder break-even (account, ads_account_weekly).
@@ -122,11 +138,14 @@ export function diagnoseMarginaalRendement(blad: FeitenBlad, opts: MarginaalOpti
     .sort((a, b) => a.naam.localeCompare(b.naam));
   const wekenOnder = weken.filter((w) => w.waarde < be.feit.waarde);
   const onder = marg.waarde < be.feit.waarde;
+  // Review van 19 december 2026, punt 5: tussen de onderkant van de band en break-even bij de aangenomen marge hangt het
+  // oordeel aan de marge. De kern (de vraag van de jury) blijft staan; de actie wacht dan op de marge.
+  const inBand = !be.klant && !!be.onder && marg.waarde >= be.onder.waarde;
   const beTekst = be.klant ? `break-even ${v(be.feit)}` : `break-even ${v(be.feit)}${be.onder ? ` (bij een hogere marge lager, tot ${v(be.onder)})` : ""}`;
   // De kern staat in de samenvatting achter het label: kale waarden ({id:waarde}), de bases staan in de toelichting.
   const kale = (f: BladFeit) => `{${f.id}:waarde}`;
-  const kern = `marginale ROAS ${kale(marg)}, ${marg.waarde < be.feit.waarde ? "onder" : "boven"} ${be.klant ? "break-even" : "break-even bij de aangenomen marge"} ${kale(be.feit)}`;
-  const toelichting = `In ${maandTekst(blad.focusMaand)} stegen de kosten ${kostenMom ? v(kostenMom) : "sterk"}${waardeMom ? ` en de conversiewaarde ${v(waardeMom)}` : ""}: de extra kosten brachten een marginale ROAS van ${v(marg)}, tegen ${beTekst}${roasNu ? `; de ROAS van de hele maand ${v(roasNu)} verbergt dat` : ""}.${wekenOnder.length > 0 ? ` Weken onder break-even: ${wekenOnder.map((w) => `${w.naam} ${v(w)}`).join(", ")}.` : weken.length > 0 ? " Geen hele week onder break-even." : ""}`;
+  const kern = `marginale ROAS${opAankoop ? " op verkopen" : ""} ${kale(marg)}, ${marg.waarde < be.feit.waarde ? "onder" : "boven"} ${be.klant ? "break-even" : "break-even bij de aangenomen marge"} ${kale(be.feit)}`;
+  const toelichting = `In ${maandTekst(blad.focusMaand)} stegen de kosten ${kostenMom ? v(kostenMom) : "sterk"}${waardeMom && !opAankoop ? ` en de conversiewaarde ${v(waardeMom)}` : ""}: de extra kosten brachten een marginale ROAS${opAankoop ? " op verkopen (alleen de waarde uit aankoop- en verkoopacties)" : ""} van ${v(marg)}, tegen ${beTekst}${roasNu ? `; de ROAS${opAankoop ? " op verkopen" : ""} van de hele maand ${v(roasNu)} verbergt dat` : ""}.${onder && inBand ? " Dat ligt binnen de band van break-even bij een marge tussen de aangenomen en de bovenkant: met een hogere marge is het er nog boven. Eerst de marge." : ""}${wekenOnder.length > 0 ? ` Weken onder break-even: ${wekenOnder.map((w) => `${w.naam} ${v(w)}`).join(", ")}.` : weken.length > 0 ? " Geen hele week onder break-even." : ""}`;
   const bewijs = [...ids(marg, be.feit, be.onder, kostenMom, waardeMom, roasNu), ...wekenOnder.map((w) => w.id)];
   if (!onder) {
     return { regel: "MR-01", detector: "rendement", uitkomst: "groen", label: "het opschalen rendeerde: de extra kosten brachten meer op dan break-even", kern, toelichting, bewijs, zekerheid: "middel", gevolgen: leeg() };
@@ -136,6 +155,8 @@ export function diagnoseMarginaalRendement(blad: FeitenBlad, opts: MarginaalOpti
   const verlagingen = (opts.wijzigingen ?? []).filter((w) => w.datum > eindeFocus && BUDGET_OMLAAG.test(w.soort)).sort((a, b) => b.datum.localeCompare(a.datum));
   const laatste = verlagingen[0] ?? null;
   const evaluatieOp = laatste ? plusDagen(laatste.datum, DREMPELS.stapWachtDagenVeilig) : null;
+  // Review van 19 december 2026, punt 6: een evaluatiedatum die al voorbij is, wordt "nu" (geen "vanaf" in het verleden).
+  const evaluatieWanneer = evaluatieOp && opts.vandaag && evaluatieOp <= opts.vandaag.slice(0, 10) ? `nu (de termijn van ${DREMPELS.stapWachtDagenVeilig} dagen verstreek op ${evaluatieOp})` : `vanaf ${evaluatieOp}`;
   const kandidaat: KandidaatActie = laatste
     ? {
       object: "Budget van het account",
@@ -143,12 +164,27 @@ export function diagnoseMarginaalRendement(blad: FeitenBlad, opts: MarginaalOpti
       waarom: "De extra kosten van de opschaling brachten minder op dan break-even; het budget is daarna al verlaagd",
       verwachtEffect: "Zekerheid of het lagere budget weer boven break-even rendeert; geen bedrag te noemen",
       risico: "Laag: evalueren verandert niets aan het account",
-      wanneer: `vanaf ${evaluatieOp}`,
+      wanneer: evaluatieWanneer,
       laag: "evaluatie",
       waaromNuZo: `Uit de wijzigingsgeschiedenis: ${verlagingen.slice(0, 3).map((w) => w.tekst).join("; ")}`,
       conflicten: ["Niet opnieuw verlagen voordat de vorige verlaging geëvalueerd is: dan is het effect niet te scheiden"],
       bijSucces: "Het budget staat op een niveau waarop de extra kosten boven break-even renderen",
       bijMislukking: "Blijft het rendement onder break-even, dan een volgende verlaging van hooguit 20%; het doel van de biedstrategie blijft staan",
+      bewijs,
+    }
+    : inBand
+    ? {
+      object: "Budget van het account",
+      ingreep: `Eerst de brutomarge vaststellen: bij de aangenomen marge van ${Math.round(DREMPELS.margeAanname * 100)}% renderden de extra kosten onder break-even, bij een marge tot ${Math.round(MARGE_BAND_BOVEN * 100)}% erboven. Ligt de marge zo laag dat break-even boven de marginale ROAS ligt, dan het budget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% terugbrengen, per campagne de duurste opschaling eerst; het doel van de biedstrategie niet veranderen`,
+      waarom: "De extra kosten brachten minder op dan break-even bij de aangenomen marge, maar binnen de band van gangbare marges: zonder de echte marge is terugbrengen een gok",
+      verwachtEffect: "Zekerheid of de opschaling rendeerde; pas daarna minder kosten die onder break-even renderen",
+      risico: "Te vroeg terug kost omzet die bij de echte marge wel rendeerde",
+      wanneer: `na de margevraag${opts.wanneer && opts.wanneer !== "deze maand" ? `; ${opts.wanneer}` : ""}`,
+      laag: "bijsturing",
+      waaromNuZo: "Uit de maandcijfers: de kosten stegen sterk tegen de maand ervoor, de conversiewaarde minder; break-even rust op een aangenomen marge",
+      conflicten: ["Een budgetstap kan een leerfase geven; niet tegelijk met een doelwijziging op dezelfde campagne"],
+      bijSucces: "De marge is bekend en het budget staat op een niveau waarop de extra kosten boven break-even renderen",
+      bijMislukking: "Het budget in dezelfde stap terugzetten; het doel van de biedstrategie blijft staan",
       bewijs,
     }
     : {
@@ -167,8 +203,9 @@ export function diagnoseMarginaalRendement(blad: FeitenBlad, opts: MarginaalOpti
     };
   return {
     regel: "MR-01", detector: "rendement", uitkomst: "rood",
-    label: "opschalen onder break-even: de extra kosten brachten minder op dan break-even",
-    kern, toelichting, bewijs, zekerheid: opts.waardeSchoon || opts.lichten?.waarde === "groen" ? "hoog" : "middel",
+    label: inBand ? "opschalen onder break-even bij de aangenomen marge: de extra kosten brachten minder op dan break-even, binnen de band van gangbare marges" : "opschalen onder break-even: de extra kosten brachten minder op dan break-even",
+    // Review van 19 december 2026, punt 5: op een aangenomen marge hoogstens middel; hoog alleen met de marge van de klant.
+    kern, toelichting, bewijs, zekerheid: be.klant && (opts.waardeSchoon || opts.lichten?.waarde === "groen") ? "hoog" : "middel",
     gevolgen: { ...leeg(), verboden: ["geen_budget_x_cpa_rekensom"], vragen: ["Welke brutomarge geldt echt? Met de marge ligt break-even vast, en daarmee hoe ver het budget terug moet."], kandidaatActies: [kandidaat] },
   };
 }
@@ -255,13 +292,15 @@ export function diagnoseBudgetplafond(blad: FeitenBlad, opts: PlafondOpties): Co
   const eerste = rijen[0];
   const kandidaat: KandidaatActie = {
     object: eerste.naam,
-    ingreep: `Het dagbudget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% verhogen${eerste.aanbevolen ? " richting het aanbevolen budget" : ""}${rijen.length > 1 ? ` (ook ${opsomming(rijen.slice(1, 3).map((r) => q(r.naam)))})` : ""}, zolang de ROAS${opts.waardeSchoon ? " op aankopen" : ""} boven break-even blijft; ${DREMPELS.stapWachtDagenVeilig} dagen tussen de stappen`,
+    // Review van 19 december 2026, punt 7 (les #50: geen advies tegen de lopende stand in): het oordeel rust op de focusmaand;
+    // eerst de lopende maand nalopen, pas dan verhogen.
+    ingreep: `Eerst de lopende maand nalopen (ROAS${opts.waardeSchoon ? " op aankopen" : ""} boven break-even, geen dagen zonder conversies); dan het dagbudget in stappen van hooguit ${DREMPELS.budgetWijzigingMin}% verhogen${eerste.aanbevolen ? " richting het aanbevolen budget" : ""}${rijen.length > 1 ? ` (ook ${opsomming(rijen.slice(1, 3).map((r) => q(r.naam)))})` : ""}, zolang de ROAS${opts.waardeSchoon ? " op aankopen" : ""} boven break-even blijft; ${DREMPELS.stapWachtDagenVeilig} dagen tussen de stappen`,
     waarom: "De campagne gaf haar hele dagbudget uit en Google meldt dat het budget haar beperkt",
     verwachtEffect: "Meer vertoningen en verkopen op het moment dat er vraag is; de marginale opbrengst ligt lager dan het gemiddelde",
     risico: "Extra budget levert minder op dan het gemiddelde; ook een budgetwijziging kan een leerfase geven",
-    wanneer: opts.wanneer,
+    wanneer: `na controle van de lopende maand${opts.wanneer && opts.wanneer !== "deze maand" ? `; ${opts.wanneer}` : ""}`,
     laag: "bijsturing",
-    waaromNuZo: "Uit de sync: dagbudget en de status van Google (stand van vandaag) naast de kosten van de maand",
+    waaromNuZo: `Uit de sync: dagbudget en de status van Google (stand van vandaag) naast de kosten van ${maandTekst(blad.focusMaand)}; de lopende maand is nog niet beoordeeld`,
     conflicten: ["Niet tegelijk met een doelwijziging op dezelfde campagne: dan is het effect niet te scheiden"],
     bijSucces: "De campagne is niet meer beperkt door budget, met een ROAS boven break-even",
     bijMislukking: "Het budget in dezelfde stap terugzetten als de ROAS onder break-even zakt",
@@ -383,17 +422,36 @@ export function herstructureringen(rijen: readonly CampagneMaand[], focus: strin
     per.set(r.naam, t);
   }
   const van = maandPlus(focus, -12);
-  const uit: Herstructurering[] = [];
-  const types = new Set([...per.values()].map((t) => t.type));
   const afstand = (a: string, b: string) => Math.abs((Number(a.slice(0, 4)) - Number(b.slice(0, 4))) * 12 + Number(a.slice(5, 7)) - Number(b.slice(5, 7)));
-  for (const type of types) {
-    const leden = [...per.entries()].filter(([, t]) => t.type === type);
-    const gestopt = leden.filter(([, t]) => t.laatste < focus && t.laatste >= van);
-    const gestart = leden.filter(([, t]) => t.eerste > van);
+  // Review van 19 december 2026, punt 10: de themawoorden één keer per campagne, zonder algemene woorden (OMBOUW_STOPWOORDEN,
+  // en een woord dat in meer dan de helft van de campagnes van het account staat), en een index van woord naar gestopte
+  // campagnes per type. Zo is het werk lineair in het aantal campagnes maal hun woorden, niet kwadratisch.
+  const woordenVan = new Map<string, Set<string>>();
+  const telling = new Map<string, number>();
+  for (const naam of per.keys()) {
+    const w = new Set([...themaWoorden(naam)].filter((x) => !OMBOUW_STOPWOORDEN.has(x)));
+    woordenVan.set(naam, w);
+    for (const x of w) telling.set(x, (telling.get(x) ?? 0) + 1);
+  }
+  const algemeen = (x: string) => per.size >= OMBOUW_MIN_CAMPAGNES_VOOR_FREQUENTIE && (telling.get(x) ?? 0) * 2 > per.size;
+  const perType = new Map<string, { leden: Array<[string, { type: string; eerste: string; laatste: string; focus: number }]>; index: Map<string, string[]> }>();
+  for (const [naam, t] of per) {
+    const g = perType.get(t.type) ?? { leden: [], index: new Map<string, string[]>() };
+    g.leden.push([naam, t]);
+    if (t.laatste < focus && t.laatste >= van) for (const x of woordenVan.get(naam) ?? []) if (!algemeen(x)) g.index.set(x, [...(g.index.get(x) ?? []), naam]);
+    perType.set(t.type, g);
+  }
+  const uit: Herstructurering[] = [];
+  for (const [type, { leden, index }] of perType) {
     const paren: Herstructurering["paren"] = [];
-    for (const [nieuw, t] of gestart) {
-      const oud = gestopt.filter(([naam, o]) => naam !== nieuw && afstand(t.eerste, o.laatste) <= DREMPELS.herstructureringMaanden && o.eerste < t.eerste
-        && [...themaWoorden(naam)].some((w) => themaWoorden(nieuw).has(w))).map(([naam]) => naam);
+    for (const [nieuw, t] of leden) {
+      if (!(t.eerste > van)) continue;
+      const kandidaten = new Set<string>();
+      for (const x of woordenVan.get(nieuw) ?? []) if (!algemeen(x)) for (const o of index.get(x) ?? []) kandidaten.add(o);
+      const oud = [...kandidaten].filter((naam) => {
+        const o = per.get(naam)!;
+        return naam !== nieuw && afstand(t.eerste, o.laatste) <= DREMPELS.herstructureringMaanden && o.eerste < t.eerste;
+      }).sort((a, b) => a.localeCompare(b));
       if (oud.length > 0) paren.push({ nieuw, oud });
     }
     if (paren.length === 0) continue;
@@ -404,6 +462,21 @@ export function herstructureringen(rijen: readonly CampagneMaand[], focus: strin
   }
   return uit.sort((a, b) => b.nieuwAandeel - a.nieuwAandeel || a.type.localeCompare(b.type));
 }
+
+/**
+ * Woorden in campagnenamen die over de opzet gaan, niet over het thema (review van 19 december 2026, punt 10): "Feed Only",
+ * "tROAS", "Product", "Model" verbonden campagnes die niets met elkaar te maken hebben. Aanvulling op de structuurwoorden van
+ * themaWoorden. Herkomst: eigen afleiding (woorden over feed, biedstrategie, doel en opzet, geen thema).
+ */
+export const OMBOUW_STOPWOORDEN: ReadonlySet<string> = new Set([
+  "feed", "feeds", "only", "troas", "tcpa", "roas", "cpa", "product", "products", "producten", "model", "models", "modellen",
+  "sale", "sales", "verkoop", "value", "waarde", "target", "doel", "budget", "shop", "webshop", "online", "store",
+  "eur", "int", "global", "prio", "priority", "low", "medium", "best", "bestsellers", "sellers", "collectie", "collection",
+  "asset", "assets", "group", "groep", "groups", "groepen", "cat", "categorie", "category", "categories", "alle", "overige",
+  "feedonly", "lead", "leads", "clicks", "klik", "kliks", "traffic", "verkeer", "awareness", "pmx", "spm",
+]);
+/** Vanaf zoveel campagnes telt een woord in meer dan de helft van de campagnes als algemeen (een merknaam in elke naam). */
+export const OMBOUW_MIN_CAMPAGNES_VOOR_FREQUENTIE = 6;
 
 /** Herstructureringen boven de drempel (meer dan de helft van de kosten van het type in nieuwe campagnes). */
 export const isOmgebouwd = (h: Herstructurering): boolean => h.nieuwAandeel > DREMPELS.herstructureringNieuwMinAandeel;

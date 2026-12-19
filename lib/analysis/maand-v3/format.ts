@@ -232,9 +232,11 @@ export function kiesActies(opts: {
     if (verbod) { weg(`verboden actie (${verbod.regel})`); geweigerd.push({ actie: a.handeling, object: a.object, regel: verbod.regel, reden: verbod.reden }); continue; }
     // Jury maandrun 18 december 2026, punt 4 (BP-01): het budget is de grens en het rendement ligt boven break-even; dan geen
     // "beperk verdere schaal" of budgetverlaging op een campagne op het plafond of op het hele account.
-    if (verboden.has("geen_afschalen_op_budgetplafond") && AFSCHALEN.test(a.handeling) && (plafond.some((c) => gelijk(c, a.object)) || !campagneNamen.some((c) => gelijk(c, a.object)))) {
+    // Review van 19 december 2026, punt 13: alleen op een campagne op het plafond of op het hele account; een assetgroep, een
+    // advertentiegroep of een andere campagne valt er niet onder.
+    if (verboden.has("geen_afschalen_op_budgetplafond") && AFSCHALEN.test(a.handeling) && (plafond.some((c) => gelijk(c, a.object)) || OP_ACCOUNTNIVEAU.test(a.object ?? ""))) {
       weg("afschalen terwijl het budget de grens is en het rendement boven break-even ligt (BP-01: geen_afschalen_op_budgetplafond)");
-      geweigerd.push({ actie: a.handeling, object: a.object, regel: "BP-01", reden: "Het budget is de grens (de campagnes gaven hun hele dagbudget uit) en het rendement ligt boven break-even: afschalen kost rendabele verkopen." });
+      geweigerd.push({ actie: a.handeling, object: a.object, regel: "BP-01", reden: "In deze maand was het budget de grens (de campagnes gaven hun hele dagbudget uit) en lag het rendement boven break-even: afschalen op grond van deze maand kost rendabele verkopen." });
       continue;
     }
     if (geenRoas && WAARDEBIEDEN.test(a.handeling)) { weg(metingRood ? "waardebieden terwijl de meting rood is (A-01)" : "waardebieden terwijl ROAS hier geen rendement is (L-01)"); continue; }
@@ -837,16 +839,20 @@ export function speeltRegels(diagnoses: readonly Diagnose[], onbesproken: readon
     const v = voorvoegsel(det);
     return `- ${v}${v ? tekst : `${tekst.charAt(0).toUpperCase()}${tekst.slice(1)}`}`;
   };
-  const regels: string[] = [];
+  // Review van 19 december 2026, punt 2: na de hoofddiagnoses op ernst over ALLE detectoren (rood, dan oranje, dan groen), en
+  // binnen dezelfde ernst in de vaste volgorde. Eerst stond een groene mix of schommeling vóór een rood budgetplafond, en met
+  // vijf regels in de samenvatting viel het plafond eruit.
+  const items: Array<{ tekst: string; ernst: number; hoofd: number }> = [];
   for (const detector of [...hoofd, ...VOLGORDE.filter((d) => !hoofd.includes(d))]) {
     const lijst = diagnoses.filter((d) => d.detector === detector && telt(d));
     if (lijst.length === 0) continue;
+    const hoofdRang = hoofd.indexOf(detector);
     if (detector === "verlies") {
       // Eén regel voor alle verliesposten, met de posten die geen stap bespreekt erbij (#40).
       const namen = lijst.flatMap((d) => d.campagnes ?? []);
       const stil = namen.filter((n) => onbesproken.some((o) => o.toLowerCase() === n.toLowerCase()));
       // Bij een rode meting zijn het kandidaten, geen feit: de kosten per conversie rusten op een telling die niet klopt.
-      regels.push(regel(detector, `verliesposten (${metingRood ? "kandidaten, nog geen bewijs zolang de meting rood is: " : ""}een groot deel van de kosten tegen veel hogere kosten per conversie): ${namen.join(", ")}${stil.length > 0 ? `; geen stap bespreekt ${stil.join(", ")}` : ""}.`));
+      items.push({ tekst: regel(detector, `verliesposten (${metingRood ? "kandidaten, nog geen bewijs zolang de meting rood is: " : ""}een groot deel van de kosten tegen veel hogere kosten per conversie): ${namen.join(", ")}${stil.length > 0 ? `; geen stap bespreekt ${stil.join(", ")}` : ""}.`), ernst: Math.min(...lijst.map((d) => ERNST[d.uitkomst])), hoofd: hoofdRang });
       continue;
     }
     for (const d of [...lijst].sort((a, b) => ERNST[a.uitkomst] - ERNST[b.uitkomst])) {
@@ -854,9 +860,12 @@ export function speeltRegels(diagnoses: readonly Diagnose[], onbesproken: readon
       // De kern (jury 18 december 2026, punt 4): de getallen achter het label, ingevuld (render), zodat "marginale ROAS ... tegen
       // break-even ..." in de samenvatting staat terwijl het label zonder getallen blijft.
       const tekst = `${d.label}${d.kern ? `: ${render(d.kern)}` : ""}${d.campagnes && d.campagnes.length > 0 ? ` (${d.campagnes.slice(0, 3).join(", ")})` : ""}.`;
-      regels.push(d.uitkomst === "rood" ? regel(detector, tekst) : `- ${tekst.charAt(0).toUpperCase()}${tekst.slice(1)}`);
+      items.push({ tekst: d.uitkomst === "rood" ? regel(detector, tekst) : `- ${tekst.charAt(0).toUpperCase()}${tekst.slice(1)}`, ernst: ERNST[d.uitkomst], hoofd: d.uitkomst === "rood" ? hoofdRang : -1 });
     }
   }
+  const regels = items.map((x, i) => ({ ...x, i }))
+    .sort((a, b) => (a.hoofd >= 0 ? a.hoofd : 99) - (b.hoofd >= 0 ? b.hoofd : 99) || a.ernst - b.ernst || a.i - b.i)
+    .map((x) => x.tekst);
   // Vraag 19 (B): onder de aanbeveling van Google is een bijzaak, achteraan, nooit een fout of een hoofddiagnose.
   const bijzaken = diagnoses.filter((d) => d.detector === "bieden").flatMap((d) => d.bijzaken ?? []);
   if (bijzaken.length > 0) {
@@ -900,9 +909,19 @@ const NIET_DOEN: Partial<Record<PoortRegelId, string>> = {
   geen_slim_bieden_zonder_volume: "Niet overstappen op slim bieden met een doel (Doel-CPA, Doel-ROAS) bij campagnes onder vijftien conversies per maand; tussen vijftien en dertig kan het, met risico (dertig is veilig). Max. conversies zonder doel alleen als het hele account dertig per maand haalt op dezelfde acties (A-06).",
   geen_handmatig_verouderd: "Handmatige CPC niet afdoen als verouderd: met zo weinig conversies per campagne is handmatig bieden verdedigbaar (A-06, L-03).",
   // C7 (8b): de band is afgeleid uit de gemiddelde productprijs en een marge, geen doel; binnen de band is "te hoog" niet waar.
-  geen_afschalen_op_budgetplafond: "Niet afschalen of \"de schaal beperken\": het budget is de grens (de campagnes gaven hun hele dagbudget uit) en het rendement ligt boven break-even (BP-01).",
+  // Review van 19 december 2026, punt 7: afgebakend tot de focusmaand; de lopende maand is niet beoordeeld.
+  geen_afschalen_op_budgetplafond: "Niet afschalen of \"de schaal beperken\" op grond van deze maand: het budget was de grens (de campagnes gaven hun hele dagbudget uit) en het rendement lag boven break-even (BP-01). Zakt de lopende maand onder break-even, dan eerst de meting nalopen en opnieuw kijken.",
   geen_cpa_te_hoog_binnen_band: "De kosten per order niet \"te hoog\" noemen: ze liggen binnen de CPA-bandbreedte die uit de gemiddelde productprijs en de marge volgt (afgeleid, geen doel).",
 };
+
+/** Een actie op het hele account (object leeg, "account", "alle campagnes", "budget van het account"). */
+export const OP_ACCOUNTNIVEAU = /^\s*$|^\s*(?:het\s+)?(?:hele\s+)?account\b|\baccountniveau\b|\balle\s+campagnes\b|\bbudget\s+van\s+het\s+account\b|\btotale?\s+budget\b/i;
+
+/** geen_markt_zonder_typeontleding bij een account van vrijwel één type: de campagne bij naam, en het budget als dat de grens was. */
+export function marktEenCampagne(d: NonNullable<Diagnose["mixDrager"]>): string {
+  const Richting = d.richting === "daling" ? "De daling" : "De stijging";
+  return `${Richting} niet aan "de markt" toeschrijven: ze zit vooral in één campagne ("${d.campagne}")${d.budgetplafond ? ", die op haar dagbudget stond (BP-01)" : ""}, niet breed over het account (G-02).`;
+}
 
 /** geen_roas_advies als de waarde zelf uit verkopen komt: het verbod gaat over de kolom Conversies, niet over de waarde. */
 export const GEEN_ROAS_OP_KOLOM = "Geen ROAS-doel en geen advies op de ROAS per conversie uit de kolom Conversies: die telt nu meer dan verkopen. De ROAS op verkopen (bij de kansen) is wel bruikbaar (A-01).";
@@ -923,6 +942,10 @@ export function nietDoenRegels(diagnoses: readonly Diagnose[], geweigerd: readon
     gezien.add(sleutel);
     return true;
   });
+  // Review van 19 december 2026, punt 11: bij een account van vrijwel één type zit de verandering in één campagne, niet "in één
+  // campagnetype" (dat was de tautologie die de jury van 18 december aanwees). Alleen als geen ander type de rem zette.
+  const marktDragers = diagnoses.filter((d) => d.uitkomst !== "niet_beoordeeld" && d.gevolgen.verboden.includes("geen_markt_zonder_typeontleding"));
+  const eenCampagne = marktDragers.length > 0 && marktDragers.every((d) => !!d.mixDrager) ? marktDragers[0].mixDrager! : null;
   // De afspraken met de klant (klantfeiten) staan er bij naam: wat verboden is, en wat pas "zodra" mag.
   const afspraken = diagnoses.flatMap((d) => d.afspraken ?? []).map((a) => a.soort === "verboden"
     ? `- Afspraak met de klant: "${a.campagne}" niet ${a.ingrepen.join(" of ")}${a.voorwaarde ? ` tot ${a.voorwaarde}` : ""}.`
@@ -932,7 +955,7 @@ export function nietDoenRegels(diagnoses: readonly Diagnose[], geweigerd: readon
   return [
     ...afspraken,
     ...acties.slice(0, 5).map((g) => `- Voorgesteld, maar niet gedaan: "${kort(g.actie, 120)}"${g.object ? ` (${g.object})` : ""}. ${g.reden}`),
-    ...(Object.keys(NIET_DOEN) as PoortRegelId[]).filter((r) => verboden.has(r)).map((r) => `- ${r === "geen_roas_advies" && waardeUitVerkopen ? GEEN_ROAS_OP_KOLOM : NIET_DOEN[r]}`),
+    ...(Object.keys(NIET_DOEN) as PoortRegelId[]).filter((r) => verboden.has(r)).map((r) => `- ${r === "geen_roas_advies" && waardeUitVerkopen ? GEEN_ROAS_OP_KOLOM : r === "geen_markt_zonder_typeontleding" && eenCampagne ? marktEenCampagne(eenCampagne) : NIET_DOEN[r]}`),
   ];
 }
 
@@ -978,6 +1001,10 @@ export function waardeVerborgen(metingRood: boolean, lichten?: MeetLichten | nul
 export function aankoopRegel(meting: Diagnose | undefined, blad: FeitenBlad): string | null {
   const a = meting?.waardeUitAankopen;
   if (!a) return null;
+  // Review van 19 december 2026, punt 2: alleen als de regel iets toevoegt aan de kop (een gemengde telling, of een deel van de
+  // waarde dat niet uit aankopen komt). Bij 100% aankopen zonder tussenstappen herhaalt hij de cijferregels en kost hij een plek.
+  const aandeel = blad.perId.get(a.aandeelWaarde)?.waarde ?? 100;
+  if (a.vervuilers.length === 0 && aandeel >= 99.95) return null;
   const w = (id: string | null) => (id ? vulVerwijzingenIn(`{${id}:waarde}`, blad).tekst : null);
   const delen = [`aankopen ${w(a.aankopen)}`, `aankoopwaarde ${w(a.waarde)}`, a.roas ? `ROAS op aankopen ${w(a.roas)}` : "", a.cpa ? `kosten per aankoop ${w(a.cpa)}` : ""].filter(Boolean);
   return `- Op aankopen (${w(a.aandeelWaarde)} van de conversiewaarde): ${delen.join(", ")}${a.vervuilers.length > 0 ? `; de kolom Conversies telt daarnaast ${a.vervuilers.slice(0, 2).map((x) => `"${x}"`).join(" en ")}` : ""}.`;

@@ -1161,7 +1161,9 @@ export function diagnoseSlimBieden(blad: FeitenBlad, opts: SlimBiedenOpties): Co
   // grootste deel", en precies de helft ook niet (review C-c, punt 9).
   // Jury maandrun 18 december 2026, punt 7: de toets telt alleen campagnes die het venster grotendeels draaiden (BASIS_STRUCTUUR).
   // Jonge campagnes met kosten in de focusmaand vallen daarbuiten; het label spreekt dan over de GETOETSTE campagnes, en weegt
-  // de jonge set meer dan de helft van de kosten van de focusmaand, dan geen label over het hele account.
+  // de jonge set meer dan de helft van de kosten van de focusmaand, dan zegt het label dat erbij (het oordeel blijft over de
+  // getoetste set; het verbod op slim bieden met een doel blijft staan, want ook de jonge campagnes hebben die data nog niet).
+  // Review van 19 december 2026 (nit): eerder stond hier "geen label over het hele account", wat de code niet deed.
   const jong = jongeCampagnes(blad, new Set(blad.feiten.filter((f) => f.basis === BASIS_STRUCTUUR && f.niveau === "campagne").map((f) => f.naam)));
   const getoetst = jong.campagnes.length > 0;
   const wie = leden.length === 1 ? `de enige ${getoetst ? "getoetste " : ""}campagne met noemenswaardige kosten haalt geen` : aandeelOnder === 100 ? (getoetst ? "geen van de getoetste campagnes haalt" : "geen enkele campagne haalt") : aandeelOnder > 50 ? `het grootste deel van de ${getoetst ? "getoetste " : ""}campagnes haalt geen` : `de helft van de ${getoetst ? "getoetste " : ""}campagnes haalt geen`;

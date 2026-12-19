@@ -205,6 +205,17 @@ export interface Diagnose {
    */
   waardeUitVerkopenSinds?: string;
   /**
+   * Alleen op de diagnose "meting" (review van 19 december 2026, punt 4): de verkopen komen via een import in batches en de
+   * waarde van de focusmaand is nog niet compleet (batchImport). Dan telt de waarde niet als schoon voor het rendement
+   * (MR-01, BP-01, WD-01). Weggelaten: niet zo.
+   */
+  waardeVoorlopig?: boolean;
+  /**
+   * Alleen op de diagnose "mix" (review van 19 december 2026, punt 11): het account is vrijwel één campagnetype en één campagne
+   * (met haar voorganger) draagt het grootste deel van de verandering. Weggelaten: niet zo.
+   */
+  mixDrager?: { campagne: string; richting: "daling" | "stijging"; budgetplafond?: boolean };
+  /**
    * Alleen op de diagnose "meting" (jury maandrun 18 december 2026, punt 6): de conversiewaarde komt voor minstens
    * DREMPELS.aankoopWaardeMinAandeel uit aankoopacties. De waarde is dan schoon (ROAS bruikbaar), ook als de kolom
    * Conversies vervuild is; de samenvatting noemt de aankopen. Weggelaten: niet zo.

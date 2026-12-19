@@ -369,7 +369,8 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     const draait = tegenover !== null && varianten.some((v) => { const x = roasIn(v, campagne); return x !== null && breakEvenOordeel(x, band) === tegenover; });
     // Jury maandrun 18 december 2026, punt 4: de band oplopend (de laagste ROAS eerst), niet "3,33 tot 2,00".
     const drempels = band.length === 1 ? `ROAS ${nl(1 / band[0], 2)} bij ${pctM(band[0])}% marge`
-      : `ROAS ${nl(1 / band[band.length - 1], 2)} tot ${nl(1 / band[0], 2)} bij ${pctM(band[band.length - 1])} tot ${pctM(band[0])}% marge`;
+      // Review van 19 december 2026 (nit): de marge bij elk eind, zodat niets aflopend leest.
+      : `ROAS ${nl(1 / band[band.length - 1], 2)} (bij ${pctM(band[band.length - 1])}% marge) tot ${nl(1 / band[0], 2)} (bij ${pctM(band[0])}% marge)`;
     if (draait) return `, rond break-even (${drempels}): het oordeel draait om bij een maand meer of minder in het venster, dus geen oordeel over winst of verlies`;
     if (oordeel === "boven") return `, boven break-even (${drempels})`;
     if (oordeel === "onder") return band.length === 1 ? `, ONDER break-even (${drempels}): op deze marge verlies` : `, ONDER break-even bij elke marge in de band (${drempels}): verlies, tenzij de marge hoger is dan ${pctM(band[band.length - 1])}%`;

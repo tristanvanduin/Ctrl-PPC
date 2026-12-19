@@ -72,7 +72,7 @@ import type { LinkedInIcp } from "@/lib/linkedin/icp-fit";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import "@/lib/analysis/adapters/google-ads"; // registreert de Google-adapter in de registry
 import { aggregateAdGroups } from "@/lib/analysis/aggregate-adgroups";
-import { computeAnalysisTargets, geenMaandtargetsTekst, maandtargetRegel, verwachtDezeMaandRegel } from "@/lib/analysis/compute-targets";
+import { computeAnalysisTargets, geenMaandtargetsTekst, klantJaardoelIngevoerd, maandtargetRegel, verwachtDezeMaandRegel } from "@/lib/analysis/compute-targets";
 import { buildEnrichmentContext } from "@/lib/analysis/enrichment";
 import {
   extractJson,
@@ -4535,7 +4535,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
 
     const opslag = await persistMonthlyStructuredData({
       supabase, clientId, analysisId, sopType: adapter.sopTypeKey, analysisDate,
-      curatedFindings, structured, klantdoelIngesteld: targetsIngesteld,
+      // Review van 19 december 2026, punt 3: ook een ingevoerd jaardoel (conversies of omzet in kpi_targets) is een doel van de klant.
+      curatedFindings, structured, klantdoelIngesteld: targetsIngesteld || klantJaardoelIngevoerd(targetResult),
     });
     if (!opslag.ok) {
       return opslagMisluktAntwoord(supabase, { jobId, analysisDate, sopType: adapter.sopTypeKey, opslag });
