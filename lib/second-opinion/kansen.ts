@@ -98,14 +98,83 @@ export function beschrijvendeMerken(rijen: ReadonlyArray<{ search_term: string; 
 }
 
 /**
+ * Verschillen twee woorden precies één bewerking (een letter erbij, eraf of anders, of twee buren verwisseld)? "kopkiup" en
+ * "kopkuip", "omnir" en "omnira", "slofo" en "slfoo". Gelijke woorden: false. Puur.
+ */
+export function eenBewerking(a: string, b: string): boolean {
+  if (a === b) return false;
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  if (la === lb) {
+    const verschil: number[] = [];
+    for (let i = 0; i < la; i++) if (a[i] !== b[i]) verschil.push(i);
+    if (verschil.length === 1) return true;
+    return verschil.length === 2 && verschil[1] === verschil[0] + 1 && a[verschil[0]] === b[verschil[1]] && a[verschil[1]] === b[verschil[0]];
+  }
+  const [kort, lang] = la < lb ? [a, b] : [b, a];
+  let i = 0;
+  while (i < kort.length && kort[i] === lang[i]) i++;
+  return kort.slice(i) === lang.slice(i + 1);
+}
+
+/** Een merkvariant moet minstens zo lang zijn: bij een kort merk is één letter verschil een ander woord. */
+export const MERK_VARIANT_MIN_LENGTE = 5;
+
+/** Een woord in enkelvoud, grof: "bottles" -> "bottle", "boxes" -> "box"; korte woorden blijven. */
+function enkelvoud(w: string): string {
+  if (w.length > 4 && w.endsWith("es") && /(x|ch|sh|ss)es$/.test(w)) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
+}
+
+/** Kleur- en maatwoorden die in bijna elke feed staan en niets over de productsoort zeggen. */
+const GEEN_CATEGORIE = new Set([
+  "black", "white", "blue", "green", "red", "pink", "grey", "gray", "yellow", "orange", "purple", "brown", "beige", "navy", "slate",
+  "zwart", "wit", "blauw", "groen", "rood", "roze", "grijs", "geel", "bruin", "matte", "mat", "small", "medium", "large", "klein",
+  "groot", "with", "and", "for", "the", "met", "voor", "van", "een", "set", "pack", "new", "nieuw", "litre", "liter",
+]);
+
+/**
+ * De productsoortwoorden uit de eigen feed: de woorden (enkelvoud) die in de titels van minstens twee producten staan, zonder
+ * de eigen merken, cijfers, kleuren en maten. "Kopkuip 1L Geïsoleerde Drinkfles - Zwart" levert "geisoleerde", "drinkfles". Voor isMerkterm: een merkvariant telt alleen met zo'n woord erachter. Lineair in het aantal producten. Puur.
+ */
+export function categorieWoorden(producten: ReadonlyArray<{ title?: string | null }>, merken: readonly string[]): Set<string> {
+  const tel = new Map<string, number>();
+  for (const p of producten) {
+    const eigen = new Set(woorden(String(p.title ?? "")).map(enkelvoud));
+    for (const w of eigen) tel.set(w, (tel.get(w) ?? 0) + 1);
+  }
+  const uit = new Set<string>();
+  for (const [w, n] of tel) {
+    if (n < 2 || w.length < 3 || /\d/.test(w) || GEEN_CATEGORIE.has(w) || merken.some((m) => m === w || eenBewerking(m, w))) continue;
+    uit.add(w);
+  }
+  return uit;
+}
+
+/**
+ * Een SPELVARIANT van het merk vooraan, gevolgd door een productsoort uit de eigen feed: "kopkiup drinkfles" bij het merk
+ * "kopkuip" en een feed met drinkflessen (jury 18 december 2026: een spelvariant werd niet herkend, en zo stond de
+ * PMax-campagne zonder merk op ~4x in plaats van ~2,6x). "kopkiup slippers" telt niet: de feed verkoopt geen slippers, en zonder productsoort is
+ * het een gewoon woord. Alleen het eerste woord (na www) en alleen bij een merk van MERK_VARIANT_MIN_LENGTE tekens. Puur.
+ */
+export function isMerkVariant(term: string, merk: string, categorie: ReadonlySet<string>): boolean {
+  if (merk.length < MERK_VARIANT_MIN_LENGTE || categorie.size === 0) return false;
+  const w = woorden(term).filter((x) => !VOOR_MERK_NEUTRAAL.has(x));
+  if (w.length < 2 || !eenBewerking(w[0], merk)) return false;
+  return w.slice(1).some((x) => categorie.has(enkelvoud(x)));
+}
+
+/**
  * Bevat de zoekterm een eigen merk? Op woordgrenzen: "zonnebeker", "zonne beker fles" en "zonnebeker.nl" tellen, "beker" niet.
  * Bij een beschrijvend merk (beschrijvendeMerken) telt alleen een zoekterm die het domein noemt ("tuinmeubelen com",
- * "www tuinmeubelen"): de rest is de categorie, niet het merk. Dat telt het merk eerder te laag dan te hoog.
+ * "www tuinmeubelen"): de rest is de categorie, niet het merk. Dat telt het merk eerder te laag dan te hoog. Met
+ * `categorie` (categorieWoorden) telt ook een spelvariant van het merk vooraan met een productsoort erachter (isMerkVariant).
  */
-export function isMerkterm(term: string, merken: readonly string[], beschrijvend: ReadonlySet<string> = new Set()): boolean {
+export function isMerkterm(term: string, merken: readonly string[], beschrijvend: ReadonlySet<string> = new Set(), categorie: ReadonlySet<string> = new Set()): boolean {
   return merken.some((m) => {
     const p = merkPositie(term, m);
-    if (!p) return false;
+    if (!p) return !beschrijvend.has(m) && isMerkVariant(term, m, categorie);
     if (!beschrijvend.has(m)) return true;
     return p.domein;
   });
@@ -131,6 +200,7 @@ export function merkAandeelPmax(
   rijen: ReadonlyArray<{ campaign_name: string; search_term: string; cost: number | string | null; conversions_value: number | string | null }>,
   merken: readonly string[],
   beschrijvend: ReadonlySet<string> = beschrijvendeMerken(rijen, merken),
+  categorie: ReadonlySet<string> = new Set(),
 ): MerkPerCampagne[] {
   const per = new Map<string, MerkPerCampagne>();
   for (const r of rijen) {
@@ -139,7 +209,7 @@ export function merkAandeelPmax(
     const t = per.get(r.campaign_name) ?? { campagne: r.campaign_name, kosten: 0, waarde: 0, merkKosten: 0, merkWaarde: 0, aandeel: 0 };
     t.kosten += k;
     t.waarde += w;
-    if (isMerkterm(String(r.search_term ?? ""), merken, beschrijvend)) { t.merkKosten += k; t.merkWaarde += w; }
+    if (isMerkterm(String(r.search_term ?? ""), merken, beschrijvend, categorie)) { t.merkKosten += k; t.merkWaarde += w; }
     per.set(r.campaign_name, t);
   }
   return [...per.values()]

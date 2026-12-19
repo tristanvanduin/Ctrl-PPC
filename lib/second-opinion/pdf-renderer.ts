@@ -25,6 +25,7 @@ import {
   calculateFinalSummaries,
   computeExecutiveSummary,
   TOP_ACTIES_UITLEG,
+  KANSEN_UITLEG,
   MEETCONTROLE_ID,
   type AuditRowResult,
   type ExecutiveSummary,
@@ -423,6 +424,27 @@ function SecondOpinionPdf({ clientName, mode, rows, generatedAt, context }: PdfP
                 T({ style: s.topNummer }, `${i + 1}.`),
                 T({ style: s.topTekst }, t.actie),
                 T({ style: s.topLabel }, `#${t.templateId}  ${t.section}`),
+              )
+            ),
+          )
+        : exec.topLeeg
+          ? React.createElement(View, { style: s.topBlok, wrap: false },
+              T({ style: s.topTitel }, "Top acties, op bedrag"),
+              T({ style: s.topUitleg }, exec.topLeeg),
+            )
+          : null,
+
+      // Kansen met een bandbreedte (types.ts, kansenLijst), naast de verspilling: zo noemt pagina 1 altijd acties met geld
+      // erbij (jury 18 december 2026: op een account zonder bewezen verspilling was de top 5 leeg).
+      (exec.kansen ?? []).length > 0
+        ? React.createElement(View, { style: s.topBlok, wrap: false },
+            T({ style: s.topTitel }, `Kansen, op bovengrens`),
+            T({ style: s.topUitleg }, KANSEN_UITLEG),
+            ...(exec.kansen ?? []).map((k, i) =>
+              React.createElement(View, { key: `tk-${i}`, style: s.topRij },
+                T({ style: s.topNummer }, `${i + 1}.`),
+                T({ style: s.topTekst }, k.actie),
+                T({ style: s.topLabel }, `#${k.templateId}  ${k.section}`),
               )
             ),
           )

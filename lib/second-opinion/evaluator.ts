@@ -98,10 +98,11 @@ import {
   buitenKolomTekst,
 } from "./conversiemix";
 import { bewijsZonderOpbrengst } from "@/lib/signals/toeval";
-import { beoordeelZoektermen, isMerkCampagne, type Uitsluitingen } from "./zoektermen";
+import { beoordeelZoektermen, isMerkCampagne, themaWoorden, type Uitsluitingen } from "./zoektermen";
 import { DOELGROEP_TYPES, PLAATSING_TYPES, doelStand, isBeeindigd, typeNaam } from "./campagnetypes";
 import { leesTekstLijst } from "./rsa";
 import { opsomming } from "../util/tekst";
+import { median } from "@/lib/util/stats";
 import { metValutateken } from "@/lib/format/bedrag";
 import { leesKlantValuta } from "@/lib/tenancy/klant-valuta";
 import { alleRijen } from "@/lib/analysis/db-veilig";
@@ -110,11 +111,11 @@ import { leesLaatsteWebsiteAudit, type WebsiteStand } from "@/lib/website/opslag
 import { websitePuntOordeel, websiteRunContext } from "./website-punten";
 import { verseMetadata } from "@/lib/sync/campagne-metadata-stand";
 import { plausibeleBenutting } from "@/lib/sync/budget-stand";
-import { AANKOOP_TE_VEEL_FACTOR, dubbeleMatchParen, inDubbelPaar, zeldenVertoond, rsaKwaliteit, campagneLopen, herstarts, korteProeven, catchCampagnes, zonderMerk, feedDuplicaten, verdachteAankoopacties, zoektermOverlap, HERSTART_MAX_MAANDEN, PROEF_MAX_MAANDEN, CATCH_MAX_KOSTENAANDEEL, CATCH_MIN_RANKVERLIES } from "./echte-toetsen";
-import type { CampagneLoop } from "./echte-toetsen";
+import { AANKOOP_TE_VEEL_FACTOR, dubbeleMatchParen, inDubbelPaar, zeldenVertoond, rsaKwaliteit, campagneLopen, herstarts, herstartKetens, korteProeven, catchCampagnes, zonderMerk, feedDuplicaten, verdachteAankoopacties, zoektermOverlap, lijstAanbod, vreemdeTermen, searchPmaxOverlap, budgetReeksen, splitsingen, BUDGET_INSTABIEL_DAGEN, HERSTART_MAX_MAANDEN, PROEF_MAX_MAANDEN, CATCH_MAX_KOSTENAANDEEL, CATCH_MIN_RANKVERLIES } from "./echte-toetsen";
+import type { CampagneLoop, LijstAanbod } from "./echte-toetsen";
 import {
   FEEDCODE_UITLEG, MERK_PMAX_KLEIN_AANDEEL, compact, MERK_PMAX_MAX_AANDEEL, OVERLAP_MAX_AANDEEL, eigenMerken, eindadressen, feedProblemenPerType, isHomepage,
-  merkAandeelPmax, beschrijvendeMerken, nergensPerMerk, plaatsingDomein, productOverlap, rommelSoort, spellingVarianten, zwaksteQsComponent, type MerkPerCampagne,
+  merkAandeelPmax, merkPositie, isMerkterm, beschrijvendeMerken, categorieWoorden, nergensPerMerk, plaatsingDomein, productOverlap, rommelSoort, spellingVarianten, zwaksteQsComponent, type MerkPerCampagne,
 } from "./kansen";
 
 const getal = (n: number) => new Intl.NumberFormat("nl-NL").format(Math.round(n));
@@ -134,6 +135,25 @@ function bedragMetCenten(ctx: Pick<AccountContext, "valuta">, waarde: number): s
 }
 
 // ── Account data context (loaded once per audit) ───────────────────────────
+
+/** De uitsluitingen op PMax: per campagne het aantal, en (een deel van) de teksten. */
+export interface PmaxUitsluitingen {
+  perCampagne: Record<string, number>;
+  teksten: string[];
+  /** Niet alle teksten of campagnes gelezen: de tellingen van merk en concurrent zijn een ondergrens. */
+  afgekapt: boolean;
+}
+
+/** Een doelgroeplijst uit ads_user_lists. */
+export interface GebruikersLijst {
+  user_list_id: string;
+  name: string | null;
+  type: string | null;
+  size_for_search: number | null;
+  size_for_display: number | null;
+  membership_status: string | null;
+  account_user_list_status: string | null;
+}
 
 interface AccountContext {
   /** De laatste website-analyse (lib/website/opslag.ts) voor #1-8; ontbreekt: niet gelezen. */
@@ -174,6 +194,10 @@ interface AccountContext {
   geo: Array<{ country_code: string | null; cost: number; campaign_name?: string | null }>;
   /** Tellingen uit ads_negative_keywords; null als die niet gelezen konden worden. */
   uitsluitingen: Uitsluitingen | null;
+  /** De uitsluitingen op de PMax-campagnes die nu aan staan (#23); null als niet gelezen. */
+  pmaxUitsluitingen?: PmaxUitsluitingen | null;
+  /** De doelgroeplijsten van het account (ads_user_lists, #35); null als niet gelezen. */
+  gebruikersLijsten?: GebruikersLijst[] | null;
   conversionActions: Array<{ id: string; name: string; category: string; includedInDashboard: boolean }>;
   /**
    * De conversieacties zoals ads_conversion_actions ze heeft, met Google's categorie (PURCHASE, CONTACT, ...),
@@ -861,6 +885,59 @@ async function laadUitsluitingen(
   };
 }
 
+/** Zoveel PMax-campagnes tellen hoogstens mee voor de uitsluitingen (één telling per campagne; een plafond per klant). */
+export const PMAX_UITSLUITING_MAX_CAMPAGNES = 50;
+/** Zoveel uitsluitingsteksten van PMax worden hoogstens gelezen (voor de telling van merk- en concurrentietermen). */
+export const PMAX_UITSLUITING_MAX_TEKSTEN = 5000;
+
+/**
+ * De uitsluitingen op de PMax-campagnes die nu aan staan (#23; jury 18 december 2026: alleen Search en Shopping werden
+ * gelezen, en #23 adviseerde een merkuitsluiting zonder te weten dat er op PMax al honderden uitsluitingen stonden).
+ * Per campagne een telling (hoogstens PMAX_UITSLUITING_MAX_CAMPAGNES campagnes), plus hoogstens PMAX_UITSLUITING_MAX_TEKSTEN
+ * teksten. null bij een leesfout (dan zegt #23 er niets over).
+ *
+ * Schaal (AGENTS.md): per audit hoogstens 1 + PMAX_UITSLUITING_MAX_CAMPAGNES lezingen (head-counts, zoals de bestaande
+ * telling per Search- en Shoppingcampagne in laadUitsluitingen) en hoogstens PMAX_UITSLUITING_MAX_TEKSTEN rijen. Bij 2000
+ * accounts met elk een audit per maand is dat hoogstens ~102.000 tellingen per maand, verspreid over de runs; de grens die
+ * het eerst geraakt wordt, is de statement time-out van één telling op een account met honderdduizenden uitsluitingen, en
+ * die valt terug op "niet gelezen" (null), niet op een mislukte audit.
+ */
+async function laadPmaxUitsluitingen(supabase: SupabaseClient, clientId: string, campagnes: readonly string[]): Promise<PmaxUitsluitingen | null> {
+  if (campagnes.length === 0) return { perCampagne: {}, teksten: [], afgekapt: false };
+  const lijst = campagnes.slice(0, PMAX_UITSLUITING_MAX_CAMPAGNES);
+  try {
+    const [tellingen, tekstRes] = await Promise.all([
+      Promise.all(lijst.map((campagne) => telUitsluitingen(supabase, clientId, { campagne }))),
+      supabase.from("ads_negative_keywords").select("campaign_name, keyword_text").eq("client_id", clientId).in("campaign_name", [...lijst]).limit(PMAX_UITSLUITING_MAX_TEKSTEN),
+    ]);
+    if (tellingen.some((t) => t.fout !== null) || tekstRes.error) return null;
+    const teksten = ((tekstRes.data ?? []) as Array<{ keyword_text: string | null }>).map((r) => String(r.keyword_text ?? "")).filter(Boolean);
+    return { perCampagne: Object.fromEntries(lijst.map((c, i) => [c, tellingen[i].aantal ?? 0])), teksten, afgekapt: teksten.length >= PMAX_UITSLUITING_MAX_TEKSTEN || campagnes.length > lijst.length };
+  } catch {
+    return null;
+  }
+}
+
+/** Zoveel doelgroeplijsten worden hoogstens gelezen (#35). */
+export const GEBRUIKERSLIJST_MAX = 2000;
+
+/**
+ * De doelgroeplijsten van het account (ads_user_lists, #35; jury 18 december 2026: 24 lijsten in de database en #35 op
+ * "Niet beoordeeld"). null bij een leesfout of zonder tabel. Eén lezing van hoogstens GEBRUIKERSLIJST_MAX rijen per audit
+ * (een account heeft er doorgaans tientallen); bij 2000 accounts 2000 lezingen per maand.
+ */
+async function laadGebruikersLijsten(supabase: SupabaseClient, clientId: string): Promise<GebruikersLijst[] | null> {
+  try {
+    const { data, error } = await supabase.from("ads_user_lists")
+      .select("user_list_id, name, type, size_for_search, size_for_display, membership_status, account_user_list_status")
+      .eq("client_id", clientId).limit(GEBRUIKERSLIJST_MAX);
+    if (error) return null;
+    return (data ?? []) as unknown as GebruikersLijst[];
+  } catch {
+    return null;
+  }
+}
+
 /** Auto-Apply van de klant (lib/analysis/auto-apply-laden.ts): beide bronnen; een bron die niet te lezen is, is null. */
 async function laadAutoApply(supabase: SupabaseClient, clientId: string, vandaag: string): Promise<AutoApplyBewijs> {
   const nu = autoApplyEinde(vandaag, Date.now());
@@ -1010,10 +1087,21 @@ async function loadFromSupabase(
   const zoekEnShopping = campaigns
     .filter((c) => (c.campaign_type === "SEARCH" || c.campaign_type === "SHOPPING") && !isBeeindigd(c.serving_status))
     .map((c) => c.campaign_name);
-  const { uitsluitingen, fout: uitsluitingFout } = await laadUitsluitingen(supabase, clientId, zoekEnShopping, maandenTerug(maand, 2));
+  const pmaxNamen = campaigns.filter((c) => c.campaign_type === "PERFORMANCE_MAX" && !isBeeindigd(c.serving_status)).map((c) => c.campaign_name);
+  const [{ uitsluitingen, fout: uitsluitingFout }, pmaxUitsluitingen, gebruikersLijsten] = await Promise.all([
+    laadUitsluitingen(supabase, clientId, zoekEnShopping, maandenTerug(maand, 2)),
+    laadPmaxUitsluitingen(supabase, clientId, pmaxNamen),
+    laadGebruikersLijsten(supabase, clientId),
+  ]);
+  // Ook de uitsluitingen van PMax tellen voor de status van de bron (jury 18 december 2026: een account met alleen PMax en
+  // honderden uitsluitingen daarop stond als "leeg").
+  bronnen.doelgroeplijsten = gebruikersLijsten == null
+    ? { sleutel: "doelgroeplijsten", status: "mislukt", detail: "ads_user_lists niet gelezen" }
+    : { sleutel: "doelgroeplijsten", status: gebruikersLijsten.length > 0 ? "geladen" : "leeg" };
+  const pmaxAantal = pmaxUitsluitingen ? Object.values(pmaxUitsluitingen.perCampagne).reduce((a, b) => a + b, 0) : 0;
   bronnen.uitsluitingen = uitsluitingFout
     ? { sleutel: "uitsluitingen", status: "mislukt", detail: uitsluitingFout }
-    : { sleutel: "uitsluitingen", status: Object.values(uitsluitingen!.perNiveau).some((n) => n > 0) ? "geladen" : "leeg" };
+    : { sleutel: "uitsluitingen", status: Object.values(uitsluitingen!.perNiveau).some((n) => n > 0) || pmaxAantal > 0 ? "geladen" : "leeg" };
 
   // Load audit-specific data live from API (not stored in Supabase monthly tables). Elke aanroep
   // met een eigen status: een 429 is "mislukt", geen lege instelling.
@@ -1053,6 +1141,8 @@ async function loadFromSupabase(
     // Een afgekapte reeks per actie is geen reeks: dan liever geen meetbreuken dan verzonnen.
     actieMaand: actieMaandRes.afgekapt ? [] : (actieMaandRes.data ?? []) as unknown as ActieMaandRij[],
     uitsluitingen,
+    pmaxUitsluitingen,
+    gebruikersLijsten,
     zoekwoordInventaris: inventarisRes.error ? null : (inventarisRes.data ?? []) as unknown as NonNullable<AccountContext["zoekwoordInventaris"]>,
     shoppingProducten: feedRes.error ? null : (feedRes.data ?? []) as unknown as ShoppingProduct[],
     campagneHistorie: (historieRes.data ?? []) as unknown as NonNullable<AccountContext["campagneHistorie"]>,
@@ -1122,6 +1212,8 @@ interface Oordeel {
   comments: string;
   confidence: "high" | "medium" | "low";
   geld?: { bedrag: number; actie: string };
+  /** Een kans met een bandbreedte (types.ts, kansenLijst): extra waarde of besparing per maand als de actie werkt. */
+  kans?: { laag: number; hoog: number; actie: string };
   /** Geen meting (zoals de website-analyse): een handmatig punt, method "manual", in de checklist van de PDF. */
   handmatig?: boolean;
 }
@@ -1327,11 +1419,18 @@ function vensterAccount(ctx: AccountContext): { kosten: number; conversies: numb
  * Een notitie bij een doel of strategie als de conversies van deze campagnes vooral geen aankopen zijn, terwijl
  * het account wel verkoopt (gemengd): dan stuurt een CPA- of ROAS-doel op chats en belletjes. null als dat niet zo is.
  */
-function doelNotitie(ctx: AccountContext, campagnes: readonly string[]): string | null {
+function doelNotitie(ctx: AccountContext, campagnes: readonly string[]): { tekst: string; stuurtVerkeerd: boolean } | null {
   if (soortAccount(ctx) !== "gemengd") return null;
-  const m = mixIn(ctx, { maanden: inVenster(ctx), campagnes: new Set(campagnes) });
+  const set = new Set(campagnes);
+  const m = mixIn(ctx, { maanden: inVenster(ctx), campagnes: set });
   if (!m || m.totaalTelling <= 0 || m.telling.aankoop / m.totaalTelling >= 0.5) return null;
-  return `Let op: de conversies van deze campagnes in ${ctx.venster.kort} zijn ${mixTekst(m)}; een CPA- of ROAS-doel stuurt dan op die acties, niet op verkopen. Overweeg een aankoopactie (of een waarde per actie) als doel.`;
+  // Bieden deze campagnes op waarde en dragen de micro-acties (bijna) geen waarde, dan stuurt een ROAS-doel op de
+  // aankoopwaarde (jury 18 december 2026: "stuurt dan op die acties, overweeg een aankoopactie als doel" bij een kwart
+  // procent van de waarde). Het aantal aankopen geldt voor DEZE campagnes; #9 telt het hele account (vandaar een ander getal).
+  if (microAlleenTelling(ctx, m, set)) {
+    return { stuurtVerkeerd: false, tekst: `De conversies van deze campagnes in ${ctx.venster.kort} zijn ${mixTekst(m)}; de micro-acties dragen bijna geen waarde en deze campagnes bieden op waarde, dus een ROAS-doel stuurt op de aankoopwaarde. Alleen de telling en de CPA zijn vertekend (${eenDecimaal(m.telling.aankoop)} aankopen in deze campagnes; #9 telt het hele account).` };
+  }
+  return { stuurtVerkeerd: true, tekst: `Let op: de conversies van deze campagnes in ${ctx.venster.kort} zijn ${mixTekst(m)}; een CPA- of ROAS-doel stuurt dan op die acties, niet op verkopen. Overweeg een aankoopactie (of een waarde per actie) als doel.` };
 }
 
 /**
@@ -1366,12 +1465,12 @@ function doelenOordeel(ctx: AccountContext, type: string): { score: AuditScore; 
   const geenMogelijk = camp.length - kan.length;
   const comments = `${delen.join(", ")}.${geenMogelijk > 0 ? ` ${geenMogelijk} campagne(s) op een strategie zonder doel (${telling(standen.filter((x) => x.stand === "geen_doel_mogelijk"))}) tellen niet mee.` : ""}${nietGeteld}`;
   const notitie = doelNotitie(ctx, kan.map((x) => x.c.campaign_name));
-  const metNotitie = notitie ? `${comments} ${notitie}` : comments;
+  const metNotitie = notitie ? `${comments} ${notitie.tekst}` : comments;
   if (beoordeelbaar === 0 || onbekend.length > beoordeelbaar) return { score: "Niet beoordeeld", comments: metNotitie, confidence: "low" };
   const pct = met.length / beoordeelbaar;
   const confidence = onbekend.length > 0 ? "medium" : "high";
   // Een doel dat op leads stuurt in een account dat verkoopt, is niet "Goed" ingericht (11 december 2026).
-  if (pct >= 0.8 && !notitie) return { score: "Goed", comments: metNotitie, confidence };
+  if (pct >= 0.8 && !notitie?.stuurtVerkeerd) return { score: "Goed", comments: metNotitie, confidence };
   if (pct >= 0.5) return { score: "Voldoende", comments: metNotitie, confidence };
   return { score: "Onvoldoende", comments: metNotitie, confidence };
 }
@@ -1415,6 +1514,54 @@ function cpaVanType(ctx: AccountContext, type: string): number | null {
   return conversies > 0 ? kosten / conversies : null;
 }
 
+/**
+ * De kosten per AANKOOP van een campagnetype in het venster, als micro-acties in de kolom meetellen (anders null: dan is de
+ * gewone CPA van het type al per aankoop of lead). Uit de reeks per actie van de campagnes van dat type (jury 18 december
+ * 2026, #26).
+ */
+function aankoopCpaVanType(ctx: AccountContext, type: string): number | null {
+  const namen = new Set([...ctx.campaigns, ...(ctx.nietMeerIngeschakeld ?? [])].filter((c) => c.campaign_type === type).map((c) => c.campaign_name));
+  for (const r of ctx.campaignMonthly) if (r.campaign_type === type) namen.add(r.campaign_name);
+  const m = mixIn(ctx, { maanden: inVenster(ctx), campagnes: namen });
+  if (!m || !(m.telling.micro > 0) || !(m.telling.aankoop > 0)) return null;
+  const kosten = ctx.campaignMonthly.filter((r) => namen.has(r.campaign_name)).reduce((t, r) => t + (Number(r.cost) || 0), 0);
+  return kosten > 0 ? kosten / m.telling.aankoop : null;
+}
+
+/** De strategieën die op conversieWAARDE bieden: daar sturen acties met (bijna) geen waarde de biedingen nauwelijks. */
+const WAARDE_STRATEGIEEN = new Set(["MAXIMIZE_CONVERSION_VALUE", "TARGET_ROAS"]);
+/** Boven dit deel van de kosten op waarde-bieden telt het account als "biedt op waarde". */
+const WAARDE_BIEDEN_MIN_AANDEEL = 0.5;
+/** Onder dit deel van de conversiewaarde sturen micro-acties de biedingen op waarde niet (wel de telling en de CPA). */
+const MICRO_WAARDE_MAX_AANDEEL = 0.02;
+
+/** Welk deel van de kosten in het venster op een waardestrategie biedt (strategie uit de laatste sync). null zonder kosten. */
+function waardeBiedAandeel(ctx: AccountContext, campagnes?: ReadonlySet<string>): number | null {
+  const strat = new Map([...(ctx.nietMeerIngeschakeld ?? []), ...ctx.campaigns].map((c) => [c.campaign_name, c.bidding_strategy]));
+  let op = 0, totaal = 0;
+  for (const r of ctx.campaignMonthly) {
+    const k = Number(r.cost) || 0;
+    if (!(k > 0) || (campagnes && !campagnes.has(r.campaign_name))) continue;
+    totaal += k;
+    if (WAARDE_STRATEGIEEN.has(String(strat.get(r.campaign_name) ?? ""))) op += k;
+  }
+  return totaal > 0 ? op / totaal : null;
+}
+
+/**
+ * Sturen de micro-acties in de kolom de biedingen? Niet als het meeste geld op waarde biedt en de micro-acties (bijna) geen
+ * waarde dragen (jury 18 december 2026: een kwart procent van de waarde, vrijwel alle kosten op waarde maximaliseren, en toch
+ * "Onvoldoende, micro-acties sturen de biedingen mee"). Dan vertekenen ze de telling en de CPA, niet de biedingen. Het aandeel en de
+ * strategie erbij, of null als ze wel sturen (of het niet te zeggen is).
+ */
+function microAlleenTelling(ctx: AccountContext, mix: Mix | null, campagnes?: ReadonlySet<string>): { waardeAandeel: number; biedAandeel: number } | null {
+  if (!mix || !(mix.telling.micro > 0) || !(mix.totaalWaarde > 0)) return null;
+  const bied = waardeBiedAandeel(ctx, campagnes);
+  if (bied == null || bied <= WAARDE_BIEDEN_MIN_AANDEEL) return null;
+  const waardeAandeel = mix.waarde.micro / mix.totaalWaarde;
+  return waardeAandeel < MICRO_WAARDE_MAX_AANDEEL ? { waardeAandeel, biedAandeel: bied } : null;
+}
+
 /** Campagnenaam naar type: de metadata (ook niet meer ingeschakeld), en het type uit de maandcijfers van het venster gaat voor. */
 function typeVanCampagnes(ctx: AccountContext): Map<string, string> {
   const t = new Map<string, string>([...(ctx.nietMeerIngeschakeld ?? []), ...ctx.campaigns].map((c) => [c.campaign_name, c.campaign_type]));
@@ -1446,12 +1593,155 @@ function zoektermOordeel(ctx: AccountContext, type: "SEARCH" | "SHOPPING"): Oord
     vertragingDagen: ctx.vertragingDagen,
     geld: (n) => bedrag(ctx, n),
     cpaType: cpaVanType(ctx, type),
+    feedMerken: feedMerkenVan(ctx),
     campagneKosten: (() => {
       const namen = new Set(ctx.campaigns.filter((c) => c.campaign_type === type).map((c) => c.campaign_name));
       const rijen = ctx.campaignMonthly.filter((r) => r.campaign_type === type || namen.has(r.campaign_name));
       return rijen.length > 0 ? rijen.reduce((s, r) => s + (Number(r.cost) || 0), 0) : null;
     })(),
   });
+}
+
+/** De merken uit de eigen feed, compact (ads_shopping_products.brand; jury 18 december 2026). Leeg zonder feed. */
+function feedMerkenVan(ctx: AccountContext): Set<string> {
+  const uit = new Set<string>();
+  for (const p of ctx.shoppingProducten ?? []) {
+    const merk = String(p.brand ?? "");
+    const m = compact(merk);
+    if (m.length >= 4) uit.add(m);
+    // Bij een merk van meer woorden ook het eerste woord, als dat onderscheidend lang is ("vuurmerk" uit "Vuurmerk Editions").
+    const eerste = compact(merk.trim().split(/\s+/)[0] ?? "");
+    if (eerste.length >= 5 && eerste !== m) uit.add(eerste);
+  }
+  return uit;
+}
+
+/** #13: de structuur en het matchtype van de zoekwoorden (het oordeel vóór metBredeTermen). */
+function zoekwoordMatchOordeel(ctx: AccountContext): Oordeel {
+  const s = zoekwoordStructuur(ctx);
+  if (!s && !typeInVenster(ctx, "SEARCH")) return geenTypeOordeel(ctx, "SEARCH");
+  if (!s) return { score: "Niet beoordeeld", comments: "Geen keyword data beschikbaar.", confidence: "low" };
+  const broadPct = Math.round((s.perMatch.BROAD / s.totaal) * 100);
+  const matchTypes = Object.values(s.perMatch).filter((n) => n > 0).length;
+  const comments = `${getal(s.totaal)} ${s.wat}${s.ondergrens}: ${getal(s.perMatch.EXACT)} exact, ${getal(s.perMatch.PHRASE)} phrase, ${getal(s.perMatch.BROAD)} broad (${broadPct}%).${s.metVerkeer}`;
+  if (broadPct > 80) {
+    // Broad onder slim bieden, met uitsluitingen en zonder bewijs van verspilling, is broad zoals bedoeld (jury 17 december
+    // 2026: hier stond altijd "Onvoldoende ... zonder controle", wat de biedstrategie of de uitsluitingen ook waren).
+    const b = breedOnderControle(ctx);
+    if (b.slim && b.uitsluitingen && !b.verspilling && !b.verspillingGemeten) {
+      return { score: "Niet beoordeeld", comments: `${comments} De brede zoekwoorden staan onder slim bieden, met uitsluitingen in ${b.campagnes.length === 1 ? "die campagne" : `alle ${b.campagnes.length} campagnes`}, maar de zoektermen van ${ctx.venster.kort} zijn niet gelezen of hebben geen kosten op die campagnes: of broad hier verspilt, is niet te toetsen. Kijk het zoektermrapport na.`, confidence: "low" };
+    }
+    if (b.slim && b.uitsluitingen && !b.verspilling) {
+      return { score: "Voldoende", comments: `${comments} De brede zoekwoorden staan onder slim bieden (een strategie op conversies of waarde), met uitsluitingen in ${b.campagnes.length === 1 ? "die campagne" : `alle ${b.campagnes.length} campagnes`} en zonder bewijs van verspilling in de zoektermen (#18): zo is broad match bedoeld. Houd het zoektermrapport bij.`, confidence: "medium" };
+    }
+    const mist = [!b.slim ? "niet onder slim bieden" : null, !b.uitsluitingen ? "niet in elke campagne uitsluitingen" : null, b.verspilling ? "met bewijs van verspilling in de zoektermen (#18)" : null].filter(Boolean);
+    return { score: "Onvoldoende", comments: `${comments} Te veel broad match zonder controle: ${mist.join(", ")}.`, confidence: "medium" };
+  }
+  // Exact en phrase van hetzelfde zoekwoord in dezelfde groep (jury 17 december 2026, derde ronde: duizenden paren en toch
+  // "Voldoende" zonder één zin). Phrase dekt exact al: het tweede zoekwoord voegt geen zoekopdracht toe.
+  const dubbel = dubbeleMatchParen(actieveInventaris(ctx));
+  const dubbelAandeel = s.totaal > 0 ? dubbel.zoekwoorden / s.totaal : 0;
+  const dubbelZin = dubbel.paren > 0
+    ? ` ${getal(dubbel.paren)} zoekwoord(en) staan dubbel, als exact én als phrase in dezelfde advertentiegroep (${getal(dubbel.groepen)} groep(en), ${Math.round(dubbelAandeel * 100)}% van de actieve zoekwoorden): phrase dekt de exacte zoekopdracht al, dus het tweede zoekwoord voegt geen zoekopdracht toe en verdeelt de cijfers over twee regels. Houd per groep één van de twee (meestal phrase) en zet de exacte variant alleen apart als hij een eigen bod of advertentie krijgt.`
+    : "";
+  if (dubbel.paren > 0 && dubbelAandeel > DUBBEL_MATCH_MAX_AANDEEL) return { score: "Onvoldoende", comments: `${comments}${dubbelZin}`, confidence: "high" };
+  if (dubbel.paren > 0) return { score: "Voldoende", comments: `${comments}${dubbelZin}`, confidence: "medium" };
+  if (matchTypes >= 2) return { score: "Voldoende", comments, confidence: "medium" };
+  return { score: "Goed", comments, confidence: "medium" };
+}
+
+/** #13: vanaf dit deel brede zoekwoorden telt een zoekcampagne als brede campagne (voor vreemdeTermen). */
+const BREDE_CAMPAGNE_MIN_AANDEEL = 0.5;
+
+/**
+ * #13 aangevuld (jury 18 december 2026): (a) een brede campagne die de merk- of productwoorden van een andere lopende campagne
+ * koopt, met de bedragen aan beide kanten en een uitsluitingsadvies (dan nooit "zo is broad match bedoeld"); (b) brede
+ * zoekwoorden in een merkcampagne; (c) uitsluitingen die Auto-Apply in een merkcampagne verwijderde (#41). Zonder een van
+ * drie: het oordeel ongewijzigd.
+ */
+function metBredeTermen(ctx: AccountContext, o: Oordeel): Oordeel {
+if (o.score === "Niet van toepassing" || o.score === "Niet beoordeeld") return o;
+const zoek = actief(ctx).filter((c) => c.campaign_type === "SEARCH").map((c) => c.campaign_name);
+if (zoek.length === 0) return o;
+const inv = actieveInventaris(ctx);
+const perCampagne = new Map<string, { breed: number; totaal: number }>();
+for (const k of inv) {
+  const t = perCampagne.get(k.campaign_name) ?? { breed: 0, totaal: 0 };
+  t.totaal++;
+  if (String(k.match_type).toUpperCase() === "BROAD") t.breed++;
+  perCampagne.set(k.campaign_name, t);
+}
+const breed = new Set(zoek.filter((c) => { const t = perCampagne.get(c); return !!t && t.totaal > 0 && t.breed / t.totaal >= BREDE_CAMPAGNE_MIN_AANDEEL; }));
+const merkwoorden = new Set<string>([...feedMerkenVan(ctx), ...merkenVan(ctx)]);
+const vreemd = breed.size > 0 && zoek.length > 1 ? vreemdeTermen(ctx.searchTerms, breed, zoek, merkwoorden, themaWoorden) : [];
+const delen: string[] = [];
+if (vreemd.length > 0) {
+  delen.push(`Een brede campagne koopt de termen van een andere lopende campagne (${ctx.venster.kort}): ${namenLijst(vreemd.slice(0, 3).map((v) => `${v.campagne} gaf ${bedrag(ctx, v.kosten)} uit aan ${getal(v.termen)} termen met '${v.woord}' (${Math.round((v.kosten / v.totaal) * 100)}% van haar zoektermkosten), tegen ${bedrag(ctx, v.eigenaarKosten)} in ${v.eigenaar} zelf`), 3)}. Dan bepaalt de brede campagne welke advertentie, landingspagina en welk bod die zoekopdrachten krijgen: sluit ${namenLijst([...new Set(vreemd.slice(0, 3).map((v) => `'${v.woord}'`))], 3)} uit in de brede campagne (als uitsluiting op woordgroep), zodat het verkeer naar de eigen campagne gaat.`);
+}
+// Brede zoekwoorden in een merkcampagne: die halen generieke termen binnen onder de vlag van het merk.
+const merkCampagnes = zoek.filter((c) => isMerkCampagne(c) || merkenVan(ctx).some((mk) => compact(c).includes(mk)));
+const bredeMerk = merkCampagnes.map((c) => ({ c, t: perCampagne.get(c) })).filter((x) => !!x.t && x.t.breed > 0);
+if (bredeMerk.length > 0) {
+  delen.push(`In de merkcampagne ${namenLijst(bredeMerk.map((x) => `${x.c} (${getal(x.t!.breed)} van ${getal(x.t!.totaal)} zoekwoorden op broad)`), 2)} staan merkzoekwoorden op broad: die halen ook generieke en kortingstermen binnen onder het merkbudget. Zet de merkzoekwoorden op exact en phrase.`);
+}
+const aa = autoApplyVerwijderdIn(ctx, merkCampagnes);
+if (aa) delen.push(aa);
+if (delen.length === 0) return o;
+const kern = o.comments.replace(/: zo is broad match bedoeld\. Houd het zoektermrapport bij\./, ", maar zie hieronder.");
+return { ...o, score: o.score === "Goed" || (vreemd.length > 0 && kern !== o.comments) ? "Voldoende" : o.score, comments: `${kern} ${delen.join(" ")}` };
+}
+
+/**
+ * De uitsluitingen die Auto-Apply in deze campagnes verwijderde (de toegestane wijzigingen van #41), als zin; null zonder
+ * (jury 18 december 2026: de vijf verwijderde coupon- en kortingsuitsluitingen in de merkcampagne stonden in #41, niet bij
+ * #12 en #13, waar ze het verkeer verklaren).
+ */
+function autoApplyVerwijderdIn(ctx: AccountContext, campagnes: readonly string[]): string | null {
+  const detail = ctx.autoApply?.geschiedenis?.toegestaanDetail ?? [];
+  const set = new Set(campagnes);
+  const hier = detail.filter((d) => !!d.campagne && set.has(d.campagne) && /uitsluitings\w* .*verwijderd/.test(d.soort));
+  if (hier.length === 0) return null;
+  const aantal = hier.reduce((t, d) => t + d.aantal, 0);
+  const voorbeelden = [...new Set(hier.flatMap((d) => d.voorbeelden))].slice(0, 4);
+  return `Auto-Apply verwijderde in ${namenLijst([...new Set(hier.map((d) => d.campagne!))], 2)} ${getal(aantal)} uitsluiting(en) (${namenLijst([...new Set(hier.map((d) => korteDatum(d.datum)))], 3)}${voorbeelden.length > 0 ? `, o.a. ${voorbeelden.map((v) => `'${v}'`).join(", ")}` : ""}; zie #41): zet die terug als ze bewust stonden.`;
+}
+
+/** #27: Shopping en PMax naast elkaar, op producten (het oordeel vóór metSearchPmaxOverlap). */
+function kannibalisatieOordeel(ctx: AccountContext): Oordeel {
+  const shopping = ctx.campaigns.filter((c) => c.campaign_type === "SHOPPING");
+  const pmax = ctx.campaigns.filter((c) => c.campaign_type === "PERFORMANCE_MAX");
+  if (shopping.length === 0 && pmax.length === 0) return { score: "Niet van toepassing", comments: "Geen Shopping of PMax campagnes in dit account.", confidence: "high" };
+  // Overlap in producten tussen elk paar campagnes (verbeterplan punt 9, jury 17 december 2026: twee PMax-campagnes met
+  // grotendeels dezelfde producten en een ander doel kregen "Goed").
+  const overlap = overlapZin(ctx, [...shopping, ...pmax]);
+  if (shopping.length > 0 && pmax.length > 0) return { score: "Voldoende", comments: `Beide actief: ${shopping.length} Shopping + ${pmax.length} PMax.${overlap ? overlap.tekst : " Controleer op kannibalisatie."}`, confidence: "medium" };
+  if (pmax.length > 0) {
+    if (overlap?.groot) return { score: "Voldoende", comments: `${pmax.length} PMax campagne(s) actief, geen Standard Shopping.${overlap.tekst}`, confidence: "medium" };
+    return { score: "Goed", comments: `${pmax.length} PMax campagne(s) actief, geen Standard Shopping.${overlap ? overlap.tekst : ""}`, confidence: "medium" };
+  }
+  return pmaxVoorwaarden(ctx, shopping);
+}
+
+/** #27: vanaf dit deel van de zoektermkosten van Search op termen die ook in PMax kosten maakten, is de overlap een punt. */
+const SEARCH_PMAX_MIN_AANDEEL = 0.1;
+
+/**
+ * #27 aangevuld (jury 18 december 2026): dezelfde zoektermen in Search en in PMax, met kosten en ROAS aan beide kanten. PMax
+ * wint bij een gelijke zoekterm alleen als het zoekwoord in Search niet exact gelijk is; de rest verdeelt Google op
+ * advertentierang. Boven SEARCH_PMAX_MIN_AANDEEL is "Goed" hoogstens "Voldoende". Zonder PMax-zoektermen of zonder lopende
+ * zoekcampagne: ongewijzigd.
+ */
+function metSearchPmaxOverlap(ctx: AccountContext, o: Oordeel): Oordeel {
+if (o.score === "Niet van toepassing" || !ctx.pmaxZoektermen || ctx.pmaxZoektermen.length === 0) return o;
+const zoek = new Set(actief(ctx).filter((c) => c.campaign_type === "SEARCH").map((c) => c.campaign_name));
+if (zoek.size === 0) return o;
+const ov = searchPmaxOverlap(ctx.searchTerms as unknown as Parameters<typeof searchPmaxOverlap>[0], ctx.pmaxZoektermen, zoek);
+const searchKosten = ctx.searchTerms.filter((t) => zoek.has(t.campaign_name)).reduce((t, r) => t + (Number(r.cost) || 0), 0);
+if (ov.termen === 0 || !(searchKosten > 0)) return o;
+const aandeel = ov.search.kosten / searchKosten;
+const zin = ` Dezelfde zoektermen in Search en in PMax (${ctx.venster.kort}): ${getal(ov.termen)} termen, in Search ${bedrag(ctx, ov.search.kosten)} (ROAS ${roasOf(ov.search.waarde, ov.search.kosten)}, ${Math.round(aandeel * 100)}% van de Search-zoektermkosten) en in PMax ${bedrag(ctx, ov.pmax.kosten)} (ROAS ${roasOf(ov.pmax.waarde, ov.pmax.kosten)}), bijv. ${namenLijst(ov.voorbeelden.map((t) => `"${t}"`), 3)}. Search wint alleen met een exact gelijk zoekwoord; de rest verdeelt Google op advertentierang. Kies per groep termen één rol: zet de best renderende kant voorop (exacte zoekwoorden in Search, of de term uitsluiten in Search en aan PMax laten) en vergelijk na een maand.`;
+if (aandeel < SEARCH_PMAX_MIN_AANDEEL) return { ...o, comments: `${o.comments}${zin}` };
+return { ...o, score: o.score === "Goed" ? "Voldoende" : o.score, comments: `${o.comments}${zin}` };
 }
 
 /**
@@ -1580,7 +1870,15 @@ function conversieInrichting(ctx: AccountContext, detail: readonly ActieInfo[]):
   const micro = perSoort.get("micro") ?? [];
   const microMetTelling = micro.filter((a) => (telling.get(String(a.id))?.telling ?? 0) > 0);
   const tMicro = microMetTelling.reduce((s2, a) => s2 + telling.get(String(a.id))!.telling, 0);
-  if (microMetTelling.length > 0) {
+  const alleenTelling = microMetTelling.length > 0 ? microAlleenTelling(ctx, vm) : null;
+  if (microMetTelling.length > 0 && alleenTelling) {
+    // Bieden op waarde en micro-acties zonder waarde: ze vertekenen de telling en de CPA, niet de biedingen (jury 18 december
+    // 2026). Geen Onvoldoende op die grond; wel op secundair voor een zuivere telling.
+    const nogNu = microMetTelling.filter((a) => !nuSecundair.includes(a));
+    const pct = (x: number) => new Intl.NumberFormat("nl-NL", { maximumFractionDigits: x < 0.01 ? 2 : 1 }).format(x * 100);
+    delen.push(`Micro-acties ${nogNu.length > 0 ? "tellen" : `telden in ${ctx.venster.kort}`} mee in de kolom (${eenDecimaal(tMicro)} van de ${eenDecimaal(vm!.totaalTelling)} conversies): ${namenLijst(microMetTelling.map((a) => `${a.name} (${eenDecimaal(telling.get(String(a.id))!.telling)})`))}. Ze dragen ${pct(alleenTelling.waardeAandeel)}% van de conversiewaarde, en ${Math.round(alleenTelling.biedAandeel * 100)}% van de kosten biedt op waarde: ze vertekenen de telling en de CPA, niet de biedingen. ${nogNu.length > 0 ? `Zet ${nogNu.length === microMetTelling.length ? "ze" : namenLijst(nogNu.map((a) => a.name))} op secundair voor een zuivere telling en CPA per aankoop.` : "Ze tellen inmiddels niet meer in de kolom."}`);
+    scores.push("Voldoende");
+  } else if (microMetTelling.length > 0) {
     const nogNu = microMetTelling.filter((a) => !nuSecundair.includes(a));
     const deel = vm && vm.totaalTelling > 0 ? ` (${eenDecimaal(tMicro)} van de ${eenDecimaal(vm.totaalTelling)} conversies, ${Math.round((tMicro / vm.totaalTelling) * 100)}%)` : "";
     delen.push(`Micro-acties ${nogNu.length > 0 ? "sturen" : "stuurden in " + ctx.venster.kort} de biedingen mee${deel}: ${namenLijst(microMetTelling.map((a) => `${a.name} (${eenDecimaal(telling.get(String(a.id))!.telling)})`))}. ${nogNu.length > 0 ? `Zet ${nogNu.length === microMetTelling.length ? "die" : namenLijst(nogNu.map((a) => a.name))} op secundair.` : "Ze tellen inmiddels niet meer in de kolom; de CPA en de conversies van dit venster zijn er wel door vertekend."}`);
@@ -1652,9 +1950,14 @@ function aankoopTagsBlok(ctx: AccountContext, detail: readonly ActieInfo[], ga4:
   // Google Ads-telling rust).
   const ga4Aankoop = ga4Secundair.filter(isAankoop);
   const ga4Ratio = hoofd && ga4Aankoop.length > 0 ? Math.max(...ga4Aankoop.map((a) => tv.get(String(a.id))!.alle!)) / tv.get(String(hoofd.id))!.telling : null;
-  const gatZin = ga4Ratio != null && ga4Ratio < GA4_GAT_MAX
-    ? ` GA4 ziet maar ${Math.round(ga4Ratio * 100)}% van de aankopen die Google Ads telt. Een verschil is normaal (toestemming, adblockers, een andere toeschrijving), maar onder ${Math.round(GA4_GAT_MAX * 100)}% is het te groot om alleen zo te verklaren: kijk na of de GA4-tag op elke bedankpagina vuurt en of de Google Ads-tag niet dubbel telt, en lees de ROAS van het account tot dan als bovengrens.`
-    : "";
+  // Tegen de EIGEN norm (jury 18 december 2026: "GA4 ziet maar ..." las toeschrijving als dekking, terwijl de verhouding
+  // over twaalf maanden hoger lag en de maand erna weer op die norm). De verhouding per maand, met de mediaan.
+  const norm = hoofd && ga4Aankoop.length > 0 ? ga4Norm(ctx, String(hoofd.id), ga4Aankoop.map((a) => String(a.id))) : null;
+  const gatZin = ga4Ratio == null || ga4Ratio >= GA4_GAT_MAX
+    ? ""
+    : norm && norm.mediaan >= GA4_GAT_MAX && norm.maanden >= GA4_NORM_MIN_MAANDEN
+      ? ` GA4 schrijft in ${ctx.venster.kort} ${Math.round(ga4Ratio * 100)}% van de aankopen toe die Google Ads telt, tegen normaal ~${Math.round(norm.mediaan * 100)}% (de mediaan over ${norm.maanden} maanden)${norm.erna ? `; ${norm.erna.maand} staat op ${Math.round(norm.erna.verhouding * 100)}%` : ""}. Het verschil zelf is toeschrijving (GA4 rekent een aankoop aan het laatste kanaal toe, Google Ads aan de advertentieklik), geen ontbrekende meting. De afwijking van de eigen norm is het signaal: ${norm.erna && norm.erna.verhouding >= norm.mediaan * 0.9 ? "die is de maand erna weer weg, dus waarschijnlijk een uitschieter (een actie, een ander kanaal dat meer toeschrijving kreeg)" : "kijk na of er in die maand iets aan de tags of de toestemmingsbanner veranderde"}.`
+      : ` GA4 ziet maar ${Math.round(ga4Ratio * 100)}% van de aankopen die Google Ads telt${norm ? ` (normaal ~${Math.round(norm.mediaan * 100)}%, de mediaan over ${norm.maanden} maanden)` : ""}. Een verschil is normaal (toestemming, adblockers, een andere toeschrijving), maar onder ${Math.round(GA4_GAT_MAX * 100)}% is het te groot om alleen zo te verklaren: kijk na of de GA4-tag op elke bedankpagina vuurt en of de Google Ads-tag niet dubbel telt, en lees de ROAS van het account tot dan als bovengrens.`;
   // Twee aankooptags op hetzelfde moment (last_request_at): waarschijnlijk dubbel.
   const dubbel = dubbeleAankooptags(detail);
   const dubbelInKolom = dubbel.some(([a, b]) => a.includeInConversionsMetric && b.includeInConversionsMetric);
@@ -1884,7 +2187,7 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
       const bod = genoeg && v!.roas < acc ? bodAdvies(k.meta, v!.roas, { opVerkoop: true }) : null;
       const periode = v && deelVanMaanden(verkoopOordeel, v) ? ` in ${eigenPeriode(verkoopOordeel, v)}, account in dezelfde maanden ${formatRoas(acc)}` : "";
       const rendement = v ? `verkoop-ROAS ${formatRoas(v.roas)} uit ${eenDecimaal(v.verkopen)} verkopen${periode}${cpa != null ? `; CPA ${woorden.per} ${bedrag(ctx, cpa)}` : ""}` : "geen verkoopcijfers";
-      return { naam: c.campaign_name, pct, cijfers, verlies: false, onderRendement: false, tussen: false, rendabel, belovend: false, onder, genoeg, boven: 0, stand, bod, rem, verkopen: v?.verkopen ?? null, tekst: `${kop}; ${rendement})` };
+      return { naam: c.campaign_name, pct, cijfers, verlies: false, onderRendement: false, tussen: false, rendabel, belovend: false, onder, genoeg, boven: 0, stand, bod, rem, verkopen: v?.verkopen ?? null, kansRoas: v ? v.roas : null, tekst: `${kop}; ${rendement})` };
     }
     const rem = remVan(ctx, k, { roas: roasTelt ? roas : null, cpa, bereik: ctx.venster.kort }, stand);
     const geblokt = stand.verlaagd || stand.rankZwaarder || stand.nuUit || stand.onderbenut || rem != null;
@@ -1926,7 +2229,7 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
     const rendement = !cijfers
       ? "geen campagnecijfers"
       : [cpa != null ? `CPA ${bedrag(ctx, cpa)}` : `${bedrag(ctx, cijfers.kosten)} kosten, 0 conversies`, roasTelt && roas != null ? `ROAS ${formatRoas(roas)}` : null].filter(Boolean).join(", ");
-    return { naam: c.campaign_name, pct, cijfers, verlies, onderRendement, tussen, rendabel, belovend, onder: false, genoeg: true, boven, stand, bod, rem, verkopen: null as number | null, tekst: `${kop}; ${rendement})` };
+    return { kansRoas: roasTelt ? roas : null, naam: c.campaign_name, pct, cijfers, verlies, onderRendement, tussen, rendabel, belovend, onder: false, genoeg: true, boven, stand, bod, rem, verkopen: null as number | null, tekst: `${kop}; ${rendement})` };
   });
   const MAX = 5;
   const viaIs = rijen.filter((r) => !kandidaten.find((k) => k.naam === r.naam)!.viaStatus);
@@ -2007,10 +2310,44 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
     if (zonderRoas) delen.push(zonderRoas.trim());
     if (onderRendement.length > 0) delen.push(MARGE_VRAAG);
   }
-  const metGeld = geld ? { geld } : {};
+  const kansBudget = budgetKans(ctx, rendabel.map((r) => ({ naam: r.naam, kosten: r.cijfers?.kosten ?? 0, roas: r.kansRoas, budgetLost: kandidaten.find((k) => k.naam === r.naam)?.budgetLost ?? null })), !!verkoopOordeel);
+  const metGeld = { ...(geld ? { geld } : {}), ...(kansBudget ? { kans: kansBudget } : {}) };
   // Rendabele campagnes die door budget vertoningen missen: een gemiste kans.
   if (rendabel.length > 0) return { score: "Onvoldoende", comments: delen.join(" "), confidence: "high", ...metGeld };
   return { score: "Voldoende", comments: delen.join(" "), confidence: "medium", ...metGeld };
+}
+
+/** De kans uit meer budget telt het extra rendement met dit deel (laag) tot dit deel (hoog) van de ROAS van nu (meeropbrengst daalt). */
+export const BUDGET_KANS_RENDEMENT: readonly [number, number] = [0.5, 0.8];
+/** Boven dit verlies door budget is de rekenregel (kosten x verlies / (1 - verlies)) te onzeker voor een bedrag. */
+const BUDGET_KANS_MAX_VERLIES = 0.85;
+
+/**
+ * #12: de kans uit meer budget voor de campagnes die rendabel genoeg zijn (jury 18 december 2026: een rendabele zoekcampagne met veel
+ * verlies door budget stond niet als geld op pagina 1). Rekenregel per campagne: extra kosten = kosten in het venster x
+ * verlies / (1 - verlies) (de vertoningen die het budget liet liggen), extra waarde = extra kosten x de ROAS van nu x
+ * BUDGET_KANS_RENDEMENT. Een PMax die vooral op de eigen merknaam draait, telt met de ROAS ZONDER merk (#23). null zonder
+ * waarde, zonder verlies of zonder campagne. Puur op de context.
+ */
+function budgetKans(ctx: AccountContext, rijen: ReadonlyArray<{ naam: string; kosten: number; roas: number | null; budgetLost: number | null }>, opVerkoop: boolean): { laag: number; hoog: number; actie: string } | null {
+  const merk = new Map(merkzwarePmax(ctx).map((p) => [p.campagne, p]));
+  const delen: Array<{ naam: string; extraKosten: number; roas: number; zonderMerk: boolean }> = [];
+  for (const r of rijen) {
+    const b = r.budgetLost ?? 0;
+    if (!(r.kosten > 0) || r.roas == null || !(b > 0) || b > BUDGET_KANS_MAX_VERLIES) continue;
+    const m = merk.get(r.naam);
+    const roas = m ? (m.kosten - m.merkKosten > 0 ? (m.waarde - m.merkWaarde) / (m.kosten - m.merkKosten) : 0) : r.roas;
+    if (!(roas > 0)) continue;
+    delen.push({ naam: r.naam, extraKosten: (r.kosten * b) / (1 - b), roas, zonderMerk: !!m });
+  }
+  if (delen.length === 0) return null;
+  const extraKosten = delen.reduce((t, d) => t + d.extraKosten, 0);
+  const waarde = (f: number) => delen.reduce((t, d) => t + d.extraKosten * d.roas * f, 0);
+  const [fl, fh] = BUDGET_KANS_RENDEMENT;
+  return {
+    laag: waarde(fl), hoog: waarde(fh),
+    actie: `Meer budget voor ${namenLijst(delen.map((d) => `${d.naam} (${opVerkoop ? "verkoop-ROAS" : "ROAS"} ${formatRoas(d.roas)}${d.zonderMerk ? " zonder merk" : ""})`), 2)}: ~${bedrag(ctx, extraKosten)} extra kosten per maand voor ${bedrag(ctx, waarde(fl))} tot ${bedrag(ctx, waarde(fh))} extra ${opVerkoop ? "verkoopwaarde" : "conversiewaarde"} (het budgetverlies in ${ctx.venster.kort} tegen ${Math.round(fl * 100)} tot ${Math.round(fh * 100)}% van de ROAS van nu), als de marge het draagt`,
+  };
 }
 
 interface BudgetKandidaat {
@@ -2511,6 +2848,36 @@ function merkGestoptZin(ctx: AccountContext): string {
 
 /** #44: onder dit deel van de aankopen in Google Ads ziet GA4 te weinig om het verschil als normaal te lezen. */
 const GA4_GAT_MAX = 0.6;
+/** Zoveel maanden met beide tellingen zijn nodig voor een eigen norm van de GA4-verhouding (#44). */
+const GA4_NORM_MIN_MAANDEN = 6;
+
+/**
+ * #44: de verhouding GA4-aankopen (alle conversies, de hoogste GA4-aankoopactie per maand) tegen de hoofdaankoopactie
+ * (conversiekolom) per maand over de reeks, met de mediaan tot en met het venster en de eerste maand erna als die er is.
+ * null zonder maanden met beide tellingen. Puur op de context.
+ */
+function ga4Norm(ctx: AccountContext, hoofdId: string, ga4Ids: readonly string[]): { mediaan: number; maanden: number; erna: { maand: string; verhouding: number } | null } | null {
+  const maand = ctx.venster.maand;
+  if (!maand) return null;
+  const per = new Map<string, { hoofd: number; ga4: Map<string, number> }>();
+  const ga4 = new Set(ga4Ids);
+  for (const r of ctx.actieMaand ?? []) {
+    const id = String(r.conversion_action_id);
+    if (id !== hoofdId && !ga4.has(id)) continue;
+    const m = String(r.month).slice(0, 10);
+    const t = per.get(m) ?? { hoofd: 0, ga4: new Map<string, number>() };
+    if (id === hoofdId) t.hoofd += Number(r.conversions) || 0;
+    else t.ga4.set(id, (t.ga4.get(id) ?? 0) + (Number(r.all_conversions ?? r.conversions) || 0));
+    per.set(m, t);
+  }
+  const verhouding = (t: { hoofd: number; ga4: Map<string, number> }) => (t.hoofd > 0 && t.ga4.size > 0 ? Math.max(...t.ga4.values()) / t.hoofd : null);
+  const tot = [...per.entries()].filter(([m]) => m <= maand && m > maandenTerug(maand, 12)).map(([, t]) => verhouding(t)).filter((x): x is number => x != null && x > 0);
+  const mediaan = median(tot);
+  if (mediaan == null) return null;
+  const na = [...per.entries()].filter(([m]) => m > maand).sort((a, b) => a[0].localeCompare(b[0]))[0];
+  const v = na ? verhouding(na[1]) : null;
+  return { mediaan, maanden: tot.length, erna: na && v != null ? { maand: maandNaam(na[0]), verhouding: v } : null };
+}
 
 /** #10: vanaf zoveel gesprekken in het venster zijn telefoongesprekken buiten de kolom een bevinding. */
 const BEL_MIN_GESPREKKEN = 10;
@@ -2731,7 +3098,7 @@ function doelVan(ctx: AccountContext, c: AccountContext["campaigns"][number]): s
  * #23: het merkverkeer in Performance Max uit de PMax-zoektermen van de venstermaand. Per campagne het deel van de
  * zoektermkosten op de eigen merknaam, met de ROAS met en zonder merk. null zonder zoektermen of zonder bekende merknaam.
  */
-function merkInPmax(ctx: AccountContext): { per: MerkPerCampagne[]; merken: string[]; beschrijvend: string[]; kosten: number; merkKosten: number; waarde: number; merkWaarde: number } | null {
+function merkInPmax(ctx: AccountContext): { per: MerkPerCampagne[]; merken: string[]; beschrijvend: string[]; varianten: string[]; kosten: number; merkKosten: number; waarde: number; merkWaarde: number } | null {
   const merken = merkenVan(ctx);
   const rijen = ctx.pmaxZoektermen ?? [];
   if (merken.length === 0 || rijen.length === 0) return null;
@@ -2741,10 +3108,18 @@ function merkInPmax(ctx: AccountContext): { per: MerkPerCampagne[]; merken: stri
   // Elke PMax-campagne met zoektermkosten in het venster, ook een die nu niet meer aan staat: de zoektermen zijn die van
   // het venster, en de dekking hieronder deelt door alle PMax-kosten (review 17 december 2026: een gestopte PMax viel uit
   // de teller maar niet uit de noemer).
-  const per = merkAandeelPmax(rijen, merken, beschrijvend).filter((p) => p.kosten > 0);
+  // Spelvarianten van het merk met een productsoort uit de eigen feed erachter ("kopkiup drinkfles" bij het merk "kopkuip", jury 18 december 2026).
+  const categorie = categorieWoorden(ctx.shoppingProducten ?? [], merken);
+  const per = merkAandeelPmax(rijen, merken, beschrijvend, categorie).filter((p) => p.kosten > 0);
   if (per.length === 0) return null;
   const som = (f: (p: MerkPerCampagne) => number) => per.reduce((s, p) => s + f(p), 0);
-  return { per, merken, beschrijvend: [...beschrijvend], kosten: som((p) => p.kosten), merkKosten: som((p) => p.merkKosten), waarde: som((p) => p.waarde), merkWaarde: som((p) => p.merkWaarde) };
+  // Welke spelvarianten meetelden (voor de tekst): het eerste woord van een merkterm die het merk zelf niet bevat.
+  const varianten = new Set<string>();
+  for (const r of rijen) {
+    const t = String(r.search_term ?? "");
+    if (!merken.some((m) => merkPositie(t, m)) && isMerkterm(t, merken, beschrijvend, categorie)) varianten.add(t.toLowerCase().trim().split(/\s+/)[0]);
+  }
+  return { per, merken, beschrijvend: [...beschrijvend], varianten: [...varianten].sort(), kosten: som((p) => p.kosten), merkKosten: som((p) => p.merkKosten), waarde: som((p) => p.waarde), merkWaarde: som((p) => p.merkWaarde) };
 }
 
 /** Noemt deze tekst precies deze campagne (niet een langere naam die ermee begint, zoals "X max" in "X maxx")? */
@@ -2755,6 +3130,84 @@ export function noemtCampagne(tekst: string, naam: string): boolean {
 }
 
 const roasOf = (waarde: number, kosten: number) => (kosten > 0 ? formatRoas(waarde / kosten) : "n.v.t.");
+
+/**
+ * #23: wat er al op PMax is uitgesloten (jury 18 december 2026: "Sluit de merknaam uit" bij een bureau dat al honderden
+ * uitsluitingen op PMax had staan, zonder dat de audit ze las). Het aantal per campagne, en hoeveel daarvan de eigen merknaam
+ * of de naam van een opgegeven concurrent noemen. null als de uitsluitingen niet gelezen zijn of er geen PMax-campagne is.
+ */
+function pmaxUitsluitingStand(ctx: AccountContext, merken: readonly string[]): { totaal: number; merk: number; concurrent: number; tekst: string } | null {
+  const u = ctx.pmaxUitsluitingen;
+  if (!u) return null;
+  const per = Object.entries(u.perCampagne);
+  if (per.length === 0) return null;
+  const totaal = per.reduce((t, [, n]) => t + n, 0);
+  if (totaal === 0) return { totaal, merk: 0, concurrent: 0, tekst: "Op de PMax-campagnes staan geen uitsluitingszoekwoorden." };
+  const w = ctx.website && "resultaat" in ctx.website ? ctx.website.resultaat : null;
+  const concurrenten = eigenMerken(w?.opgegeven?.concurrenten ?? []).filter((c) => !merken.includes(c));
+  const merk = u.teksten.filter((t) => merken.some((m) => merkPositie(t, m))).length;
+  const concurrent = concurrenten.length > 0 ? u.teksten.filter((t) => concurrenten.some((c) => merkPositie(t, c))).length : 0;
+  const perTekst = namenLijst(per.filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${getal(n)}`), 3);
+  const delen = `waarvan ${getal(merk)} met de eigen merknaam${concurrenten.length > 0 ? ` en ${getal(concurrent)} met de naam van een opgegeven concurrent` : " (concurrenten zijn niet opgegeven, dus die zijn niet geteld)"}${u.afgekapt ? "; niet alle teksten gelezen, dus een ondergrens" : ""}`;
+  return { totaal, merk, concurrent, tekst: `Op de PMax-campagnes staan al ${getal(totaal)} uitsluitingszoekwoorden (${perTekst}), ${delen}.` };
+}
+
+/** #40: boven dit deel van de kosten over twaalf maanden in herstartketens is de herbouw een zwaar signaal (Onvoldoende). */
+const HERSTART_ZWAAR_AANDEEL = 0.5;
+
+/** De kans uit een weer aangezette campagne telt dit deel (laag) tot het geheel (hoog) van haar conversiewaarde in het venster. */
+const GESTOPT_KANS_DEEL = 0.5;
+
+/**
+ * #40: de kans uit campagnes die in het venster boven het account renderen en nu niet meer aan staan (jury 18 december 2026:
+ * kansen als geld op pagina 1). Rekenregel: hun conversiewaarde in de venstermaand, de helft tot het geheel, bij dezelfde
+ * kosten. Puur op de context.
+ */
+function gestoptKans(ctx: AccountContext, gestopt: ReadonlyArray<{ naam: string; kosten: number; roas: number }>): { laag: number; hoog: number; actie: string } | null {
+  const waarde = gestopt.reduce((t, g) => t + g.kosten * g.roas, 0);
+  const kosten = gestopt.reduce((t, g) => t + g.kosten, 0);
+  if (!(waarde > 0)) return null;
+  return {
+    laag: waarde * GESTOPT_KANS_DEEL, hoog: waarde,
+    actie: `Kijk na of ${namenLijst(gestopt.map((g) => `${g.naam} (ROAS ${formatRoas(g.roas)})`), 2)} weer aan kan: in ${ctx.venster.kort} ${bedrag(ctx, waarde)} conversiewaarde op ${bedrag(ctx, kosten)} kosten; terug aan levert ${bedrag(ctx, waarde * GESTOPT_KANS_DEEL)} tot ${bedrag(ctx, waarde)} per maand, als seizoen, voorraad en marge het toelaten`,
+  };
+}
+
+/** De kans uit producten die nergens staan: dit deel (laag) tot dit deel (hoog) van de waarde per geadverteerd product. */
+export const NERGENS_KANS_DEEL: readonly [number, number] = [0.1, 0.3];
+/** De kans uit producten die nergens staan, is hoogstens dit deel van de conversiewaarde van het account in het venster. */
+export const NERGENS_KANS_MAX_AANDEEL = 0.1;
+
+/**
+ * #29: de kans uit merken op voorraad die in geen enkele campagne staan (jury 18 december 2026: "hele merken niet
+ * geadverteerd" stond er niet als geld). Rekenregel: het aantal producten op voorraad in geen campagne, van merken waarvan
+ * niets geadverteerd wordt, maal de conversiewaarde per product met kosten in het venster (Shopping en PMax), maal
+ * NERGENS_KANS_DEEL: een product dat nergens stond, verkoopt minder dan het gemiddelde dat wel draait. null zonder zulke
+ * merken of zonder productwaarde.
+ */
+function merkenKans(ctx: AccountContext): { laag: number; hoog: number; actie: string } | null {
+  const per = nergensPerMerk(ctx.shoppingProducten ?? []);
+  const heel = per.heelMerk.filter((m) => m.nergensOpVoorraad > 0);
+  const aantal = heel.reduce((t, m) => t + m.nergensOpVoorraad, 0);
+  if (aantal === 0) return null;
+  // De gemiddelde waarde per geadverteerd product (de mediaan is bij de meeste feeds 0: de meeste producten verkopen in een
+  // maand niets), en de bovengrens hoogstens NERGENS_KANS_MAX_AANDEEL van de waarde van het account in het venster.
+  const metKosten = new Set(ctx.products.filter((p) => (Number(p.cost) || 0) > 0).map((p) => String(p.product_id || p.product_title).toLowerCase()));
+  const typen = new Set(["SHOPPING", "PERFORMANCE_MAX"]);
+  const waarde = ctx.campaignMonthly.filter((r) => typen.has(String(r.campaign_type))).reduce((t, r) => t + (Number(r.conversions_value) || 0), 0);
+  if (metKosten.size === 0 || !(waarde > 0)) return null;
+  const perProduct = waarde / metKosten.size;
+  const plafond = vensterAccount(ctx).waarde * NERGENS_KANS_MAX_AANDEEL;
+  const [fl, fh] = NERGENS_KANS_DEEL;
+  const hoog = Math.min(aantal * perProduct * fh, plafond);
+  const laag = hoog * (fl / fh);
+  if (!(hoog > 0)) return null;
+  const begrensd = aantal * perProduct * fh > plafond;
+  return {
+    laag, hoog,
+    actie: `Zet de merken op voorraad die nergens geadverteerd worden in een campagne (${namenLijst(heel.map((m) => `${m.merk}: ${getal(m.nergensOpVoorraad)} producten`), 3)}): ${bedrag(ctx, laag)} tot ${bedrag(ctx, hoog)} conversiewaarde per maand (${getal(aantal)} producten maal ${bedrag(ctx, perProduct)} waarde per geadverteerd product in ${ctx.venster.kort}, maal ${Math.round(fl * 100)} tot ${Math.round(fh * 100)}%${begrensd ? `, begrensd op ${Math.round(NERGENS_KANS_MAX_AANDEEL * 100)}% van de waarde van het account` : ""})`,
+  };
+}
 
 /** De PMax-campagnes met minstens MERK_PMAX_MAX_AANDEEL merkkosten, voor het voorbehoud bij #12. */
 function merkzwarePmax(ctx: AccountContext): MerkPerCampagne[] {
@@ -2890,6 +3343,107 @@ function metMerkVoorbehoud(ctx: AccountContext, o: Oordeel): Oordeel {
   return { ...o, comments: `${o.comments} Voorbehoud merkverkeer (#23): ${zwaar.map((p) => `${p.campagne} haalt ${Math.round(p.aandeel * 100)}% van zijn zoektermkosten uit de eigen merknaam (ROAS ${roasOf(p.merkWaarde, p.merkKosten)} op merk, ${roasOf(p.waarde - p.merkWaarde, p.kosten - p.merkKosten)} zonder)`).join("; ")}. Toets meer budget op de ROAS zonder merk: het merkverkeer groeit niet mee met het budget.` };
 }
 
+/** #12: een budget van nu onder dit deel van de besteding per dag in het venster is een verlaging die het volume kan raken. */
+const BUDGET_KANDIDAAT_FACTOR = 0.7;
+
+/**
+ * #12 aangevuld met de budgetGESCHIEDENIS (jury 18 december 2026): (a) een verlaging die een splitsing is (nieuwe campagnes met
+ * hetzelfde voorvoegsel dezelfde dagen), (b) budgetten die heen en weer gaan (minstens drie wijzigingen in dertig dagen, met
+ * een terugdraaiing), (c) een reeks met een gat (een stap die niet in de wijzigingsgeschiedenis staat, bijvoorbeeld via
+ * Editor), (d) lopende campagnes waarvan het budget nu ver onder de besteding van het venster ligt, en (e) het totale
+ * dagbudget tegen de besteding per dag. Alleen lezen uit de context; het oordeel zelf verandert alleen van Goed naar
+ * Voldoende bij heen en weer schuiven.
+ */
+function metBudgetHistorie(ctx: AccountContext, o: Oordeel): Oordeel {
+  if (o.score === "Niet van toepassing" || o.score === "Niet beoordeeld" || !ctx.doelWijzigingen) return o;
+  const budget = ctx.doelWijzigingen.filter((w) => w.soort === "budget").map((w) => ({ campagne: w.campagne, datum: w.datum, oud: w.oud, nieuw: w.nieuw }));
+  const fmt = (x: number) => bedrag(ctx, x);
+  const delen: string[] = [];
+  // (a) splitsingen
+  const split = splitsingen(budget, [...ctx.campaigns, ...(ctx.nietMeerIngeschakeld ?? [])]);
+  for (const sp of split.slice(0, 2)) {
+    const naarBudget = sp.naar.reduce((t, n) => t + (n.budget ?? 0), 0);
+    delen.push(`${sp.campagne} is op ${korteDatum(sp.datum)} niet zomaar verlaagd (${fmt(sp.oud)} naar ${fmt(sp.nieuw)}): dezelfde dagen begonnen ${namenLijst(sp.naar.map((n) => `${n.naam}${n.budget != null ? ` (${fmt(n.budget)})` : ""}`), 3)}, samen met de oude campagne ${fmt(sp.nieuw + naarBudget)} per dag. Dat is een splitsing: beoordeel het budget over die campagnes samen.`);
+  }
+  // (b) en (c) de reeksen
+  const reeksen = budgetReeksen(budget, ctx.vandaag);
+  const instabiel = reeksen.filter((r) => r.instabiel);
+  if (instabiel.length > 0) {
+    const totaal = instabiel.reduce((t, r) => t + r.recent.length, 0);
+    const reeksTekst = (r: (typeof instabiel)[number]) => `${r.campagne}: ${r.recent.map((w) => `${korteDatum(w.datum)} ${w.oud != null ? fmt(w.oud) : "?"} naar ${w.nieuw != null ? fmt(w.nieuw) : "?"}`).join(", ")}`;
+    delen.push(`Budgetten gaan heen en weer: ${getal(totaal)} wijzigingen in de laatste ${BUDGET_INSTABIEL_DAGEN} dagen over ${getal(instabiel.length)} campagne(s), deels teruggedraaid (${namenLijst(instabiel.map(reeksTekst), 2)}). Elke wijziging laat slim bieden opnieuw leren; vraag of er een script of regel draait, en wijzig liever in grotere stappen met een week ertussen.`);
+  }
+  const gaten = reeksen.flatMap((r) => r.gaten.map((g) => ({ campagne: r.campagne, ...g })));
+  if (gaten.length > 0) {
+    delen.push(`In de budgetreeks ontbreekt een stap: ${namenLijst(gaten.slice(0, 3).map((g) => `${g.campagne} (na ${korteDatum(g.na.datum)} ${g.na.nieuw != null ? fmt(g.na.nieuw) : "?"}, maar ${korteDatum(g.voor.datum)} begint bij ${g.voor.oud != null ? fmt(g.voor.oud) : "?"})`), 3)}: de tussenliggende wijziging staat niet in de wijzigingsgeschiedenis (bijvoorbeeld via Editor).`);
+  }
+  // (d) lopende campagnes met een budget ver onder de besteding van het venster
+  const dagen = vensterDagen(ctx);
+  const genoemd = (n: string) => noemtCampagne(o.comments, n) || split.some((sp) => sp.campagne === n);
+  const verlaagd = dagen > 0 ? actief(ctx).filter((c) => {
+    const b = Number(c.budget_amount);
+    const k = campagneCijfers(ctx, c.campaign_name)?.kosten ?? 0;
+    return (!c.budget_period || String(c.budget_period).toUpperCase() === "DAILY") && b > 0 && k / dagen > 0 && b < (k / dagen) * BUDGET_KANDIDAAT_FACTOR && !genoemd(c.campaign_name);
+  }) : [];
+  if (verlaagd.length > 0) {
+    delen.push(`Budget nu ver onder de besteding van ${ctx.venster.kort}: ${namenLijst(verlaagd.map((c) => `${c.campaign_name} (nu ${fmt(Number(c.budget_amount))} per dag, in ${ctx.venster.kort} gemiddeld ${fmt((campagneCijfers(ctx, c.campaign_name)?.kosten ?? 0) / dagen)} besteed${(() => { const w = budget.filter((x) => x.campagne === c.campaign_name).slice(-1)[0]; return w ? `; ${korteDatum(w.datum)} ${w.oud != null ? fmt(w.oud) : "?"} naar ${w.nieuw != null ? fmt(w.nieuw) : "?"}` : ""; })()})`), 3)}. Dat volume valt weg: kijk na of dat bewust is.`);
+  }
+  // (f) uitsluitingen die Auto-Apply verwijderde in een merkcampagne die #12 noemt (#41; jury 18 december 2026)
+  const merkInTekst = actief(ctx).filter((c) => c.campaign_type === "SEARCH" && (isMerkCampagne(c.campaign_name) || merkenVan(ctx).some((mk) => compact(c.campaign_name).includes(mk))) && noemtCampagne(o.comments, c.campaign_name)).map((c) => c.campaign_name);
+  const aa = autoApplyVerwijderdIn(ctx, merkInTekst);
+  if (aa) delen.push(`${aa} Zonder die uitsluitingen komt er koop- en kortingsverkeer in de merkcampagne: dat eerst, dan pas budget of doel.`);
+  // (e) totaal
+  const perDag = actief(ctx).filter((c) => !c.budget_period || String(c.budget_period).toUpperCase() === "DAILY");
+  const totaalBudget = perDag.reduce((t, c) => t + (Number(c.budget_amount) || 0), 0);
+  const besteed = dagen > 0 ? vensterAccount(ctx).kosten / dagen : 0;
+  if (delen.length > 0 && totaalBudget > 0 && besteed > 0) delen.push(`Samen staat er nu ${fmt(totaalBudget)} per dag aan dagbudget, tegen ${fmt(besteed)} per dag besteed in ${ctx.venster.kort}.`);
+  if (delen.length === 0) return o;
+  return { ...o, score: o.score === "Goed" && (instabiel.length > 0 || verlaagd.length > 0) ? "Voldoende" : o.score, comments: `${o.comments} ${delen.join(" ")}` };
+}
+
+/** #31: zoveel volle maanden voor en na de start van de Catch-opzet. */
+const CATCH_VOOR_NA_MAANDEN = 2;
+/** #31: een waarde die na de opzet minder dan dit deel daalt, is "niet gedaald". */
+const CATCH_WAARDE_STABIEL = 0.1;
+
+/**
+ * #31: wat de Catch-opzet deed, uit de Shopping-cijfers voor en na haar start (jury 18 december 2026: #31 zag de opzet maar
+ * adviseerde uit een algemene zin "verhoog het bod", terwijl de Shopping-kosten halveerden en de verkoopwaarde niet daalde).
+ * CATCH_VOOR_NA_MAANDEN volle maanden voor de startmaand tegen evenveel vanaf de startmaand (tot en met het venster), over
+ * alle Shopping-campagnes: kosten en de waarde van de aankoopacties (zonder reeks per actie: de conversiewaarde). Het advies
+ * volgt de uitkomst. null zonder startdatum of zonder genoeg maanden. Puur op de context.
+ */
+function catchVoorNa(ctx: AccountContext, namen: readonly string[]): string | null {
+  const maand = ctx.venster.maand;
+  if (!maand) return null;
+  const meta = new Map([...ctx.campaigns, ...(ctx.nietMeerIngeschakeld ?? [])].map((c) => [c.campaign_name, c]));
+  const starts = namen.map((n) => String(meta.get(n)?.start_date_time ?? "").slice(0, 7)).filter((d) => /^\d{4}-\d{2}$/.test(d)).sort();
+  if (starts.length === 0) return null;
+  const start = `${starts[0]}-01`;
+  const n = CATCH_VOOR_NA_MAANDEN;
+  const voor = Array.from({ length: n }, (_, i) => maandenTerug(start, n - i));
+  const na = Array.from({ length: n }, (_, i) => maandenTerug(start, -i));
+  if (na[na.length - 1] > maand) return null;
+  const shopping = new Set([...ctx.campaigns, ...(ctx.nietMeerIngeschakeld ?? [])].filter((c) => c.campaign_type === "SHOPPING").map((c) => c.campaign_name));
+  for (const r of ctx.campagneHistorie ?? []) if (r.campaign_type === "SHOPPING") shopping.add(r.campaign_name);
+  const som = (maanden: readonly string[]) => {
+    const rijen = (ctx.campagneHistorie ?? []).filter((r) => shopping.has(r.campaign_name) && maanden.includes(String(r.month).slice(0, 10)));
+    const kosten = rijen.reduce((t, r) => t + (Number(r.cost) || 0), 0);
+    const mix = mixIn(ctx, { maanden: (m) => maanden.includes(m), campagnes: shopping });
+    const verkoop = mix && mix.waarde.aankoop > 0 ? mix.waarde.aankoop : null;
+    return { kosten, waarde: verkoop ?? rijen.reduce((t, r) => t + (Number(r.conversions_value) || 0), 0), opVerkoop: verkoop != null };
+  };
+  const a = som(voor), b = som(na);
+  if (!(a.kosten > 0) || !(b.kosten > 0)) return null;
+  const pct = (x: number, y: number) => `${x >= y ? "+" : ""}${Math.round(((x - y) / y) * 100)}%`;
+  const waardeNaam = a.opVerkoop && b.opVerkoop ? "verkoopwaarde" : "conversiewaarde";
+  const feit = `Voor en na de start van de Catch-opzet (${maandNaam(start)}), alle Shopping-campagnes, ${maandBereik(voor[0], voor[n - 1])} tegen ${maandBereik(na[0], na[n - 1])}: kosten ${bedrag(ctx, a.kosten)} naar ${bedrag(ctx, b.kosten)} (${pct(b.kosten, a.kosten)}), ${waardeNaam} ${bedrag(ctx, a.waarde)} naar ${bedrag(ctx, b.waarde)}${a.waarde > 0 ? ` (${pct(b.waarde, a.waarde)})` : ""}${na.some((m) => m.slice(5, 7) === "11" || m.slice(5, 7) === "12") ? "; let op het seizoen (november en december verkopen anders)" : ""}.`;
+  const waardeDaalt = a.waarde > 0 && b.waarde < a.waarde * (1 - CATCH_WAARDE_STABIEL);
+  if (b.kosten < a.kosten && !waardeDaalt) return `${feit} De opzet lijkt verspilling te snijden: minder kosten, geen lagere ${waardeNaam}. Houd hem, en test per merk een iets hoger Catch-bod om te zien of er rendabel volume bij komt.`;
+  if (waardeDaalt) return `${feit} De ${waardeNaam} daalde mee: de opzet houdt ook verkopen tegen (${bedrag(ctx, (a.waarde - b.waarde) / CATCH_VOOR_NA_MAANDEN)} minder per maand). Verhoog het Catch-bod, of zet de producten die verkochten op een lagere prioriteit met hun eigen bod.`;
+  return `${feit} Vraag na of de opzet de bedoeling is (generieke zoekopdrachten bewust goedkoop houden).`;
+}
+
 /** #27: de overlap in producten tussen de campagnes, met hun doelen. null zonder overlap of zonder productcijfers. */
 function overlapZin(ctx: AccountContext, campagnes: AccountContext["campaigns"]): { tekst: string; groot: boolean } | null {
   const paren = productOverlap(ctx.products, new Set(campagnes.map((c) => c.campaign_name)));
@@ -2960,42 +3514,11 @@ const evaluators: Record<number, Evaluator> = {
   // Gesorteerd op verlies, met percentages en het rendement van de campagne (11 december 2026: "4 campagne(s)"
   // met er drie genoemd, ongesorteerd, de zwaarste (84% verlies) ontbrak, en een duw naar meer budget bij
   // campagnes met een CPA van ~2x het account en een ROAS rond 0,14).
-  12: (ctx) => metMerkVoorbehoud(ctx, budgetOordeel(ctx)),
+  12: (ctx) => metBudgetHistorie(ctx, metMerkVoorbehoud(ctx, budgetOordeel(ctx))),
 
   // #13: Zoekwoorden logisch + matchtype? De structuur uit de inventaris (alle actieve zoekwoorden, ook zonder verkeer);
   // zonder inventaris de zoekwoorden met verkeer in het venster, en dat staat erbij (review 12 december 2026).
-  13: (ctx) => {
-    const s = zoekwoordStructuur(ctx);
-    if (!s && !typeInVenster(ctx, "SEARCH")) return geenTypeOordeel(ctx, "SEARCH");
-    if (!s) return { score: "Niet beoordeeld", comments: "Geen keyword data beschikbaar.", confidence: "low" };
-    const broadPct = Math.round((s.perMatch.BROAD / s.totaal) * 100);
-    const matchTypes = Object.values(s.perMatch).filter((n) => n > 0).length;
-    const comments = `${getal(s.totaal)} ${s.wat}${s.ondergrens}: ${getal(s.perMatch.EXACT)} exact, ${getal(s.perMatch.PHRASE)} phrase, ${getal(s.perMatch.BROAD)} broad (${broadPct}%).${s.metVerkeer}`;
-    if (broadPct > 80) {
-      // Broad onder slim bieden, met uitsluitingen en zonder bewijs van verspilling, is broad zoals bedoeld (jury 17 december
-      // 2026: hier stond altijd "Onvoldoende ... zonder controle", wat de biedstrategie of de uitsluitingen ook waren).
-      const b = breedOnderControle(ctx);
-      if (b.slim && b.uitsluitingen && !b.verspilling && !b.verspillingGemeten) {
-        return { score: "Niet beoordeeld", comments: `${comments} De brede zoekwoorden staan onder slim bieden, met uitsluitingen in ${b.campagnes.length === 1 ? "die campagne" : `alle ${b.campagnes.length} campagnes`}, maar de zoektermen van ${ctx.venster.kort} zijn niet gelezen of hebben geen kosten op die campagnes: of broad hier verspilt, is niet te toetsen. Kijk het zoektermrapport na.`, confidence: "low" };
-      }
-      if (b.slim && b.uitsluitingen && !b.verspilling) {
-        return { score: "Voldoende", comments: `${comments} De brede zoekwoorden staan onder slim bieden (een strategie op conversies of waarde), met uitsluitingen in ${b.campagnes.length === 1 ? "die campagne" : `alle ${b.campagnes.length} campagnes`} en zonder bewijs van verspilling in de zoektermen (#18): zo is broad match bedoeld. Houd het zoektermrapport bij.`, confidence: "medium" };
-      }
-      const mist = [!b.slim ? "niet onder slim bieden" : null, !b.uitsluitingen ? "niet in elke campagne uitsluitingen" : null, b.verspilling ? "met bewijs van verspilling in de zoektermen (#18)" : null].filter(Boolean);
-      return { score: "Onvoldoende", comments: `${comments} Te veel broad match zonder controle: ${mist.join(", ")}.`, confidence: "medium" };
-    }
-    // Exact en phrase van hetzelfde zoekwoord in dezelfde groep (jury 17 december 2026, derde ronde: duizenden paren en toch
-    // "Voldoende" zonder één zin). Phrase dekt exact al: het tweede zoekwoord voegt geen zoekopdracht toe.
-    const dubbel = dubbeleMatchParen(actieveInventaris(ctx));
-    const dubbelAandeel = s.totaal > 0 ? dubbel.zoekwoorden / s.totaal : 0;
-    const dubbelZin = dubbel.paren > 0
-      ? ` ${getal(dubbel.paren)} zoekwoord(en) staan dubbel, als exact én als phrase in dezelfde advertentiegroep (${getal(dubbel.groepen)} groep(en), ${Math.round(dubbelAandeel * 100)}% van de actieve zoekwoorden): phrase dekt de exacte zoekopdracht al, dus het tweede zoekwoord voegt geen zoekopdracht toe en verdeelt de cijfers over twee regels. Houd per groep één van de twee (meestal phrase) en zet de exacte variant alleen apart als hij een eigen bod of advertentie krijgt.`
-      : "";
-    if (dubbel.paren > 0 && dubbelAandeel > DUBBEL_MATCH_MAX_AANDEEL) return { score: "Onvoldoende", comments: `${comments}${dubbelZin}`, confidence: "high" };
-    if (dubbel.paren > 0) return { score: "Voldoende", comments: `${comments}${dubbelZin}`, confidence: "medium" };
-    if (matchTypes >= 2) return { score: "Voldoende", comments, confidence: "medium" };
-    return { score: "Goed", comments, confidence: "medium" };
-  },
+  13: (ctx) => metBredeTermen(ctx, zoekwoordMatchOordeel(ctx)),
 
   // #14: Zoekwoorden logisch gesegmenteerd? Uit de inventaris: met alleen de zoekwoorden met verkeer werd een account met
   // ruim 30 actieve zoekwoorden per groep (Onvoldoende) "gem. 6 per groep, Goed" (review 12 december 2026). Maar met de
@@ -3017,10 +3540,16 @@ const evaluators: Record<number, Evaluator> = {
     const zelden = zeldenVertoond(inv14.filter((k) => !paar14(k)));
     const zeldenInPaar = zeldenAlle - zelden;
     const zeldenAandeel = inv14.length > 0 ? zelden / inv14.length : 0;
-    const paarZin = zeldenInPaar > 0 ? ` Nog ${getal(zeldenInPaar)} zoekwoord(en) op "zelden vertoond" staan dubbel als exact en phrase in dezelfde groep: die vallen onder #13.` : "";
-    const o: Oordeel = zelden > 0
-      ? { ...o0, score: zeldenAandeel > ZELDEN_MAX_AANDEEL && o0.score !== "Niet beoordeeld" ? "Onvoldoende" : o0.score === "Goed" ? "Voldoende" : o0.score, comments: `${o0.comments.replace(/ Goede segmentatie\.$/, "")} ${getal(zelden)} van de ${getal(inv14.length)} actieve zoekwoorden (${Math.round(zeldenAandeel * 100)}%) staan bij Google op "zelden vertoond" (weinig zoekvolume): ze leveren nauwelijks vertoningen en maken de groepen onoverzichtelijk. Verwijder ze, of vervang ze door een bredere variant als het onderwerp wel telt.${paarZin}` }
-      : zeldenInPaar > 0 ? { ...o0, comments: `${o0.comments}${paarZin}` } : o0;
+    // Eerst het TOTAAL (jury 18 december 2026: "1% zelden vertoond" terwijl bijna twee derde van de zoekwoorden die status had;
+    // de rest stond in exact/phrase-paren en werd alleen als bijzin genoemd). Het oordeel telt de paren niet nog eens (#13).
+    const pctVan = (x: number) => (inv14.length > 0 ? Math.round((x / inv14.length) * 100) : 0);
+    const totaalZin = ` ${getal(zeldenAlle)} van de ${getal(inv14.length)} actieve zoekwoorden (${pctVan(zeldenAlle)}%) staan bij Google op "zelden vertoond" (weinig zoekvolume): ze leveren nauwelijks vertoningen en maken de groepen onoverzichtelijk.`;
+    const splitsZin = zeldenInPaar > 0
+      ? ` Daarvan staan er ${getal(zeldenInPaar)} dubbel als exact én phrase in dezelfde groep: die vallen onder #13 en tellen hier niet mee voor het oordeel; ${zelden > 0 ? `${getal(zelden)} (${pctVan(zelden)}%) staan los: verwijder die, of vervang ze door een bredere variant als het onderwerp wel telt.` : "los staat er geen."}`
+      : " Verwijder ze, of vervang ze door een bredere variant als het onderwerp wel telt.";
+    const o: Oordeel = zeldenAlle > 0
+      ? { ...o0, score: zelden > 0 && zeldenAandeel > ZELDEN_MAX_AANDEEL && o0.score !== "Niet beoordeeld" ? "Onvoldoende" : zelden > 0 && o0.score === "Goed" ? "Voldoende" : o0.score, comments: `${o0.comments.replace(/ Goede segmentatie\.$/, "")}${totaalZin}${splitsZin}` }
+      : o0;
     // Kansen (verbeterplan punt 10): een groep die te breed is en een groot deel van de kosten draagt, en een zoekcampagne
     // die op de homepage landt.
     const breed = bredeGroepen(ctx);
@@ -3141,7 +3670,7 @@ const evaluators: Record<number, Evaluator> = {
     const pinZin = !q.assetsGelezen
       ? " Of koppen zijn vastgepind, is voor dit venster niet gelezen."
       : q.metPin > 0
-        ? ` ${getal(q.metPin)} van de ${getal(q.rsas)} RSA's met vertoningen hebben vastgepinde koppen${q.zwaarGepind > 0 ? `, ${getal(q.zwaarGepind)} met de helft of meer van de koppen vast: daar kan Google nauwelijks combinaties testen` : ""}.`
+        ? ` ${getal(q.metPin)} van de ${getal(q.rsas)} RSA's met vertoningen hebben vastgepinde koppen${q.alleenPositie1 === q.metPin ? `, ${q.metPin === 1 ? "alleen" : "allemaal alleen"} op positie 1 (merk of hoofdboodschap vast; dat is gangbaar)` : q.alleenPositie1 > 0 ? ` (${getal(q.alleenPositie1)} daarvan alleen op positie 1: gangbaar)` : ""}${q.zwaarGepind > 0 ? `; ${getal(q.zwaarGepind)} met de helft of meer van hun koppen vast (geteld tegen alle koppen in de advertentie): daar kan Google nauwelijks combinaties testen` : `; geen enkele met de helft of meer van zijn koppen vast`}.`
         : ` Geen vastgepinde koppen in de ${getal(q.rsas)} RSA's met vertoningen.`;
     const vast = " Google levert geen prestatielabel per kop meer; de extensies (sitelinks, bel- en promotie-assets) worden niet gesynchroniseerd en zijn niet beoordeeld: kijk ze na in Google Ads.";
     const sterkteGemeten = ctx.rsaSterkte != null && q.dekking >= RSA_STERKTE_MIN_DEKKING;
@@ -3192,12 +3721,17 @@ const evaluators: Record<number, Evaluator> = {
       ...groot.slice(0, 4).map((p) => `${p.campagne}${nuAan.size > 0 && !nuAan.has(p.campagne) ? " (niet meer aan)" : ""}: ${Math.round(p.aandeel * 100)}% merk (ROAS ${roasOf(p.merkWaarde, p.merkKosten)} met merk, ${roasOf(p.waarde - p.merkWaarde, p.kosten - p.merkKosten)} zonder)`),
       ...(kleintjes.length > 0 ? [`${kleintjes.length} kleine campagne(s) samen ${bedrag(ctx, kleintjes.reduce((t, p) => t + p.kosten, 0))}, te weinig voor een ROAS`] : []),
     ].join("; ");
-    const kop = `PMax-zoektermen in ${ctx.venster.kort}: ${bedrag(ctx, m.merkKosten)} van ${bedrag(ctx, m.kosten)} (${Math.round(aandeel * 100)}%) op de eigen merknaam (${m.merken.map((x) => `'${x}'`).join(", ")}), ROAS ${roasOf(m.merkWaarde, m.merkKosten)} op merk tegen ${roasOf(m.waarde - m.merkWaarde, m.kosten - m.merkKosten)} zonder merk. Per campagne: ${perCampagne}.${dekking}${m.beschrijvend.length > 0 ? ` ${m.beschrijvend.map((x) => `'${x}'`).join(", ")} is ook een gewone omschrijving (in de zoektermen staat het vooral achter andere woorden, zoals een categorie): alleen de zoektermen die het domein noemen, tellen als merk.` : ""}`;
+    const variantZin = m.varianten.length > 0 ? `, met de spelvariant${m.varianten.length === 1 ? "" : "en"} ${namenLijst(m.varianten.map((x) => `'${x}'`), 3)} gevolgd door een productsoort uit de eigen feed` : "";
+    const kop = `PMax-zoektermen in ${ctx.venster.kort}: ${bedrag(ctx, m.merkKosten)} van ${bedrag(ctx, m.kosten)} (${Math.round(aandeel * 100)}%) op de eigen merknaam (${m.merken.map((x) => `'${x}'`).join(", ")}${variantZin}), ROAS ${roasOf(m.merkWaarde, m.merkKosten)} op merk tegen ${roasOf(m.waarde - m.merkWaarde, m.kosten - m.merkKosten)} zonder merk. Per campagne: ${perCampagne}.${dekking}${m.beschrijvend.length > 0 ? ` ${m.beschrijvend.map((x) => `'${x}'`).join(", ")} is ook een gewone omschrijving (in de zoektermen staat het vooral achter andere woorden, zoals een categorie): alleen de zoektermen die het domein noemen, tellen als merk.` : ""}`;
+    const u = pmaxUitsluitingStand(ctx, m.merken);
     if (zwaar.length > 0) {
-      return { score: "Onvoldoende", comments: `${kop} In ${namenLijst(zwaar.map((p) => p.campagne), 3)} gaat ${zwaar.length === 1 ? "minstens" : "telkens minstens"} ${Math.round(MERK_PMAX_MAX_AANDEEL * 100)}% van de zoektermkosten naar de eigen merknaam: dan rekent PMax zich rijk met klanten die het merk al kennen, en is de ROAS zonder merk de echte maat voor opschalen. Sluit de merknaam uit in PMax (merkuitsluiting via een merkenlijst in de campagne-instellingen) en vang het merkverkeer met een eigen merkcampagne in Search.${zoekZin}`, confidence: "high" };
+      const advies = u && u.merk > 0
+        ? `Er staan op PMax al ${getal(u.merk)} uitsluiting(en) met de merknaam, en toch komt het merkverkeer erdoor (een andere schrijfwijze, een spelvariant of een ander matchtype): vul die aan met de varianten hierboven, of gebruik een merkuitsluiting via een merkenlijst in de campagne-instellingen, en vang het merkverkeer met een eigen merkcampagne in Search.`
+        : "Sluit de merknaam uit in PMax (merkuitsluiting via een merkenlijst in de campagne-instellingen) en vang het merkverkeer met een eigen merkcampagne in Search.";
+      return { score: "Onvoldoende", comments: `${kop}${u ? ` ${u.tekst}` : ""} In ${namenLijst(zwaar.map((p) => p.campagne), 3)} gaat ${zwaar.length === 1 ? "minstens" : "telkens minstens"} ${Math.round(MERK_PMAX_MAX_AANDEEL * 100)}% van de zoektermkosten naar de eigen merknaam: dan rekent PMax zich rijk met klanten die het merk al kennen, en is de ROAS zonder merk de echte maat voor opschalen. ${advies}${zoekZin}`, confidence: "high" };
     }
-    if (aandeel >= MERK_PMAX_KLEIN_AANDEEL) return { score: "Voldoende", comments: `${kop} Een deel van PMax draait op de eigen merknaam: houd het bij, en sluit het merk uit als het aandeel groeit.${zoekZin}`, confidence: "medium" };
-    return { score: "Goed", comments: `${kop} Het merkverkeer is een klein deel van PMax.${zoekZin}`, confidence: "medium" };
+    if (aandeel >= MERK_PMAX_KLEIN_AANDEEL) return { score: "Voldoende", comments: `${kop}${u ? ` ${u.tekst}` : ""} Een deel van PMax draait op de eigen merknaam: houd het bij, en sluit het merk uit als het aandeel groeit.${zoekZin}`, confidence: "medium" };
+    return { score: "Goed", comments: `${kop}${u ? ` ${u.tekst}` : ""} Het merkverkeer is een klein deel van PMax.${zoekZin}`, confidence: "medium" };
   },
 
   // #24: Audience signals. Worden niet gesynchroniseerd; met PMax handmatig, zonder PMax n.v.t.
@@ -3251,20 +3785,7 @@ const evaluators: Record<number, Evaluator> = {
   },
 
   // #27: Shopping + PMAX kannibalisatie?
-  27: (ctx) => {
-    const shopping = ctx.campaigns.filter((c) => c.campaign_type === "SHOPPING");
-    const pmax = ctx.campaigns.filter((c) => c.campaign_type === "PERFORMANCE_MAX");
-    if (shopping.length === 0 && pmax.length === 0) return { score: "Niet van toepassing", comments: "Geen Shopping of PMax campagnes in dit account.", confidence: "high" };
-    // Overlap in producten tussen elk paar campagnes (verbeterplan punt 9, jury 17 december 2026: twee PMax-campagnes met
-    // grotendeels dezelfde producten en een ander doel kregen "Goed").
-    const overlap = overlapZin(ctx, [...shopping, ...pmax]);
-    if (shopping.length > 0 && pmax.length > 0) return { score: "Voldoende", comments: `Beide actief: ${shopping.length} Shopping + ${pmax.length} PMax.${overlap ? overlap.tekst : " Controleer op kannibalisatie."}`, confidence: "medium" };
-    if (pmax.length > 0) {
-      if (overlap?.groot) return { score: "Voldoende", comments: `${pmax.length} PMax campagne(s) actief, geen Standard Shopping.${overlap.tekst}`, confidence: "medium" };
-      return { score: "Goed", comments: `${pmax.length} PMax campagne(s) actief, geen Standard Shopping.${overlap ? overlap.tekst : ""}`, confidence: "medium" };
-    }
-    return pmaxVoorwaarden(ctx, shopping);
-  },
+  27: (ctx) => metSearchPmaxOverlap(ctx, kannibalisatieOordeel(ctx)),
 
   // #30: Shopping negatives? Alleen de Shopping-zoektermen; was een kopie van #18 over beide.
   30: (ctx) => zoektermOordeel(ctx, "SHOPPING"),
@@ -3399,6 +3920,7 @@ const evaluators: Record<number, Evaluator> = {
     // overlap en merk telden als twee signalen, voor feiten die #27 en #23 al beoordelen).
     const licht: string[] = [];
     let enkeleProef: CampagneLoop | null = null;
+    let kans40: Oordeel["kans"] | null = null;
     // Starts, stops, herstarts en korte proeven over de twaalf maanden tot en met het venster.
     const maand = ctx.venster.maand;
     const hist = ctx.campagneHistorie ?? [];
@@ -3407,13 +3929,30 @@ const evaluators: Record<number, Evaluator> = {
       const lopen = campagneLopen(hist);
       const gestart = lopen.filter((l) => l.eerste > begin);
       const gestopt = lopen.filter((l) => l.laatste < maand);
-      const her = herstarts(lopen, begin, maand);
+      const her = herstarts(lopen, begin, maand, feedMerkenVan(ctx));
       const inHer = new Set(her.flatMap((h) => [h.oud.naam, h.nieuw.naam]));
       const proeven = korteProeven(lopen, begin, maand, inHer);
-      delen.push(`In ${maandBereik(begin, maand)} hadden ${getal(lopen.length)} campagnes kosten: ${getal(gestart.length)} begonnen in die periode, ${getal(gestopt.length)} hadden in ${ctx.venster.kort} geen kosten meer.`);
+      // "Begonnen" alleen op de startdatum (jury 18 december 2026: campagnes van jaren geleden die weer kosten kregen, telden
+      // als nieuw). Zonder bekende startdatum: begonnen, met die kanttekening.
+      const startVan = new Map([...(ctx.nietMeerIngeschakeld ?? []), ...ctx.campaigns].map((c) => [c.campaign_name, String(c.start_date_time ?? "").slice(0, 10)]));
+      const herop = gestart.filter((l) => { const d = startVan.get(l.naam); return !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && d < begin; });
+      const nieuw = gestart.length - herop.length;
+      const startZin = herop.length > 0
+        ? `${getal(gestart.length)} kregen in die periode voor het eerst kosten: ${getal(nieuw)} nieuw, ${getal(herop.length)} heropgestart (eerder aangemaakt: ${namenLijst(herop.map((l) => `${l.naam}, start ${startVan.get(l.naam)!.slice(0, 4)}`), 3)})`
+        : `${getal(gestart.length)} begonnen in die periode`;
+      delen.push(`In ${maandBereik(begin, maand)} hadden ${getal(lopen.length)} campagnes kosten: ${startZin}, ${getal(gestopt.length)} hadden in ${ctx.venster.kort} geen kosten meer.`);
       if (her.length > 0) {
         signalen.push("herstart");
-        delen.push(`Opnieuw opgezet (zelfde type, bijna dezelfde naam, binnen ${HERSTART_MAX_MAANDEN} maanden): ${namenLijst(her.map((h) => `${h.oud.naam} (${bedrag(ctx, h.oud.kosten)}, laatste kosten ${maandBereik(h.oud.laatste, h.oud.laatste)}) naar ${h.nieuw.naam} (vanaf ${maandBereik(h.nieuw.eerste, h.nieuw.eerste)})`), 2)}. Een nieuwe campagne begint met een lege leerfase en zonder de historie van de oude; pas een bestaande campagne liever aan dan haar opnieuw op te zetten.`);
+        // Als keten, met de ROAS voor en na (jury 18 december 2026: een herbouw van meerdere PMax-campagnes, het grootste deel
+        // van de jaarkosten, stond als één herstart van een kleine campagne).
+        const ketens = herstartKetens(her);
+        const roas = (l: CampagneLoop) => (l.kosten > 0 && l.waarde > 0 ? `, ROAS ${formatRoas(l.waarde / l.kosten)}` : "");
+        const ketenTekst = (k: CampagneLoop[]) => k.map((l) => `${l.naam} (${maandBereik(l.eerste, l.laatste)}, ${bedrag(ctx, l.kosten)}${roas(l)})`).join(" naar ");
+        const jaar = lopen.reduce((t, l) => t + l.kosten, 0);
+        const inKeten = ketens.flat().reduce((t, l) => t + l.kosten, 0);
+        const aandeel = jaar > 0 ? inKeten / jaar : 0;
+        if (aandeel > HERSTART_ZWAAR_AANDEEL) signalen.push("herbouw", "herbouw_groot");
+        delen.push(`Opnieuw opgezet (zelfde type, bijna dezelfde naam of hetzelfde merk uit de feed, binnen ${HERSTART_MAX_MAANDEN} maanden): ${namenLijst(ketens.map(ketenTekst), 3)}. Samen ${Math.round(aandeel * 100)}% van de kosten over twaalf maanden. Een nieuwe campagne begint met een lege leerfase en zonder de historie van de oude; vergelijk het rendement voor en na, en pas een bestaande campagne liever aan dan haar opnieuw op te zetten.`);
       }
       if (proeven.length >= 2) {
         signalen.push("proeven");
@@ -3460,6 +3999,7 @@ const evaluators: Record<number, Evaluator> = {
     const acc = vensterAccount(ctx);
     if (gestoptBoven.length > 0) {
       signalen.push("gestopt_boven_account");
+      kans40 = gestoptKans(ctx, gestoptBoven);
       delen.push(`Niet meer ingeschakeld, maar in ${ctx.venster.kort} met een ROAS boven het account (${formatRoas(acc.waarde / acc.kosten)}): ${namenLijst(gestoptBoven.map((g) => `${g.naam} (${bedrag(ctx, g.kosten)}, ROAS ${formatRoas(g.roas)})`), 3)}. Kijk na of dat bewust was (seizoen, voorraad, marge); zo niet, dan blijft daar omzet liggen.`);
     }
     const comments = delen.join(" ");
@@ -3469,7 +4009,7 @@ const evaluators: Record<number, Evaluator> = {
       return { score: "Goed", comments: `${comments} Geen herstarts, productoverlap of versnippering gevonden${enkeleProef ? "; één losse proef is nog geen patroon" : ", en geen losse proeven"}.`, confidence: "medium" };
     }
     const telt = signalen.length + (licht.includes("overlap") || licht.includes("merk") ? 1 : 0);
-    return { score: telt >= 3 ? "Onvoldoende" : "Voldoende", comments, confidence: "medium" };
+    return { score: telt >= 3 ? "Onvoldoende" : "Voldoende", comments, confidence: "medium", ...(kans40 ? { kans: kans40 } : {}) };
   },
 
   // #22: PMax URL uitbreiding?
@@ -3527,8 +4067,10 @@ const evaluators: Record<number, Evaluator> = {
       const merkFeed = feedMerkEnDubbelZin(ctx.shoppingProducten ?? []);
       const comments0 = `${getal(feed.nergens)} van de ${getal(feed.totaal)} producten in Merchant Center (${pct}%) staan in geen enkele campagne (not_eligible_in_any_campaign).${oorzaak}${nergensMerkZin(ctx.shoppingProducten ?? [])} De productgroepen zelf worden niet gesynchroniseerd: kijk na welke filters of feedfouten ze buitensluiten.${feedProblemenZin(ctx.shoppingProducten ?? [])}${merkFeed.tekst}`;
       const comments = `${comments0}${merkGestoptZin(ctx)}`;
-      if (feed.nergensAandeel > 0.25) return { score: "Onvoldoende", comments, confidence: "high" };
-      if (feed.nergensAandeel > 0.1 || merkFeed.probleem) return { score: "Voldoende", comments, confidence: "medium" };
+      const kans29 = merkenKans(ctx);
+      const metKans = kans29 ? { kans: kans29 } : {};
+      if (feed.nergensAandeel > 0.25) return { score: "Onvoldoende", comments, confidence: "high", ...metKans };
+      if (feed.nergensAandeel > 0.1 || merkFeed.probleem) return { score: "Voldoende", comments, confidence: "medium", ...metKans };
       return { score: "Goed", comments, confidence: "medium" };
     }
     // Zonder feed: Niet beoordeeld, met wat de data wel zegt (een score zonder oordeel was het tot 11 december 2026).
@@ -3561,6 +4103,11 @@ const evaluators: Record<number, Evaluator> = {
     const vang = catchCampagnes(ctx.shoppingPriorities, kosten, klikken, rank);
     const basis = `Shopping prioriteiten gedifferentieerd: ${priorities.join(", ")}.`;
     if (vang.length > 0) {
+      const vn = catchVoorNa(ctx, vang.map((v) => v.naam));
+      if (vn) {
+        const lijst0 = namenLijst(vang.map((v) => `${v.naam} (${v.kosten < 10 ? bedragMetCenten(ctx, v.kosten) : bedrag(ctx, v.kosten)} in ${ctx.venster.kort}${v.cpc != null ? `, gem. CPC ${bedragMetCenten(ctx, v.cpc)}` : ""}, ${Math.round(v.rankVerlies * 100)}% verloren op rangschikking)`), 3);
+        return { score: "Voldoende", comments: `${basis} De campagne(s) op de hoogste prioriteit draaien nauwelijks mee: ${lijst0}; elk minder dan ${Math.round(CATCH_MAX_KOSTENAANDEEL * 100)}% van de Shopping-kosten. De hoogste prioriteit krijgt de zoekopdracht; verliest haar bod de veiling, dan gaat hij niet naar de lagere prioriteit. ${vn}`, confidence: "medium" };
+      }
       const lijst = namenLijst(vang.map((v) => `${v.naam} (${v.kosten < 10 ? bedragMetCenten(ctx, v.kosten) : bedrag(ctx, v.kosten)} in ${ctx.venster.kort}${v.cpc != null ? `, gem. CPC ${bedragMetCenten(ctx, v.cpc)}` : ""}, ${Math.round(v.rankVerlies * 100)}% van het vertoningsaandeel verloren op rangschikking)`), 3);
       return { score: "Voldoende", comments: `${basis} Maar de campagne(s) op de hoogste prioriteit draaien nauwelijks mee: ${lijst}; elk minder dan ${Math.round(CATCH_MAX_KOSTENAANDEEL * 100)}% van de Shopping-kosten en meer dan ${Math.round(CATCH_MIN_RANKVERLIES * 100)}% verloren op rangschikking. De hoogste prioriteit krijgt de zoekopdracht; verliest haar bod de veiling, dan gaat hij niet naar de lagere prioriteit. Zo houdt deze opzet vooral verkeer tegen. Vraag na of dat de bedoeling is (generieke zoekopdrachten bewust goedkoop houden); zo niet, verhoog het bod of zet deze producten op een lagere prioriteit.`, confidence: "medium" };
     }
@@ -3575,6 +4122,7 @@ const evaluators: Record<number, Evaluator> = {
     const na = `${gestoptZin(ctx, remarketing)}${naVensterZin(ctx, erna)}`;
     // Uit de doelgroepdata (review 12 december 2026): welke lijsten, met welk budget en welke conversies.
     const lijsten = doelgroepLijsten(ctx, remarketing.map((c) => c.campaign_name));
+    const aanbod = aanbodVan(ctx);
     if (lijsten) {
       const p = remarketingPrestatie(ctx, remarketing);
       const top = lijsten.lijsten.slice(0, 4).map((l) => `${l.naam} (${bedrag(ctx, l.kosten)}, ${eenDecimaal(l.conversies)} conv.)`).join(", ");
@@ -3606,7 +4154,16 @@ const evaluators: Record<number, Evaluator> = {
       const adviesAlgemeen = `${allesGestopt ? " Die campagne(s) staan niet meer aan; neem het mee in de remarketing die nu draait of komt: verdeel" : " Verdeel"} het budget op intentie en tijd: bijvoorbeeld productbekijkers en winkelwagenverlaters van de laatste 30 dagen apart, met een eigen bod en boodschap, en alle bezoekers hoogstens als vangnet.`;
       // Onder de dekkingsdrempel geen oordeel (jury 17 december 2026: een conclusie op 38%; review 17 december 2026, punt 2):
       // de rest van de kosten zit op doelgroepen die de tabel niet toont. Wat de namen laten zien, staat wel in de tekst.
-      if (dekking == null || dekking < DOELGROEP_MIN_DEKKING) return { score: "Niet beoordeeld", comments: `${comments} ${dekking == null ? "De kosten van de campagnes zelf zijn niet bekend" : `Onder ${Math.round(DOELGROEP_MIN_DEKKING * 100)}% dekking`}: geen oordeel over de segmentatie.`, confidence: "low" };
+      if (dekking == null || dekking < DOELGROEP_MIN_DEKKING) {
+        // Onder de dekking geen oordeel op de kosten per lijst, wel op het AANBOD (jury 18 december 2026: tientallen lijsten in het
+        // account, waaronder winkelwagen-, productbekijker- en klantlijsten, en #35 stond op "Niet beoordeeld").
+        const dekkingNiet = `${dekking == null ? "De kosten van de campagnes zelf zijn niet bekend" : `Onder ${Math.round(DOELGROEP_MIN_DEKKING * 100)}% dekking`}: geen oordeel op de kosten per lijst.`;
+        if (!aanbod) return { score: "Niet beoordeeld", comments: `${comments} ${dekkingNiet.replace("geen oordeel op de kosten per lijst", "geen oordeel over de segmentatie")}`, confidence: "low" };
+        const gerichtAandeel = lijsten.kosten > 0 ? som(gericht) / lijsten.kosten : 0;
+        if (aanbod.gericht.length === 0 && aanbod.klanten.length === 0) return { score: "Onvoldoende", comments: `${comments} ${dekkingNiet}${aanbod.tekst} Er is geen bruikbare lijst op intentie, tijd of klant: maak die aan (productbekijkers, winkelwagenverlaters, kopers) en zet ze apart in.`, confidence: "medium" };
+        if (gerichtAandeel < LIJST_GERICHT_MIN_AANDEEL) return { score: "Voldoende", comments: `${comments} ${dekkingNiet}${aanbod.tekst} De lijsten op intentie en klant staan klaar, maar kregen ${Math.round(gerichtAandeel * 100)}% van de lijstkosten: zet ze apart in, met een eigen bod en boodschap, en alle bezoekers hoogstens als vangnet.`, confidence: "medium" };
+        return { score: "Voldoende", comments: `${comments} ${dekkingNiet}${aanbod.tekst}`, confidence: "low" };
+      }
       if (opAlgemeen && lijsten.lijsten.length > 0) return { score: "Onvoldoende", comments: `${comments}${adviesAlgemeen}`, confidence: "medium" };
       if (lijsten.lijsten.length === 1) return { score: "Onvoldoende", comments: `${comments} Eén lijst is geen segmentatie.`, confidence: "medium" };
       if (lijsten.conversies === 0 || p.conversies === 0) return { score: "Voldoende", comments: `${comments} Geen enkele lijst levert conversies op: de segmentatie verdient zich niet terug.`, confidence: "medium" };
@@ -3614,6 +4171,12 @@ const evaluators: Record<number, Evaluator> = {
       return { score: "Voldoende", comments, confidence: "medium" };
     }
     if (remarketing.length === 0) return { score: "Niet beoordeeld", comments: `Geen remarketingcampagne die in ${ctx.venster.kort} al bestond.${na}`, confidence: "low" };
+    // Zonder doelgroepdata, maar met het aanbod aan lijsten: daarop (jury 18 december 2026).
+    if (aanbod) {
+      const basis = `${remarketing.length} remarketingcampagne(s) (${namenLijst(remarketing.map((c) => c.campaign_name), 3)}); welke lijst welk budget kreeg, staat niet in de data.`;
+      if (aanbod.gericht.length === 0 && aanbod.klanten.length === 0) return { score: "Onvoldoende", comments: `${basis}${aanbod.tekst} Er is geen bruikbare lijst op intentie, tijd of klant: maak die aan (productbekijkers, winkelwagenverlaters, kopers).${na}`, confidence: "medium" };
+      return { score: "Voldoende", comments: `${basis}${aanbod.tekst} Kijk na of die lijsten apart worden ingezet, met een eigen bod en boodschap.${na}`, confidence: "low" };
+    }
     // Zonder doelgroepdata: het aantal campagnes als (zwak) teken van segmentatie.
     if (remarketing.length >= 3) return { score: "Goed", comments: `${remarketing.length} remarketing campagnes: ${remarketing.map((c) => c.campaign_name).slice(0, 4).join(", ")}. Goede segmentatie.${na}`, confidence: "medium" };
     if (remarketing.length === 2) return { score: "Voldoende", comments: `${remarketing.length} remarketing campagnes. Overweeg verdere segmentatie (bijv. op basis van tijd/intentie).${na}`, confidence: "medium" };
@@ -3740,7 +4303,11 @@ const evaluators: Record<number, Evaluator> = {
     const acc = vensterAccount(ctx);
     const accCpa = safeDiv(acc.kosten, acc.conversies);
     const score: AuditScore = conv === 0 && accCpa != null && kosten >= accCpa ? "Onvoldoende" : "Voldoende";
-    return { score, comments: `${bronZin}${nuZin} ${getal(r.rommel.length)} van de ${getal(r.plaatsingen)} domeinen en apps met kosten in ${r.bereik} lijken op rommel (${soorten.join(", ")}): samen ${bedrag(ctx, kosten)} en ${eenDecimaal(conv)} conversies, waaronder ${r.rommel.slice(0, 5).map((x) => `${x.naam} (${bedrag(ctx, x.kosten)})`).join(", ")}. Zet deze patronen op een uitsluitingslijst op accountniveau (apps via de categorie mobiele apps, de domeinen los) en kijk in Accountinstellingen > Contentgeschiktheid welke categorieën uit staan; die instelling zelf wordt niet gesynchroniseerd.`, confidence: "medium" };
+    // Het bedrag voor de top 5 (jury 18 december 2026: de rommelplaatsingen stonden er niet als geld): de kosten van de
+    // rommelplaatsingen ZONDER conversie, over de drie maanden van de plaatsingsdata.
+    const nulKosten = r.rommel.filter((x) => x.conversies === 0).reduce((t, x) => t + x.kosten, 0);
+    const geld42 = nulKosten > 0 ? { geld: { bedrag: nulKosten, actie: `Rommelplaatsingen uitsluiten op accountniveau (${bedrag(ctx, nulKosten)} kosten zonder conversie in ${r.bereik}, ${soorten.join(", ")})` } } : {};
+    return { ...geld42, score, comments: `${bronZin}${nuZin} ${getal(r.rommel.length)} van de ${getal(r.plaatsingen)} domeinen en apps met kosten in ${r.bereik} lijken op rommel (${soorten.join(", ")}): samen ${bedrag(ctx, kosten)} en ${eenDecimaal(conv)} conversies, waaronder ${r.rommel.slice(0, 5).map((x) => `${x.naam} (${bedrag(ctx, x.kosten)})`).join(", ")}. Zet deze patronen op een uitsluitingslijst op accountniveau (apps via de categorie mobiele apps, de domeinen los) en kijk in Accountinstellingen > Contentgeschiktheid welke categorieën uit staan; die instelling zelf wordt niet gesynchroniseerd.`, confidence: "medium" };
   },
 
   // #43: Locatie targeting correct? Met de regio's zonder conversie erbij (jury 17 december 2026).
@@ -4052,6 +4619,25 @@ const ALGEMENE_LIJST_MAX_AANDEEL = 0.8;
  */
 function isAlgemeneLijst(naam: string): boolean {
   return /\ball (website )?(visitors|users)\b|\balle (website)?bezoekers\b|\balle gebruikers\b/i.test(naam.trim());
+}
+
+/** #35: onder dit deel van de lijstkosten op lijsten op intentie of tijd worden de klaarstaande lijsten niet ingezet. */
+const LIJST_GERICHT_MIN_AANDEEL = 0.2;
+
+/** #35: het aanbod aan doelgroeplijsten (ads_user_lists) als tekst. null zonder gelezen lijsten. */
+function aanbodVan(ctx: AccountContext): (LijstAanbod & { tekst: string }) | null {
+  if (!ctx.gebruikersLijsten || ctx.gebruikersLijsten.length === 0) return null;
+  const a = lijstAanbod(ctx.gebruikersLijsten);
+  const lijst = (ls: LijstAanbod["gericht"]) => namenLijst(ls.map((l) => `${l.naam} (~${getal(l.leden)})`), 3);
+  const delen = [
+    a.gericht.length > 0 ? `${getal(a.gericht.length)} op intentie of tijd: ${lijst(a.gericht)}` : "geen op intentie of tijd",
+    a.klanten.length > 0 ? `${getal(a.klanten.length)} met klanten of kopers: ${lijst(a.klanten)}` : null,
+    a.algemeen.length > 0 ? `${getal(a.algemeen.length)} algemeen: ${lijst(a.algemeen)}` : null,
+  ].filter(Boolean);
+  const leeg = a.leegWinkel.length > 0
+    ? ` Leeg: ${namenLijst(a.leegWinkel.map((n) => `'${n}'`), 3)}. Lijsten op winkelgedrag zonder leden wijzen vaak op e-commercegebeurtenissen (bekeken product, winkelwagen, aankoop) die de site niet naar Google Ads stuurt.`
+    : "";
+  return { ...a, tekst: ` Bruikbare doelgroeplijsten in het account (leden op Display, ~): ${delen.join("; ")}.${leeg}` };
 }
 
 /** Een lijst waarvan de naam niet in de data staat (doelgroepLijsten noemt hem "lijst zonder naam (type ...)"). Puur. */
@@ -4779,9 +5365,12 @@ function evaluateProductPerformance(ctx: AccountContext, type: "SHOPPING" | "PER
   // De CPA van het type uit de campagnecijfers, dezelfde als bij #18 en #30 (review 12 december 2026: #30 en #33 noemden twee
   // verschillende bedragen "de CPA van het type"). Zonder campagnecijfers die binnen de productcijfers, en dan heet hij zo.
   const totalConv = producten.reduce((s, p) => s + p.conversions, 0);
-  const uitCampagnes = cpaVanType(ctx, type);
+  // Tellen micro-acties mee in de kolom, dan is de CPA van het type een kost per winkelwagen of paginabezoek (jury 18 december
+  // 2026: een drempel van 3x de kost per winkelwagen, terwijl de kost per aankoop bijna drie keer zo hoog lag). Dan de kosten per AANKOOP.
+  const perAankoop = aankoopCpaVanType(ctx, type);
+  const uitCampagnes = perAankoop ?? cpaVanType(ctx, type);
   const cpaType = uitCampagnes ?? safeDiv(totalCost, totalConv);
-  const cpaNaam = uitCampagnes != null ? "de CPA van het type" : "de CPA binnen de productcijfers";
+  const cpaNaam = perAankoop != null ? "de kosten per aankoop van het type (micro-acties niet meegeteld)" : uitCampagnes != null ? "de CPA van het type" : "de CPA binnen de productcijfers";
   const metBewijs = zeroConv.filter((p) => bewijsZonderOpbrengst({ kosten: p.cost, conversies: 0, referentieCpa: cpaType }, DREMPELS.bewijsMaxKans).oordeel === "bewijs");
   const bewijsKosten = metBewijs.reduce((s, p) => s + p.cost, 0);
   const drempel = cpaType != null ? cpaType * -Math.log(DREMPELS.bewijsMaxKans) : null;
@@ -4804,7 +5393,8 @@ const EXTRA_BRONNEN: Record<number, readonly BronSleutel[]> = {
   30: ["campagneMaand"],
   33: ["campagneMaand"],
   34: ["campagneHistorie", "doelgroepen"],
-  35: ["doelgroepen", "campagneMaand"],
+  35: ["doelgroepen", "campagneMaand", "doelgroeplijsten"],
+  23: ["uitsluitingen"],
   40: ["campagneHistorie"],
   43: ["locatietargeting", "geo"],
   44: ["shoppingProducten", "producten", "conversiePerActie"],
@@ -4891,6 +5481,8 @@ function evaluateRow(row: TemplateRow, ctx: AccountContext): AuditRowResult {
       ...(bronFout ? { bronFout } : {}),
       ...(!bronFout && result.geld && result.geld.bedrag > 0 && (result.score === "Onvoldoende" || result.score === "Voldoende")
         ? { geldwaarde: Math.round(result.geld.bedrag), actie: result.geld.actie } : {}),
+      ...(!bronFout && result.kans && result.kans.hoog > 0 && result.score !== "Niet beoordeeld" && result.score !== "Niet van toepassing"
+        ? { kans: { laag: Math.round(result.kans.laag), hoog: Math.round(result.kans.hoog), actie: result.kans.actie } } : {}),
     };
   }
 
