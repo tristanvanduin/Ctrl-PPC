@@ -76,6 +76,14 @@ const KLAARGEZET = {
     migratie: "scripts/migrations/143_uitsluitingen_compact.sql",
     reden: "Alleen geschreven als ads_negative_list_links bestaat (zelfde migratie); anders de oude tabel. Getest in lib/sync/__uitsluitingen_opslag_test.ts.",
   },
+  analyse_wachtrij: {
+    migratie: "scripts/migrations/145_analyse_wachtrij.sql",
+    reden: "Zonder tabel (of zonder ANALYSE_WACHTRIJ) draait trigger-sops het oude pad met limit 1 en antwoordt de werker 204 (lib/scheduler/wachtrij-db.ts, beschikbaarheid); getest in lib/scheduler/__wachtrij_db_test.ts en scripts/proef-145.",
+  },
+  analyse_capaciteit: {
+    migratie: "scripts/migrations/145_analyse_wachtrij.sql",
+    reden: "Zelfde migratie als analyse_wachtrij; zonder tabel geeft Beheer (analyse-wachtrij) 'niet beschikbaar' en claimt niemand. Getest in lib/scheduler/__wachtrij_db_test.ts.",
+  },
   meta_verwijderbevestigingen: {
     migratie: "scripts/migrations/112_meta_app_gebruikers.sql",
     reden: "Zonder tabel geeft de verwijderroute geen bevestigingscode (503) en de statuspagina geen 'afgerond'; getest in lib/meta/__gegevensverwijdering_test.ts.",
