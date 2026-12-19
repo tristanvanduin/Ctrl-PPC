@@ -1078,7 +1078,9 @@ export function wijzigingsfeiten(rijen: readonly Rij[], valuta: string | null = 
     const k = `${datum}|${campagne ?? ""}|${soort}`;
     // Review 17 december 2026, punt 1: een budget- of statuswijziging gaat voor bij de plekken op het blad (WIJZIGINGSFEITEN_MAX). Op een echt account
     // vulden de nieuwste instellingswijzigingen (automatisering, locatieoptie) alle plekken en viel elke budgetstap eruit.
-    const voorrang = resource === "CAMPAIGN_BUDGET" || !!statusNaar;
+    // Jury maandrun 18 december 2026, punt 9: ook een doel- of strategiewijziging (een lagere Doel-ROAS) gaat voor; met
+    // tien budgetstappen viel hij anders weg uit D7.
+    const voorrang = resource === "CAMPAIGN_BUDGET" || !!statusNaar || /^biedstrategie\b/.test(soort);
     const g = groepen.get(k) ?? { datum, campagne, soort, aantal: 0, auto, statusNaar, voorrang };
     g.aantal += 1; g.auto = g.auto || auto; g.statusNaar = g.statusNaar ?? statusNaar;
     groepen.set(k, g);
@@ -1167,7 +1169,9 @@ export function diagnoseWijzigingen(blad: FeitenBlad, rijen: readonly Rij[] | nu
   // nieuwe budgetten, dan de nieuwste andere; hoogstens tien, minstens zes als er zoveel zijn, in datumvolgorde. Met
   // alleen de zes nieuwste stond er op een echt account geen enkel budgetbedrag in D10.
   const inToelichting = (() => {
-    const rang = (w: Wijzigingsfeit) => (/^budget /.test(w.soort) ? 0 : w.statusNaar ? 1 : w.voorrang ? 2 : 3);
+    // Jury maandrun 18 december 2026, punt 9: een status- of doelwijziging is zeldzaam en stuurt de evaluatie; die gaan
+    // vóór de n-de budgetstap (anders viel een doelverlaging weg achter tien budgetstappen). Daarna de budgetten.
+    const rang = (w: Wijzigingsfeit) => (w.statusNaar || /^biedstrategie\b/.test(w.soort) ? 0 : /^budget /.test(w.soort) ? 1 : w.voorrang ? 2 : 3);
     const voor = wijzigingen.filter((w) => rang(w) < 3).length;
     const kies = new Set([...wijzigingen].sort((a, b) => rang(a) - rang(b)).slice(0, Math.max(6, Math.min(TOELICHTING_WIJZIGINGEN_MAX, voor))));
     return wijzigingen.filter((w) => kies.has(w));

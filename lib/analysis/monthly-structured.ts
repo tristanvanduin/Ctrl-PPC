@@ -5236,9 +5236,14 @@ export function stappenVoorOudeOpbouw(
       : st.actions.map((a) => ({ ...a, actie: zonderIdVooraan(a.actie) }));
     return { ...st, actions: acties };
   });
+  // Jury 18 december, punt 9: een actie waarvan de actiepoort een deel als evaluatiepunt afsplitste, staat hier met de rest.
+  const deel = (a: ParsedStepOutput["actions"][number]) => {
+    const p = opties.keurActie?.({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact });
+    return p?.handeling ? { ...a, actie: p.handeling, campagne: p.campagne ?? a.campagne } : a;
+  };
   return stappen.map((st) => ({
     ...st,
-    actions: st.actions.filter((a) => door(a) && !(st.stepNumber !== 13 && gekozenTeksten.has(a.actie))),
+    actions: st.actions.filter((a) => door(a) && !(st.stepNumber !== 13 && gekozenTeksten.has(a.actie))).map(deel),
   }));
 }
 

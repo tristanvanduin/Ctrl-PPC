@@ -102,14 +102,16 @@ check("7A en 7B tellen niet dubbel", !/\[\.\.\.steps, \.\.\.machineSteps\]\.redu
 console.log("\nFeitenblad en cijferpoort (blok B1)");
 check("het feitenblad wordt per run gebouwd, met de valuta", /const feitenblad = bouwFeitenblad\(\{\s*focusMaand: analysisMonth,\s*valuta,/.test(src));
 check("de stappen krijgen hun deel van het blad in het bericht", /const stapBericht = `\$\{message\}\$\{feitenbladVoorStap\(stepNumber\)\}/.test(src));
-check("ook de herstelronde krijgt het blad", (src.match(/`\$\{message\}\$\{feitenbladVoorStap\(stepNumber\)\}`/g) ?? []).length === 2);
+// Twee keer in de herstelronde, en sinds 18 december één keer als bron van de cijferpoort (de eigen data van de stap).
+check("ook de herstelronde krijgt het blad", (src.match(/Repair\w*UserMessage\(`\$\{message\}\$\{feitenbladVoorStap\(stepNumber\)\}`/g) ?? []).length === 2);
 check("7A, 7B en stap 13 krijgen het blad", (src.match(/\$\{feitenbladVoorStap\(7\)\}/g) ?? []).length >= 3 && /\$\{feitenbladVoorStap\(13\)\}`,/.test(src));
 check("verwijzingen ingevuld voor het parsen (stap, herstel, 7A, 7B, 7-herstel, 13)", (src.match(/metFeiten\(await runStep\(\{/g) ?? []).length === 6, String((src.match(/metFeiten\(await runStep\(\{/g) ?? []).length));
 check("en in de checkpoints", (src.match(/\.output = vulVerwijzingenInUitvoer\(/g) ?? []).length === 2);
 check("de cijferpoort op elke modelstap: de gewone stappen, de samengevoegde 7 en de synthese",
-  /parsed = doorCijferpoort\(parsed\);\s*step = \{ \.\.\.step, output: stapAlsUitvoer\(parsed\) \};/.test(src)
-  && /mergedParsed = doorCijferpoort\(mergedParsed\);\s*const mergedStepOutput/.test(src)
-  && /const parsedConclusion = doorCijferpoort\(conclusieOngetoetst\);/.test(src));
+  // Sinds 18 december met de eigen data van de stap als bron (jury maandrun 18 december 2026, punt 8).
+  /parsed = doorCijferpoort\(parsed, [^;]+\);\s*step = \{ \.\.\.step, output: stapAlsUitvoer\(parsed\) \};/.test(src)
+  && /mergedParsed = doorCijferpoort\(mergedParsed, [^;]+\);\s*const mergedStepOutput/.test(src)
+  && /const parsedConclusion = doorCijferpoort\(conclusieOngetoetst, [^;]+\);/.test(src));
 check("de synthese gaat getoetst de eindlaag in (conclusionText)", /conclusionText: parsedConclusion\.narrative/.test(src));
 check("de kern: niet te redden gaat als rapportfout naar AC-21 (niet leveren)", /const kernOordeel = beoordeelKern\(/.test(src) && /kernOordeel\.teRedden \? \[\] : \[`Cijferpoort: de kern is niet te redden/.test(src));
 check("het poortrapport staat in de kwaliteitspoort", /cijferpoort: cijferpoortSamenvatting\(cijferpoortRapporten, kernOordeel\)/.test(src));
@@ -139,7 +141,7 @@ check("C-d: de klantfeiten worden geladen en gaan op het feitenblad", /const kla
 check("C-d: de actiepoort krijgt overal de afspraken met de klant", (src.match(/keurActie\([^)]*afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent \}\)/g) ?? []).length === 4
   && /const afsprakenVoorPoort = diagnoses\.flatMap\(\(d\) => d\.afspraken \?\? \[\]\);/.test(src));
 check("C-d: een doel van de klant in de klantfeiten telt als ingesteld doel", /\|\| klantfeitenRes\.feiten\.some\(\(f\) => f\.waarde\.soort === "doel"\)/.test(src));
-check("C9/C10: het format krijgt de vaste vragen en de geweigerde verboden acties", /vasteVragen: diagnoseUitslag\.klantvragen \?\? \[\], geweigerdeActies(?:, kansen: kansenSectie\(kansen\))?(?:, evaluatiepunten)? \}\)/.test(src) && /VERBODEN_ACTIEREGELS\.has\(p\.regel\)/.test(src));
+check("C9/C10: het format krijgt de vaste vragen en de geweigerde verboden acties", /vasteVragen: diagnoseUitslag\.klantvragen \?\? \[\], geweigerdeActies(?:, kansen: kansenSectie\(kansen\))?(?:, evaluatiepunten)?(?:, lopendeMaand)? \}\)/.test(src) && /VERBODEN_ACTIEREGELS\.has\(p\.regel\)/.test(src));
 check("GO7: zonder ingesteld accounttype een aanname uit de data, niet stil E-commerce (ROAS)", /if \(!accounttypeIngesteld\) \{/.test(src) && /accountType = aanname/.test(src) && /onbekendDoelenBlok\(/.test(src));
 // Review B2: ingesteld is een doel of een primaire actie, niet "er is een rij"; conversieacties bekend als ze er staan.
 check("GO7: accounttypeIngesteld uit de instellingen, niet uit bron !== 'geen'", /const accounttypeIngesteld = clientCtx\.accounttypeIngesteld \?\?/.test(src) && /accounttypeIngesteld,\n\s+doelenIngesteld,\n\s+conversieactiesBekend,/.test(src) && /const conversieactiesBekend = \(clientCtx\.conversieacties \?\? 0\) > 0;/.test(src));

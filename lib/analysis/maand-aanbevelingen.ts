@@ -445,21 +445,26 @@ export function aanbevelingenMetLot(stappen: readonly ParsedStepOutput[], opties
     if (poort?.uitkomst === "weg") { noteer(`geweigerd door de actiepoort (${poort.regel}): ${poort.reden}`); continue; }
     if (uit.length >= max) { noteer(`niet gekozen: de eindlaag houdt hooguit ${max} aanbevelingen`); continue; }
     gezien.add(sleutel);
-    const route = routeVoor(handeling);
-    const metriek = metriekVoor(handeling, b.verwachte_impact);
-    const opRoas = meetEerst && (STUURT_OP_ROAS.test(handeling) || /roas|omzet|waarde/i.test(metriek));
+    // Jury maandrun 18 december 2026, punt 9: een deel van de actie draaide een recente wijziging terug of was een evaluatie
+    // daarvan (een evaluatiepunt); de aanbeveling is het overige deel, op zijn eigen campagne.
+    if (poort?.handeling) noteer(`deels: "${eersteZin(poort.handeling)}"; ${(poort.evaluaties ?? []).length} deel als evaluatiepunt`);
+    const handelingNa = poort?.handeling ? eersteZin(poort.handeling) || handeling : handeling;
+    const objectNa = poort?.handeling && poort.campagne ? poort.campagne : object;
+    const route = routeVoor(handelingNa);
+    const metriek = metriekVoor(handelingNa, b.verwachte_impact);
+    const opRoas = meetEerst && (STUURT_OP_ROAS.test(handelingNa) || /roas|omzet|waarde/i.test(metriek));
     const basisVoorwaarde = opRoas
       ? "Pas na de controle van de conversiemeting (aanbeveling 1): deze actie stuurt op rendement."
-      : `Wijzig niets anders aan ${object} in dezelfde twee weken, zodat het effect te meten is.`;
+      : `Wijzig niets anders aan ${objectNa} in dezelfde twee weken, zodat het effect te meten is.`;
     uit.push({
       bronstap: b.stap,
       route,
-      handeling,
-      object,
-      doel: poort?.doel ?? doelVoor(handeling, object, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand, opties.productKosten),
+      handeling: handelingNa,
+      object: objectNa,
+      doel: poort?.doel ?? doelVoor(handelingNa, objectNa, b.verwachte_impact, metriek, opties.kostenFocusmaand, opties.focusMaand, opties.productKosten),
       meet_via: metriek,
       voorwaarde: poort?.voorwaarde ? `${basisVoorwaarde} ${poort.voorwaarde}` : basisVoorwaarde,
-      beslisregel: beslisregelVoor(route, object, metriek),
+      beslisregel: beslisregelVoor(route, objectNa, metriek),
       risico: risicoVoor(route),
     });
     // Met het id-protocol koos stap 13; een stapactie die hij niet koos en die de eindlaag toch opneemt

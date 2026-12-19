@@ -163,6 +163,12 @@ export interface Feitenregister {
   vrijePeriodes: Set<string>;
   /** Hoeveel feiten bewust zijn weggelaten omdat de bron onbetrouwbaar is (ZOEKTERM_ONBETROUWBAAR). */
   uitgesloten: number;
+  /**
+   * Een andere schrijfwijze van een entiteit (in kleine letters) -> de naam zoals het register hem kent. Voor een product:
+   * de tekst vóór de eerste komma van de titel, als die maar bij één product hoort (feitenblad.ts, productAliassen; jury
+   * maandrun 18 december 2026: de korte productnaam voor de titel met maten en varianten). Weggelaten: geen aliassen.
+   */
+  aliassen?: Map<string, string>;
 }
 
 // ── Maanden ──────────────────────────────────────────────────────────────────
@@ -607,16 +613,10 @@ const ALIASSEN: Array<[RegExp, string]> = [
 ];
 
 /** Herkent de entiteiten op een regel: langste treffer wint, een naam binnen een langere telt niet. */
-export function entiteitenOpRegel(regel: string, register: Pick<Feitenregister, "entiteiten">): string[] {
+export function entiteitenOpRegel(regel: string, register: Pick<Feitenregister, "entiteiten" | "aliassen">): string[] {
   const treffers: Array<{ naam: string; start: number; eind: number }> = [];
   const laag = regel.toLowerCase();
-  for (const [naam, niveau] of register.entiteiten) {
-    // Korte namen ("sofa", "US") alleen via een alias of als heel woord met een spatie erin:
-    // anders is elke regel over banken een regel over de zoekterm "sofa".
-    if (naam.length < 4 && niveau !== "land") continue;
-    if (niveau === "zoekterm" && !naam.includes(" ")) continue;
-    if (niveau === "land" || niveau === "apparaat" || niveau === "netwerk" || niveau === "dag") continue;
-    const zoek = naam.toLowerCase();
+  const zoekIn = (zoek: string, naam: string) => {
     let i = laag.indexOf(zoek);
     while (i >= 0) {
       const voor = i === 0 ? " " : laag[i - 1];
@@ -624,6 +624,16 @@ export function entiteitenOpRegel(regel: string, register: Pick<Feitenregister, 
       if (!/[a-z0-9]/.test(voor) && !/[a-z0-9]/.test(na)) treffers.push({ naam, start: i, eind: i + zoek.length });
       i = laag.indexOf(zoek, i + 1);
     }
+  };
+  // Een alias telt als zijn entiteit (een kortere schrijfwijze); een langere naam waar hij in staat, wint gewoon.
+  for (const [alias, naam] of register.aliassen ?? []) if (register.entiteiten.has(naam)) zoekIn(alias, naam);
+  for (const [naam, niveau] of register.entiteiten) {
+    // Korte namen ("sofa", "US") alleen via een alias of als heel woord met een spatie erin:
+    // anders is elke regel over banken een regel over de zoekterm "sofa".
+    if (naam.length < 4 && niveau !== "land") continue;
+    if (niveau === "zoekterm" && !naam.includes(" ")) continue;
+    if (niveau === "land" || niveau === "apparaat" || niveau === "netwerk" || niveau === "dag") continue;
+    zoekIn(naam.toLowerCase(), naam);
   }
   const binnen = (a: { start: number; eind: number }) =>
     treffers.some((b) => b !== a && b.start <= a.start && b.eind >= a.eind && b.eind - b.start > a.eind - a.start);
@@ -651,7 +661,7 @@ function knipVenster(s: string, kant: "voor" | "na"): string {
 }
 
 /** Elk getal uit een analysetekst met zijn label, voor zover de woorden eromheen dat zeggen. */
-export function haalGetallen(tekst: string, register: Pick<Feitenregister, "entiteiten" | "focusMaand">): AnalyseGetal[] {
+export function haalGetallen(tekst: string, register: Pick<Feitenregister, "entiteiten" | "focusMaand" | "aliassen">): AnalyseGetal[] {
   const ruw: Array<{ soort: GetalSoort; waarde: number; stap: number; tekst: string; start: number; eind: number }> = [];
   const bezet: Array<[number, number]> = [];
   for (const c of leesCijfers(tekst)) {

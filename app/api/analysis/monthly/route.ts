@@ -33,11 +33,13 @@ import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stan
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { breukZinGedragen, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
-import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas } from "@/lib/analysis/maand-v3/format";
+import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAPPEN_KOP, stapAlineas, waardeVerborgen } from "@/lib/analysis/maand-v3/format";
+import { meetLichtenUit } from "@/lib/analysis/maand-v3/meting-lichten";
+import { accountDagenUitCampagnes, lopendeMaandBlok } from "@/lib/analysis/maand-v3/lopende-maand";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
-import { eigenWijzigingen, negatievenNaFocus } from "@/lib/analysis/maand-v3/recente-wijzigingen";
+import { eigenWijzigingen, evaluatiepuntOpDatum, negatievenNaFocus, RECENT_DAGEN } from "@/lib/analysis/maand-v3/recente-wijzigingen";
 import { productKostenUit } from "@/lib/analysis/maand-aanbevelingen";
 import { geenSchaalkansUit, margeVoorKansen } from "@/lib/analysis/maand-v3/kansen";
 import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
@@ -163,7 +165,7 @@ import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen, haalBreuktaalWeg, breuktaalWegMelding, breukInModelvelden, breukModelveldenMelding, geblokkeerdeTekst } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
-import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadActieMaandenEerder, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
+import { afkappingBijLimiet, duursteRijen, laadAccountWeken, laadActieMaandenEerder, laadAdvertentiegroepenMaanden, laadAdvertentiesMaanden, laadCampagneDagen, laadNetwerkenMaanden, netwerkRijenVoorPrompt, laadApparatenAccount, laadApparatenCampagne, laadFeedKoppeling, laadRsaAssets, laadVideoPlaatsingen, laadConversieacties, laadProductenMaanden, laadProductLabels, laadUurschema, laadVerspillendeTermen, laadZoekwoordenMaanden, dekkingUitBlad, laadCampagnesMetDoelgroep, MAX_PRODUCTRIJEN_RUW, productdataStand, uurschemaNietInPeriode, type Gelezen, type GelezenUurschema } from "@/lib/analysis/maand-v3/bronnen-laden";
 import { apparatenPerCampagneSectie, feedKoppelingSectie, plaatsingenSectie, rsaAssetsSectie } from "@/lib/analysis/maand-v3/bronnen-blokken";
 import { leesKlantfeiten } from "@/lib/memory/klantfeiten";
 import { actieSoort, batchWekenVan, conversieactiesUitRijen } from "@/lib/analysis/maand-v3/detectoren-blok-c-data";
@@ -2065,7 +2067,8 @@ export async function POST(request: NextRequest) {
       laadApparatenAccount(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("apparaten")),
       supabase.from("ads_country_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(6)).lte("month", periodEnd).order("month"),
       supabase.from("ads_country_yoy").select("*").eq("client_id", clientId).lte("month", periodEnd),
-      supabase.from("ads_network_performance_monthly").select("*").eq("client_id", clientId).gte("month", monthsAgo(3)).lte("month", periodEnd).order("cost", { ascending: false }).limit(100),
+      // Alle netwerkrijen (gepagineerd), niet de 100 duurste (jury maandrun 18 december 2026: 106 rijen, "deels bekeken").
+      laadNetwerkenMaanden(supabase, clientId, monthsAgo(3), periodEnd).catch(leesFout("netwerken")),
       // Alle uurcellen, niet de 200 duurste (maandrun 8 december), en ALLEEN als het venster van de sync in de focusmaand
       // valt: de sync schrijft één venster van veertien maanden tot vandaag, en stap 12 gaf daarop een oordeel "in
       // november" (jury 11 december). Past het niet, dan geen rijen en "niet in deze periode beschikbaar".
@@ -2505,7 +2508,8 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     const zetAfgekapt = (niveau: FeitNiveau, a: Afkapping | null) => { if (a) afgekapt[niveau] = a; };
     if (creativeRes.afgekapt) zetAfgekapt("advertentie", { bron: "ads_creative_performance", geladen: creativeData.length, limiet: null });
     zetAfgekapt("doelgroep", afkappingBijLimiet("ads_audience_performance_monthly", audienceData, 100));
-    zetAfgekapt("netwerk", afkappingBijLimiet("ads_network_performance_monthly", networkData, 100));
+    // Afgekapt alleen als de lezer zelf op zijn plafond stopte (jury 18 december: niet "precies de limiet van de query").
+    if (networkRes.afgekapt) zetAfgekapt("netwerk", { bron: "ads_network_performance_monthly", geladen: networkData.length, limiet: null });
     // Uit de lezer zelf (ronde 3): een bron die op zijn plafond stopte, niet "precies de limiet van de query".
     if (productRes.afgekapt) zetAfgekapt("product", { bron: "ads_product_performance_monthly", geladen: productData.length, limiet: null });
     zetAfgekapt("regio", afkappingBijLimiet("ads_region_monthly", regioData, REGIO_LIMIET));
@@ -2715,12 +2719,16 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
     const metFeiten = <T extends { output: string }>(stap: T): T => ({ ...stap, output: vulVerwijzingenInUitvoer(stap.output, feitenblad) });
     const cijferpoortRapporten: StapPoortRapport[] = [];
     const diagnosepoortRapporten: DiagnosePoortRapport[] = [];
-    const doorCijferpoort = (parsed: ParsedStepOutput): ParsedStepOutput => {
-      const uit = pasCijferpoortToe(parsed, feitenblad);
+    // Jury maandrun 18 december 2026, punt 8: de bron is de eigen data van de stap (zijn prompt zonder modeltekst: geen
+    // stapconclusies, geen running context). Een getal dat niet op het blad staat maar daar bij een naam uit de zin staat,
+    // blijft; haalt de poort toch te veel weg wat in de bron staat, dan is dat een poortfout (in de kwaliteitspoort).
+    const doorCijferpoort = (parsed: ParsedStepOutput, bron: string | null = null): ParsedStepOutput => {
+      const uit = pasCijferpoortToe(parsed, feitenblad, { bron });
       cijferpoortRapporten.push(uit.rapport);
       if (uit.rapport.weg > 0 || uit.rapport.hersteld > 0) {
-        logger.warn(`[monthly] cijferpoort stap ${parsed.stepNumber}: ${uit.rapport.hersteld} hersteld, ${uit.rapport.weg} weggelaten`, { regels: uit.rapport.fouten.map((f) => f.regel) });
+        logger.warn(`[monthly] cijferpoort stap ${parsed.stepNumber}: ${uit.rapport.hersteld} hersteld, ${uit.rapport.weg} weggelaten`, { regels: uit.rapport.fouten.map((f) => f.regel), uitBron: uit.rapport.uitBron });
       }
+      if (uit.rapport.poortfout) logger.warn(`[monthly] cijferpoort: poortfout ${uit.rapport.poortfout}`, { clientId });
       // Daarna de diagnosepoort: breuk- en markttaal zonder detector die het bevestigt, leerfaseclaims,
       // een showroom zonder feit en een bijzaak als hoofdprobleem (weg), en "ombouw" en een oordeel op
       // één maand (hersteld: blok C8, C12, C14).
@@ -3179,8 +3187,8 @@ ${runningContext}`,
       if (stepNumber === 7 && step5TruthMap.size > 0) {
         parsed.findings = applyStep5FindingTruth(parsed.findings, step5TruthMap);
       }
-      // De cijferpoort: wat de lezer krijgt en wat de stap opslaat, is de getoetste stap.
-      parsed = doorCijferpoort(parsed);
+      // De cijferpoort: wat de lezer krijgt en wat de stap opslaat, is de getoetste stap. Met de eigen data van de stap.
+      parsed = doorCijferpoort(parsed, `${message}${feitenbladVoorStap(stepNumber)}`);
       step = { ...step, output: stapAlsUitvoer(parsed) };
       steps.push(step);
       parsedSteps.push(parsed);
@@ -3516,7 +3524,7 @@ ${runningContext}`,
         }
       }
 
-      mergedParsed = doorCijferpoort(mergedParsed);
+      mergedParsed = doorCijferpoort(mergedParsed, `${classificationSummary}\n${classificationTermsTabel}\n${actionSummary}\n${actionTermsTabel}${strategieTabel}${feitenbladVoorStap(7)}`);
       const mergedStepOutput = JSON.stringify({
         narrative: mergedParsed.narrative,
         log_entries: mergedParsed.log_entries,
@@ -3941,7 +3949,11 @@ ${apparaatDrempelSectie(deviceData as Record<string, unknown>[], analysisMonth)}
       }));
     } else {
     const networkSection = networkData.length > 0
-      ? `\n\n## Network Performance (laatste 3 maanden)\n\`\`\`\n${toPromptTable(networkData, { compact: true })}\n\`\`\``
+      ? (() => {
+        // De rijen met kosten, de duurste eerst; wat erbuiten valt als regel (het blad heeft alle rijen).
+        const n = netwerkRijenVoorPrompt(networkData as Record<string, unknown>[]);
+        return `\n\n## Network Performance (laatste 3 maanden)\n\`\`\`\n${toPromptTable(n.rijen, { compact: true })}\n\`\`\`${n.buiten ? `\n${n.buiten}` : ""}`;
+      })()
       : "\n\nGeen network data beschikbaar.";
     // Per dag en dagdeel over ALLE uurcellen, met de echte periode in de kop en een minimum aantal
     // conversies per blok. De maandrun noemde één periode van veertien maanden "de laatste 2
@@ -4007,7 +4019,8 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     const conclusionPrior = conclusions.at(-1);
     const { parsed: conclusieOngetoetst, validation: conclusionValidation } = parseStructuredStepOutput(conclusion, conclusionPrior, stepAvailabilityByStep.get(13), canonicalMetricMap, liveTermSet);
     // De synthese door dezelfde cijferpoort; zijn rapport bepaalt mee of de kern te redden is.
-    const parsedConclusion = doorCijferpoort(conclusieOngetoetst);
+    // Alleen de code-data van de synthese als bron (de stapconclusies in zijn prompt zijn modeltekst).
+    const parsedConclusion = doorCijferpoort(conclusieOngetoetst, `${strategieTabel}${feitenbladVoorStap(13)}`);
     const synthesePoort = cijferpoortRapporten.at(-1) ?? null;
     steps.push({ ...conclusion, output: stapAlsUitvoer(parsedConclusion) });
     parsedSteps.push(parsedConclusion);
@@ -4138,9 +4151,25 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Blok C10: de stapacties die de actiepoort als verboden actie weigerde, staan onder "Wat we nu
     // bewust niet doen" met de reden; blok C9: de vaste vragen die het blad niet beantwoordt.
     // Jury 12 december, fout a: een stapactie die een recente eigen wijziging terugdraait, staat als evaluatiepunt met datum.
-    const evaluatiepunten = stapactieLijst.flatMap((a) => {
+    // Jury 18 december, punt 9: ook één deel van een actie (de rest blijft een actie), en een evaluatiedatum die al voorbij
+    // is, wordt meteen gemeten met de dagcijfers van de campagne.
+    const evaluatiesRuw = stapactieLijst.flatMap((a) => {
       const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent });
-      return p.evaluatie ? [{ ...p.evaluatie, voorgesteld: a.actie }] : [];
+      return (p.evaluaties ?? (p.evaluatie ? [p.evaluatie] : [])).map((e) => ({ ...e, voorgesteld: a.actie, deel: !!p.handeling }));
+    });
+    // Jury 18 december, punt 10: de dagcijfers per campagne van de focusmaand tot gisteren, voor "Sinds de focusmaand" en
+    // de evaluaties in het verleden. Eén lezing per analyse (dagen maal campagnen met activiteit, onder MAX_CAMPAGNE_DAGRIJEN).
+    const vandaagRapport = analyseNu().toISOString().slice(0, 10);
+    const dagVanaf = [`${analysisMonth}-01`, ...evaluatiesRuw.map((e) => addDays(e.wijziging.datum, -RECENT_DAGEN))].sort()[0];
+    const lopendeDagRijen = vandaagRapport > addDays(periodEnd, 1) || evaluatiesRuw.some((e) => e.evaluatieOp <= vandaagRapport)
+      ? await laadCampagneDagen(supabase, clientId, dagVanaf, addDays(vandaagRapport, -1))
+        .then((r) => { if (r.afgekapt) logger.warn("[monthly] dagcijfers voor de lopende maand afgekapt", { clientId }); return r.data; },
+          (e: unknown) => { logger.warn("[monthly] dagcijfers voor de lopende maand niet geladen", { clientId, fout: e instanceof Error ? e.message : String(e) }); return [] as Record<string, unknown>[]; })
+      : [];
+    const evaluatiepunten = evaluatiesRuw.map((e) => ({ ...e, ...evaluatiepuntOpDatum(e, vandaagRapport, { dagRijen: lopendeDagRijen, valuta }) }));
+    const lopendeMaand = lopendeMaandBlok({
+      focusMaand: analysisMonth, vandaag: vandaagRapport, dagen: accountDagenUitCampagnes(lopendeDagRijen), wijzigingen: eigenRecent, valuta,
+      toonWaarde: !waardeVerborgen(metingRoodVoorPoort, meetLichtenUit(diagnoses)),
     });
     const geweigerdeActies = stapactieLijst.flatMap((a) => {
       const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent });
@@ -4165,7 +4194,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       marge: margeVoorKansen(feitenblad),
       geenSchaalkans: geenSchaalkansUit(diagnoses),
     });
-    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen), evaluatiepunten });
+    const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen), evaluatiepunten, lopendeMaand });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
     // De hele weken van het account in de focusmaand staan op het blad (ronde 3): een claim over zo'n week heeft een bron.
     // Met de weektabel per campagne ook die weken en dezelfde weken vorig jaar (weekcampagnes.ts): een claim over zo'n week

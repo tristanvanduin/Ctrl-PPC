@@ -85,6 +85,8 @@ export function stapactieLijstVoorSynthese(
     const oordeel = keur?.({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact });
     const noot = oordeel?.uitkomst === "weg"
       ? ` (NIET KIESBAAR: ${oordeel.reden ?? "past niet bij de biedstrategie"})`
+      // Jury 18 december, punt 9: een deel draait een recente wijziging terug of is een evaluatie ervan; alleen de rest telt.
+      : oordeel?.handeling ? ` (ALLEEN DIT DEEL TELT: "${oordeel.handeling}"; de rest is een evaluatiepunt)${oordeel.uitkomst === "voorwaarde" && oordeel.voorwaarde ? ` (alleen met voorwaarde: ${oordeel.voorwaarde})` : ""}`
       : oordeel?.uitkomst === "voorwaarde" && oordeel.voorwaarde ? ` (alleen met voorwaarde: ${oordeel.voorwaarde})` : "";
     return `- [${a.id}] stap ${a.stap}${a.campagne ? `, campagne ${a.campagne}` : ""}: ${a.actie}${noot}`;
   });
