@@ -24,6 +24,12 @@
  * analyses; de eerste grens die dat raakt is de statement time-out van een gepagineerde lezing bij een account met tienduizenden
  * zoektermen in de lopende maand, en die is begrensd op ZOEKTERM_LOPEND_MAX rijen (een afgekapte lezing telt als niet gelezen,
  * niet als "geen lek"). Geen modelaanroep, geen Google-aanroep.
+ *
+ * De toets tegen de eigen zoekwoorden (jury 19 december 2026) leest niets extra: hij gebruikt de inventaris die de audit al
+ * leest (begrensd op 100.000 rijen) en de teksten van de Auto-Apply-wijzigingen (hoogstens AUTO_APPLY_TEKSTEN_MAX per groep).
+ * Rekenwerk per merkcampagne: verwijderde uitsluitingen maal haar actieve zoekwoorden (bij 50 uitsluitingen en 10.000
+ * zoekwoorden 500.000 kleine vergelijkingen, enkele milliseconden) en per zoekwoord één merkvergelijking. Per audit, niet
+ * per paginaweergave; bij 2000 accounts per nacht verwaarloosbaar naast de lezingen hierboven.
  */
 
 import { median } from "../util/stats";
@@ -432,16 +438,145 @@ const COUPON_WOORDEN: ReadonlySet<string> = new Set([
 
 const woordenVan = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
+/** Een actief zoekwoord van de campagne (ads_keyword_inventaris: zoekwoord, groep en campagne aan). */
+export interface EigenZoekwoord {
+  tekst: string;
+  groep?: string | null;
+  match?: string | null;
+}
+
+/** "coupons" en "coupon" zijn hetzelfde woord voor de vergelijking met een uitsluiting (Google matcht close variants). */
+const enkelWoord = (w: string) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w);
+
+/**
+ * Botst deze uitsluiting met een eigen actief zoekwoord: staan haar woorden, in deze volgorde en aaneengesloten (zoals een
+ * uitsluiting op woordgroep), in het zoekwoord? Dan blokkeerde de uitsluiting dat zoekwoord, en is het verwijderen ervan
+ * precies het type dat Auto-Apply mag doen ("conflicterende uitsluitingen verwijderen"). Het eerste zoekwoord, of null. Puur.
+ */
+export function botstMetEigenZoekwoord(uitsluiting: string, eigen: readonly EigenZoekwoord[]): EigenZoekwoord | null {
+  const u = woordenVan(uitsluiting).map(enkelWoord);
+  if (u.length === 0) return null;
+  // Van de zoekwoorden die botsen het leesbaarste: zonder "+" (oude brede modifier), dan het kortste.
+  let beste: EigenZoekwoord | null = null;
+  const rang = (z: EigenZoekwoord) => (z.tekst.includes("+") ? 1000 : 0) + z.tekst.length;
+  for (const z of eigen) {
+    const w = woordenVan(z.tekst).map(enkelWoord);
+    let raak = false;
+    for (let i = 0; i + u.length <= w.length && !raak; i++) if (u.every((x, j) => w[i + j] === x)) raak = true;
+    if (raak && (!beste || rang(z) < rang(beste))) beste = z;
+  }
+  return beste;
+}
+
+/**
+ * De verwijderde uitsluitingen gesplitst (jury 19 december 2026): `botsend` blokkeerde een eigen actief zoekwoord (terugzetten
+ * zet dat zoekwoord uit: nooit als advies), `open` botst met geen enkel actief zoekwoord (terugzetten kan), `onbekend` is niet
+ * te toetsen (de zoekwoorden niet gelezen, of de tekst van de uitsluiting niet bekend). Puur.
+ */
+export function splitsVerwijderd(
+  verwijderd: ReadonlyArray<{ aantal: number; voorbeelden: readonly string[]; teksten?: readonly string[] }>,
+  eigen: readonly EigenZoekwoord[] | null | undefined,
+): { botsend: Array<{ uitsluiting: string; zoekwoord: EigenZoekwoord }>; open: string[]; onbekend: number } {
+  const botsend: Array<{ uitsluiting: string; zoekwoord: EigenZoekwoord }> = [];
+  const open: string[] = [];
+  let onbekend = 0;
+  for (const v of verwijderd) {
+    const teksten = [...new Set(v.teksten && v.teksten.length > 0 ? v.teksten : v.voorbeelden)];
+    onbekend += Math.max(0, v.aantal - teksten.length);
+    for (const t of teksten) {
+      if (!eigen) { onbekend++; continue; }
+      const z = botstMetEigenZoekwoord(t, eigen);
+      if (z) botsend.push({ uitsluiting: t, zoekwoord: z }); else open.push(t);
+    }
+  }
+  return { botsend, open, onbekend };
+}
+
+/** Een zoekwoord dat dit deel van de merknaam bevat (stukken van minstens drie letters, in volgorde), lijkt op het merk. */
+export const MERK_DEKKING_MIN = 0.8;
+
+/**
+ * Lijkt deze tekst op de eigen merknaam? Ook een tikfout of een andere volgorde van de stukken ("alles tuinvur",
+ * "vuur alles tuin" bij "allestuinvuur") telt: een merkcampagne heeft die bewust (jury 19 december 2026: een toets op
+ * niet-merkzoekwoorden mag de tikfouten in een merkcampagne niet als generiek melden). Gemeten als het deel van de letters
+ * van het merk dat in stukken van minstens drie letters in de tekst staat. Een stuk van drie letters telt alleen aan het begin
+ * of eind van een woord, of direct naast een ander stuk (anders maakt "les" in "spelletjes" van "tuin vuur spelletjes" het merk
+ * "allestuinvuur"). Of één aaneengesloten stuk van minstens MERK_STUK_MIN van het merk. Alleen voor merken van minstens 6
+ * letters. Puur.
+ */
+export function lijktOpMerk(tekst: string, merk: string): boolean {
+  const woorden = woordenVan(tekst);
+  const t = woorden.join("");
+  if (merk.length < 6 || t.length === 0) return false;
+  const begin = new Set<number>(), eind = new Set<number>();
+  for (let i = 0, p = 0; i < woorden.length; p += woorden[i].length, i++) { begin.add(p); eind.add(p + woorden[i].length); }
+  const stukken: Array<{ pos: number; len: number }> = [];
+  const vind = (stuk: string): number => {
+    for (let p = t.indexOf(stuk); p >= 0; p = t.indexOf(stuk, p + 1)) {
+      if (stuk.length >= 4 || begin.has(p) || eind.has(p + stuk.length) || stukken.some((a) => a.pos + a.len === p || p + stuk.length === a.pos)) return p;
+    }
+    return -1;
+  };
+  let gedekt = 0;
+  for (let i = 0; i < merk.length;) {
+    let raak = false;
+    for (let n = merk.length - i; n >= 3; n--) {
+      const p = vind(merk.slice(i, i + n));
+      if (p >= 0) { stukken.push({ pos: p, len: n }); gedekt += n; i += n; raak = true; break; }
+    }
+    if (!raak) i++;
+  }
+  return gedekt / merk.length >= MERK_DEKKING_MIN || langsteStuk(t, merk) / merk.length >= MERK_STUK_MIN;
+}
+
+/** Een aaneengesloten stuk van minstens dit deel van de merknaam telt ook als merk (een domein of een afgekapt merk). */
+export const MERK_STUK_MIN = 0.75;
+
+/** De lengte van het langste stuk van `merk` dat letterlijk in `t` staat. */
+function langsteStuk(t: string, merk: string): number {
+  let best = 0;
+  for (let i = 0; i < merk.length; i++) for (let n = merk.length - i; n > best; n--) if (t.includes(merk.slice(i, i + n))) { best = n; break; }
+  return best;
+}
+
+/**
+ * De actieve zoekwoorden in een merkcampagne zonder de eigen merknaam (jury 19 december 2026: een fabrikantmerk en een generieke
+ * opruimingsterm op broad in de merkcampagne waren de bron van het generieke verkeer, en geen toets noemde ze). Een tikfout of
+ * deel van het merk telt als merk (`lijktOpMerk`). Leeg zonder merken. Puur.
+ */
+export function nietMerkZoekwoorden(eigen: readonly EigenZoekwoord[], merken: readonly string[], beschrijvend: ReadonlySet<string> = new Set()): EigenZoekwoord[] {
+  if (merken.length === 0) return [];
+  const gezien = new Set<string>();
+  return eigen.filter((z) => {
+    const t = String(z.tekst ?? "");
+    if (!t.trim() || isMerkterm(t, merken, beschrijvend) || merken.some((m) => lijktOpMerk(t, m))) return false;
+    const c = t.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (c.length >= 6 && merken.some((m) => m.includes(c))) return false;
+    const sleutel = `${woordenVan(t).join(" ")}|${String(z.match ?? "").toUpperCase()}`;
+    if (gezien.has(sleutel)) return false;
+    gezien.add(sleutel);
+    return true;
+  });
+}
+
 export interface MerkLekInvoer {
   campagne: string;
   merken: readonly string[];
   beschrijvend?: ReadonlySet<string>;
   /** De zoektermen van de campagne in de lopende maand; null als niet gelezen (mislukt, afgekapt of niet als merkcampagne gelezen). */
   termenLopend: ReadonlyArray<{ search_term: string; cost: number | string | null }> | null;
-  /** Uitsluitingen die (door Auto-Apply) uit deze campagne verwijderd zijn, met datum en voorbeelden. */
-  verwijderd: ReadonlyArray<{ datum: string; aantal: number; voorbeelden: readonly string[] }>;
+  /**
+   * Uitsluitingen die (door Auto-Apply) uit deze campagne verwijderd zijn, met datum en voorbeelden; `teksten` zijn alle
+   * teksten (lib/analysis/auto-apply.ts, begrensd), de voorbeelden hoogstens drie.
+   */
+  verwijderd: ReadonlyArray<{ datum: string; aantal: number; voorbeelden: readonly string[]; teksten?: readonly string[] }>;
   /** Het aantal brede merkzoekwoorden in de campagne (BROAD met de merknaam). */
   bredeMerk: number;
+  /**
+   * De actieve zoekwoorden van deze campagne (ads_keyword_inventaris). null of weggelaten: niet gelezen; dan is niet te zeggen
+   * of een verwijderde uitsluiting een eigen zoekwoord blokkeerde, of een couponterm bewust is (jury 19 december 2026).
+   */
+  eigenZoekwoorden?: readonly EigenZoekwoord[] | null;
   roasVenster: number | null;
   roasLopend: number | null;
   /** Kosten en waarde in de lopende maand, en hoeveel dagen daarvan gesynchroniseerd zijn. */
@@ -455,11 +590,21 @@ export interface MerkLek {
   campagne: string;
   generiek: Array<{ term: string; kosten: number }>;
   coupon: Array<{ term: string; kosten: number }>;
+  /** Coupontermen die onder een eigen actief zoekwoord vallen (een kortingswoord dat de campagne zelf koopt): bewust, geen lek. */
+  bedoeld: Array<{ term: string; kosten: number }>;
   /** Merktermen die een verwijderde uitsluiting weer binnenlaat (alle woorden van die uitsluiting zitten erin). */
   heropend: Array<{ term: string; kosten: number }>;
   aandeel: number;
   verwijderd: MerkLekInvoer["verwijderd"];
+  /** De verwijderde uitsluitingen die een eigen actief zoekwoord blokkeerden (het toegestane type: niet terugzetten). */
+  botsend: Array<{ uitsluiting: string; zoekwoord: EigenZoekwoord }>;
+  /** Verwijderde uitsluitingen die met geen eigen actief zoekwoord botsen (terugzetten kan). */
+  open: string[];
+  /** Verwijderde uitsluitingen die niet te toetsen zijn (zoekwoorden of tekst niet bekend). */
+  onbekend: number;
   bredeMerk: number;
+  /** Actieve zoekwoorden in de merkcampagne zonder de merknaam (de bron van generiek verkeer). */
+  nietMerk: EigenZoekwoord[];
   roasVal: boolean;
   /** De zoektermen van de lopende maand zijn niet gelezen, terwijl de deur open staat: geen doeladvies. */
   nietGelezen: boolean;
@@ -469,33 +614,47 @@ export interface MerkLek {
 export const LEK_MIN_DAGBUDGETTEN = 2;
 
 /**
- * Lekt deze merkcampagne? (jury 18 december 2026): (a) verwijderde uitsluitingen of brede merkzoekwoorden, EN (b) generieke
- * termen, coupontermen of termen die een verwijderde uitsluiting weer binnenlaat in de lopende maand boven
- * LEK_GENERIEK_AANDEEL van haar zoektermkosten, na minstens LOPEND_MIN_DAGEN dagen en met minstens LEK_MIN_DAGBUDGETTEN
- * dagbudgetten aan lekkosten (review 18 december 2026: zonder ondergrens was US$3 generiek op US$20 op de 2e van de maand
- * al "eerst het lek dichten"); of een ROAS in de lopende maand onder LEK_ROAS_FACTOR keer het venster (na minstens
- * LOPEND_MIN_DAGEN dagen). Zolang het lek open is, is "verlaag het doel" (ruimer bieden) precies verkeerd: dat haalt nog meer
- * generiek verkeer binnen.
+ * Lekt deze merkcampagne? (jury 18 december 2026): (a) verwijderde uitsluitingen, brede merkzoekwoorden of zoekwoorden zonder
+ * de merknaam, EN (b) generieke termen, coupontermen of termen die een verwijderde uitsluiting weer binnenlaat in de lopende
+ * maand boven LEK_GENERIEK_AANDEEL van haar zoektermkosten, na minstens LOPEND_MIN_DAGEN dagen en met minstens
+ * LEK_MIN_DAGBUDGETTEN dagbudgetten aan lekkosten (review 18 december 2026: zonder ondergrens was US$3 generiek op US$20 op
+ * de 2e van de maand al "eerst het lek dichten"); of een ROAS in de lopende maand onder LEK_ROAS_FACTOR keer het venster (na
+ * minstens LOPEND_MIN_DAGEN dagen). Zolang het lek open is, is "verlaag het doel" (ruimer bieden) precies verkeerd: dat haalt
+ * nog meer generiek verkeer binnen.
+ *
+ * Eerst de eigen zoekwoorden (jury 19 december 2026: "zet de verwijderde uitsluitingen terug" zette de eigen couponcampagne
+ * uit). Een verwijderde uitsluiting die een eigen actief zoekwoord blokkeerde, is geen deur (Auto-Apply deed waarvoor hij aan
+ * mag staan), en termen die die uitsluiting weer binnenlaat zijn geen lek. Een couponterm met een kortingswoord dat de
+ * campagne zelf als zoekwoord koopt, is bewust (`bedoeld`), geen lek. Zoekwoorden zonder merknaam zijn wel een deur.
  *
  * Zijn de zoektermen NIET gelezen (`termenLopend` null) terwijl (a) open staat, dan `nietGelezen`: geen doeladvies, want een
  * lek is dan niet uit te sluiten (review 18 december 2026: niet gelezen telde als "geen lek"). null zonder lek. Puur.
  */
 export function merkLek(i: MerkLekInvoer): MerkLek | null {
-  const deur = i.verwijderd.length > 0 || i.bredeMerk > 0;
+  const eigen = i.eigenZoekwoorden ?? null;
+  const { botsend, open, onbekend } = splitsVerwijderd(i.verwijderd, eigen);
+  const nietMerk = eigen ? nietMerkZoekwoorden(eigen, i.merken, i.beschrijvend ?? new Set()) : [];
+  const deur = open.length > 0 || onbekend > 0 || i.bredeMerk > 0 || nietMerk.length > 0;
   const dagenGenoeg = !!i.lopend && i.lopend.dagen >= LOPEND_MIN_DAGEN;
   const roasVal = dagenGenoeg && i.roasLopend != null && i.roasVenster != null && i.roasVenster > 0 && i.roasLopend < i.roasVenster * LEK_ROAS_FACTOR;
+  const gedeeld = { verwijderd: i.verwijderd, botsend, open, onbekend, bredeMerk: i.bredeMerk, nietMerk };
   if (i.termenLopend == null) {
     if (!deur && !roasVal) return null;
-    return { campagne: i.campagne, generiek: [], coupon: [], heropend: [], aandeel: 0, verwijderd: i.verwijderd, bredeMerk: i.bredeMerk, roasVal, nietGelezen: deur };
+    return { campagne: i.campagne, generiek: [], coupon: [], bedoeld: [], heropend: [], aandeel: 0, ...gedeeld, roasVal, nietGelezen: deur };
   }
   const termen = i.termenLopend;
   const totaal = termen.reduce((s, t) => s + getal(t.cost), 0);
   const generiek: MerkLek["generiek"] = [];
   const coupon: MerkLek["coupon"] = [];
+  const bedoeld: MerkLek["bedoeld"] = [];
   const heropend: MerkLek["heropend"] = [];
+  // De kortingswoorden die de campagne zelf als zoekwoord koopt (enkelvoud): een term met zo'n woord is bewust.
+  const eigenKorting = new Set((eigen ?? []).flatMap((z) => woordenVan(z.tekst).filter((w) => COUPON_WOORDEN.has(w)).map(enkelWoord)));
   // Hele verwijderde uitsluitingen, niet hun losse woorden (review 18 december 2026: een verwijderde 'vuurtafel hoes' maakte
   // van '<merk> vuurtafel' een couponterm). Een uitsluiting die alleen uit het merk bestaat, laat elke merkterm binnen: weg.
-  const frasen = [...new Set(i.verwijderd.flatMap((v) => v.voorbeelden.map((x) => woordenVan(x).join(" "))))]
+  // Alleen de uitsluitingen die geen eigen zoekwoord blokkeerden (zonder gelezen zoekwoorden: alle).
+  const teToetsen = eigen ? open : i.verwijderd.flatMap((v) => v.teksten && v.teksten.length > 0 ? v.teksten : v.voorbeelden);
+  const frasen = [...new Set(teToetsen.map((x) => woordenVan(x).join(" ")))]
     .filter((f) => f.length > 0 && !i.merken.some((m) => m.includes(f.replace(/ /g, ""))))
     .map((f) => f.split(" "));
   for (const t of termen) {
@@ -507,17 +666,55 @@ export function merkLek(i: MerkLekInvoer): MerkLek | null {
     const deelVanMerk = compactTerm.length >= 6 && i.merken.some((m) => m.includes(compactTerm));
     if (i.merken.length > 0 && !deelVanMerk && !isMerkterm(term, i.merken, i.beschrijvend ?? new Set())) { generiek.push({ term, kosten: k }); continue; }
     const w = woordenVan(term);
-    if (w.some((x) => COUPON_WOORDEN.has(x))) { coupon.push({ term, kosten: k }); continue; }
+    const kortingswoorden = w.filter((x) => COUPON_WOORDEN.has(x));
+    if (kortingswoorden.length > 0) {
+      if (kortingswoorden.some((x) => eigenKorting.has(enkelWoord(x)))) bedoeld.push({ term, kosten: k });
+      else coupon.push({ term, kosten: k });
+      continue;
+    }
     // De woorden van een verwijderde uitsluiting allemaal in de term (zoals een brede uitsluiting hem tegenhield).
     if (frasen.some((f) => f.every((x) => w.includes(x)))) heropend.push({ term, kosten: k });
   }
-  for (const xs of [generiek, coupon, heropend]) xs.sort((a, b) => b.kosten - a.kosten);
+  for (const xs of [generiek, coupon, bedoeld, heropend]) xs.sort((a, b) => b.kosten - a.kosten);
   const lekKosten = [...generiek, ...coupon, ...heropend].reduce((s, x) => s + x.kosten, 0);
   const aandeel = totaal > 0 ? lekKosten / totaal : 0;
   const genoegKosten = i.dagbudget != null && i.dagbudget > 0 ? lekKosten >= i.dagbudget * LEK_MIN_DAGBUDGETTEN : true;
   const viaAandeel = deur && aandeel >= LEK_GENERIEK_AANDEEL && dagenGenoeg && genoegKosten;
   if (!(viaAandeel || roasVal)) return null;
-  return { campagne: i.campagne, generiek, coupon, heropend, aandeel, verwijderd: i.verwijderd, bredeMerk: i.bredeMerk, roasVal, nietGelezen: false };
+  return { campagne: i.campagne, generiek, coupon, bedoeld, heropend, aandeel, ...gedeeld, roasVal, nietGelezen: false };
+}
+
+/** "'coupon' (tegen 'merk coupon', groep 'Kortingscode')": een verwijderde uitsluiting met het eigen zoekwoord dat ze blokkeerde. */
+function botsTekst(b: { uitsluiting: string; zoekwoord: EigenZoekwoord }): string {
+  return `'${b.uitsluiting}' (tegen '${b.zoekwoord.tekst}'${b.zoekwoord.groep ? `, groep '${b.zoekwoord.groep}'` : ""})`;
+}
+
+/**
+ * De zin over de verwijderde uitsluitingen die eigen zoekwoorden blokkeerden (jury 19 december 2026): het toegestane type,
+ * met wat de klant kiest. Nooit "terugzetten": dat zet de eigen zoekwoorden uit. null zonder. Puur.
+ */
+export function botsendZin(botsend: ReadonlyArray<{ uitsluiting: string; zoekwoord: EigenZoekwoord }>, totaal: number): string | null {
+  if (botsend.length === 0) return null;
+  // Eerst één voorbeeld per advertentiegroep, zodat elke groep die geblokkeerd werd (ook die met de kortingszoekwoorden) in de tekst staat.
+  const perGroep = new Map<string, Array<{ uitsluiting: string; zoekwoord: EigenZoekwoord }>>();
+  for (const b of botsend) { const g = b.zoekwoord.groep ?? ""; perGroep.set(g, [...(perGroep.get(g) ?? []), b]); }
+  const eerst = [...perGroep.values()].map((xs) => xs[0]);
+  const volgorde = [...eerst, ...botsend.filter((b) => !eerst.includes(b))];
+  const groepen = [...perGroep.keys()].filter(Boolean);
+  const wie = botsend.length === 1 && totaal === 1 ? "Die verwijderde uitsluiting blokkeerde" : botsend.length === totaal ? `Alle ${botsend.length} verwijderde uitsluitingen blokkeerden` : `${botsend.length} van de ${totaal} verwijderde uitsluitingen blokkeerden`;
+  const groepTekst = groepen.length === 0 ? "" : ` (${groepen.length === 1 ? `groep '${groepen[0]}'` : `groepen ${groepen.slice(0, 3).map((g) => `'${g}'`).join(" en ")}`})`;
+  return `${wie} uw eigen actieve zoekwoorden: ${volgorde.slice(0, 3).map(botsTekst).join(", ")}${botsend.length > 3 ? ` (+${botsend.length - 3} meer)` : ""}. Dat is het type dat Auto-Apply mag verwijderen (conflicterende uitsluitingen): wilt u op die zoekopdrachten bieden${groepTekst}, laat het zo; zo niet, zet dan eerst die zoekwoorden uit.`;
+}
+
+/** "'vuurvlam' (BROAD), 'buiten vuurkorf' (PHRASE)". */
+function nietMerkLijst(xs: readonly EigenZoekwoord[]): string {
+  return `${xs.slice(0, 4).map((z) => `'${z.tekst}'${z.match ? ` (${String(z.match).toUpperCase()})` : ""}`).join(", ")}${xs.length > 4 ? ` (+${xs.length - 4} meer)` : ""}`;
+}
+
+/** De zin over zoekwoorden zonder merknaam in een merkcampagne (#12, #13); null zonder. Puur. */
+export function nietMerkZin(campagne: string, xs: readonly EigenZoekwoord[]): string | null {
+  if (xs.length === 0) return null;
+  return `In de merkcampagne ${campagne} staan ${xs.length === 1 ? "een actief zoekwoord" : `${xs.length} actieve zoekwoorden`} zonder de merknaam: ${nietMerkLijst(xs)}. Die halen generieke zoekopdrachten binnen onder het merkbudget en het merkdoel; zet ze in een eigen campagne met een eigen doel, of zet ze uit.`;
 }
 
 /**
@@ -531,33 +728,48 @@ export function merkLekTekst(l: MerkLek, i: Pick<MerkLekInvoer, "roasVenster" | 
     ? `in ${maandNaam(i.lopend.maand)} tot nu ROAS ${formatRoas(i.roasLopend)} (${geld(i.lopend.kosten)} kosten, ${geld(i.lopend.waarde)} waarde) tegen ${formatRoas(i.roasVenster)} in ${i.vensterKort}`
     : null;
   if (roasZin && (!l.nietGelezen || l.roasVal)) delen.push(roasZin);
+  const datums = l.verwijderd.map((v) => datumTekst(v.datum).replace(/ \d{4}$/, "")).join(" en ");
+  const nTerug = l.open.length + l.onbekend;
+  const nVerwijderd = l.verwijderd.reduce((s, v) => s + v.aantal, 0);
+  // De uitsluitingen die eigen zoekwoorden blokkeerden: geen lek, maar een eigen zin na de stappen (jury 19 december 2026).
+  const bots = botsendZin(l.botsend, nVerwijderd);
   if (l.verwijderd.length > 0) {
-    const n = l.verwijderd.reduce((s, v) => s + v.aantal, 0);
     const voorbeelden = [...new Set(l.verwijderd.flatMap((v) => v.voorbeelden))].slice(0, 3).map((x) => `'${x}'`).join(", ");
-    delen.push(`Auto-Apply verwijderde op ${l.verwijderd.map((v) => datumTekst(v.datum).replace(/ \d{4}$/, "")).join(" en ")} ${n} uitsluitingen${voorbeelden ? ` (${voorbeelden})` : ""}`);
+    const alleBotsend = l.botsend.length > 0 && l.botsend.length === nVerwijderd;
+    delen.push(`Auto-Apply verwijderde op ${datums} ${nVerwijderd} uitsluitingen${voorbeelden ? ` (${voorbeelden})` : ""}${alleBotsend ? ", alle tegen eigen actieve zoekwoorden (geen lek, zie hieronder)" : l.botsend.length > 0 ? `, waarvan ${l.botsend.length} tegen eigen actieve zoekwoorden` : ""}`);
   }
   if (l.bredeMerk > 0) delen.push(`${l.bredeMerk} brede merkzoekwoorden laten generieke termen toe`);
+  if (l.nietMerk.length > 0) delen.push(`actieve zoekwoorden zonder merknaam in deze merkcampagne: ${nietMerkLijst(l.nietMerk)}`);
   if (l.generiek.length > 0) delen.push(`duurste termen zonder merk: ${lijst(l.generiek)}`);
   if (l.coupon.length > 0) delen.push(`couponterm${l.coupon.length === 1 ? "" : "en"}: ${lijst(l.coupon)}`);
+  if (l.bedoeld.length > 0) delen.push(`kortingstermen die onder uw eigen zoekwoorden vallen (bewust, geen lek): ${lijst(l.bedoeld)}`);
   if (l.heropend.length > 0) delen.push(`termen die de verwijderde uitsluitingen weer binnenlaten: ${lijst(l.heropend)}`);
+  // Terug alleen wat met geen eigen zoekwoord botst; niet te toetsen: eerst nakijken (jury 19 december 2026).
+  const terugStap = l.open.length > 0 && l.onbekend === 0
+    ? `zet ${l.open.length === 1 ? `de verwijderde uitsluiting '${l.open[0]}'` : `de ${l.open.length} verwijderde uitsluitingen die met geen eigen zoekwoord botsen (${l.open.slice(0, 3).map((x) => `'${x}'`).join(", ")})`} terug`
+    : nTerug > 0
+      ? "kijk na of de verwijderde uitsluitingen een eigen zoekwoord blokkeerden (dan was verwijderen terecht); zo niet, zet ze terug"
+      : null;
   // Niet gelezen: geen lek te zien, maar ook niet uit te sluiten. Geen doeladvies (review 18 december 2026).
   if (l.nietGelezen) {
     const maand = i.lopend ? maandNaam(i.lopend.maand) : "deze maand";
-    const n = l.verwijderd.reduce((s, v) => s + v.aantal, 0);
     const deur = [
-      l.verwijderd.length > 0 ? `de ${n} uitsluitingen die Auto-Apply op ${l.verwijderd.map((v) => datumTekst(v.datum).replace(/ \d{4}$/, "")).join(" en ")} verwijderde` : null,
+      nTerug > 0 ? `${nTerug === 1 ? "de uitsluiting" : `de ${nTerug} uitsluitingen`} die Auto-Apply op ${datums} verwijderde` : null,
       l.bredeMerk > 0 ? `${l.bredeMerk} ${l.bredeMerk === 1 ? "breed merkzoekwoord" : "brede merkzoekwoorden"}` : null,
-    ].filter(Boolean).join(" en ");
-    return `${l.campagne}: geen doeladvies: de zoektermen van ${maand} zijn niet gelezen, terwijl ${deur} een lek ${l.verwijderd.length > 0 || l.bredeMerk > 1 ? "kunnen" : "kan"} openhouden${l.roasVal && roasZin ? ` (${roasZin})` : ""}. Kijk eerst de zoektermen van ${maand} na (generieke termen en coupontermen in de merkcampagne)${l.verwijderd.length > 0 ? " en zet de verwijderde uitsluitingen terug" : ""}; het doel pas als het verkeer merkverkeer blijkt.`;
+      l.nietMerk.length > 0 ? `${l.nietMerk.length === 1 ? "een zoekwoord" : `${l.nietMerk.length} zoekwoorden`} zonder merknaam (${nietMerkLijst(l.nietMerk)})` : null,
+    ].filter(Boolean);
+    const meer = deur.length > 1 || nTerug > 1 || l.bredeMerk > 1 || l.nietMerk.length > 1;
+    return `${l.campagne}: geen doeladvies: de zoektermen van ${maand} zijn niet gelezen, terwijl ${deur.join(" en ")} een lek ${meer ? "kunnen" : "kan"} openhouden${l.roasVal && roasZin ? ` (${roasZin})` : ""}. Kijk eerst de zoektermen van ${maand} na (generieke termen en coupontermen in de merkcampagne)${terugStap ? ` en ${terugStap}` : ""}; het doel pas als het verkeer merkverkeer blijkt.${bots ? ` ${bots}` : ""}`;
   }
   const stappen = [
-    l.verwijderd.length > 0 ? "zet de verwijderde uitsluitingen terug" : null,
+    terugStap,
+    l.nietMerk.length > 0 ? "haal de zoekwoorden zonder merknaam uit de merkcampagne" : null,
     l.generiek.length > 0 ? "sluit de generieke termen uit" : null,
     l.bredeMerk > 0 ? "zet de merkzoekwoorden op exact en phrase" : null,
-    l.verwijderd.length === 0 && l.generiek.length === 0 && l.bredeMerk === 0 ? `zoek in de zoektermen van ${i.lopend ? maandNaam(i.lopend.maand) : "deze maand"} waar het rendement wegvalt` : null,
+    !terugStap && l.nietMerk.length === 0 && l.generiek.length === 0 && l.bredeMerk === 0 ? `zoek in de zoektermen van ${i.lopend ? maandNaam(i.lopend.maand) : "deze maand"} waar het rendement wegvalt` : null,
   ].filter(Boolean).join(", ");
   const budget = budgetTerug
     ? ` Daarna het budget terug naar ${geld(budgetTerug.van)} (op ${datumTekst(budgetTerug.datum).replace(/ \d{4}$/, "")} verlaagd naar ${geld(budgetTerug.naar)}, terwijl Google budgetbeperking meldt).`
     : " Daarna pas het budget.";
-  return `${l.campagne}: eerst het lek dichten: ${delen.join("; ")}. ${stappen.charAt(0).toUpperCase()}${stappen.slice(1)}.${budget} En het doel pas als het verkeer weer merkverkeer is: een lager doel laat Google ruimer bieden en haalt nog meer generiek verkeer binnen.`;
+  return `${l.campagne}: eerst het lek dichten: ${delen.join("; ")}. ${stappen.charAt(0).toUpperCase()}${stappen.slice(1)}.${bots ? ` ${bots}` : ""}${budget} En het doel pas als het verkeer weer merkverkeer is: een lager doel laat Google ruimer bieden en haalt nog meer generiek verkeer binnen.`;
 }
