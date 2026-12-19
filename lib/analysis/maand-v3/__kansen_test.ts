@@ -229,7 +229,9 @@ check("klein 3: een budgetactie in de tabel verdringt de budgetkans", !bouwKanse
   // Gevoeligheid: over juli t/m november 3,40 (boven 3,33), zonder juli 3,33- (onder): geen oordeel.
   const gevoelig = bouwKansen(invoer(vanafJuli((m) => (m === "2026-11" ? 2200 : 3700)), { fractie: 0.3, opgegeven: true }));
   const g = gevoelig.find((x) => x.soort === "rendement_verkopen" && x.object === "Search Een");
-  check("17-1c: een oordeel dat bij een maand minder omdraait, is 'rond break-even', geen winst of verlies", !!g && /rond break-even/.test(g.onderbouwing) && !/ONDER|boven break-even|verlies,/.test(g.onderbouwing), g?.onderbouwing);
+  // Jury maandrun 19 december 2026, punt 5: een hogere ROAS heette "rond break-even" en een lagere "boven". Boven de hele band blijft "boven",
+  // maar "wankel": de intentie van 17-1c (geen hard oordeel over winst of verlies) blijft, het woord "rond" niet.
+  check("17-1c: een oordeel dat bij een maand minder omdraait, is 'boven, maar wankel', geen winst of verlies", !!g && /boven break-even, maar wankel/.test(g.onderbouwing) && /geen hard oordeel over winst of verlies/.test(g.onderbouwing) && !/ONDER|rond break-even|verlies,/.test(g.onderbouwing), g?.onderbouwing);
 
   // Review 17 december 2026: alleen boven <-> onder is omdraaien. Over juli t/m november 3,40 (boven de hele band, 3,33);
   // zonder juli 3,25 (in de band), zonder november 4,00: nergens onder, dus het oordeel blijft "boven".

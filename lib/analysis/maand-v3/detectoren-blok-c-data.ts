@@ -586,6 +586,8 @@ export interface BatchImport {
   terugkijkDagen: number;
   /** Tot deze dag kan een verkoop op een klik in de focusmaand nog binnenkomen: laatste dag focusmaand + terugkijkDagen. */
   uiterlijk: string;
+  /** De waarde die na de oudste dagrij van de focusmaand nog binnenkwam (syncGroei in lopende-maand.ts), als die er is. */
+  bijgekomen?: { bedrag: number; sinds: string | null };
 }
 
 /**
@@ -611,6 +613,12 @@ export function batchImport(opts: {
   actieMaanden: readonly Rij[] | null | undefined;
   /** ads_account_weekly: week_start en conversions_value, hele weken vanaf batchWekenVan(focusMaand) tot vandaag. */
   weken?: readonly Rij[] | null;
+  /**
+   * Jury maandrun 19 december 2026, verbeterpunt 4: kwam er na de oudste dagrij van de focusmaand nog waarde bij (de
+   * maandtabel tegen de dagrijen, syncGroei in lopende-maand.ts), dan is de HELE focusmaand voorlopig, niet alleen de lage
+   * weken aan het eind ("vanaf 30 november" terwijl voor heel november nog verkoop binnenkwam).
+   */
+  syncGroei?: { bedrag: number; sinds: string | null } | null;
 }): BatchImport | null {
   const { focusMaand } = opts;
   if (!opts.acties || !opts.actieMaanden || opts.actieMaanden.length === 0 || !/^\d{4}-\d{2}$/.test(focusMaand)) return null;
@@ -656,12 +664,14 @@ export function batchImport(opts: {
     const nu = perMaand.get(focusMaand) ?? 0;
     if (eerder.length >= 2 && nu > 0 && nu < (median(eerder) ?? 0) * BATCH_MAX_DEEL) voorlopigVanaf = `${focusMaand}-01`;
   }
+  // De groei na de oudste dagrij is het directe bewijs: dan is de maand vanaf de eerste dag voorlopig.
+  if (opts.syncGroei && opts.syncGroei.bedrag > 0) voorlopigVanaf = `${focusMaand}-01`;
   if (!voorlopigVanaf) return null;
   const dagen = Math.max(0, ...(opts.actieRijen ?? []).filter((r) => isImport.has(String(r.name ?? "").trim().toLowerCase())).map((r) => getal(r.click_through_lookback_window_days)));
   const terugkijkDagen = dagen > 0 ? dagen : BATCH_STANDAARD_TERUGKIJKDAGEN;
   const laatste = new Date(Date.UTC(Number(focusMaand.slice(0, 4)), Number(focusMaand.slice(5, 7)), 0));
   laatste.setUTCDate(laatste.getUTCDate() + terugkijkDagen);
-  return { acties, wekenLaag, voorlopigVanaf, terugkijkDagen, uiterlijk: laatste.toISOString().slice(0, 10) };
+  return { acties, wekenLaag, voorlopigVanaf, terugkijkDagen, uiterlijk: laatste.toISOString().slice(0, 10), ...(opts.syncGroei && opts.syncGroei.bedrag > 0 ? { bijgekomen: { bedrag: opts.syncGroei.bedrag, sinds: opts.syncGroei.sinds } } : {}) };
 }
 
 /**

@@ -448,7 +448,7 @@ export const MAX_CAMPAGNE_DAGRIJEN = 50_000;
  */
 export async function laadCampagneDagen(supabase: SupabaseClient, clientId: string, van: string, tot: string, max = MAX_CAMPAGNE_DAGRIJEN): Promise<Gelezen> {
   const { rijen, afgekapt } = await alleRijen<Rij>(
-    (a, b) => supabase.from("ads_campaign_daily").select("date, campaign_id, campaign_name, campaign_type, impressions, clicks, cost, conversions, conversions_value").eq("client_id", clientId).gte("date", van).lte("date", tot).order("date").order("campaign_id").range(a, b),
+    (a, b) => supabase.from("ads_campaign_daily").select("date, campaign_id, campaign_name, campaign_type, impressions, clicks, cost, conversions, conversions_value, synced_at").eq("client_id", clientId).gte("date", van).lte("date", tot).order("date").order("campaign_id").range(a, b),
     "ads_campaign_daily",
     { max },
   );

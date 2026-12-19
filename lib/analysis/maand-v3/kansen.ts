@@ -29,9 +29,20 @@
 //     niet terug: hij wordt "aangehouden" met de datum van de wijziging en de eerste dag waarop hij weer kan.
 //   - Elke kans eindigt op een vraag aan de klant; geen kans is een opdracht.
 //   - Break-even (1 / marge) is een BAND van 30 tot 50% marge zolang de klant geen marge opgaf, en een oordeel dat omdraait
-//     bij een maand meer of minder in het venster is "rond break-even", geen winst of verlies (jury 17 december 2026).
+//     bij een maand meer of minder in het venster is geen hard oordeel over winst of verlies (jury 17 december 2026): sinds de
+//     jury van 19 december heet een ROAS boven de hele band dan "boven break-even, maar wankel" (niet meer "rond": een hogere ROAS
+//     heette "rond" en een lagere "boven").
+//   - Jury 19 december 2026, punt 5: alleen campagnes die nog lopen (metadata, kosten in de focusmaand, en kosten in de
+//     lopende maand zodra die GESTOPT_MIN_DAGEN loopt); een gestopte heet "al gestopt" met de laatste kostendag. Een
+//     budgetkans vervalt op een campagne die de actiekeuze bevriest of waarvan ze de opschaling schrapte (budgetGeblokkeerd)
+//     en in een account dat stilstaat. Een afspraak met de klant staat bij de campagne en is geen "geld dat terug kan"; bij
+//     een rode meting staat die zin er helemaal niet. De kop telt hetzelfde als de tekst. Verschilt de ROAS tussen de laatste
+//     BREUK_RECENT_MAANDEN maanden en de maanden ervoor meer dan BREUK_FACTOR keer EN valt het oordeel tegen break-even in
+//     de twee delen anders uit (onder, tussen, boven), dan staan beide erbij.
 //
-// Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__kansen_test.ts.
+// Schaal: alles hier is werk per campagne over rijen die de route al leest (maandtabel, conversieacties per maand), plus
+// twee extra vensters voor de breuktoets (twee keer rendementOver, lineair in die rijen); geen lezing.
+// Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__kansen_test.ts en __jury_1219_lopende_maand_kansen_test.ts.
 
 import { maandPlus } from "@/lib/eval/cijfercontrole";
 import { formatBedrag } from "@/lib/format/bedrag";
@@ -41,6 +52,7 @@ import { accountStandUit, zonderKostenNietLopend } from "./accountstand";
 import { BASIS_MARGE_AANNAME, BASIS_MARGE_KLANT, MARGE_BAND_BOVEN, VERKOOP_CATEGORIEEN } from "./diagnose-feiten";
 import type { Diagnose } from "./diagnose-types";
 import type { FeitenBlad } from "./feitenblad";
+import type { Afspraak } from "@/lib/memory/klantfeiten";
 
 type Rij = Record<string, unknown>;
 
@@ -102,6 +114,22 @@ export interface KansenInvoer {
    * verliespost noemt of "geen kans om op te schalen", met de reden. Zo'n campagne krijgt geen budgetkans.
    */
   geenSchaalkans?: ReadonlyMap<string, string>;
+  /**
+   * Jury maandrun 19 december 2026, punt 5: de campagnen (kleine letters) waarop de actiekeuze een budgetkans uitsluit, met
+   * de reden (budgetKansBlokkades in format.ts): een actie die de campagne twee weken bevriest, of een opschaling die de
+   * keuze schrapte. Zo'n campagne krijgt geen budgetkans.
+   */
+  budgetGeblokkeerd?: ReadonlyMap<string, string>;
+  /** De afspraken met de klant (klantfeiten): een campagne die niet afgeschaald mag worden, is geen "geld dat terug kan". */
+  afspraken?: readonly Afspraak[] | null;
+  /**
+   * De dagcijfers na de focusmaand (ads_campaign_daily): per campagne (kleine letters) de laatste dag met kosten (ook in de
+   * focusmaand), welke campagnes na de focusmaand kosten hadden, en over hoeveel dagen. Weggelaten: alleen de metadata en
+   * de maandcijfers beslissen of een campagne nog loopt.
+   */
+  dagKosten?: { laatste: ReadonlyMap<string, string>; naFocus: ReadonlySet<string>; dagenNaFocus: number } | null;
+  /** Staat het account stil (lopende-maand.ts, de stilstand)? Dan geen budgetkans: eerst de stilstand. */
+  stilstandSinds?: string | null;
 }
 
 const n = (v: unknown): number => {
@@ -124,6 +152,21 @@ export const MIN_VERKOPEN_RANGORDE = 2;
 export const ONDER_ZONDER_VERKOOP_MIN_AANDEEL = 1;
 /** Zoveel maanden telt het venster van het rendement op verkopen (tot en met de laatste maand met verkopen). */
 export const KANS_VENSTER_MAANDEN = 6;
+/**
+ * Een campagne zonder één euro na de focusmaand, terwijl het account wel uitgaf, is gestopt vanaf zoveel dagen in de lopende
+ * maand (jury 19 december 2026, punt 5). Herkomst: een week; korter kan een campagne met een klein budget een paar dagen
+ * niets uitgeven zonder gestopt te zijn.
+ */
+export const GESTOPT_MIN_DAGEN = 7;
+/**
+ * Breuktoets per venster (jury 19 december 2026, punt 5): het venster gesplitst in de laatste BREUK_RECENT_MAANDEN maanden
+ * en de maanden ervoor; verschilt de ROAS op verkopen tussen die twee meer dan BREUK_FACTOR keer en verschilt het oordeel
+ * tegen break-even (onder, tussen, boven), dan staan beide erbij
+ * (geen oordeel op het recente deel: op een paar verkopen per deel). Alleen bij een venster van minstens BREUK_MIN_MAANDEN.
+ */
+export const BREUK_FACTOR = 1.5;
+export const BREUK_RECENT_MAANDEN = 2;
+export const BREUK_MIN_MAANDEN = 4;
 
 export interface VerkoopRendement { campagne: string; kosten: number; verkopen: number; waarde: number; roas: number | null }
 
@@ -393,10 +436,47 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     const drempels = band.length === 1 ? `ROAS ${nl(1 / band[0], 2)} bij ${pctM(band[0])}% marge`
       // Review van 19 december 2026 (nit): de marge bij elk eind, zodat niets aflopend leest.
       : `ROAS ${nl(1 / band[band.length - 1], 2)} (bij ${pctM(band[band.length - 1])}% marge) tot ${nl(1 / band[0], 2)} (bij ${pctM(band[0])}% marge)`;
-    if (draait) return `, rond break-even (${drempels}): het oordeel draait om bij een maand meer of minder in het venster, dus geen oordeel over winst of verlies`;
+    // Jury maandrun 19 december 2026, punt 5: een hogere ROAS heette "rond break-even" en een lagere "boven". Een ROAS boven (of onder) de hele
+    // band blijft boven (onder), maar "wankel": een maand meer of minder in het venster draait het oordeel om.
+    if (draait) return `, ${oordeel} break-even, maar wankel (${drempels}): bij een maand meer of minder in het venster ligt de ROAS ${tegenover} break-even, dus geen hard oordeel over winst of verlies`;
     if (oordeel === "boven") return `, boven break-even (${drempels})`;
     if (oordeel === "onder") return band.length === 1 ? `, ONDER break-even (${drempels}): op deze marge verlies` : `, ONDER break-even bij elke marge in de band (${drempels}): verlies, tenzij de marge hoger is dan ${pctM(band[band.length - 1])}%`;
     return `, binnen de band (${drempels}): break-even bij een marge van ${pctM(1 / roas)}%, het oordeel hangt aan de echte marge`;
+  };
+  // Jury maandrun 19 december 2026, punt 5: alleen campagnes die nog lopen zijn een kans. Gestopt is: niet aan in de laatste
+  // sync of zonder kosten in de focusmaand (lopendeCampagnes, dezelfde regel als de actiepoort), of zonder één euro in de
+  // lopende maand terwijl die al minstens GESTOPT_MIN_DAGEN dagen loopt en het account wel uitgaf.
+  const lopendMeta = lopendeCampagnes(invoer);
+  const dk = invoer.dagKosten ?? null;
+  const sleutel = (c: string) => c.trim().toLowerCase();
+  const loopt = (c: string) => lopendMeta(c) && !(dk && dk.dagenNaFocus >= GESTOPT_MIN_DAGEN && dk.naFocus.size > 0 && !dk.naFocus.has(sleutel(c)));
+  const laatsteKosten = (c: string): string => {
+    const d = dk?.laatste.get(sleutel(c));
+    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) return `laatste kosten op ${Number(d.slice(8, 10))} ${maandTekst(d.slice(0, 7))}`;
+    const m = invoer.campagnes.filter((x) => s(x.campaign_name) === c && n(x.cost) > 0).map((x) => maandVan(x.month)).filter((x) => /^\d{4}-\d{2}$/.test(x)).sort().at(-1);
+    return m ? `laatste kosten in ${maandTekst(m)}` : "geen kosten meer";
+  };
+  // Een afspraak met de klant die afschalen of pauzeren verbiedt: zo'n campagne is geen "geld dat terug kan".
+  const BESCHERMD = new Set(["pauzeren", "afschalen", "verwijderen"]);
+  const afspraakVan = (c: string) => (invoer.afspraken ?? []).find((a) => a.soort === "verboden" && !!a.campagne && sleutel(a.campagne) === sleutel(c) && a.ingrepen.some((i) => BESCHERMD.has(i)));
+  const afspraakTekst = (a: Afspraak) => `afspraak met de klant: niet ${a.ingrepen.filter((i) => BESCHERMD.has(i)).join(" of ")}${a.voorwaarde ? ` tot ${a.voorwaarde}` : ""}`;
+  // De breuktoets per venster: de laatste BREUK_RECENT_MAANDEN maanden tegen de maanden ervoor.
+  const maanden = (van: string, tot: string) => (Number(tot.slice(0, 4)) - Number(van.slice(0, 4))) * 12 + Number(tot.slice(5, 7)) - Number(van.slice(5, 7)) + 1;
+  const periode = (van: string, tot: string) => (van === tot ? maandTekst(van) : van.slice(0, 4) === tot.slice(0, 4) ? `${MAANDEN[Number(van.slice(5, 7)) - 1]} t/m ${maandTekst(tot)}` : `${maandTekst(van)} t/m ${maandTekst(tot)}`);
+  const breukDelen = r.venster && maanden(r.venster.van, r.venster.tot) >= BREUK_MIN_MAANDEN
+    ? [{ van: r.venster.van, tot: maandPlus(r.venster.tot, -BREUK_RECENT_MAANDEN) }, { van: maandPlus(r.venster.tot, -(BREUK_RECENT_MAANDEN - 1)), tot: r.venster.tot }] : null;
+  const breukRijen = breukDelen ? breukDelen.map((d) => rendementOver(invoer, d.van, d.tot)) : null;
+  const breuk = (c: string): string | null => {
+    if (!breukDelen || !breukRijen) return null;
+    const [a, b] = breukRijen.map((rr) => rr.rijen.find((x) => x.campagne === c));
+    if (!a || !b || !(a.kosten > 0) || !(b.kosten > 0)) return null;
+    const ra = a.waarde / a.kosten, rb = b.waarde / b.kosten;
+    const [lo, hi] = [Math.min(ra, rb), Math.max(ra, rb)];
+    if (!(hi > 0) || (lo > 0 && hi / lo <= BREUK_FACTOR)) return null;
+    // Alleen een omslag als het oordeel tegen break-even tussen de delen verschilt (naspeling 19 december 2026: een
+    // merkcampagne op 29 en 51 kreeg anders "een omslag"; zonder deze regel stond het bij bijna elke campagne).
+    if (!band || breakEvenOordeel(ra, band) === breakEvenOordeel(rb, band)) return null;
+    return `${periode(breukDelen[0].van, breukDelen[0].tot)}: ROAS ${nl(ra, 2)}, ${periode(breukDelen[1].van, breukDelen[1].tot)}: ROAS ${nl(rb, 2)}, een omslag in het venster: lees beide`;
   };
   const vensterLabel = r.ingekort
     ? `vanaf de eerste maand met gemeten verkopen${r.drager ? ` van "${r.drager.actie}", dat ${nl(r.drager.aandeel, 0)}% van de verkoopwaarde draagt` : ""}`
@@ -419,38 +499,62 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
   //     en hun aandeel in de kosten over het venster; daarnaast de campagnes met noemenswaardige kosten en geen enkele verkoop.
   //     Draait het oordeel bij een maand meer of minder in het venster, dan staat dat bij de campagne (de som telt het venster
   //     zelf, zoals de jury: alleen de omslag noemen, niet weglaten). Geen rangorde maar een blok: wat de top niet laat zien.
+  //     Jury 19 december 2026, punt 5: alleen campagnes die nog lopen (een gestopte heet "al gestopt", met de laatste
+  //     kostendag); een campagne onder een afspraak met de klant staat er met die afspraak en is geen "geld dat terug kan";
+  //     bij een rode meting geen "geld dat terug kan" (dat is een besluit op een meting die niet klopt); de kop telt hetzelfde
+  //     als de tekst; bij een omslag in het venster staan beide delen erbij.
   if (band && r.venster && r.totaalVerkopen > 0) {
     const grens = 1 / band[band.length - 1];
     const kostenTotaal = r.rijen.reduce((a, x) => a + x.kosten, 0);
-    const onder = r.rijen.filter((x) => x.verkopen >= MIN_VERKOPEN_RANGORDE && x.roas !== null && breakEvenOordeel(x.roas, band) === "onder");
-    const zonderVerkoop = r.rijen.filter((x) => x.verkopen <= 0 && kostenTotaal > 0 && (x.kosten / kostenTotaal) * 100 >= ONDER_ZONDER_VERKOOP_MIN_AANDEEL);
+    const onderAlle = r.rijen.filter((x) => x.verkopen >= MIN_VERKOPEN_RANGORDE && x.roas !== null && breakEvenOordeel(x.roas, band) === "onder");
+    const zonderAlle = r.rijen.filter((x) => x.verkopen <= 0 && kostenTotaal > 0 && (x.kosten / kostenTotaal) * 100 >= ONDER_ZONDER_VERKOOP_MIN_AANDEEL);
+    const onder = onderAlle.filter((x) => loopt(x.campagne));
+    const zonderVerkoop = zonderAlle.filter((x) => loopt(x.campagne));
+    const gestopt = [...onderAlle, ...zonderAlle].filter((x) => !loopt(x.campagne));
     const draait = (c: string) => varianten.some((vv) => { const y = roasIn(vv, c); return y !== null && breakEvenOordeel(y, band) !== "onder"; });
     const kostenOnder = onder.reduce((a, x) => a + x.kosten, 0);
+    const geld = (x: number) => formatBedrag(x, invoer.valuta, { decimalen: 0 });
+    const metAfspraak = (c: string) => { const a = afspraakVan(c); return a ? `, ${afspraakTekst(a)}` : ""; };
+    const gestoptLijst = gestopt.slice(0, 4).map((x) => `${x.campagne} (${x.verkopen > 0 && x.roas !== null ? `ROAS ${nl(x.roas, 2)}, ` : ""}${laatsteKosten(x.campagne)}${metAfspraak(x.campagne)})`).join(", ") + (gestopt.length > 4 ? " en meer" : "");
     if ((onder.length > 0 || zonderVerkoop.length > 0) && kostenTotaal > 0) {
-      const geld = (x: number) => formatBedrag(x, invoer.valuta, { decimalen: 0 });
       const deelOnder = onder.length > 0
-        ? `${geld(kostenOnder)} (${nl((kostenOnder / kostenTotaal) * 100, 1)}% van de kosten) in ${onder.length} ${onder.length === 1 ? "campagne" : "campagnes"} onder ROAS ${nl(grens, 2)} op gemeten verkopen${band.length > 1 ? ", dus onder break-even bij elke marge in de band" : ""}: ${onder.slice(0, 6).map((x) => `${x.campagne} (ROAS ${nl(x.roas ?? 0, 2)}, ${verkopenTekst(x.verkopen)}${draait(x.campagne) ? "; bij een maand meer of minder in het venster niet meer onder" : ""})`).join(", ")}${onder.length > 6 ? " en meer" : ""}`
+        ? `${geld(kostenOnder)} (${nl((kostenOnder / kostenTotaal) * 100, 1)}% van de kosten) in ${onder.length} ${onder.length === 1 ? "campagne" : "campagnes"} onder ROAS ${nl(grens, 2)} op gemeten verkopen${band.length > 1 ? ", dus onder break-even bij elke marge in de band" : ""}: ${onder.slice(0, 6).map((x) => { const b = breuk(x.campagne); return `${x.campagne} (ROAS ${nl(x.roas ?? 0, 2)}, ${verkopenTekst(x.verkopen)}${draait(x.campagne) ? "; bij een maand meer of minder in het venster niet meer onder" : ""}${b ? `; ${b}` : ""}${metAfspraak(x.campagne)})`; }).join(", ")}${onder.length > 6 ? " en meer" : ""}`
         : "";
-      const deelZonder = zonderVerkoop.length > 0 ? `${onder.length > 0 ? "; daarnaast " : ""}zonder één gemeten verkoop: ${zonderVerkoop.slice(0, 4).map((x) => `${x.campagne} (${geld(x.kosten)})`).join(", ")}` : "";
+      const deelZonder = zonderVerkoop.length > 0 ? `${onder.length > 0 ? "; daarnaast " : ""}zonder één gemeten verkoop: ${zonderVerkoop.slice(0, 4).map((x) => `${x.campagne} (${geld(x.kosten)}${metAfspraak(x.campagne)})`).join(", ")}` : "";
+      const open = [...onder, ...zonderVerkoop];
+      const beschermd = open.filter((x) => afspraakVan(x.campagne));
+      const kop = open.length === 1 ? open[0].campagne
+        : onder.length === 0 ? `${zonderVerkoop.length} campagnes zonder gemeten verkoop`
+          : `${onder.length} ${onder.length === 1 ? "campagne" : "campagnes"}${zonderVerkoop.length > 0 ? `, plus ${zonderVerkoop.length} zonder gemeten verkoop` : ""}`;
+      const basisVraag = "Brengen deze campagnes iets op dat de meting niet ziet (verkopen buiten de website, herhaalaankopen, merkbekendheid)?";
       uit.push({
-        soort: "onder_break_even", object: onder.length + zonderVerkoop.length === 1 ? (onder[0] ?? zonderVerkoop[0]).campagne : `${onder.length + zonderVerkoop.length} campagnes`, titel: "Onder break-even op verkopen",
-        onderbouwing: `Over ${venster}: ${deelOnder}${deelZonder}.${naMeetfix}`,
-        vraag: "Brengen deze campagnes iets op dat de meting niet ziet (verkopen buiten de website, herhaalaankopen, merkbekendheid)? Zo niet, dan is dit het geld dat het eerst terug kan naar wat wel rendeert.",
+        soort: "onder_break_even", object: kop, titel: "Onder break-even op verkopen",
+        onderbouwing: `Over ${venster}: ${deelOnder}${deelZonder}.${gestopt.length > 0 ? ` Al gestopt, dus geen geld meer dat terug kan: ${gestoptLijst}.` : ""}${naMeetfix}`,
+        vraag: invoer.metingRood
+          ? `${basisVraag} Zolang de meting rood is, besluiten we hier niets over budget; na de meetfix kijken we opnieuw.`
+          : beschermd.length === open.length
+            ? `${basisVraag} Ze vallen onder een afspraak met de klant; daarom geen voorstel om af te schalen.`
+            : `${basisVraag} Zo niet, dan is dit het geld dat het eerst terug kan naar wat wel rendeert${beschermd.length > 0 ? `, behalve ${beschermd.map((x) => x.campagne).join(" en ")} (afspraak met de klant)` : ""}.`,
         zekerheid, verkopen: onder.reduce((a, x) => a + x.verkopen, 0),
       });
+    } else if (gestopt.length > 0) {
+      // Alleen nog gestopte campagnes onder break-even: geen open kans, wel genoemd bij het account.
+      const acc = uit.find((k) => k.soort === "winstgevendheid");
+      if (acc) acc.onderbouwing += ` Onder break-even op gemeten verkopen, maar al gestopt (geen geld meer dat terug kan): ${gestoptLijst}.`;
     }
   }
 
   // 1. Rendement op verkopen: de bovenste drie, met het aantal verkopen en hun plaats.
   // Jury maandrun 18 december 2026, verbeterpunt 1: een kans op een campagne die niet meer loopt (niet aan in de laatste
   // sync, of zonder kosten in de focusmaand) is geen kans. De rangorde zelf blijft over alle campagnes (de plaats klopt).
-  const lopend = lopendeCampagnes(invoer);
+  // Jury 19 december 2026, punt 5: ook niet zonder één euro in de lopende maand (loopt), en een omslag in het venster erbij.
   if (metVerkopen.length >= 2) {
-    for (const x of metVerkopen.filter((y) => lopend(y.campagne)).slice(0, 3)) {
+    for (const x of metVerkopen.filter((y) => loopt(y.campagne)).slice(0, 3)) {
       const i = metVerkopen.indexOf(x);
+      const b = breuk(x.campagne);
       uit.push({
         soort: "rendement_verkopen", object: x.campagne, titel: "Rendement op verkopen",
-        onderbouwing: `Plaats ${i + 1} van ${metVerkopen.length} campagnes met minstens ${MIN_VERKOPEN_RANGORDE} verkopen op rendement (${venster}): ROAS op verkopen ${nl(x.roas ?? 0, 2)} op ${verkopenTekst(x.verkopen)}${bedrag(x)}${tegenBreakEven(x.roas, x.campagne)}. Een rangorde, geen omzetbelofte${x.verkopen < DREMPELS.kansMinVerkopen ? `: onder ${DREMPELS.kansMinVerkopen} verkopen kan een enkele order de volgorde omdraaien` : ""}.`,
+        onderbouwing: `Plaats ${i + 1} van ${metVerkopen.length} campagnes met minstens ${MIN_VERKOPEN_RANGORDE} verkopen op rendement (${venster}): ROAS op verkopen ${nl(x.roas ?? 0, 2)} op ${verkopenTekst(x.verkopen)}${bedrag(x)}${tegenBreakEven(x.roas, x.campagne)}.${b ? ` In het venster: ${b}.` : ""} Een rangorde, geen omzetbelofte${x.verkopen < DREMPELS.kansMinVerkopen ? `: onder ${DREMPELS.kansMinVerkopen} verkopen kan een enkele order de volgorde omdraaien` : ""}.`,
         vraag: `Klopt het dat de verkopen van ${x.campagne} echte orders zijn (geen dubbele of geïmporteerde telling), en is daar marge op?`,
         zekerheid, verkopen: x.verkopen,
       });
@@ -460,10 +564,13 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
   // 2. Verlies door budget bij een campagne in de bovenste helft van die rangorde.
   // "Bovenste helft" alleen bij een plaats tot en met floor(n/2): plaats 5 van 9 is de mediaan, niet de bovenste helft
   // (jury 12 december, verbeterpunt 6).
+  // Jury 19 december 2026, punt 5: geen budgetkans op een gestopte campagne, op een campagne die de actiekeuze bevriest of
+  // waarvan ze de opschaling schrapte (budgetGeblokkeerd), of in een account dat stilstaat (eerst de stilstand).
   const boven = new Set(metVerkopen.slice(0, Math.floor(metVerkopen.length / 2)).map((x) => x.campagne));
   for (const isr of invoer.impressieAandeel ?? []) {
     const c = s(isr.campaign_name);
     if (maandVan(isr.month) !== invoer.focusMaand || !boven.has(c)) continue;
+    if (invoer.stilstandSinds || !loopt(c) || invoer.budgetGeblokkeerd?.has(sleutel(c))) continue;
     // Staat er al een budgetactie op deze campagne in de actietabel, dan niet nog eens als kans (klein 3).
     if (invoer.budgetActieCampagnes?.has(c.toLowerCase())) continue;
     // Eén oordeel per campagne: een verliespost of een campagne zonder schaalkans krijgt geen budgetkans.
@@ -543,6 +650,27 @@ export function bouwKansen(invoer: KansenInvoer): Kans[] {
     }
   }
   return uit.slice(0, MAX_KANSEN);
+}
+
+/**
+ * De dagcijfers na de focusmaand per campagne (jury 19 december 2026, punt 5): de laatste dag met kosten per campagne (ook
+ * in de focusmaand), de campagnes met kosten na de focusmaand, en hoeveel dagen de lopende maand telt (t/m `eind`, de
+ * laatste gesynchroniseerde dag). Uit de dagrijen die de route voor de lopende maand al leest (ads_campaign_daily). Zuiver.
+ */
+export function dagKostenUit(rijen: readonly Rij[], focusMaand: string, eind: string | null): KansenInvoer["dagKosten"] {
+  if (!eind || rijen.length === 0) return null;
+  const laatste = new Map<string, string>();
+  const naFocus = new Set<string>();
+  const focusEind = `${focusMaand}-31`;
+  for (const r of rijen) {
+    const d = s(r.date).slice(0, 10), c = s(r.campaign_name).toLowerCase();
+    if (!c || !/^\d{4}-\d{2}-\d{2}$/.test(d) || d > eind || !(n(r.cost) > 0)) continue;
+    if ((laatste.get(c) ?? "") < d) laatste.set(c, d);
+    if (d > focusEind) naFocus.add(c);
+  }
+  const eerste = maandPlus(focusMaand, 1);
+  const dagenNaFocus = eind >= `${eerste}-01` ? Math.round((Date.parse(`${eind}T00:00:00Z`) - Date.parse(`${eerste}-01T00:00:00Z`)) / 86_400_000) + 1 : 0;
+  return { laatste, naFocus, dagenNaFocus };
 }
 
 /** De marge van het blad (D19: van de klant of aangenomen), als fractie; null zonder margefeit. */

@@ -43,6 +43,7 @@
 import { maandPlus, type Metriek } from "@/lib/eval/cijfercontrole";
 import type { AccountType } from "@/lib/prompts/sop-prompts";
 import { median } from "@/lib/util/stats";
+import { formatBedrag } from "@/lib/format/bedrag";
 import { opsomming } from "@/lib/util/tekst";
 import { BASIS_BIEDSTRATEGIE, BASIS_DOEL, maandTekst, MAANDNAMEN, zoekFeiten, type BladFeit, type FeitenBlad, type Periodefeit } from "./feitenblad";
 import {
@@ -164,6 +165,11 @@ export interface DiagnoseContext {
   conversieactieCategorieen?: readonly Rij[] | null;
   /** ads_account_weekly (laadAccountWeken): de hele weken met waarde, voor de batchimport (jury 17 december, punt 7). */
   accountWeken?: readonly Rij[] | null;
+  /**
+   * De waarde die na de oudste dagrij van de focusmaand nog binnenkwam (syncGroei, lopende-maand.ts; jury 19 december 2026,
+   * punt 4): dan is de hele focusmaand voorlopig. Weggelaten of null: geen signaal.
+   */
+  syncGroei?: { bedrag: number; sinds: string | null } | null;
   /**
    * ads_shopping_products (pakket 1): de catalogus met de issues per product. De Catch-detector telt de geschikte producten
    * met "low_manual_bids" (jury 12 december, verbeterpunt 4). Weggelaten of null: niet gemeten.
@@ -381,7 +387,7 @@ export function diagnoseSeizoen(blad: FeitenBlad, nieuwePeriode: (tekst: string)
  * B2); hoogstens oranje zolang de acties onbekend zijn (vraag 2). De uitkomst is het slechtste licht dat telt; de verboden
  * volgen uit de lichten (meetgevolgen). De meetfix in drie stappen (vraag 7).
  */
-export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties"> & Partial<Pick<DiagnoseContext, "strategieen" | "eerVerkeer" | "vandaag" | "conversieactieMaanden" | "conversieactieCategorieen" | "accountWeken">> & { klantfeiten?: KlantfeitenVoorDiagnose | null; signalen?: MeetSignalen | null }, wanneer: string, breukRood = false, naPiek: string | null = null): Concept {
+export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null, ctx: Pick<DiagnoseContext, "conversieactiesBekend" | "bedrijf" | "conversieacties"> & Partial<Pick<DiagnoseContext, "strategieen" | "eerVerkeer" | "vandaag" | "conversieactieMaanden" | "conversieactieCategorieen" | "accountWeken" | "syncGroei">> & { klantfeiten?: KlantfeitenVoorDiagnose | null; signalen?: MeetSignalen | null }, wanneer: string, breukRood = false, naPiek: string | null = null): Concept {
   // Pakket 1 (detectoren-sync-stand.ts, meetSignalen): gemeten redenen voor rood (auto-tagging uit, geen conversiemeting,
   // een stille tag, "verkeerd ingesteld" volgens de biedstatus) en gemeten informatie. Zonder pakket 1: leeg.
   const sig = ctx.signalen ?? { rood: [], info: [], vragen: [] };
@@ -427,9 +433,9 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
   const telgat = ontbrekendeTelacties(ctx.conversieactieMaanden ?? null, blad.focusMaand, { acties: ctx.conversieacties });
   // Jury maandrun 17 december 2026, verbeterpunt 7: komt de waarde uit een import die in batches binnenkomt, dan zijn de
   // laatste weken voorlopig (batchImport). Niet naast een verdwenen actie: die zegt al dat de import ontbreekt.
-  const batch = verdwenen.length === 0 ? batchImport({ focusMaand: blad.focusMaand, acties: ctx.conversieacties, actieRijen: ctx.conversieactieCategorieen ?? null, actieMaanden: ctx.conversieactieMaanden ?? null, weken: ctx.accountWeken ?? null }) : null;
+  const batch = verdwenen.length === 0 ? batchImport({ focusMaand: blad.focusMaand, acties: ctx.conversieacties, actieRijen: ctx.conversieactieCategorieen ?? null, actieMaanden: ctx.conversieactieMaanden ?? null, weken: ctx.accountWeken ?? null, syncGroei: ctx.syncGroei ?? null }) : null;
   const batchWeekIds = (batch?.wekenLaag ?? []).map((w) => blad.feiten.find((f) => f.niveau === "week" && f.naam === weekNaam(w) && f.metriek === "waarde" && f.relatie === "waarde")?.id ?? null);
-  const batchKanttekening = batch ? `de verkopen uit ${opsomming(batch.acties.slice(0, 2).map((a) => `"${a}"`))} komen via een import in batches: vanaf ${datumTekst(batch.voorlopigVanaf)} zijn de cijfers voorlopig` : "";
+  const batchKanttekening = batch ? `de verkopen uit ${opsomming(batch.acties.slice(0, 2).map((a) => `"${a}"`))} komen via een import in batches: vanaf ${datumTekst(batch.voorlopigVanaf)} zijn de cijfers voorlopig${batch.bijgekomen ? ` (${batch.bijgekomen.sinds ? `sinds ${datumTekst(batch.bijgekomen.sinds)} ` : ""}kwam er voor ${maandTekst(blad.focusMaand)} nog ${formatBedrag(batch.bijgekomen.bedrag, blad.valuta, { decimalen: 0 })} aan waarde bij)` : ""}` : "";
   const batchZin = batch
     ? ` Voorlopig: ${opsomming(batch.acties.slice(0, 2).map((a) => `"${a}"`))} ${batch.acties.length === 1 ? "komt" : "komen"} binnen via een import, en ${batch.wekenLaag.length > 0 ? `${batch.wekenLaag.length === 1 ? "de week" : "de weken"} van ${opsomming(batch.wekenLaag.map((w, i) => `${datumTekst(w)}${batchWeekIds[i] ? ` (${v(batchWeekIds[i])})` : ""}`))} ${batch.wekenLaag.length === 1 ? "heeft" : "hebben"} nog maar een fractie van de gewone waarde per week` : `in ${maandTekst(blad.focusMaand)} kwam nog maar een fractie van de gewone waarde binnen`}: lees de cijfers vanaf ${datumTekst(batch.voorlopigVanaf)} als voorlopig. Een geïmporteerde verkoop telt mee tot ${batch.terugkijkDagen} dagen na de klik: voor een klik in ${maandTekst(blad.focusMaand)} tot uiterlijk ${datumTekst(batch.uiterlijk)}.`
     : "";
