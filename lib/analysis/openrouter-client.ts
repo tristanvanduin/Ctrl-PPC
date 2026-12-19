@@ -9,6 +9,7 @@ import { sanitizeLLMPayload } from "../security/sanitize-llm-payload";
 import { classifyLLMError, type LLMErrorClassification } from "./llm-error";
 import type { SleutelAntwoord } from "./openrouter-sleutel";
 import { logger } from "@/lib/logger";
+import { actieveWachtrijModus, isOverbelastStatus, volgendeWacht, OverbelastFout, isOverbelastFout } from "./wachtrij-modus";
 import { terugtestVoorModelaanroep, terugtestModelKosten } from "@/lib/terugtest/actief";
 import { metPrivacybeleid, isOpenRouterBasis, geenPrivacyAanbiederMelding } from "./llm-privacy";
 import type { Inspanning, Niveau, Databeleid } from "./model-registratie";
@@ -453,6 +454,14 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
   // het verbruik van de lopende poging; pas als die niet het antwoord wordt, gaat het naar verloren.
   let verloren = geenVerbruik();
   let vorige: Verbruik | null = null;
+  // De wachtrijmodus (lib/analysis/wachtrij-modus.ts): overbelasting wacht en herhaalt hetzelfde model, los van de
+  // gewone pogingen hieronder. Buiten de modus is `modus` undefined en verandert er niets.
+  const modus = actieveWachtrijModus();
+  let overbelastPogingen = 0;
+  if (modus) {
+    modus.aanroepen += 1;
+    if (/repair|herstel/i.test(label)) modus.herstelrondes += 1;
+  }
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (vorige) verloren = telVerbruik(verloren, vorige);
@@ -486,6 +495,15 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
 
       if (!res.ok) {
         const errText = await res.text();
+        if (modus && isOverbelastStatus(res.status, errText)) {
+          const wacht = volgendeWacht(modus, res.headers?.get?.("Retry-After") ?? null, overbelastPogingen);
+          if (wacht === null) throw new OverbelastFout(res.status, errText, modus.gewachtMs);
+          overbelastPogingen += 1;
+          logger.warn(`[wachtrij] ${label}: OpenRouter ${res.status}, ${Math.round(wacht / 1000)} s wachten, dan opnieuw met hetzelfde model.`);
+          await (modus.slaap ?? sleep)(wacht);
+          attempt -= 1; // een overbelaste poging telt niet als een van de gewone pogingen
+          continue;
+        }
         throw new Error(`OpenRouter ${res.status}: ${errText}`);
       }
 
@@ -583,6 +601,8 @@ export async function callOpenRouter(opts: OpenRouterRequest): Promise<OpenRoute
     } catch (err) {
       const latencyMs = Date.now() - startTime;
       lastError = err instanceof Error ? err : new Error(String(err));
+      // Overbelasting die in de wachtrijmodus niet wegging: niet nog eens herhalen, meteen naar de aanroeper.
+      if (isOverbelastFout(err)) break;
 
       callLogs.push({
         timestamp: new Date().toISOString(),

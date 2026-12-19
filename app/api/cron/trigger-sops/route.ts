@@ -99,6 +99,8 @@
 //
 //   { "path": "/api/cron/trigger-sops", "schedule": "45 * * * *" }
 //
+// (Met de analysewachtrij een ander schema en een andere capaciteit: zie WACHTRIJ hieronder.)
+//
 // Elk uur op minuut 45 (ANALYSE_CRON_SCHEMA in lib/scheduler/sop-venster.ts). Sinds 11 december 2026 volgt het
 // analysevenster per account zijn tijdzone (besluit eigenaar: "Kunnen we 01:00 tot 03:00 doen? Dan is er ook nog tijd om
 // later in de nacht de cron op alle accounts te hebben voor de analyses zodat die al klaar staan voor de dag begint."):
@@ -176,6 +178,99 @@
 // aan het CRON_SECRET samen met de vlag automatisch, lib/progress/gestart-door.ts), anders
 // "handmatig". scripts/check-analyse-slagingen.mjs toont per cadans hoeveel van elk.
 //
+// ── WACHTRIJ (18 december 2026; ANALYSE_WACHTRIJ=aan en migratie 145) ──────────────────────────────────────
+//
+// Doel eigenaar: straks ~150 maandanalyses per nacht plus weekly en biweekly, op tijd klaar, "slim en veilig, zonder dat
+// Vercel, Supabase of OpenRouter overvraagd wordt en de kwaliteit afneemt". Met één analyse per uur is 150 maandanalyses
+// 15 uur. Met de vlag EN migratie 145 wordt deze route een VERDELER die op geen enkele analyse wacht
+// (lib/scheduler/wachtrij-verdeler.ts): vullen (hoogstens eens per 15 minuten), het budget verversen, en
+// min(vrij, claimbaar) werkers starten (POST /api/cron/sop-werker, elk één analyse in zijn eigen functie, in after()).
+// Zonder vlag of zonder 145 doet hij EXACT wat hierboven staat (limit 1, synchroon); dezelfde beoordeling
+// (lib/scheduler/due-lezen.ts) zit onder beide. MET de vlag (review 19 december 2026):
+//   - een filter (client_id, agency_id, channel, cadence) of negeer_venster zonder dry_run: 409 `wachtrij_aan`. Zo'n run
+//     liep vroeger synchroon over het oude pad, buiten het plafond en de één-klant-regel. Met dry_run mag het (dat start
+//     niets); een losse analyse draaien kan met de knop, die meetelt voor het plafond.
+//   - 145 niet te lezen door een andere fout dan "bestaat niet" (een overbelaste database): 503 voor deze tik, NIET terug
+//     naar het oude pad (dat startte dan een extra analyse, precies bij overbelasting).
+//   - de werker (/api/cron/sop-werker) claimt alleen met de vlag aan: na "vlag uit" loopt geen keten van opvolgers door.
+//     Wat al geclaimd was, maakt zijn run af (hoogstens 800 s); de analyse-routes weigeren intussen een run van het oude
+//     pad of de knop voor een klant met een lopende rij (409 `draait_al`, lib/analysis/wachtrij-route.ts), en claim_analyse
+//     slaat een klant over die buiten de wachtrij draait.
+//
+// De regels (lib/scheduler/wachtrij-kern.ts, in SQL in scripts/migrations/145_analyse_wachtrij.sql, bewezen met
+// scripts/proef-145/proef.sh en de simulatie lib/scheduler/__wachtrij_simulatie_test.ts):
+//   - Een PLAFOND op gelijktijdig lopende analyses dat de database afdwingt (claim_analyse neemt eerst een rijlock op
+//     analyse_capaciteit; standaard 8, 0-32, 0 = pauze); de handmatige knop-runs tellen mee. Eén klant tegelijk.
+//   - Elke rij heeft een VENSTER (Google 03:00-07:00 lokaal na een volledig geslaagde nachtsync, de kanalen 11:00-15:00
+//     UTC na hun kanaalronde: dezelfde regels als hierboven) en start alleen als zijn volle maxDuration plus marge
+//     (630 s) er nog in past. Wat niet past, wacht op de volgende nacht; nooit een kleiner model, minder stappen of een
+//     tijdnood.
+//   - BUDGET IN DE CLAIM: per bureau de ruimte onder LLM_MAAND_PLAFOND_EUR en de rest op de OpenRouter-sleutel (een
+//     momentopname van hoogstens 35 minuten oud, anders claimt niemand), met per run een reservering (p95 van 30 dagen,
+//     minstens de gemeten EUR 0,56 plus de synthese, maal 1,25). Budget op: wachten, niet halverwege falen.
+//   - DE REM (AIMD): een 429 (of code rate_limit), een 503 zonder budget- of quotumcode of een overbelaste database
+//     halveert `effectief` (15 minuten afkoelen), daarna +1 per afronding, hoogstens eens per 10 minuten. NIET 502 (de
+//     eigen opslagfout van een route) en 504 of time_out (de maxDuration gehaald): dat is een mislukte poging. In de
+//     analyse zelf (lib/analysis/wachtrij-modus.ts): bij overbelasting wacht callOpenRouter (Retry-After, anders
+//     5/15/30 s, 120 s per run) en herhaalt HETZELFDE model; geen terugval, ook niet na een time-out of netwerkfout.
+//   - UITKOMST: 409 met `uitgesteld` (data niet compleet) is geen poging; een fout (ook een 409 zonder `uitgesteld`)
+//     krijgt één herkansing, dan de volgende nacht, en na 3 mislukte nachten (ook nachten die op storingen strandden)
+//     is hij opgegeven voor deze cyclus (een melding in de bel; bij weekly en biweekly schuift de cyclus na een
+//     interval door). Een claim verloopt na 900 s (de werker heeft 800): met het afrondingsteken (section full, de
+//     portfolio in agency_analysis_output) afgerond zonder tweede run, anders een poging.
+//   - SPREIDING (lib/scheduler/spreiding.ts): een maandanalyse mag vanaf een vaste dag 1-3 van de maand per klant (hash
+//     van het klant-id), en wie zijn dag mist blijft due; de eerste weekly of biweekly wacht hoogstens 2 dagen.
+//   - De SYNTHESE en de PORTFOLIO zijn rijen onder hetzelfde plafond (de maandroutes starten ze in de wachtrijmodus
+//     niet meer in hun after()); de portfolio één keer per bureau en cyclus, na de syntheses van dat bureau, als alle
+//     maandrijen klaar zijn of vanaf de 5e van de maand. De LICHTE synthese na een weekly of biweekly
+//     (LITE_SYNTHESE=aan; standaard uit) valt in de wachtrijmodus weg en heeft (nog) geen eigen rij.
+//   - GOOGLE LIVE: elke Google-maandrun leest 1 operatie live (zoektermen vorig jaar). De analyses hebben een eigen
+//     teller (LIVE_ANALYSE_PER_QUOTUMDAG = 200, lib/sync/quotum.ts); een Google-maandrij komt alleen in de rij als daar
+//     nog ruimte is (anders `wacht` met reden google_live).
+//
+// CAPACITEIT (alle klanten in Europe/Amsterdam, het zwaarste geval; een maandanalyse 292-400 s, gemiddeld ~6,7 minuut):
+//   - Starts tussen 03:05 en 06:49:30: ~225 minuten x 8 plaatsen = ~1.800 plaats-minuten per nacht.
+//   - Gespreid over de 1e-3e: ~50 maand x 6,7 + ~22 week x 2,5 + ~11 tweewekelijks x 7 = ~470 plaats-minuten: klaar rond
+//     04:05, ~3,5x marge. Ongespreid (150 op één nacht): ~1.140, rond 05:30; als elke run 600 s duurt ~1.630, rond 06:30.
+//     Schakelt de rem terug naar 4, dan past ongespreid NIET (de simulatie laat de rest zien): de spreiding is een eis.
+//   - Bij het aanzetten is alles due (tot ~450 items): 2-3 nachten, de rij houdt het vast.
+//   - Kosten volgen het volume, niet het plafond: alleen de maandanalyses van 150 klanten ~EUR 55-84 per maand, VOOR
+//     HET HELE PLATFORM. LLM_MAAND_PLAFOND_EUR geldt PER BUREAU (lib/analysis/uitgavenplafond.ts): reken het op het
+//     grootste bureau (een maandanalyse ~EUR 0,37-0,56, plus weekly en biweekly), niet op het platformtotaal. Een
+//     europlafond voor het hele platform is er alleen via de limiet op de OpenRouter-sleutel. Zonder enige grens
+//     (geen plafond en geen sleutellimiet) claimt de wachtrij NIETS, tenzij ANALYSE_WACHTRIJ_ZONDER_BUDGETGRENS=bewust.
+//   - Wat buiten dit ontwerp de grens is: of de nachtsync 150 Google-klanten tussen 01:00 en 03:00 haalt (anders wachten
+//     de analyses met nachtsync_onvolledig), en de onbekende RPM/TPM van OpenRouter per ZDR-endpoint.
+//
+// HET PLAFOND INSTELLEN: Beheer, "Analysewachtrij" (alleen de platformbeheerder; PATCH /api/admin/analyse-wachtrij,
+// een betaalschakelaar in lib/auth/betaalschakelaars.ts). 0 zet alles op pauze; de rem gaat vanzelf weer omhoog.
+// Zichtbaar in Beheer en in de bel: lopend, wachtend en waarom, de rem, het budget, wat het venster niet haalt, opgegeven,
+// en de kwaliteit onder last (scripts/check-analyse-belasting.mjs vergelijkt 1-2 tegelijk met 6-8 tegelijk).
+//
+// AANZETTEN MET DE WACHTRIJ (beslissingen voor de eigenaar, in deze volgorde; niets daarvan is gedaan):
+//   1. GET /key nakijken (gratis): bestaat effective_budget.remaining_usd, bestaat er een workspace-guardrail?
+//   2. Een rookproef zonder kosten: de werker met een nephandler die 700 s in after() wacht, op Vercel (after() tot 800 s
+//      is niet gemeten).
+//   3. Migratie 145 draaien (na bash scripts/proef-145/proef.sh).
+//   4. De quotumreservering van 200 live-analyseoperaties (geldt met deze deploy al; de nachtsync krijgt 200 minder).
+//   5. LLM_MAAND_PLAFOND_EUR op het nieuwe volume zetten.
+//   6. ANALYSE_WACHTRIJ=aan met plafond 2, één nacht met de hand starten, en in Supabase CPU en verbindingen bekijken.
+//      Met de hand is ZONDER filters (een filter geeft met de vlag aan 409), en elke 15 minuten opnieuw: één tik ververst
+//      het budget één keer, en na 35 minuten zonder verversing claimt niemand meer. Bijvoorbeeld:
+//        while true; do curl -s -H "Authorization: Bearer $CRON_SECRET" "https://.../api/cron/trigger-sops"; sleep 900; done
+//   7. Plafond 4, daarna 8, en pas dan de cronregel (besluit 11 december: pas na betaling):
+//        { "path": "/api/cron/trigger-sops", "schedule": "5,20,35,50 * * * *" }   (ANALYSE_WACHTRIJ_CRON_SCHEMA)
+//      in plaats van "45 * * * *". De werkerroute (/api/cron/sop-werker) staat NIET in vercel.json: de verdeler en de
+//      werkers zelf roepen hem aan.
+//
+// NIET NAGEKEKEN OF OPEN: een knop-run en een claim van dezelfde klant op exact hetzelfde moment (de knop kijkt vóór hij zijn
+// generation_job schrijft; de claim ziet hem pas daarna; het venster is de tijd tot die eerste schrijfactie); of de rijlock via PostgREST per RPC-transactie zich gedraagt als in de proef (één RPC is één
+// transactie, dus aannemelijk); after() tot 800 s op Vercel; per analyse lopen twee functies (de werker wacht), dus
+// geheugentijd x2 (meten in Usage); de RPM/TPM van OpenRouter per ZDR-endpoint en de compute en PostgREST-pool van
+// Supabase bij 8 maandruns tegelijk plus de nachtsync van andere tijdzones; of een herhaalde run op dezelfde
+// analysis_date de staprijen overschrijft (de echte schrijver nakijken vóór de herkansing aangaat); vanaf ~UTC+4 wordt de
+// maandanalyse een dag later due (bestaand); Los Angeles valt in de winter in het kanaalvenster en deelt de plaatsen.
+
 // ── HANDMATIG TESTEN ─────────────────────────────────────────────────────────
 //
 //   curl -H "Authorization: Bearer $CRON_SECRET" \
@@ -194,23 +289,19 @@
 
 import { NextRequest } from "next/server";
 import { getSupabase } from "@/lib/analysis/helpers";
-import { magSopDraaien } from "@/lib/tenancy/sop-dekking";
-import { laadBeschikbareKanalen, ALLE_KANALEN, type Kanaal } from "@/lib/kanalen/beschikbaar";
-import { CHANNEL_CONFIG, ALLE_SOP_TYPES, type SopChannel, type SopType } from "@/lib/analysis/sop-channel-config";
-import { isSopDue, AFRONDINGS_SECTIE, type SopCadence } from "@/lib/scheduler/sop-cadence";
+import type { SopChannel, SopType } from "@/lib/analysis/sop-channel-config";
 import { ruimVastgelopenRunsOp } from "@/lib/scheduler/vastgelopen-runs";
-import { maakTijdbudget, vervolgTimeoutMs, type Tijdbudget } from "@/lib/scheduler/sop-tijdbudget";
+import { maakTijdbudget, vervolgTimeoutMs } from "@/lib/scheduler/sop-tijdbudget";
 import {
-  interneHeaders, triggerCrossChannel, triggerCrossChannelSynthesis, verwerkDueItem, voerSopUit, type Vervolgstap,
+  triggerCrossChannel, triggerCrossChannelSynthesis, verwerkDueItem, voerSopUit, type Vervolgstap,
 } from "@/lib/scheduler/sop-cron-stappen";
-import { interneAanroep } from "@/lib/scheduler/interne-aanroep";
-import { analyseVensterBesluit, kanaalVensterBesluit, type VensterReden } from "@/lib/scheduler/sop-venster";
-import { leesNachtStand } from "@/lib/sync/nacht-stand-lezen";
-import { leesKanaalStand } from "@/lib/sync/kanaal-stand-lezen";
-import type { SyncKanaal } from "@/lib/sync/kanaal-runs";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { VensterReden } from "@/lib/scheduler/sop-venster";
+import { dueLezers, leesDue, type DueBeoordeling } from "@/lib/scheduler/due-lezen";
+import { triggerMonthlyPdfIfComplete } from "@/lib/scheduler/maand-pdf";
+import { maakWachtrijDb, wachtrijVlagAan } from "@/lib/scheduler/wachtrij-db";
+import { verdeel } from "@/lib/scheduler/wachtrij-verdeler";
+import { verdelerDeps } from "@/lib/scheduler/wachtrij-productie";
 import { rustigFoutAntwoord } from "@/lib/google-db/rustige-fout-server";
-import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 
 // 800 s: het maximum van Vercel Pro met Fluid Compute. Moet een letterlijk getal zijn (Next leest de
 // route-config statisch uit). Waarom 800 en niet 300: zie "TIJD" in de kop hierboven en
@@ -219,26 +310,9 @@ export const maxDuration = 800;
 
 const DEFAULT_LIMIT = 1;
 
-// lib/kanalen/beschikbaar.ts's Kanaal ("google"|"meta"|"linkedin", client-facing/data-gedreven)
-// naar de SopChannel-vorm die de analyse-routes verwachten ("google_ads"|"meta_ads"|"linkedin_ads").
-const KANAAL_NAAR_SOPCHANNEL: Record<Kanaal, SopChannel> = {
-  google: "google_ads",
-  meta: "meta_ads",
-  linkedin: "linkedin_ads",
-  microsoft: "microsoft_ads",
-};
-
-// De andere kant op, voor de kanaalstand (lib/sync/kanaal-stand-lezen.ts): het analysevenster van Meta, LinkedIn en
-// Microsoft volgt de laatste geslaagde run van DAT kanaal (kanaalVensterBesluit in lib/scheduler/sop-venster.ts).
-const SOPCHANNEL_NAAR_SYNCKANAAL: Record<Exclude<SopChannel, "google_ads">, SyncKanaal> = {
-  meta_ads: "meta",
-  linkedin_ads: "linkedin",
-  microsoft_ads: "microsoft",
-};
-
 interface Uitkomst {
   clientId: string;
-  /** Ontbreekt alleen bij status "sops_disabled": die beslissing geldt per klant, niet per
+  /** Ontbreekt alleen bij status "sops_disabled" en "tijd_op": die beslissing geldt per klant, niet per
    *  kanaal/cadans, dus is er nog geen kanaal-combinatie geevalueerd om te noemen. */
   channel?: SopChannel;
   cadence?: SopType;
@@ -254,11 +328,6 @@ interface Uitkomst {
   lastRunDate?: string | null;
   analysisDate?: string;
   error?: string;
-}
-
-interface AccountRij {
-  client_id: string;
-  agency_id: string | null;
 }
 
 export async function GET(request: NextRequest) {
@@ -286,30 +355,49 @@ export async function GET(request: NextRequest) {
   // Het analysevenster per accounttijdzone (lib/scheduler/sop-venster.ts) geldt altijd, ook bij dry_run; alleen een
   // handmatige test zet het uit met negeer_venster=true.
   const negeerVenster = url.searchParams.get("negeer_venster") === "true";
+  const origin = new URL(request.url).origin;
+
+  // DE WACHTRIJ (ANALYSE_WACHTRIJ=aan en migratie 145; zie WACHTRIJ in de kop): deze route verdeelt alleen en wacht op
+  // geen enkele analyse. Zonder vlag, of zonder 145, volgt exact het oude pad hieronder.
+  if (wachtrijVlagAan()) {
+    const db = maakWachtrijDb(supabase);
+    const stand = await db.beschikbaarheid();
+    // Niet te lezen (geen "bestaat niet"): geen terugval op het oude pad, dat zou een analyse buiten het plafond starten.
+    if (stand === "fout") return Response.json({ error: "wachtrij_niet_te_lezen", modus: "wachtrij" }, { status: 503 });
+    const metFilter = !!(clientFilter || agencyFilter || channelFilter || cadenceFilter || negeerVenster);
+    if (stand === "ja" && metFilter && !dryRun) {
+      // Een gefilterde of venstervrije run liep synchroon buiten het plafond en de één-klant-regel om.
+      return Response.json({
+        error: "wachtrij_aan",
+        uitleg: "Met de analysewachtrij aan start deze route geen losse analyses: filters en negeer_venster alleen met dry_run=true. Een losse analyse kan met de knop (die telt mee voor het plafond).",
+      }, { status: 409 });
+    }
+    if (stand === "ja" && !metFilter) {
+      try {
+        const vastgelopen = dryRun ? 0 : await ruimVastgelopenRunsOp(supabase, {});
+        const overzicht = await verdeel(verdelerDeps(supabase, origin, { dryRun, db }));
+        return Response.json({ ...overzicht, vastgelopen_afgesloten: vastgelopen, seconden: Math.round((Date.now() - budget.startMs) / 1000) });
+      } catch (e) {
+        return rustigFoutAntwoord("api/cron/trigger-sops (wachtrij)", e);
+      }
+    }
+    // stand "nee" (145 ontbreekt), of een dry_run met filter: het oude pad hieronder (een dry_run start niets).
+  }
 
   // Eerst wat vastgelopen is afsluiten (zie lib/scheduler/vastgelopen-runs.ts). Niet bij een
   // proefrun: dry_run schrijft niets.
   const vastgelopen = dryRun ? 0 : await ruimVastgelopenRunsOp(supabase, clientFilter ? { clientId: clientFilter } : {});
 
-  let vraag = supabase.from("accounts").select("client_id, agency_id");
-  if (clientFilter) vraag = vraag.eq("client_id", clientFilter);
-  if (agencyFilter) vraag = vraag.eq("agency_id", agencyFilter);
-  const { data: accounts, error: accountsError } = await vraag;
-  if (accountsError) return rustigFoutAntwoord("api/cron/trigger-sops", accountsError);
+  // De beoordeling (lib/scheduler/due-lezen.ts, dezelfde als die van de wachtrij): sops_enabled, de kanalen, isSopDue op
+  // het afrondingsteken en het venster per kanaal. Onleesbare nachtstand: geen analyse van dat kanaal (dicht bij twijfel).
+  const lezing = await leesDue(dueLezers(supabase), {
+    clientFilter, agencyFilter, channelFilter, cadenceFilter, negeerVenster, nuMs: budget.startMs,
+  });
+  if ("fout" in lezing) return rustigFoutAntwoord("api/cron/trigger-sops", lezing.fout);
 
-  const klanten = ((accounts ?? []) as AccountRij[])
-    .map((r) => r.client_id)
-    .filter((id, i, arr) => arr.indexOf(id) === i) // dedupliceren, mocht een klant meerdere rijen hebben
-    .sort(); // vaste volgorde: een run die elke nacht anders sorteert is bij een afgebroken run niet te vergelijken
+  const perKlant = new Map<string, DueBeoordeling[]>();
+  for (const b of lezing.beoordelingen) perKlant.set(b.clientId, [...(perKlant.get(b.clientId) ?? []), b]);
 
-  // De stand van de nachtsync per klant (alleen SELECTs op sync_runs): tijdzone en of die nacht al gesynct is; en de
-  // laatste geslaagde kanaalrun per klant en kanaal (alleen SELECTs op <kanaal>_sync_runs). Onleesbaar: geen analyse van
-  // dat kanaal (dicht bij twijfel; een analyse op een onafgesloten gisteren is erger dan een uur later).
-  const nacht = negeerVenster ? null : await leesNachtStand(supabase, klanten, budget.startMs);
-  const kanaalStand = negeerVenster ? null : await leesKanaalStand(supabase, klanten, budget.startMs);
-
-  const origin = new URL(request.url).origin;
-  const now = new Date();
   const resultaten: Uitkomst[] = [];
   let getriggerd = 0;
   // Eén keer per klant per cron-invocatie, ook als meerdere kanalen op dezelfde dag due zijn voor
@@ -321,109 +409,49 @@ export async function GET(request: NextRequest) {
   // Vervolgstappen die niet meer in deze invocatie pasten. Geen fout: zie lib/scheduler/sop-tijdbudget.ts.
   const vervolgUitgesteld: string[] = [];
 
-  for (const clientId of klanten) {
-    // Ook het beoordelen kost tijd (een handvol queries per kanaal en cadans). Is de tijd op, dan
-    // zegt het overzicht dat per klant, in plaats van dat het platform de functie halverwege afbreekt
-    // en er helemaal geen overzicht komt.
+  for (const clientId of lezing.klanten) {
+    // Ook het verwerken kost tijd. Is de tijd op, dan zegt het overzicht dat per klant, in plaats van dat het platform
+    // de functie halverwege afbreekt en er helemaal geen overzicht komt.
     if (vervolgTimeoutMs(budget, Date.now()) === null) {
       resultaten.push({ clientId, status: "tijd_op" });
       continue;
     }
-    if (!(await magSopDraaien(supabase, clientId))) {
-      resultaten.push({ clientId, status: "sops_disabled" });
-      continue;
-    }
-
-    // "as never": zelfde workaround als components/dashboard/client-dashboard.tsx al gebruikt --
-    // laadBeschikbareKanalen's structurele parametertype laat TS bij een volle SupabaseClient
-    // "Type instantiation is excessively deep and possibly infinite" geven, ondanks dat de vorm
-    // wel klopt.
-    const kanalen = await laadBeschikbareKanalen(supabase as never, clientId);
-    const sopKanalen = ALLE_KANALEN
-      .filter((k) => kanalen.includes(k))
-      .map((k) => KANAAL_NAAR_SOPCHANNEL[k])
-      .filter((c) => !channelFilter || c === channelFilter);
-
-    for (const channel of sopKanalen) {
-      // Het analysevenster PER KANAAL (lib/scheduler/sop-venster.ts): Google in de nacht van zijn accounttijdzone na een
-      // volledig geslaagde nachtsync, Meta/LinkedIn/Microsoft na de kanaalronde van KANAAL_UUR_UTC.
-      const syncKanaal = channel === "google_ads" ? null : SOPCHANNEL_NAAR_SYNCKANAAL[channel];
-      const laatsteKanaalRun = syncKanaal ? kanaalStand?.standen.get(clientId)?.[syncKanaal] ?? null : null;
-      if (nacht && kanaalStand) {
-        const fout = syncKanaal ? kanaalStand.fout : nacht.fout;
-        if (fout) {
-          resultaten.push({ clientId, channel, status: "nachtstand_onleesbaar", error: korteTechnischeRegel(fout) });
-          continue;
-        }
-        // Het uur van het venster per kanaal; de datum van de kanaalrun hangt aan de cadans en volgt hieronder.
-        const venster = syncKanaal
-          ? kanaalVensterBesluit(Date.now(), laatsteKanaalRun, "weekly")
-          : analyseVensterBesluit(Date.now(), nacht.standen.get(clientId));
-        if (!venster.mag && (!syncKanaal || venster.reden === "buiten_venster")) {
-          resultaten.push({ clientId, channel, status: venster.reden, tijdzone: venster.tijdzone, lokaalUur: venster.lokaalUur });
-          continue;
-        }
+    const kanalen = lezing.kanalenVan.get(clientId) ?? [];
+    for (const b of perKlant.get(clientId) ?? []) {
+      if (b.status !== "due" || !b.channel || !b.cadence) {
+        resultaten.push(b as Uitkomst);
+        continue;
       }
-      const cadences = ALLE_SOP_TYPES.filter((c) => !cadenceFilter || c === cadenceFilter);
-      for (const cadence of cadences) {
-        const sopTypeKey = CHANNEL_CONFIG[channel].sopTypeKey[cadence];
-        // Alleen het afrondingsteken telt (section "full"): runStep schrijft elke stap direct weg,
-        // dus de nieuwste analysis_date van een willekeurige sectie maakte een run die na stap 1
-        // crashte tot "gedraaid", en de herkansing schoof 7 of 14 dagen of een maand op. "full"
-        // komt bij weekly en biweekly pas na opgeslagen bevindingen (lib/analysis/run-afronding.ts)
-        // en bij de monthly pas na een geslaagde kwaliteitspoort.
-        const { data: laatsteRij } = await supabase
-          .from("sop_analysis_output")
-          .select("analysis_date")
-          .eq("client_id", clientId)
-          .eq("sop_type", sopTypeKey)
-          .eq("section", AFRONDINGS_SECTIE)
-          .order("analysis_date", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        const lastRunDate = (laatsteRij as { analysis_date?: string } | null)?.analysis_date ?? null;
-
-        if (!isSopDue(cadence as SopCadence, lastRunDate, now)) {
-          resultaten.push({ clientId, channel, cadence, status: "not_due", lastRunDate });
-          continue;
-        }
-        if (syncKanaal && kanaalStand) {
-          const v = kanaalVensterBesluit(Date.now(), laatsteKanaalRun, cadence as SopCadence);
-          if (!v.mag) {
-            resultaten.push({ clientId, channel, cadence, status: v.reden, tijdzone: v.tijdzone, lokaalUur: v.lokaalUur, lastRunDate });
-            continue;
-          }
-        }
-        if (dryRun) {
-          resultaten.push({ clientId, channel, cadence, status: "due_dry_run", lastRunDate });
-          continue;
-        }
-        // Cross-channel hoort bij elke maandanalyse (masterplan 16.4: "cross channel moet de
-        // basis zijn in de maandanalyse"), niet alleen bij een handmatige klik op de losse knop
-        // (components/dashboard/cross-channel-analyses.tsx). Alleen zinvol vanaf 2 kanalen
-        // (masterplan 16.6) -- met 1 kanaal is er niets om te kruisen; de route zelf gate't dit ook
-        // (defense-in-depth), maar hier voorkomt het al een nutteloze aanroep + de bijbehorende
-        // foutlog. verwerkDueItem vraagt dit pas op na een gelukte analyse.
-        const vervolgstappen = (): Vervolgstap[] => {
-          if (cadence !== "monthly" || kanalen.length <= 1 || crossChannelGedaan.has(clientId)) return [];
-          crossChannelGedaan.add(clientId);
-          return [
-            { naam: `cross-channel ${clientId}`, stap: (ms) => triggerCrossChannel(origin, clientId, ms) },
-            // Uitgesteld is hier geen verlies: de maandroute start de synthese zelf in zijn after().
-            { naam: `cross-channel-synthese ${clientId}`, stap: (ms) => triggerCrossChannelSynthesis(origin, clientId, ms) },
-          ];
-        };
-        const { uitkomst, vervolgUitgesteld: uitgesteld } = await verwerkDueItem({
-          item: { clientId, channel, cadence, lastRunDate },
-          getriggerd, limit, budget,
-          nu: Date.now,
-          voerUit: (timeoutMs) => voerSopUit(origin, clientId, channel, cadence, timeoutMs),
-          vervolgstappen,
-        });
-        resultaten.push(uitkomst);
-        if (uitkomst.status === "triggered") getriggerd += 1;
-        vervolgUitgesteld.push(...uitgesteld);
+      const { channel, cadence } = b;
+      if (dryRun) {
+        resultaten.push({ clientId, channel, cadence, status: "due_dry_run", lastRunDate: b.lastRunDate });
+        continue;
       }
+      // Cross-channel hoort bij elke maandanalyse (masterplan 16.4: "cross channel moet de
+      // basis zijn in de maandanalyse"), niet alleen bij een handmatige klik op de losse knop
+      // (components/dashboard/cross-channel-analyses.tsx). Alleen zinvol vanaf 2 kanalen
+      // (masterplan 16.6) -- met 1 kanaal is er niets om te kruisen; de route zelf gate't dit ook
+      // (defense-in-depth), maar hier voorkomt het al een nutteloze aanroep + de bijbehorende
+      // foutlog. verwerkDueItem vraagt dit pas op na een gelukte analyse.
+      const vervolgstappen = (): Vervolgstap[] => {
+        if (cadence !== "monthly" || kanalen.length <= 1 || crossChannelGedaan.has(clientId)) return [];
+        crossChannelGedaan.add(clientId);
+        return [
+          { naam: `cross-channel ${clientId}`, stap: (ms) => triggerCrossChannel(origin, clientId, ms) },
+          // Uitgesteld is hier geen verlies: de maandroute start de synthese zelf in zijn after().
+          { naam: `cross-channel-synthese ${clientId}`, stap: (ms) => triggerCrossChannelSynthesis(origin, clientId, ms) },
+        ];
+      };
+      const { uitkomst, vervolgUitgesteld: uitgesteld } = await verwerkDueItem({
+        item: { clientId, channel, cadence, lastRunDate: b.lastRunDate ?? null },
+        getriggerd, limit, budget,
+        nu: Date.now,
+        voerUit: (timeoutMs) => voerSopUit(origin, clientId, channel, cadence, timeoutMs),
+        vervolgstappen,
+      });
+      resultaten.push(uitkomst);
+      if (uitkomst.status === "triggered") getriggerd += 1;
+      vervolgUitgesteld.push(...uitgesteld);
     }
 
     // Losstaand van welk kanaal hierboven (als er uberhaupt iets) getriggerd is: de PDF-
@@ -433,7 +461,8 @@ export async function GET(request: NextRequest) {
     // hem anders nooit krijgen als hij toevallig geen nieuwe combo meer due heeft. Query't zelf
     // opnieuw of alles klaar is (geen aanname op basis van wat hierboven gebeurde), dus altijd
     // veilig om te draaien, ook als er niets getriggerd is.
-    if (!dryRun && (!cadenceFilter || cadenceFilter === "monthly") && !pdfGecheckt.has(clientId)) {
+    const sopsUit = (perKlant.get(clientId) ?? []).some((b) => b.status === "sops_disabled");
+    if (!dryRun && !sopsUit && (!cadenceFilter || cadenceFilter === "monthly") && !pdfGecheckt.has(clientId)) {
       pdfGecheckt.add(clientId);
       // Uitgesteld is hier geen verlies: de check leest de stand in de database, dus de volgende
       // invocatie pakt hem op.
@@ -450,7 +479,7 @@ export async function GET(request: NextRequest) {
     dry_run: dryRun,
     negeer_venster: negeerVenster,
     limit,
-    aantal_klanten: klanten.length,
+    aantal_klanten: lezing.klanten.length,
     getriggerd,
     vastgelopen_afgesloten: vastgelopen,
     vervolg_uitgesteld: vervolgUitgesteld,
@@ -458,111 +487,3 @@ export async function GET(request: NextRequest) {
     resultaten,
   });
 }
-
-// De agency-facing maand-PDF als losse, zelf-gatende stap (masterplan 17.x) -- zelfde vorm als
-// triggerCrossChannelSynthesis hierboven, nu toegepast op het renderen in plaats van op de
-// synthese. Waarom een aparte functie en niet "render de PDF zodra het kanaal dat 'm nodig heeft
-// klaar is": de PDF-route (app/api/analysis/pdf) rendert de rijke cross-channel/cross-account/
-// God View-laag alleen voor sop_type "monthly" (Google), en die laag is precies waar de PDF
-// eerder onvolledig-maar-niet-zichtbaar-onvolledig werd als hij te vroeg gegenereerd werd: vlak
-// na Google's eigen run, voordat een ander kanaal of de cross-channel-synthese uberhaupt had
-// kunnen draaien. Een op Storage opgeslagen PDF wordt niet later herrenderd -- dus "te vroeg" is
-// hier niet "een paar minuten trager", maar "voorgoed het verkeerde antwoord".
-//
-// Blokkeert daarom alleen op wat deterministisch EINDIG is voor DEZE klant: haar eigen actieve
-// kanalen, en (bij >1 kanaal) de cross-channel-synthese. Cross-account (bureau-breed, hangt af
-// van ALLE klanten van dat bureau) en God View (een live lookup, geen taak die "klaar" wordt)
-// blijven wat de renderer daar toch al mee doet: best-effort met een grijs badge, nooit
-// blokkerend -- anders houdt een kapotte sync bij een andere klant van hetzelfde bureau deze PDF
-// voor altijd tegen.
-//
-// Freshness i.p.v. exacte datum-gelijkheid: isSopDue (dezelfde functie als de rest van dit
-// bestand) vraagt "is dit kanaal deze cyclus al gedraaid", niet "is de analysis_date letterlijk
-// gelijk aan die van de andere kanalen". Met de standaard limit=1-batching van deze cron landen
-// verschillende kanalen van dezelfde klant vaak op verschillende dagen -- een exacte match zou
-// deze stap dan nooit laten vuren.
-async function triggerMonthlyPdfIfComplete(
-  supabase: SupabaseClient,
-  origin: string,
-  clientId: string,
-  kanalen: readonly Kanaal[],
-  budget: Tijdbudget,
-): Promise<void> {
-  // Geen Google, geen rijke maand-PDF-vorm om te renderen -- bestaande beperking van de PDF-
-  // route zelf (zie het kopcommentaar van app/api/analysis/pdf/route.ts), niet iets wat deze
-  // functie oplost of moet omzeilen.
-  if (!kanalen.includes("google")) return;
-
-  const now = new Date();
-  for (const kanaal of kanalen) {
-    const channel = KANAAL_NAAR_SOPCHANNEL[kanaal];
-    const sopTypeKey = CHANNEL_CONFIG[channel].sopTypeKey.monthly;
-    const { data } = await supabase
-      .from("sop_analysis_output")
-      .select("analysis_date")
-      .eq("client_id", clientId)
-      .eq("sop_type", sopTypeKey)
-      .eq("section", AFRONDINGS_SECTIE) // een halve maandrun is niet "klaar deze cyclus"
-      .order("analysis_date", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const lastRunDate = (data as { analysis_date?: string } | null)?.analysis_date ?? null;
-    if (isSopDue("monthly", lastRunDate, now)) return; // dit kanaal is nog niet klaar deze cyclus
-  }
-
-  if (kanalen.length > 1) {
-    const { data } = await supabase
-      .from("sop_analysis_output")
-      .select("analysis_date")
-      .eq("client_id", clientId)
-      .eq("sop_type", "cross_channel")
-      .eq("section", "cross_channel_synthesis_v1")
-      .order("analysis_date", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const lastSynthDate = (data as { analysis_date?: string } | null)?.analysis_date ?? null;
-    if (isSopDue("monthly", lastSynthDate, now)) return; // synthese nog niet klaar deze cyclus
-  }
-
-  // Alles binnen. De bestandsnaam die de PDF-route zelf kiest (SOP-Maandelijks-<analysis_date>)
-  // is de dedupsleutel -- al gegenereerd deze cyclus? Dan niets doen, geen tweede upload.
-  const { data: googleRow } = await supabase
-    .from("sop_analysis_output")
-    .select("analysis_date")
-    .eq("client_id", clientId)
-    .eq("sop_type", "monthly")
-    .order("analysis_date", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const analysisDate = (googleRow as { analysis_date?: string } | null)?.analysis_date;
-  if (!analysisDate) return;
-
-  // .limit(1) i.p.v. .maybeSingle(): een handmatige herdownload (dezelfde knop, dezelfde dag)
-  // maakt vandaag al een tweede rij met exact dezelfde bestandsnaam aan (upsert:true geldt alleen
-  // voor de storage-upload, niet voor deze insert) -- .maybeSingle() faalt dan stil op "meerdere
-  // rijen" en levert data:null, waardoor deze check "geen bestaand bestand" concludeert en gewoon
-  // een derde uploadt. Ontdekt tijdens het testen van deze functie zelf (20 augustus 2026).
-  const { data: bestaandeFiles } = await supabase
-    .from("client_files")
-    .select("id")
-    .eq("client_id", clientId)
-    .eq("folder", "SOP's")
-    .eq("file_name", `SOP-Maandelijks-${analysisDate}.pdf`)
-    .limit(1);
-  if (bestaandeFiles && bestaandeFiles.length > 0) return;
-
-  // De timeout pas hier: de queries hierboven kosten ook tijd.
-  const timeoutMs = vervolgTimeoutMs(budget, Date.now());
-  if (timeoutMs === null) throw new Error("geen tijd meer in deze invocatie; de volgende pakt de PDF op");
-  // automatisch=1: samen met het CRON_SECRET telt de PDF-job dan als gepland
-  // (generation_jobs.triggered_by, lib/progress/gestart-door.ts).
-  const res = await interneAanroep(
-    `${origin}/api/analysis/pdf?${new URLSearchParams({ client_id: clientId, sop_type: "monthly", automatisch: "1" })}`,
-    { headers: interneHeaders(), timeoutMs }
-  );
-  if (!res.ok) {
-    throw new Error(typeof res.data.error === "string" && res.data.error ? res.data.error : `pdf-generatie gaf ${res.status}`);
-  }
-  console.log(`[trigger-sops] maand-PDF gegenereerd voor ${clientId} (${analysisDate})`);
-}
-

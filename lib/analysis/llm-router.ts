@@ -47,6 +47,7 @@ import {
   type StapInstelling,
 } from "./model-registratie";
 import { logger } from "@/lib/logger";
+import { actieveWachtrijModus, isOverbelastFout } from "./wachtrij-modus";
 
 export type { Niveau, Databeleid, StapInstelling } from "./model-registratie";
 
@@ -101,6 +102,10 @@ export function verzoekVoorKeuze(keuze: Pick<ModelKeuze, "model" | "redeneren" |
   };
 }
 
+/** In de wachtrijmodus geen terugval op deze fouten (zie loopKeten). De terugval blijft voor een privacyweigering, een
+ *  404 en een leeg of afgekapt antwoord: dat zijn geen lastsignalen, en zonder terugval faalde zo'n run elke nacht. */
+export const WACHTRIJ_GEEN_TERUGVAL: ReadonlySet<LLMErrorClassification["type"]> = new Set(["rate_limit", "provider", "timeout", "network"]);
+
 /**
  * Loopt een keten af. Elke overstap naar het volgende model wordt gelogd: zonder dat merkt
  * niemand dat het hoofdmodel structureel faalt (bv. omdat het onder het privacybeleid geen
@@ -135,9 +140,19 @@ async function loopKeten<K extends { model: string }>(
       if (e instanceof LLMConfigFout) throw e;
       eerder = telVerbruik(eerder, verbruikVanFout(e));
       const fout = e instanceof Error ? e : new Error(String(e));
-      mislukt.push({ model: keuze.model, fout, soort: classifyLLMError(fout) });
+      const soort = classifyLLMError(fout);
+      // De wachtrijmodus (lib/analysis/wachtrij-modus.ts): overbelasting gaat NIET naar de terugval. Hetzelfde model is
+      // al herhaald met wachten; lukt dat niet, dan stopt de run en zet de wachtrij hem terug. Een kleiner of ander model
+      // onder last is precies de stille kwaliteitsdaling die de wachtrij moet voorkomen. Ook een time-out en een
+      // netwerkfout (onder last het gewone symptoom; callOpenRouter herhaalde ze al zelf): review 19 december 2026.
+      const modus = actieveWachtrijModus();
+      if (modus && (isOverbelastFout(e) || WACHTRIJ_GEEN_TERUGVAL.has(soort.type))) throw metVerbruik(fout, eerder);
+      mislukt.push({ model: keuze.model, fout, soort });
       const volgende = keten[i + 1];
-      if (volgende) logger.warn(`[llm-router] ${label}: ${keuze.model} faalde, over op ${volgende.model}. ${fout.message.slice(0, 300)}`);
+      if (volgende) {
+        if (modus) modus.terugvallen += 1;
+        logger.warn(`[llm-router] ${label}: ${keuze.model} faalde, over op ${volgende.model}. ${fout.message.slice(0, 300)}`);
+      }
     }
   }
   if (mislukt.length === 0) throw new Error(leeg);

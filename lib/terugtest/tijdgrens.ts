@@ -404,6 +404,9 @@ export const TIJDREGELS: Record<string, Tijdregel> = {
   user_roles: { soort: "configuratie", uitleg: "huidige stand" },
   user_clients: { soort: "configuratie", uitleg: "huidige stand" },
   user_agencies: { soort: "configuratie", uitleg: "huidige stand" },
+  // De analysewachtrij (migratie 145): lib/analysis/wachtrij-route.ts kijkt vóór de handler of er NU een rij van deze klant
+  // loopt (dan 409 draait_al). Geen klantdata en geen cijfers; een gelijktijdigheidscontrole van vandaag.
+  analyse_wachtrij: { soort: "configuratie", uitleg: "huidige stand (loopt er nu een rij van deze klant)" },
   // Boekhouding: echt verbruik, echte tijd
   llm_usage: { soort: "boekhouding", uitleg: "echt verbruik (sop_type terugtest)" },
   // Opvang: geen rij in de database, lezen geeft leeg

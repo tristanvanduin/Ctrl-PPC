@@ -1,4 +1,5 @@
-import { NextRequest, after } from "next/server";
+import { NextRequest } from "next/server";
+import { metWachtrijModusVoorVerzoek, vervolgNaRespons } from "@/lib/analysis/wachtrij-route";
 import { maandstapControle, vastleggingUitVerzoek } from "@/lib/eval/vastlegging";
 import {
   getSupabase,
@@ -1309,7 +1310,7 @@ async function runMetaMonthlyAnalysis(
     },
   });
 
-  after(async () => {
+  vervolgNaRespons(async () => {
     await triggerCrossChannelSynthesisIfReady(supabase, clientId);
     // Idem voor cross-account: zie lib/analysis/auto-portfolio-synthesis-trigger.ts.
     await triggerPortfolioSynthesisIfReady(supabase, clientId);
@@ -1594,7 +1595,7 @@ async function runLinkedinMonthlyAnalysis(
     },
   });
 
-  after(async () => {
+  vervolgNaRespons(async () => {
     await triggerCrossChannelSynthesisIfReady(supabase, clientId);
     // Idem voor cross-account: zie lib/analysis/auto-portfolio-synthesis-trigger.ts.
     await triggerPortfolioSynthesisIfReady(supabase, clientId);
@@ -1858,7 +1859,7 @@ async function runMicrosoftMonthlyAnalysis(
     },
   });
 
-  after(async () => {
+  vervolgNaRespons(async () => {
     await triggerCrossChannelSynthesisIfReady(supabase, clientId);
     await triggerPortfolioSynthesisIfReady(supabase, clientId);
   });
@@ -1880,7 +1881,13 @@ async function runMicrosoftMonthlyAnalysis(
   });
 }
 
+// De wachtrijmodus (lib/analysis/wachtrij-route.ts): alleen voor de werker van de analysewachtrij (CRON_SECRET met
+// `wachtrij: true`); voor de knop en het oude cronpad verandert er niets.
 export async function POST(request: NextRequest) {
+  return metWachtrijModusVoorVerzoek(request, () => postAnalyse(request));
+}
+
+async function postAnalyse(request: NextRequest) {
   const supabase = getSupabase();
   if (!supabase) return Response.json({ error: "Supabase niet geconfigureerd" }, { status: 500 });
 
@@ -1942,7 +1949,9 @@ export async function POST(request: NextRequest) {
   // meerdere calls, en de duurste plek om een plafond te ontdekken is halverwege. Geteld
   // per bureau (zie leesMaandverbruik); zonder ingesteld plafond blokkeert dit nooit.
   const plafond = await controleerPlafond(supabase, schatSopRunKosten("monthly"), new Date(), (await klantVanId(supabase, clientId))?.agencyId ?? null);
-  if (plafond.blokkeert) return Response.json({ error: plafond.tekst }, { status: 429 });
+  // code en bron: de wachtrij (lib/scheduler/wachtrij-kern.ts, beslisUitkomst) leest hieraan dat het plafond van dit
+  // bureau dicht is (wachten, geen poging), los van een 429 van OpenRouter (overbelasting).
+  if (plafond.blokkeert) return Response.json({ error: plafond.tekst, code: "ai_budget", bron: "plafond" }, { status: 429 });
   if (plafond.toestand === "bijna") logger.warn(`[plafond] ${plafond.tekst}`);
 
   if (automatisch && !(await magSopDraaien(supabase, clientId))) {
@@ -4634,7 +4643,7 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Niet in een terugtest (lib/terugtest/): de syntheses zijn extra modelaanroepen (kosten), en na
     // de respons is de klok van de terugtest niet gegarandeerd.
     if (!actieveTerugtest()) {
-      after(async () => {
+      vervolgNaRespons(async () => {
         await triggerCrossChannelSynthesisIfReady(supabase, clientId);
         // Idem voor cross-account: zie lib/analysis/auto-portfolio-synthesis-trigger.ts.
         await triggerPortfolioSynthesisIfReady(supabase, clientId);

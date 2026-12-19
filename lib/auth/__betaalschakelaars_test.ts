@@ -48,7 +48,7 @@ const bestaat = (rel: string) => { try { lees(rel); return true; } catch { retur
 {
   const ids = BETAALSCHAKELAARS.map((s) => s.id).sort();
   check("T1a precies deze schakelaars (een erbij of eraf is een bewuste wijziging)",
-    JSON.stringify(ids) === JSON.stringify(["credits", "full-branding", "licentie", "llm-budget", "sops", "whitelabel"]), JSON.stringify(ids));
+    JSON.stringify(ids) === JSON.stringify(["analyse-plafond", "credits", "full-branding", "licentie", "llm-budget", "sops", "whitelabel"]), JSON.stringify(ids));
   check("T1b ids uniek", new Set(ids).size === ids.length);
   const paren = BETAALSCHAKELAARS.map((s) => `${s.tabel}.${s.kolom}`);
   check("T1b (tabel, kolom) uniek", new Set(paren).size === paren.length, JSON.stringify(paren));
@@ -212,6 +212,10 @@ const grootboekSchrijver = (tabel: string) =>
 // toegevoegd. Een `.from(tabel)` met een variabele ziet hij niet; dat is de generieke schrijfroute
 // (lib/data-access, getoetst in T4).
 const SCHRIJVERS_SCHAKELTABELLEN: Record<string, Record<string, string>> = {
+  analyse_capaciteit: {
+    "app/api/admin/analyse-wachtrij/route.ts": "de schrijfroute van het plafond van de analysewachtrij; vereisPlatform eerst (T2a)",
+    "lib/scheduler/wachtrij-db.ts": "neemVulmoment: alleen laatst_gevuld_op (wanneer de verdeler het laatst vulde); de rem en het budget gaan via de RPC's van 145",
+  },
   agencies: {
     "app/api/admin/whitelabel/route.ts": "de schrijfroute van whitelabel_actief; vereisPlatform eerst (T2a)",
     "app/api/agency/branding/route.ts": "schrijft alleen brand_guide (inhoud, geen schakelaar), en alleen voor een bureau waar whitelabel_actief al aan staat",

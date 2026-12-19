@@ -67,6 +67,15 @@ export interface Betaalschakelaar {
 
 export const BETAALSCHAKELAARS: readonly Betaalschakelaar[] = [
   {
+    id: "analyse-plafond",
+    tabel: "analyse_capaciteit",
+    kolom: "plafond",
+    soort: "kosten",
+    reden: "het plafond van de analysewachtrij bepaalt hoeveel analyses er tegelijk AI-budget uitgeven (migratie 145, 18 december 2026); alleen een platformbeheerder zet het, via /api/admin/analyse-wachtrij",
+    schrijfroutes: [{ bestand: "app/api/admin/analyse-wachtrij/route.ts", handlers: ["PATCH"], toets: "vereisPlatform" }],
+    serverschrijvers: [],
+  },
+  {
     id: "whitelabel",
     tabel: "agencies",
     kolom: "whitelabel_actief",

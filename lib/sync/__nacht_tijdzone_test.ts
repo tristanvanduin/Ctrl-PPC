@@ -27,7 +27,7 @@ import {
   nachtBesluit, nachtsyncKeuze, nachtStandUitRuns, bureauTijdzone, ontdekkingKeuze, begrensOpQuotumdag, naNachtsync, geldigeTijdzone,
   kanaalUur, lokaal, sindsLokaleMiddernachtMs, STANDAARD_TIJDZONE, VANGNET_UUR, KANAAL_UUR_UTC, NACHT_VAN_UUR, NACHT_TOT_UUR, type NachtKlantStand,
 } from "./nacht-tijdzone";
-import { quotumOpDezeQuotumdag, quotumDagStart, liveLezingToegestaan, dagquotumInRuns, NACHTSYNC_OPERATIES_PER_QUOTUMDAG, NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA, QUOTUM_OP, LIVE_PLAFOND_PER_QUOTUMDAG } from "./quotum";
+import { quotumOpDezeQuotumdag, quotumDagStart, liveLezingToegestaan, dagquotumInRuns, NACHTSYNC_OPERATIES_PER_QUOTUMDAG, NACHTSYNC_SCHEMA, ONTDEKKING_SCHEMA, QUOTUM_OP, LIVE_PLAFOND_PER_QUOTUMDAG, LIVE_ANALYSE_PER_QUOTUMDAG } from "./quotum";
 import { MAX_EERSTE_SYNCS_PER_NACHT, OPERATIES_EERSTE_SYNC_GEMETEN } from "../tenancy/google-accountkeuze-tekst";
 import { ruimVastgelopenCronRuns } from "./cron-sporen";
 import { getDateRange13Months, syncClient } from "./orchestrator";
@@ -190,8 +190,8 @@ const reden = (nu: number, s: NachtKlantStand | null) => nachtBesluit(nu, s).red
   const b = begrensOpQuotumdag(["x", "eerste", "y", "z"], { gebruikt: 1000, plafond: 1550, perNacht: 100, perEerste: 304, isEerste: (k) => k === "eerste", maxEerste: 14, eersteAlGestart: 0 });
   // Sinds de review van 11 december 2026 gaan de bestaande klanten voor de eerste syncs.
   check("N13 het budget per quotumdag: bestaande klanten eerst, wat niet meer past wacht", b.draaien.join() === "x,y,z" && b.uitgesteld.join() === "eerste", JSON.stringify(b));
-  check("N13 het budget laat ruimte voor de syncs overdag, de ontdekking en het live plafond, en voor ruim 29 klanten",
-    NACHTSYNC_OPERATIES_PER_QUOTUMDAG + OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC + MAX_ONTDEK_OPERATIES_PER_NACHT + LIVE_PLAFOND_PER_QUOTUMDAG <= GOOGLE_DAGQUOTA
+  check("N13 het budget laat ruimte voor de syncs overdag, de ontdekking, het live plafond en de live lezingen van de analyses, en voor ruim 29 klanten",
+    NACHTSYNC_OPERATIES_PER_QUOTUMDAG + OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC + MAX_ONTDEK_OPERATIES_PER_NACHT + LIVE_PLAFOND_PER_QUOTUMDAG + LIVE_ANALYSE_PER_QUOTUMDAG === GOOGLE_DAGQUOTA
       && NACHTSYNC_OPERATIES_PER_QUOTUMDAG >= 29 * OPERATIES_PER_NACHTSYNC * 2, String(NACHTSYNC_OPERATIES_PER_QUOTUMDAG));
 
   const nu = U(2026, 11, 12, 6, 7); // 22:07 PST op 11 december: de quotumdag begon 11 december 08:00 UTC

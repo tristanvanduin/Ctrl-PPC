@@ -239,6 +239,20 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   klantfeiten `website` en `concurrent` toe (alleen voor de website-analyse, Second Opinion #7; niet op het feitenblad of
   in een prompt). Zonder 144 werkt alles, en is #7 "Niet beoordeeld: geen concurrenten opgegeven". Terugweg in de kop.
   Uitleg: docs/website-analyse.md.
+- 145 analyse_wachtrij: NIET GEDRAAID (klaargezet 18 december 2026; doel eigenaar: ~150 maandanalyses per nacht "slim en
+  veilig, zonder dat Vercel, Supabase of OpenRouter overvraagd wordt"). Nieuwe tabellen analyse_wachtrij (per klant, kanaal,
+  soort en cyclus één rij, met claim, lease, reservering en meting) en analyse_capaciteit (één rij: plafond 0-32, standaard 8,
+  de rem `effectief`, de budgetmomentopname), beide RLS aan zonder policies en zonder rechten voor anon of authenticated;
+  functies claim_analyse (rijlock op analyse_capaciteit, dus twee werkers samen nooit boven het plafond; budget per bureau en
+  sleutel IN de claim), rond_analyse_af (alleen met het juiste token), meld_overbelasting, meld_budget, zet_budget,
+  analyse_handmatig_lopend, analyse_budget_dekt, llm_maandsom_per_bureau, llm_run_p95, sop_laatste_afrondingen (alle alleen
+  service_role); index llm_usage (created_at, agency_id). Zonder 145 werkt alles zoals vóór deze bouw (trigger-sops met limit 1,
+  de werker 503). Proef: bash scripts/proef-145/proef.sh (wegwerp-Postgres, 40 parallelle claims, met zelftest zonder de lock).
+  Terugweg in de kop. Volgorde van aanzetten: kop van app/api/cron/trigger-sops/route.ts (AANZETTEN MET DE WACHTRIJ).
+  Bijgewerkt na twee reviews (19 december 2026, nog steeds NIET GEDRAAID): elke lopende analyse buiten de wachtrij telt mee
+  en blokkeert een claim van dezelfde klant, gereserveerd telt ook wat na de momentopname afrondde, zonder budgetgrens
+  geen claim (behalve zonder_grens), een platformstop wordt nooit verkort, afronden idempotent (kolom afgerond_token), een
+  verlopen portfolio kijkt in agency_analysis_output, sop_laatste_afrondingen op volgorde. proef.sql eis 11-19.
 
 ## De volgorde bij de O1-deploy
 

@@ -397,6 +397,25 @@ export const LIVE_PLAFOND_PER_QUOTUMDAG = 100;
 /** event_type van de tellerrijen in alerts_log. */
 export const LIVE_LEZING_EVENT = "google_live_lezing";
 
+// ── De live lezingen van de analyses: een eigen teller (18 december 2026) ───────────────────────────────────────
+//
+// Elke Google-maandanalyse leest de zoektermen van dezelfde maand vorig jaar live (1 operatie,
+// lib/analysis/maand-v3/zoektermen-vorig-jaar.ts). Die deelde het plafond hierboven met de live lezingen van overdag:
+// met de analysewachtrij (150 maandanalyses in een nacht, lib/scheduler/wachtrij-kern.ts) zou de 101e maandrun geen
+// ruimte meer hebben en stil zonder de zoektermen van vorig jaar draaien, en de bureaus overdag geen "Verbinding testen".
+// Daarom een EIGEN teller voor de analyses (event_type LIVE_ANALYSE_EVENT, plafond LIVE_ANALYSE_PER_QUOTUMDAG), en de
+// verdeler van de wachtrij zet een Google-maandrij alleen in de rij als er nog analyseruimte is (anders wacht hij met
+// reden google_live). Het budget van de nachtsync gaat er met hetzelfde bedrag omlaag (NACHTSYNC_OPERATIES_PER_QUOTUMDAG).
+
+/** Hoogstens zoveel Google-operaties per quotumdag voor de live lezingen van de analyses (los van die van overdag). */
+export const LIVE_ANALYSE_PER_QUOTUMDAG = 200;
+/** event_type van de tellerrijen van de analyses in alerts_log. */
+export const LIVE_ANALYSE_EVENT = "google_live_analyse";
+/** Wat één Google-maandanalyse live leest (ZOEKTERMEN_VORIG_JAAR_OPERATIES; lib/scheduler/__wachtrij_kern_test.ts legt ze gelijk). */
+export const LIVE_ANALYSE_OPERATIES_PER_MAANDRUN = 1;
+/** De soorten live lezing die onder de analyseteller vallen. */
+export const LIVE_ANALYSE_SOORTEN: readonly string[] = ["maand_zoektermen_vorig_jaar"];
+
 export type LiveWeigering = "plafond";
 
 /** "HH:MM" in Nederlandse tijd. */
@@ -435,8 +454,8 @@ export function nietNuWanneer(reden: string, nuMs: number = Date.now()): string 
  * meegeteld of niet: `gebruikt` is wat er naast deze lezing staat)? Puur; lib/sync/live-plafond.ts leest en schrijft
  * de teller. `nuMs` blijft in de vorm (de aanroepers geven hem mee), maar er is geen tijdvenster meer.
  */
-export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: number): { ok: true } | { ok: false; reden: LiveWeigering } {
-  if (gebruikt + gevraagd > LIVE_PLAFOND_PER_QUOTUMDAG) return { ok: false, reden: "plafond" };
+export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: number, plafond: number = LIVE_PLAFOND_PER_QUOTUMDAG): { ok: true } | { ok: false; reden: LiveWeigering } {
+  if (gebruikt + gevraagd > plafond) return { ok: false, reden: "plafond" };
   return { ok: true };
 }
 
@@ -458,7 +477,8 @@ export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: 
 // per quotumdag wat hij al startte (sync_runs met triggered_by 'cron' sinds quotumDagStart, lib/sync/nacht-stand-lezen.ts)
 // en start hij boven dit budget geen klant meer (begrensOpQuotumdag in lib/sync/nacht-tijdzone.ts): wat niet past,
 // wacht op de volgende quotumdag. Het budget is wat er van GOOGLE_DAGQUOTA over is na de syncs overdag
-// (OVERDAG_SYNCS_PER_DAG eerste syncs), de ontdekking en het live plafond: 15.000 - 6 x 328 - 300 - 100 = 12.632 (12.776
+// (OVERDAG_SYNCS_PER_DAG eerste syncs), de ontdekking, het live plafond en (sinds 18 december 2026) de live lezingen van de
+// analyses: 15.000 - 6 x 328 - 300 - 100 - 200 = 12.432 (12.632 vóór de analyseteller; 12.776
 // tot de PMax-plaatsingen per maand van 12 december 2026, met 304 per eerste sync), ruim boven de ~3.600 die 29 klanten
 // conservatief kosten (124 per nacht; en boven de 68 klanten van BESTAANDE_KLANTEN_BINNEN_QUOTA, waren 86). Een
 // schatting per run, geen meting: een eerste sync (sync_type backfill, lib/sync/nacht-stand-lezen.ts) telt als
@@ -469,7 +489,7 @@ export function liveLezingToegestaan(_nuMs: number, gebruikt: number, gevraagd: 
 // volgende quotumdag geen Google-klant meer (quotumOpDezeQuotumdag, en een dagquotumfout in een run die deels slaagde:
 // dagquotumInRuns).
 export const NACHTSYNC_OPERATIES_PER_QUOTUMDAG =
-  GOOGLE_DAGQUOTA - OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC - MAX_ONTDEK_OPERATIES_PER_NACHT - LIVE_PLAFOND_PER_QUOTUMDAG;
+  GOOGLE_DAGQUOTA - OVERDAG_SYNCS_PER_DAG * OPERATIES_PER_SYNC - MAX_ONTDEK_OPERATIES_PER_NACHT - LIVE_PLAFOND_PER_QUOTUMDAG - LIVE_ANALYSE_PER_QUOTUMDAG;
 
 /**
  * Raakte een van deze runs het DAGquotum (een dataset met een dagquotumfout, quotumVanRun in lib/sync/orchestrator.ts:

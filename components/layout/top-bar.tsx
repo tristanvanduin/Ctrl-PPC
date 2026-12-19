@@ -12,6 +12,7 @@ import { useNieuweChrome } from "@/lib/use-weergave";
 import { useAccess } from "@/lib/auth/use-access";
 import { syncMeldingen, type KlantSyncRegel } from "@/lib/sync/platform-datastand";
 import { aiBudgetMelding } from "@/lib/google-db/ai-budget-melding";
+import type { WachtrijMelding } from "@/lib/scheduler/wachtrij-meldingen";
 import { paginaTitel } from "@/lib/weergave/paginatitel";
 
 interface Notification {
@@ -130,6 +131,22 @@ export function TopBar() {
     return () => { afgebroken = true; };
   }, [isPlatform]);
 
+  // De analysewachtrij (migratie 145): budgetstop, rem, wat het venster niet haalt, opgegeven. Alleen de platformbeheerder;
+  // zonder wachtrij geeft de route geen meldingen (lib/scheduler/wachtrij-meldingen.ts).
+  const [wachtrijNotifications, setWachtrijNotifications] = useState<Notification[]>([]);
+  useEffect(() => {
+    if (!isPlatform) return;
+    let afgebroken = false;
+    fetch("/api/admin/analyse-wachtrij")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: { meldingen?: WachtrijMelding[] } | null) => {
+        if (afgebroken || !body?.meldingen) return;
+        setWachtrijNotifications(body.meldingen);
+      })
+      .catch(() => { /* geen melding; Beheer toont het */ });
+    return () => { afgebroken = true; };
+  }, [isPlatform]);
+
   // Aansluitverzoeken op e-maildomein (besluit eigenaar 10 december 2026): de beheerder van het bureau ziet ze in
   // de bel en in Beheer. Alleen met user:manage; de route geeft zonder migratie 139 een lege lijst.
   const { can: magRecht, ingelogd } = useAccess();
@@ -167,7 +184,7 @@ export function TopBar() {
   const getTitle = () => paginaTitel(pathname, mounted ? klanten : null);
 
   // Zonder platformrol telt de synclijst niet mee, ook niet als hij nog uit een eerdere sessie in de staat stond.
-  const alleMeldingen = [...(magGebruikers ? verzoekNotifications : []), ...(isPlatform ? syncNotifications : []), ...notifications];
+  const alleMeldingen = [...(magGebruikers ? verzoekNotifications : []), ...(isPlatform ? wachtrijNotifications : []), ...(isPlatform ? syncNotifications : []), ...notifications];
   const criticalCount = alleMeldingen.filter((n) => n.severity === "critical").length;
   const totalCount = alleMeldingen.length;
 

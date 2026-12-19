@@ -63,6 +63,9 @@ export const ANALYSE_VAN_UUR = NACHT_TOT_UUR;
 export const ANALYSE_TOT_UUR = 7;
 /** Het voorgestelde schema voor /api/cron/trigger-sops (nog niet in vercel.json): elk uur op minuut 45. */
 export const ANALYSE_CRON_SCHEMA = "45 * * * *";
+/** Het schema voor /api/cron/trigger-sops MET de analysewachtrij (ANALYSE_WACHTRIJ=aan, migratie 145): vier tikken per uur
+ *  die alleen verdelen (lib/scheduler/wachtrij-verdeler.ts). Ook niet in vercel.json (zie AANZETTEN in de kop van de route). */
+export const ANALYSE_WACHTRIJ_CRON_SCHEMA = "5,20,35,50 * * * *";
 
 /** Het analysevenster van Meta, LinkedIn en Microsoft in UTC-uren: [van, tot), de vier invocaties na de kanaalronde. */
 export const KANAAL_ANALYSE_VAN_UUR_UTC = KANAAL_UUR_UTC + 1;

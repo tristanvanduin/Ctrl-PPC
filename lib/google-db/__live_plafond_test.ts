@@ -7,8 +7,8 @@
 // paginaweergaven, en zag de gebruiker de ruwe 429. Wat er nog live gaat, mag het quotum nooit opmaken: één plafond
 // per quotumdag, ruim onder de grens, niets in het venster van de nachtsync, en bij twijfel (teller onleesbaar) niets.
 
-import { liveLezingToegestaan, nietNuWanneer, LIVE_PLAFOND_PER_QUOTUMDAG, LIVE_LEZING_EVENT, quotumDagStart } from "@/lib/sync/quotum";
-import { metLivePlafond, operatiesUitSleutel, tellerSleutel } from "@/lib/sync/live-plafond";
+import { liveLezingToegestaan, nietNuWanneer, LIVE_PLAFOND_PER_QUOTUMDAG, LIVE_LEZING_EVENT, LIVE_ANALYSE_EVENT, LIVE_ANALYSE_PER_QUOTUMDAG, quotumDagStart } from "@/lib/sync/quotum";
+import { livePool, metLivePlafond, operatiesUitSleutel, tellerSleutel } from "@/lib/sync/live-plafond";
 import { leesAuditInstellingen, AUDIT_INSTELLINGEN_OPERATIES, INSTELLING_NIET_OPGEHAALD } from "./live-uitzondering";
 import { recordFetchFailure } from "@/lib/api/fetch-failures";
 import { lijstDepsOnderPlafond, lijstNietNu, LijstNietNu } from "@/lib/tenancy/google-lijst-plafond";
@@ -142,6 +142,23 @@ async function main() {
       const fout = await p.deps.lijst!({} as never).then(() => null, (e: unknown) => e);
       check(`accountlijst: vooraf 1 + min(100, bekend) gereserveerd (bekend ${bekend})`, gevraagd.at(-1) === 1 + Math.min(100, Math.max(1, bekend)) && fout instanceof LijstNietNu && p.melding() === lijstNietNu("plafond"), `${gevraagd.at(-1)} ${p.melding()}`);
     }
+  }
+
+  console.log("2b. De live lezingen van de analyses: een eigen teller (18 december 2026)");
+  {
+    // Overdag vol: de analyse leest nog gewoon (eigen teller), en andersom.
+    const db = new NepDb();
+    db.rijen.alerts_log.push({ id: "vol", event_type: LIVE_LEZING_EVENT, dedupe_key: tellerSleutel("verbinding_testen", null, LIVE_PLAFOND_PER_QUOTUMDAG), sent_at: new Date(MIDDAG).toISOString() });
+    const a = await metLivePlafond(db as never, { soort: "maand_zoektermen_vorig_jaar", operaties: 1, sleutel: "gads-1", nuMs: MIDDAG }, async () => 1);
+    check("plafond van overdag vol: de maandanalyse leest nog (eigen teller)", a.ok);
+    check("en zijn rij staat onder de analyseteller", db.rijen.alerts_log.some((r) => (r as { event_type?: unknown }).event_type === LIVE_ANALYSE_EVENT));
+    check("de pool van een soort", livePool("maand_zoektermen_vorig_jaar").plafond === LIVE_ANALYSE_PER_QUOTUMDAG && livePool("verbinding_testen").plafond === LIVE_PLAFOND_PER_QUOTUMDAG);
+    const db2 = new NepDb();
+    db2.rijen.alerts_log.push({ id: "vol2", event_type: LIVE_ANALYSE_EVENT, dedupe_key: tellerSleutel("maand_zoektermen_vorig_jaar", null, LIVE_ANALYSE_PER_QUOTUMDAG), sent_at: new Date(MIDDAG).toISOString() });
+    const b = await metLivePlafond(db2 as never, { soort: "maand_zoektermen_vorig_jaar", operaties: 1, sleutel: "gads-201", nuMs: MIDDAG }, async () => 1);
+    check("analyseteller vol: de 201e maandanalyse leest niet live", !b.ok && b.reden === "plafond");
+    const c = await metLivePlafond(db2 as never, { soort: "verbinding_testen", operaties: 2, nuMs: MIDDAG }, async () => 1);
+    check("en overdag kan Verbinding testen nog (deelt niet met de analyses)", c.ok);
   }
 
   console.log("3. Second Opinion: de vier instellingen live of uit de eerdere audit van vandaag");

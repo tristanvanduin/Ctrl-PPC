@@ -4,7 +4,10 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { logger } from "@/lib/logger";
-import { LIVE_LEZING_EVENT, LIVE_PLAFOND_PER_QUOTUMDAG, liveLezingToegestaan, quotumDagStart, type LiveWeigering } from "./quotum";
+import {
+  LIVE_ANALYSE_EVENT, LIVE_ANALYSE_PER_QUOTUMDAG, LIVE_ANALYSE_SOORTEN, LIVE_LEZING_EVENT, LIVE_PLAFOND_PER_QUOTUMDAG,
+  liveLezingToegestaan, quotumDagStart, type LiveWeigering,
+} from "./quotum";
 
 export interface LiveLezing {
   /** Wat er gelezen wordt, voor de teller en de log ("verbinding_testen", "second_opinion_instellingen", ...). */
@@ -46,22 +49,25 @@ export async function metLivePlafond<T>(
   werkelijk?: (waarde: T) => number,
 ): Promise<LiveUitkomst<T>> {
   const nuMs = l.nuMs ?? Date.now();
-  const voorrang = liveLezingToegestaan(nuMs, 0, 0);
+  // De analyses hebben een eigen teller (LIVE_ANALYSE_PER_QUOTUMDAG, kop in lib/sync/quotum.ts): zij delen het plafond
+  // van overdag niet, en overdag deelt het hunne niet.
+  const { event: EVENT, plafond: PLAFOND } = livePool(l.soort);
+  const voorrang = liveLezingToegestaan(nuMs, 0, 0, PLAFOND);
   if (!voorrang.ok) return { ok: false, reden: voorrang.reden };
   const dagStart = new Date(quotumDagStart(nuMs)).toISOString();
   const prefix = `google_live|${l.soort}|${l.sleutel ?? "-"}|`;
 
   try {
     if (l.eensPerDag) {
-      const al = await sb.from("alerts_log").select("id").eq("event_type", LIVE_LEZING_EVENT).gte("sent_at", dagStart).like("dedupe_key", `${prefix}%`).limit(1);
+      const al = await sb.from("alerts_log").select("id").eq("event_type", EVENT).gte("sent_at", dagStart).like("dedupe_key", `${prefix}%`).limit(1);
       if (al.error) throw new Error(al.error.message);
       if ((al.data ?? []).length > 0) return { ok: false, reden: "vandaag_al" };
     }
     const sleutel = tellerSleutel(l.soort, l.sleutel, l.operaties);
-    const ins = await sb.from("alerts_log").insert({ event_type: LIVE_LEZING_EVENT, client_id: l.sleutel ?? null, dedupe_key: sleutel, sent_at: new Date(nuMs).toISOString() }).select("id").single();
+    const ins = await sb.from("alerts_log").insert({ event_type: EVENT, client_id: l.sleutel ?? null, dedupe_key: sleutel, sent_at: new Date(nuMs).toISOString() }).select("id").single();
     if (ins.error || !ins.data) throw new Error(ins.error?.message ?? "geen rij terug");
     const eigenId = (ins.data as { id: string }).id;
-    const rijen = await sb.from("alerts_log").select("id, dedupe_key").eq("event_type", LIVE_LEZING_EVENT).gte("sent_at", dagStart).limit(5000);
+    const rijen = await sb.from("alerts_log").select("id, dedupe_key").eq("event_type", EVENT).gte("sent_at", dagStart).limit(5000);
     if (rijen.error) {
       await sb.from("alerts_log").delete().eq("id", eigenId);
       throw new Error(rijen.error.message);
@@ -76,10 +82,10 @@ export async function metLivePlafond<T>(
       return { ok: false, reden: "vandaag_al" };
     }
     const anderen = andereRijen.reduce((s, r) => s + operatiesUitSleutel(r.dedupe_key), 0);
-    const oordeel = liveLezingToegestaan(nuMs, anderen, l.operaties);
+    const oordeel = liveLezingToegestaan(nuMs, anderen, l.operaties, PLAFOND);
     if (!oordeel.ok) {
       await sb.from("alerts_log").delete().eq("id", eigenId);
-      logger.warn(`[live-plafond] ${l.soort} (${l.sleutel ?? "-"}) niet gelezen: ${oordeel.reden} (${anderen} van ${LIVE_PLAFOND_PER_QUOTUMDAG} gebruikt)`);
+      logger.warn(`[live-plafond] ${l.soort} (${l.sleutel ?? "-"}) niet gelezen: ${oordeel.reden} (${anderen} van ${PLAFOND} gebruikt)`);
       return { ok: false, reden: oordeel.reden };
     }
     try {
@@ -98,4 +104,23 @@ export async function metLivePlafond<T>(
     logger.error(`[live-plafond] teller niet bruikbaar, geen live lezing (${l.soort}): ${e instanceof Error ? e.message : String(e)}`);
     return { ok: false, reden: "teller" };
   }
+}
+
+/** De teller van een soort live lezing: die van de analyses, of die van overdag. */
+export function livePool(soort: string): { event: string; plafond: number } {
+  return LIVE_ANALYSE_SOORTEN.includes(soort)
+    ? { event: LIVE_ANALYSE_EVENT, plafond: LIVE_ANALYSE_PER_QUOTUMDAG }
+    : { event: LIVE_LEZING_EVENT, plafond: LIVE_PLAFOND_PER_QUOTUMDAG };
+}
+
+/**
+ * Hoeveel operaties de analyses deze quotumdag al live lazen (alleen lezen). Voor de verdeler van de wachtrij: een
+ * Google-maandrij gaat alleen in de rij als er nog ruimte is. Null bij een leesfout (de verdeler zet dan geen
+ * Google-maandrij in de rij: dicht bij twijfel).
+ */
+export async function leesLiveAnalyseGebruik(sb: SupabaseClient, nuMs: number = Date.now()): Promise<number | null> {
+  const dagStart = new Date(quotumDagStart(nuMs)).toISOString();
+  const { data, error } = await sb.from("alerts_log").select("dedupe_key").eq("event_type", LIVE_ANALYSE_EVENT).gte("sent_at", dagStart).limit(5000);
+  if (error) return null;
+  return ((data ?? []) as { dedupe_key: string }[]).reduce((s, r) => s + operatiesUitSleutel(r.dedupe_key), 0);
 }
