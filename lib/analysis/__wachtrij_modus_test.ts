@@ -123,6 +123,21 @@ async function main(): Promise<void> {
       await metWachtrijModus(nieuweWachtrijModus(), () => callNiveau("midden", verzoek, async (req) => { inModus.push(req.model!); return callFn(req); }));
     } catch (e) { fout = e; }
     check("in de modus: dezelfde 429 gaat NIET naar de terugval", fout !== null && inModus.length === 1 && inModus[0] === hoofd.model);
+    // Review 19 december 2026: ook een time-out en een netwerkfout niet (onder last het gewone symptoom).
+    for (const [naam, melding] of [["time-out", "Request timed out after 120000ms"], ["netwerkfout", "fetch failed: ECONNRESET"]] as const) {
+      const gev: string[] = [];
+      let f: unknown = null;
+      const faal = async (req: OpenRouterRequest): Promise<OpenRouterResponse> => {
+        gev.push(req.model!);
+        if (req.model === hoofd.model) throw new Error(melding);
+        return callFn(req);
+      };
+      try { await metWachtrijModus(nieuweWachtrijModus(), () => callNiveau("midden", verzoek, faal)); } catch (e) { f = e; }
+      check(`in de modus: een ${naam} gaat NIET naar de terugval`, f !== null && gev.length === 1 && gev[0] === hoofd.model, gev.join(","));
+      gev.length = 0;
+      const buiten = await callNiveau("midden", verzoek, faal);
+      check(`buiten de modus: een ${naam} valt terug zoals altijd`, buiten.model === terugval.model && gev.length === 2);
+    }
   }
 
   // De route-omhulling: alleen met het CRON_SECRET en wachtrij+automatisch; in de modus start vervolgNaRespons niets.
@@ -145,6 +160,19 @@ async function main(): Promise<void> {
     check("het antwoord krijgt de meting erbij", body.meting?.terugvallen === 0 && body.meting?.poort === true, JSON.stringify(body));
     const zonder = await metWachtrijModusVoorVerzoek(verzoekMet(null, {}), async () => Response.json({ ok: true }));
     check("zonder modus: het antwoord ongewijzigd", JSON.stringify(await zonder.json()) === JSON.stringify({ ok: true }));
+    // Review 19 december 2026: de knop (of het oude pad) voor een klant met een lopende rij in de wachtrij: 409 draait_al,
+    // zonder de handler aan te roepen. De werker zelf niet (hij IS die lopende rij).
+    let handlerGedraaid = false;
+    const draaitAl = async (c: string | null) => c === "k1";
+    const knop = await metWachtrijModusVoorVerzoek(verzoekMet(null, { client_id: "k1" }), async () => { handlerGedraaid = true; return Response.json({ ok: true }); }, { draaitAl });
+    const knopBody = await knop.json() as { code?: string };
+    check("knop terwijl de wachtrij de klant draait: 409 draait_al, handler niet aangeroepen", knop.status === 409 && knopBody.code === "draait_al" && !handlerGedraaid);
+    const oudPad = await metWachtrijModusVoorVerzoek(verzoekMet("Bearer geheim", { client_id: "k1", automatisch: true }), async () => Response.json({ ok: true }), { draaitAl });
+    check("het oude cronpad voor die klant ook: 409", oudPad.status === 409);
+    const ander = await metWachtrijModusVoorVerzoek(verzoekMet(null, { client_id: "k2" }), async () => Response.json({ ok: true }), { draaitAl });
+    check("een andere klant: gewoon door", ander.status === 200);
+    const werker = await metWachtrijModusVoorVerzoek(verzoekMet("Bearer geheim", { client_id: "k1", wachtrij: true, automatisch: true }), async () => Response.json({ ok: true }), { draaitAl });
+    check("de werker voor zijn eigen rij: gewoon door", werker.status === 200);
   }
 }
 

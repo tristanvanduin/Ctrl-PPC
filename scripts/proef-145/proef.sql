@@ -10,8 +10,9 @@ returns uuid language sql as $$
   values (p_klant, p_bureau, p_soort, 'google_ads', p_soort, 'full', '2027-02', 'rij', now() - interval '10 minutes', now() + p_tot, 50, p_res, p_res * 1.08)
   returning id
 $$;
+-- zonder_grens: de eisen hieronder toetsen het plafond, niet de budgetgrens (die heeft eis 17).
 create or replace function pr_budget(p_bureaus jsonb, p_sleutel numeric default null) returns void language sql as $$
-  select zet_budget(jsonb_build_object('gelezen_op', now(), 'bureaus', p_bureaus, 'sleutel_over_usd', p_sleutel))
+  select zet_budget(jsonb_build_object('gelezen_op', now(), 'bureaus', p_bureaus, 'sleutel_over_usd', p_sleutel, 'zonder_grens', true))
 $$;
 
 -- 1. Precies één capaciteitsrij, plafond 8.
@@ -25,7 +26,7 @@ do $$ declare n int; begin
   perform pr_rij('k-budget', 'A');
   select count(*) into n from claim_analyse('t', now());
   if n <> 0 then raise exception 'EIS MISLUKT: 2 zonder budgetstand geen claim'; end if;
-  perform zet_budget(jsonb_build_object('gelezen_op', now() - interval '40 minutes', 'bureaus', '{"A": null}'::jsonb, 'sleutel_over_usd', null));
+  perform zet_budget(jsonb_build_object('gelezen_op', now() - interval '40 minutes', 'bureaus', '{"A": null}'::jsonb, 'sleutel_over_usd', null, 'zonder_grens', true));
   select count(*) into n from claim_analyse('t', now());
   if n <> 0 then raise exception 'EIS MISLUKT: 2 budgetstand ouder dan 35 minuten: geen claim'; end if;
   perform pr_budget('{"A": null}'::jsonb);
@@ -65,10 +66,11 @@ do $$ declare r analyse_wachtrij; ok boolean; begin
   ok := rond_analyse_af(r.id, r.claim_token, 'afgerond', null, null, null, '{"duur_s": 300}'::jsonb, null, 0, 0, 0, now());
   if not ok or (select status from analyse_wachtrij where id = r.id) <> 'afgerond' then raise exception 'EIS MISLUKT: 4 juist token rondt af'; end if;
   if (select effectief from analyse_capaciteit) <> 5 then raise exception 'EIS MISLUKT: 4 na een afronding effectief +1'; end if;
-  ok := rond_analyse_af(r.id, r.claim_token, 'afgerond', null, null, null, '{}'::jsonb, null, 0, 0, 0, now());
-  if ok then raise exception 'EIS MISLUKT: 4 een tweede afronding geeft false'; end if;
+  -- Een tweede afronding met hetzelfde token is idempotent (eis 15); met een ander token na de afronding: false.
+  ok := rond_analyse_af(r.id, gen_random_uuid(), 'rij', null, null, null, '{}'::jsonb, null, 0, 0, 0, now());
+  if ok or (select status from analyse_wachtrij where id = r.id) <> 'afgerond' then raise exception 'EIS MISLUKT: 4 na de afronding verandert een ander token niets'; end if;
   delete from analyse_wachtrij;
-  raise notice 'ok 4 afronden alleen met het juiste token, eenmalig';
+  raise notice 'ok 4 afronden alleen met het juiste token';
 end $$;
 
 -- 5. Verlopen claims: met het afrondingsteken (na de claim) afgerond zonder tweede run; zonder teken één herkansing.
@@ -160,6 +162,146 @@ do $$ begin
   insert into sop_analysis_output (client_id, sop_type, section, analysis_date) values ('s1', 'monthly', 'full', '2027-01-02'), ('s1', 'monthly', 'full', '2027-02-01'), ('s1', 'monthly', 'stap_1', '2027-02-15');
   if (select laatste from sop_laatste_afrondingen(array['s1'])) <> '2027-02-01' then raise exception 'EIS MISLUKT: 10 laatste afronding'; end if;
   raise notice 'ok 10 laatste afrondingen';
+end $$;
+
+-- ── REVIEW 19 DECEMBER 2026: per punt een tegenvoorbeeld ─────────────────────────────────────────────────────────────
+
+-- 11. Een run van het OUDE cronpad (triggered_by 'cron', geen lopende rij) telt mee voor het plafond (review: S3 gaf twee
+--     tegelijk bij plafond 1). Een generation_job van een lopende rij telt NIET dubbel.
+do $$ declare n int; r analyse_wachtrij; begin
+  delete from generation_jobs; delete from analyse_wachtrij;
+  update analyse_capaciteit set plafond = 1, effectief = 1, budget_dicht_tot = null, afkoelen_tot = null;
+  perform pr_budget('{"A": null}'::jsonb);
+  insert into generation_jobs (job_id, client_id, job_type, status, triggered_by, updated_at) values ('oud-pad', 'k9', 'monthly_sop', 'running', 'cron', now());
+  perform pr_rij('k8', 'A');
+  select count(*) into n from claim_analyse('t', now());
+  if n <> 0 then raise exception 'EIS MISLUKT: 11 een cron-run van het oude pad telt mee (plafond 1: geen claim)'; end if;
+  delete from generation_jobs;
+  select * into r from claim_analyse('t', now());
+  insert into generation_jobs (job_id, client_id, job_type, status, triggered_by, updated_at) values (r.job_id::text, r.client_id, 'monthly_sop', 'running', 'cron', now());
+  if analyse_handmatig_lopend(now()) <> 0 then raise exception 'EIS MISLUKT: 11 de job van een lopende rij telt niet dubbel'; end if;
+  delete from generation_jobs; delete from analyse_wachtrij;
+  update analyse_capaciteit set plafond = 8, effectief = 8;
+  raise notice 'ok 11 het oude pad telt mee, de eigen job niet dubbel';
+end $$;
+
+-- 12. Een knop-run van k1 blokkeert de claim van k1 (review: S2 claimde k1 terwijl de knop k1 draaide); k2 gaat door.
+do $$ declare r analyse_wachtrij; begin
+  perform pr_budget('{"A": null}'::jsonb);
+  insert into generation_jobs (job_id, client_id, job_type, status, triggered_by, updated_at) values ('knop', 'k1', 'monthly_sop', 'running', 'handmatig', now());
+  update analyse_capaciteit set plafond = 8, effectief = 8;
+  perform pr_rij('k1', 'A', 'monthly', 0.85, interval '1 hour');  -- vroeger venstereinde: zou eerst gaan
+  perform pr_rij('k2', 'A');
+  select * into r from claim_analyse('t', now());
+  if r.client_id is distinct from 'k2' then raise exception 'EIS MISLUKT: 12 claim terwijl de knop k1 draait gaf %', r.client_id; end if;
+  delete from generation_jobs; delete from analyse_wachtrij;
+  raise notice 'ok 12 geen claim voor een klant die buiten de wachtrij draait';
+end $$;
+
+-- 13. Een melding "tot nu" verkort een platformstop van morgen niet; zonder bureau de sleutel 'geen' (review: S1).
+do $$ declare n int; begin
+  perform pr_rij('p1', null); perform pr_budget('{"geen": 5}'::jsonb);
+  perform meld_budget(now() + interval '1 day', 'tegoed', null);
+  perform meld_budget(now(), 'plafond', null);
+  if (select budget_dicht_tot from analyse_capaciteit) <= now() + interval '23 hours' then raise exception 'EIS MISLUKT: 13 de platformstop werd verkort'; end if;
+  select count(*) into n from claim_analyse('t', now());
+  if n <> 0 then raise exception 'EIS MISLUKT: 13 na de stop geen claim'; end if;
+  update analyse_capaciteit set budget_dicht_tot = null;
+  perform meld_budget(now(), 'plafond', 'geen');
+  if (select budget -> 'bureaus' ->> 'geen' from analyse_capaciteit) <> '0' or (select budget_dicht_tot from analyse_capaciteit) is not null then
+    raise exception 'EIS MISLUKT: 13 sleutel geen: alleen die ruimte op 0, geen platformstop';
+  end if;
+  select count(*) into n from claim_analyse('t', now());
+  if n <> 0 then raise exception 'EIS MISLUKT: 13 geen ruimte voor geen: geen claim'; end if;
+  delete from analyse_wachtrij;
+  raise notice 'ok 13 budgetstop: nooit verkort, zonder bureau per sleutel';
+end $$;
+
+-- 14. Een verlopen PORTFOLIO-claim met een uitkomst in agency_analysis_output (na de claim): afgerond, geen herkansing
+--     (review: S4/S5 gaf "rij/herkansing" en 16 minuten later een tweede claim).
+do $$ declare a uuid; begin
+  perform pr_budget('{"00000000-0000-0000-0000-00000000000a": null}'::jsonb);
+  insert into analyse_wachtrij (client_id, agency_id, soort, channel, sop_type, afrond_sectie, cyclus, status, venster_van, venster_tot, reservering_eur, claim_token, geclaimd_op, lease_tot)
+  values ('bureau:00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-00000000000a', 'portfolio', 'alle', 'portfolio', 'portfolio_synthesis_v1', '2027-02', 'loopt',
+    now() - interval '1 hour', now() + interval '3 hours', 0.2, gen_random_uuid(), now() - interval '20 minutes', now() - interval '5 minutes')
+  returning id into a;
+  insert into agency_analysis_output (agency_id, section, analysis_date, created_at) values ('00000000-0000-0000-0000-00000000000a', 'portfolio_synthesis_v1', current_date, now() - interval '10 minutes');
+  update analyse_capaciteit set plafond = 0;
+  perform claim_analyse('t', now());
+  update analyse_capaciteit set plafond = 8;
+  if (select status from analyse_wachtrij where id = a) <> 'afgerond' then raise exception 'EIS MISLUKT: 14 verlopen portfolio met uitkomst: afgerond (nu %)', (select status || '/' || coalesce(reden, '') from analyse_wachtrij where id = a); end if;
+  delete from analyse_wachtrij; delete from agency_analysis_output;
+  raise notice 'ok 14 verlopen portfolio kijkt in agency_analysis_output';
+end $$;
+
+-- 15. Afronden is idempotent per token (een verloren antwoord): dezelfde afronding nog eens geeft true en verhoogt de rem
+--     niet opnieuw; een ander token blijft false. 16. "niet_meer_due" verhoogt de rem niet.
+do $$ declare r analyse_wachtrij; ok boolean; begin
+  perform pr_rij('i1', 'A'); perform pr_budget('{"A": null}'::jsonb);
+  update analyse_capaciteit set effectief = 4, afkoelen_tot = null, laatste_verhoging_op = null;
+  select * into r from claim_analyse('t', now());
+  ok := rond_analyse_af(r.id, r.claim_token, 'afgerond', null, null, null, '{}'::jsonb, null, 0, 0, 0, now());
+  if not ok then raise exception 'EIS MISLUKT: 15 eerste afronding'; end if;
+  update analyse_capaciteit set laatste_verhoging_op = null; -- zodat een tweede verhoging zichtbaar zou zijn
+  ok := rond_analyse_af(r.id, r.claim_token, 'afgerond', null, null, null, '{}'::jsonb, null, 0, 0, 0, now());
+  if not ok then raise exception 'EIS MISLUKT: 15 dezelfde afronding nog eens: true'; end if;
+  if (select effectief from analyse_capaciteit) <> 5 then raise exception 'EIS MISLUKT: 15 de rem niet twee keer verhoogd (effectief %)', (select effectief from analyse_capaciteit); end if;
+  ok := rond_analyse_af(r.id, gen_random_uuid(), 'afgerond', null, null, null, '{}'::jsonb, null, 0, 0, 0, now());
+  if ok then raise exception 'EIS MISLUKT: 15 een ander token: false'; end if;
+  delete from analyse_wachtrij;
+  perform pr_rij('i2', 'A');
+  update analyse_capaciteit set effectief = 4, laatste_verhoging_op = null;
+  select * into r from claim_analyse('t', now());
+  perform rond_analyse_af(r.id, r.claim_token, 'afgerond', null, 'niet_meer_due', null, '{}'::jsonb, 'niet_meer_due', 0, 0, 0, now());
+  if (select effectief from analyse_capaciteit) <> 4 then raise exception 'EIS MISLUKT: 16 niet_meer_due verhoogt de rem niet'; end if;
+  update analyse_capaciteit set effectief = 8;
+  delete from analyse_wachtrij;
+  raise notice 'ok 15 afronden idempotent; 16 geen rem na niet_meer_due';
+end $$;
+
+-- 17. Zonder enige grens (geen plafond, geen sleutellimiet) claimt niemand, tenzij zonder_grens.
+do $$ declare n int; begin
+  perform pr_rij('g1', 'A');
+  perform zet_budget(jsonb_build_object('gelezen_op', now(), 'bureaus', '{"A": null}'::jsonb, 'sleutel_over_usd', null));
+  select count(*) into n from claim_analyse('t', now());
+  if n <> 0 then raise exception 'EIS MISLUKT: 17 zonder grens: geen claim'; end if;
+  perform zet_budget(jsonb_build_object('gelezen_op', now(), 'bureaus', '{"A": 10}'::jsonb, 'sleutel_over_usd', null));
+  select count(*) into n from claim_analyse('t', now());
+  if n <> 1 then raise exception 'EIS MISLUKT: 17 met een plafond wel'; end if;
+  delete from analyse_wachtrij;
+  raise notice 'ok 17 geen claim zonder budgetgrens';
+end $$;
+
+-- 18. Gereserveerd telt ook wat na de grens AFRONDDE; tegen de sleutel vanaf het moment waarop die gelezen is.
+do $$ declare n int; begin
+  -- Sleutel: 3,50 over, gelezen 10 minuten geleden; een run van 0,92 geclaimd 5 minuten geleden en al klaar. Met de oude
+  -- grens (de momentopname, nu) telde hij niet, en paste 3,50 - 2 x 0,92 >= 0,92 nog.
+  insert into analyse_wachtrij (client_id, agency_id, soort, channel, sop_type, cyclus, status, reservering_eur, reservering_usd, geclaimd_op, updated_at)
+  values ('s-klaar', 'A', 'monthly', 'google_ads', 'monthly', '2027-02', 'afgerond', 0.85, 0.92, now() - interval '5 minutes', now() - interval '1 minute');
+  perform pr_rij('s-nieuw', 'A');
+  perform zet_budget(jsonb_build_object('gelezen_op', now(), 'sleutel_gelezen_op', now() - interval '10 minutes', 'bureaus', '{"A": null}'::jsonb, 'sleutel_over_usd', 3.5));
+  select count(*) into n from claim_analyse('t', now());
+  if n <> 0 then raise exception 'EIS MISLUKT: 18 sleutel: de afgeronde run na de sleutellezing telt'; end if;
+  delete from analyse_wachtrij;
+  -- Bureau: geclaimd vóór de momentopname, afgerond erna: telt.
+  insert into analyse_wachtrij (client_id, agency_id, soort, channel, sop_type, cyclus, status, reservering_eur, reservering_usd, geclaimd_op, updated_at)
+  values ('b-klaar', 'A', 'monthly', 'google_ads', 'monthly', '2027-02', 'afgerond', 0.85, 0.92, now() - interval '20 minutes', now() - interval '1 minute');
+  perform pr_rij('b-nieuw', 'A');
+  perform zet_budget(jsonb_build_object('gelezen_op', now() - interval '5 minutes', 'bureaus', '{"A": 1.0}'::jsonb, 'sleutel_over_usd', null));
+  select count(*) into n from claim_analyse('t', now());
+  if n <> 0 then raise exception 'EIS MISLUKT: 18 bureau: geclaimd voor, afgerond na de momentopname: telt'; end if;
+  delete from analyse_wachtrij;
+  raise notice 'ok 18 gereserveerd: ook wat na de grens afrondde';
+end $$;
+
+-- 19. sop_laatste_afrondingen geeft een vaste volgorde (de lezer pagineert met range).
+do $$ begin
+  delete from sop_analysis_output;
+  insert into sop_analysis_output (client_id, sop_type, section, analysis_date) values ('z9', 'weekly', 'full', '2027-01-01'), ('a1', 'weekly', 'full', '2027-01-01'), ('a1', 'monthly', 'full', '2027-01-02');
+  if (select string_agg(client_id || '/' || sop_type, ',') from sop_laatste_afrondingen(array['z9', 'a1'])) <> 'a1/monthly,a1/weekly,z9/weekly' then
+    raise exception 'EIS MISLUKT: 19 volgorde %', (select string_agg(client_id || '/' || sop_type, ',') from sop_laatste_afrondingen(array['z9', 'a1']));
+  end if;
+  raise notice 'ok 19 sop_laatste_afrondingen op volgorde';
 end $$;
 
 select 'PROEF 145 GESLAAGD' as uitslag;

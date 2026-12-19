@@ -250,7 +250,7 @@ async function simuleer(sc: Scenario): Promise<Uitslag> {
   };
 
   const werkerDeps = (): WerkerDeps => ({
-    db, nu: () => klok.nu, werker: "sim",
+    db, nu: () => klok.nu, werker: "sim", vlagAan: () => true,
     nogDue: async (item) => item.soort === "synthese" || item.soort === "portfolio" || isSopDue(item.soort, lastRun.get(`${item.client_id}|${item.soort}`) ?? null, new Date(klok.nu)),
     voerUit: (item) => nepAnalyse(item),
     opvolger: async () => { void startWerker(); },
@@ -285,6 +285,7 @@ async function simuleer(sc: Scenario): Promise<Uitslag> {
       gelezen_op: klok.nu,
       bureaus: Object.fromEntries(Object.entries(sc.plafondPerBureau).map(([b, p]) => [b, p === null ? null : Math.max(0, p - (uit.besteed.get(b) ?? 0))])),
       sleutel_over_usd: null,
+      zonder_grens: true,
     }),
     startWerker,
   };

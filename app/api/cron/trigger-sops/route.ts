@@ -185,8 +185,17 @@
 // 15 uur. Met de vlag EN migratie 145 wordt deze route een VERDELER die op geen enkele analyse wacht
 // (lib/scheduler/wachtrij-verdeler.ts): vullen (hoogstens eens per 15 minuten), het budget verversen, en
 // min(vrij, claimbaar) werkers starten (POST /api/cron/sop-werker, elk één analyse in zijn eigen functie, in after()).
-// Zonder vlag of zonder 145, of met een filter (client_id, agency_id, channel, cadence) of negeer_venster, doet hij
-// EXACT wat hierboven staat (limit 1, synchroon); dezelfde beoordeling (lib/scheduler/due-lezen.ts) zit onder beide.
+// Zonder vlag of zonder 145 doet hij EXACT wat hierboven staat (limit 1, synchroon); dezelfde beoordeling
+// (lib/scheduler/due-lezen.ts) zit onder beide. MET de vlag (review 19 december 2026):
+//   - een filter (client_id, agency_id, channel, cadence) of negeer_venster zonder dry_run: 409 `wachtrij_aan`. Zo'n run
+//     liep vroeger synchroon over het oude pad, buiten het plafond en de één-klant-regel. Met dry_run mag het (dat start
+//     niets); een losse analyse draaien kan met de knop, die meetelt voor het plafond.
+//   - 145 niet te lezen door een andere fout dan "bestaat niet" (een overbelaste database): 503 voor deze tik, NIET terug
+//     naar het oude pad (dat startte dan een extra analyse, precies bij overbelasting).
+//   - de werker (/api/cron/sop-werker) claimt alleen met de vlag aan: na "vlag uit" loopt geen keten van opvolgers door.
+//     Wat al geclaimd was, maakt zijn run af (hoogstens 800 s); de analyse-routes weigeren intussen een run van het oude
+//     pad of de knop voor een klant met een lopende rij (409 `draait_al`, lib/analysis/wachtrij-route.ts), en claim_analyse
+//     slaat een klant over die buiten de wachtrij draait.
 //
 // De regels (lib/scheduler/wachtrij-kern.ts, in SQL in scripts/migrations/145_analyse_wachtrij.sql, bewezen met
 // scripts/proef-145/proef.sh en de simulatie lib/scheduler/__wachtrij_simulatie_test.ts):
@@ -199,16 +208,22 @@
 //   - BUDGET IN DE CLAIM: per bureau de ruimte onder LLM_MAAND_PLAFOND_EUR en de rest op de OpenRouter-sleutel (een
 //     momentopname van hoogstens 35 minuten oud, anders claimt niemand), met per run een reservering (p95 van 30 dagen,
 //     minstens de gemeten EUR 0,56 plus de synthese, maal 1,25). Budget op: wachten, niet halverwege falen.
-//   - DE REM (AIMD): een 429, 5xx of overbelaste database halveert `effectief` (15 minuten afkoelen), daarna +1 per
-//     afronding, hoogstens eens per 10 minuten. In de analyse zelf (lib/analysis/wachtrij-modus.ts): bij overbelasting
-//     wacht callOpenRouter (Retry-After, anders 5/15/30 s, 120 s per run) en herhaalt HETZELFDE model; geen terugval.
-//   - UITKOMST: 409 (data niet compleet) is geen poging; een fout krijgt één herkansing, dan de volgende nacht, en na 3
-//     mislukte nachten is hij opgegeven voor deze cyclus (een melding in de bel). Een claim verloopt na 900 s (de
-//     werker heeft 800): met het afrondingsteken (section full) afgerond zonder tweede run, anders een poging.
+//   - DE REM (AIMD): een 429 (of code rate_limit), een 503 zonder budget- of quotumcode of een overbelaste database
+//     halveert `effectief` (15 minuten afkoelen), daarna +1 per afronding, hoogstens eens per 10 minuten. NIET 502 (de
+//     eigen opslagfout van een route) en 504 of time_out (de maxDuration gehaald): dat is een mislukte poging. In de
+//     analyse zelf (lib/analysis/wachtrij-modus.ts): bij overbelasting wacht callOpenRouter (Retry-After, anders
+//     5/15/30 s, 120 s per run) en herhaalt HETZELFDE model; geen terugval, ook niet na een time-out of netwerkfout.
+//   - UITKOMST: 409 met `uitgesteld` (data niet compleet) is geen poging; een fout (ook een 409 zonder `uitgesteld`)
+//     krijgt één herkansing, dan de volgende nacht, en na 3 mislukte nachten (ook nachten die op storingen strandden)
+//     is hij opgegeven voor deze cyclus (een melding in de bel; bij weekly en biweekly schuift de cyclus na een
+//     interval door). Een claim verloopt na 900 s (de werker heeft 800): met het afrondingsteken (section full, de
+//     portfolio in agency_analysis_output) afgerond zonder tweede run, anders een poging.
 //   - SPREIDING (lib/scheduler/spreiding.ts): een maandanalyse mag vanaf een vaste dag 1-3 van de maand per klant (hash
 //     van het klant-id), en wie zijn dag mist blijft due; de eerste weekly of biweekly wacht hoogstens 2 dagen.
 //   - De SYNTHESE en de PORTFOLIO zijn rijen onder hetzelfde plafond (de maandroutes starten ze in de wachtrijmodus
-//     niet meer in hun after()); de portfolio één keer per bureau en cyclus.
+//     niet meer in hun after()); de portfolio één keer per bureau en cyclus, na de syntheses van dat bureau, als alle
+//     maandrijen klaar zijn of vanaf de 5e van de maand. De LICHTE synthese na een weekly of biweekly
+//     (LITE_SYNTHESE=aan; standaard uit) valt in de wachtrijmodus weg en heeft (nog) geen eigen rij.
 //   - GOOGLE LIVE: elke Google-maandrun leest 1 operatie live (zoektermen vorig jaar). De analyses hebben een eigen
 //     teller (LIVE_ANALYSE_PER_QUOTUMDAG = 200, lib/sync/quotum.ts); een Google-maandrij komt alleen in de rij als daar
 //     nog ruimte is (anders `wacht` met reden google_live).
@@ -219,8 +234,11 @@
 //     04:05, ~3,5x marge. Ongespreid (150 op één nacht): ~1.140, rond 05:30; als elke run 600 s duurt ~1.630, rond 06:30.
 //     Schakelt de rem terug naar 4, dan past ongespreid NIET (de simulatie laat de rest zien): de spreiding is een eis.
 //   - Bij het aanzetten is alles due (tot ~450 items): 2-3 nachten, de rij houdt het vast.
-//   - Kosten volgen het volume, niet het plafond: alleen de maandanalyses van 150 klanten ~EUR 55-84 per maand. Zet
-//     LLM_MAAND_PLAFOND_EUR daarop (per bureau).
+//   - Kosten volgen het volume, niet het plafond: alleen de maandanalyses van 150 klanten ~EUR 55-84 per maand, VOOR
+//     HET HELE PLATFORM. LLM_MAAND_PLAFOND_EUR geldt PER BUREAU (lib/analysis/uitgavenplafond.ts): reken het op het
+//     grootste bureau (een maandanalyse ~EUR 0,37-0,56, plus weekly en biweekly), niet op het platformtotaal. Een
+//     europlafond voor het hele platform is er alleen via de limiet op de OpenRouter-sleutel. Zonder enige grens
+//     (geen plafond en geen sleutellimiet) claimt de wachtrij NIETS, tenzij ANALYSE_WACHTRIJ_ZONDER_BUDGETGRENS=bewust.
 //   - Wat buiten dit ontwerp de grens is: of de nachtsync 150 Google-klanten tussen 01:00 en 03:00 haalt (anders wachten
 //     de analyses met nachtsync_onvolledig), en de onbekende RPM/TPM van OpenRouter per ZDR-endpoint.
 //
@@ -236,14 +254,17 @@
 //   3. Migratie 145 draaien (na bash scripts/proef-145/proef.sh).
 //   4. De quotumreservering van 200 live-analyseoperaties (geldt met deze deploy al; de nachtsync krijgt 200 minder).
 //   5. LLM_MAAND_PLAFOND_EUR op het nieuwe volume zetten.
-//   6. ANALYSE_WACHTRIJ=aan met plafond 2, één nacht met de hand starten (curl hieronder), en in Supabase CPU en
-//      verbindingen bekijken.
+//   6. ANALYSE_WACHTRIJ=aan met plafond 2, één nacht met de hand starten, en in Supabase CPU en verbindingen bekijken.
+//      Met de hand is ZONDER filters (een filter geeft met de vlag aan 409), en elke 15 minuten opnieuw: één tik ververst
+//      het budget één keer, en na 35 minuten zonder verversing claimt niemand meer. Bijvoorbeeld:
+//        while true; do curl -s -H "Authorization: Bearer $CRON_SECRET" "https://.../api/cron/trigger-sops"; sleep 900; done
 //   7. Plafond 4, daarna 8, en pas dan de cronregel (besluit 11 december: pas na betaling):
 //        { "path": "/api/cron/trigger-sops", "schedule": "5,20,35,50 * * * *" }   (ANALYSE_WACHTRIJ_CRON_SCHEMA)
 //      in plaats van "45 * * * *". De werkerroute (/api/cron/sop-werker) staat NIET in vercel.json: de verdeler en de
 //      werkers zelf roepen hem aan.
 //
-// NIET NAGEKEKEN OF OPEN: of de rijlock via PostgREST per RPC-transactie zich gedraagt als in de proef (één RPC is één
+// NIET NAGEKEKEN OF OPEN: een knop-run en een claim van dezelfde klant op exact hetzelfde moment (de knop kijkt vóór hij zijn
+// generation_job schrijft; de claim ziet hem pas daarna; het venster is de tijd tot die eerste schrijfactie); of de rijlock via PostgREST per RPC-transactie zich gedraagt als in de proef (één RPC is één
 // transactie, dus aannemelijk); after() tot 800 s op Vercel; per analyse lopen twee functies (de werker wacht), dus
 // geheugentijd x2 (meten in Usage); de RPM/TPM van OpenRouter per ZDR-endpoint en de compute en PostgREST-pool van
 // Supabase bij 8 maandruns tegelijk plus de nachtsync van andere tijdzones; of een herhaalde run op dezelfde
@@ -337,11 +358,21 @@ export async function GET(request: NextRequest) {
   const origin = new URL(request.url).origin;
 
   // DE WACHTRIJ (ANALYSE_WACHTRIJ=aan en migratie 145; zie WACHTRIJ in de kop): deze route verdeelt alleen en wacht op
-  // geen enkele analyse. De filters en negeer_venster gelden daar niet (de rij is voor alle klanten); dry_run wel.
-  // Zonder vlag of zonder 145 volgt exact het oude pad hieronder.
-  if (wachtrijVlagAan() && !clientFilter && !agencyFilter && !channelFilter && !cadenceFilter && !negeerVenster) {
+  // geen enkele analyse. Zonder vlag, of zonder 145, volgt exact het oude pad hieronder.
+  if (wachtrijVlagAan()) {
     const db = maakWachtrijDb(supabase);
-    if (await db.beschikbaar()) {
+    const stand = await db.beschikbaarheid();
+    // Niet te lezen (geen "bestaat niet"): geen terugval op het oude pad, dat zou een analyse buiten het plafond starten.
+    if (stand === "fout") return Response.json({ error: "wachtrij_niet_te_lezen", modus: "wachtrij" }, { status: 503 });
+    const metFilter = !!(clientFilter || agencyFilter || channelFilter || cadenceFilter || negeerVenster);
+    if (stand === "ja" && metFilter && !dryRun) {
+      // Een gefilterde of venstervrije run liep synchroon buiten het plafond en de één-klant-regel om.
+      return Response.json({
+        error: "wachtrij_aan",
+        uitleg: "Met de analysewachtrij aan start deze route geen losse analyses: filters en negeer_venster alleen met dry_run=true. Een losse analyse kan met de knop (die telt mee voor het plafond).",
+      }, { status: 409 });
+    }
+    if (stand === "ja" && !metFilter) {
       try {
         const vastgelopen = dryRun ? 0 : await ruimVastgelopenRunsOp(supabase, {});
         const overzicht = await verdeel(verdelerDeps(supabase, origin, { dryRun, db }));
@@ -350,6 +381,7 @@ export async function GET(request: NextRequest) {
         return rustigFoutAntwoord("api/cron/trigger-sops (wachtrij)", e);
       }
     }
+    // stand "nee" (145 ontbreekt), of een dry_run met filter: het oude pad hieronder (een dry_run start niets).
   }
 
   // Eerst wat vastgelopen is afsluiten (zie lib/scheduler/vastgelopen-runs.ts). Niet bij een

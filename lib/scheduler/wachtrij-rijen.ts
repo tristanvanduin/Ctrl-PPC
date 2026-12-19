@@ -40,12 +40,12 @@ export function rijUitVelden(v: Partial<WachtrijItem>): Record<string, unknown> 
 }
 
 export function capaciteitUitRij(r: Record<string, unknown>): Capaciteit {
-  const b = r.budget as { gelezen_op?: string; bureaus?: Record<string, number | null>; sleutel_over_usd?: number | null; sleutel_gelezen_op?: string } | null;
+  const b = r.budget as { gelezen_op?: string; bureaus?: Record<string, number | null>; sleutel_over_usd?: number | null; sleutel_gelezen_op?: string; zonder_grens?: boolean } | null;
   return {
     plafond: getal(r.plafond), effectief: getal(r.effectief), afkoelen_tot: ms(r.afkoelen_tot), laatste_verhoging_op: ms(r.laatste_verhoging_op),
     overbelasting_bron: r.overbelasting_bron ? String(r.overbelasting_bron) : null,
     budget: b && ms(b.gelezen_op) !== null
-      ? { gelezen_op: ms(b.gelezen_op)!, bureaus: b.bureaus ?? {}, sleutel_over_usd: b.sleutel_over_usd ?? null, ...(ms(b.sleutel_gelezen_op) !== null ? { sleutel_gelezen_op: ms(b.sleutel_gelezen_op)! } : {}) }
+      ? { gelezen_op: ms(b.gelezen_op)!, bureaus: b.bureaus ?? {}, sleutel_over_usd: b.sleutel_over_usd ?? null, ...(ms(b.sleutel_gelezen_op) !== null ? { sleutel_gelezen_op: ms(b.sleutel_gelezen_op)! } : {}), ...(b.zonder_grens === true ? { zonder_grens: true } : {}) }
       : null,
     budget_dicht_tot: ms(r.budget_dicht_tot), budget_reden: r.budget_reden ? String(r.budget_reden) : null, laatst_gevuld_op: ms(r.laatst_gevuld_op),
   };

@@ -8,7 +8,7 @@ import {
   LEASE_S, MAX_PLAFOND, VUL_INTERVAL_MS, bureauSleutel, halveer, kiesKandidaat, naVerlopenLease, nieuweCapaciteit, verhoogNaAfronding,
   type BudgetMomentopname, type Capaciteit, type VulActie, type WachtrijItem,
 } from "./wachtrij-kern";
-import type { Afronding, WachtrijDb } from "./wachtrij-db";
+import type { Afronding, Beschikbaarheid, WachtrijDb } from "./wachtrij-db";
 
 export interface GeheugenOpties {
   plafond?: number;
@@ -24,6 +24,10 @@ export class GeheugenWachtrij implements WachtrijDb {
   rijenLijst: WachtrijItem[] = [];
   cap: Capaciteit;
   handmatig = 0;
+  /** Klanten met een run buiten de wachtrij (de knop, het oude pad): geen claim voor die klant. */
+  handmatigKlanten = new Set<string>();
+  stand: Beschikbaarheid = "ja";
+  private afgerondTokens = new Map<string, string>();
   claims = 0;
   dubbeleAfrondingen = 0;
   private teller = 0;
@@ -31,7 +35,7 @@ export class GeheugenWachtrij implements WachtrijDb {
     this.cap = nieuweCapaciteit(opties.plafond ?? 8);
   }
 
-  async beschikbaar() { return true; }
+  async beschikbaarheid() { return this.stand; }
 
   private sluitVerlopenAf(nuMs: number): void {
     for (const r of this.rijenLijst) {
@@ -60,14 +64,14 @@ export class GeheugenWachtrij implements WachtrijDb {
 
   async claim(_werker: string, nuMs: number): Promise<WachtrijItem | null> {
     this.sluitVerlopenAf(nuMs);
-    const keuze = kiesKandidaat(this.rijenLijst, this.cap, this.handmatig, nuMs);
+    const keuze = kiesKandidaat(this.rijenLijst, this.cap, this.handmatig, nuMs, this.handmatigKlanten);
     if (!("item" in keuze)) return null;
     if (this.opties.zonderLock) {
       // Het plafond lezen, een tik wachten (een tweede claim leest intussen hetzelfde aantal lopend), dan een rij nemen
       // zonder het plafond opnieuw te tellen: precies wat de rijlock op analyse_capaciteit voorkomt. Een rij die
       // intussen weg is, wordt overgeslagen (zoals `for update skip locked`).
       await new Promise((r) => setImmediate(r));
-      const zonderPlafond = kiesKandidaat(this.rijenLijst, { ...this.cap, plafond: MAX_PLAFOND, effectief: MAX_PLAFOND }, this.handmatig, nuMs);
+      const zonderPlafond = kiesKandidaat(this.rijenLijst, { ...this.cap, plafond: MAX_PLAFOND, effectief: MAX_PLAFOND }, this.handmatig, nuMs, this.handmatigKlanten);
       return "item" in zonderPlafond ? this.neem(zonderPlafond.item, keuze.lopend, nuMs) : null;
     }
     return this.neem(keuze.item, keuze.lopend, nuMs);
@@ -76,25 +80,29 @@ export class GeheugenWachtrij implements WachtrijDb {
   async rondAf(id: string, token: string, a: Afronding, nuMs: number): Promise<boolean> {
     const r = this.rijenLijst.find((x) => x.id === id);
     if (!r || r.status !== "loopt" || r.claim_token !== token) {
+      // Idempotent zoals rond_analyse_af: dezelfde afronding nog eens (verloren antwoord) geeft true en verandert niets.
+      if (r && r.status !== "loopt" && this.afgerondTokens.get(id) === token) return true;
       if (r && r.status === "afgerond" && a.status === "afgerond") this.dubbeleAfrondingen += 1;
       return false;
     }
+    this.afgerondTokens.set(id, token);
     Object.assign(r, {
       status: a.status, niet_voor: a.niet_voor, pogingen_nacht: a.pogingen_nacht, storingen_nacht: a.storingen_nacht,
       nachten_mislukt: a.nachten_mislukt, laatste_code: a.code, laatste_fout: a.fout, reden: a.reden,
       meting: { ...(r.meting ?? {}), ...(a.meting ?? {}) }, claim_token: null, lease_tot: null, updated_at: nuMs,
     });
-    if (a.status === "afgerond") this.cap = verhoogNaAfronding(this.cap, nuMs);
+    if (a.status === "afgerond" && a.code !== "niet_meer_due") this.cap = verhoogNaAfronding(this.cap, nuMs);
     return true;
   }
 
   async meldOverbelasting(bron: string, nuMs: number) { this.cap = halveer(this.cap, bron, nuMs); }
 
-  async meldBudget(totMs: number, reden: string, agencyId: string | null) {
-    if (agencyId !== null && this.cap.budget) {
-      this.cap = { ...this.cap, budget: { ...this.cap.budget, bureaus: { ...this.cap.budget.bureaus, [bureauSleutel(agencyId)]: 0 } } };
+  async meldBudget(totMs: number, reden: string, bureau: string | null) {
+    if (bureau !== null) {
+      if (this.cap.budget) this.cap = { ...this.cap, budget: { ...this.cap.budget, bureaus: { ...this.cap.budget.bureaus, [bureauSleutel(bureau)]: 0 } } };
     } else {
-      this.cap = { ...this.cap, budget_dicht_tot: totMs, budget_reden: reden };
+      // Nooit korter dan een stop die er al staat (meld_budget: greatest).
+      this.cap = { ...this.cap, budget_dicht_tot: Math.max(this.cap.budget_dicht_tot ?? totMs, totMs), budget_reden: reden };
     }
   }
 
@@ -113,7 +121,7 @@ export class GeheugenWachtrij implements WachtrijDb {
         n += 1;
       } else {
         const r = this.rijenLijst.find((x) => x.id === a.id);
-        if (!r || r.status !== a.van_status) continue;
+        if (!r || r.status !== a.van_status || r.geclaimd_op !== a.van_geclaimd_op) continue;
         Object.assign(r, a.velden);
         n += 1;
       }

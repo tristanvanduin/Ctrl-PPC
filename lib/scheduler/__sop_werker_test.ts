@@ -17,7 +17,7 @@ const T = Date.parse("2027-02-01T02:10:00Z");
 
 function dbMetRij(o: Partial<WachtrijItem> = {}): GeheugenWachtrij {
   const db = new GeheugenWachtrij({ plafond: 8 });
-  db.cap = { ...db.cap, budget: { gelezen_op: T - 1000, bureaus: { "bureau-a": null }, sleutel_over_usd: null } };
+  db.cap = { ...db.cap, budget: { gelezen_op: T - 1000, bureaus: { "bureau-a": null }, sleutel_over_usd: null, zonder_grens: true } };
   db.rijenLijst.push({
     id: "r1", client_id: "klant-1", agency_id: "bureau-a", soort: "monthly", channel: "google_ads", sop_type: "monthly", afrond_sectie: "full",
     cyclus: "2027-02", status: "rij", reden: null, venster_van: T - 600_000, venster_tot: T + 4 * 3_600_000, niet_voor: null, prioriteit: 50,
@@ -31,7 +31,7 @@ function deps(db: WachtrijDb, antwoord: AnalyseAntwoord, tel: { uitgevoerd: numb
   const echt = db;
   const omhulsel: WachtrijDb = {
     ...echt,
-    beschikbaar: () => echt.beschikbaar(),
+    beschikbaarheid: () => echt.beschikbaarheid(),
     claim: (w, n) => echt.claim(w, n),
     rondAf: (i, t, a, n) => echt.rondAf(i, t, a, n),
     meldOverbelasting: async (b, n) => { tel.overbelast.push(b); await echt.meldOverbelasting(b, n); },
@@ -40,7 +40,7 @@ function deps(db: WachtrijDb, antwoord: AnalyseAntwoord, tel: { uitgevoerd: numb
     neemVulmoment: (n) => echt.neemVulmoment(n), handmatigLopend: (n) => echt.handmatigLopend(n),
   };
   return {
-    db: omhulsel, nu: () => T, werker: "test",
+    db: omhulsel, nu: () => T, werker: "test", vlagAan: () => true,
     nogDue: async () => true,
     voerUit: async () => { tel.uitgevoerd += 1; return antwoord; },
     vervolg: async () => { tel.vervolg += 1; },
@@ -54,11 +54,31 @@ async function main(): Promise<void> {
   // 503 zonder migratie 145.
   {
     const db = dbMetRij();
-    db.beschikbaar = async () => false;
+    db.stand = "nee";
     const tel = nieuweTel();
     const a = await werkerAanvraag(deps(db, { soort: "antwoord", status: 200, data: {} }, tel));
     check("zonder 145: 503 wachtrij_niet_beschikbaar", a.status === 503 && a.body.error === "wachtrij_niet_beschikbaar");
     check("zonder 145: geen analyse en geen claim", tel.uitgevoerd === 0 && db.claims === 0);
+    db.stand = "fout";
+    const f = await werkerAanvraag(deps(db, { soort: "antwoord", status: 200, data: {} }, tel));
+    check("145 niet te lezen: ook 503, geen claim", f.status === 503 && db.claims === 0);
+  }
+  // Vlag uit: geen claim, ook niet als opvolger van een keten die nog liep (review 19 december 2026).
+  {
+    const db = dbMetRij();
+    const tel = nieuweTel();
+    const d = deps(db, { soort: "antwoord", status: 200, data: {} }, tel);
+    d.vlagAan = () => false;
+    const a = await werkerAanvraag(d);
+    check("vlag uit: 204 vlag_uit", a.status === 204 && a.reden === "vlag_uit");
+    check("vlag uit: nul claims, rij blijft in de rij", db.claims === 0 && db.rijenLijst[0].status === "rij");
+    const zonderDeps = deps(db, { soort: "antwoord", status: 200, data: {} }, tel);
+    delete zonderDeps.vlagAan;
+    const env = process.env.ANALYSE_WACHTRIJ;
+    delete process.env.ANALYSE_WACHTRIJ;
+    const b = await werkerAanvraag(zonderDeps);
+    if (env !== undefined) process.env.ANALYSE_WACHTRIJ = env;
+    check("zonder vlagAan: de omgeving (leeg = uit), nul claims", b.status === 204 && db.claims === 0);
   }
   // 204 zonder iets te claimen.
   {
@@ -109,6 +129,38 @@ async function main(): Promise<void> {
     if (a.status === 202) await a.verwerk();
     check("tegoed op: platformbreed dicht tot morgen", tel.budget[0] === null && (db.cap.budget_dicht_tot ?? 0) > T);
   }
+  // Plafond bij een rij ZONDER bureau: de sleutel "geen", nooit de platformstop verkorten (review 19 december 2026).
+  {
+    const db = dbMetRij({ agency_id: null });
+    db.cap = { ...db.cap, budget: { gelezen_op: T - 1000, bureaus: { geen: 5 }, sleutel_over_usd: null }, budget_dicht_tot: null };
+    const tel = nieuweTel();
+    const a = await werkerAanvraag(deps(db, { soort: "antwoord", status: 429, data: { code: "ai_budget", bron: "plafond" } }, tel));
+    if (a.status === 202) await a.verwerk();
+    check("zonder bureau: meldBudget met de sleutel 'geen'", tel.budget[0] === "geen" && db.cap.budget?.bureaus.geen === 0, JSON.stringify(tel.budget));
+    check("zonder bureau: geen platformstop", db.cap.budget_dicht_tot === null);
+    const morgen = T + 86_400_000;
+    await db.meldBudget(morgen, "tegoed", null);
+    await db.meldBudget(T, "plafond", null);
+    check("een platformstop wordt nooit verkort", db.cap.budget_dicht_tot === morgen);
+  }
+  // Afronden opnieuw na een verloren antwoord: true, en de werker meldt alsnog (opvolger, vervolg).
+  {
+    const db = dbMetRij();
+    const tel = nieuweTel();
+    const d = deps(db, { soort: "antwoord", status: 200, data: {} }, tel);
+    let eerste = true;
+    const echtRondAf = d.db.rondAf;
+    d.db = { ...d.db, rondAf: async (i, t, u, n) => {
+      const ok = await echtRondAf(i, t, u, n);
+      if (eerste) { eerste = false; throw new Error("verbinding verbroken na de schrijfactie"); }
+      return ok;
+    } };
+    const a = await werkerAanvraag(d);
+    const r = a.status === 202 ? await a.verwerk() : null;
+    check("verloren antwoord: de tweede afronding geeft true", r?.afgerond === true && db.rijenLijst[0].status === "afgerond");
+    check("verloren antwoord: opvolger en vervolg gaan niet verloren", tel.opvolgers === 1 && tel.vervolg === 1);
+    check("verloren antwoord: geen dubbele afronding geteld", db.dubbeleAfrondingen === 0);
+  }
   // Niet meer due (de knop was eerder): afgerond zonder analyse.
   {
     const db = dbMetRij();
@@ -118,6 +170,17 @@ async function main(): Promise<void> {
     const a = await werkerAanvraag(d);
     if (a.status === 202) await a.verwerk();
     check("niet meer due: afgerond zonder analyse", db.rijenLijst[0].status === "afgerond" && tel.uitgevoerd === 0 && db.rijenLijst[0].reden === "niet_meer_due");
+  }
+  // Niet meer due: de rem gaat NIET omhoog (er draaide niets).
+  {
+    const db = dbMetRij();
+    db.cap = { ...db.cap, effectief: 4, afkoelen_tot: null, laatste_verhoging_op: null };
+    const tel = nieuweTel();
+    const d = deps(db, { soort: "antwoord", status: 200, data: {} }, tel);
+    d.nogDue = async () => false;
+    const a = await werkerAanvraag(d);
+    if (a.status === 202) await a.verwerk();
+    check("niet meer due: effectief blijft 4", db.cap.effectief === 4);
   }
   // De route: maxDuration 800, CRON_SECRET, 204 zonder body, after().
   {

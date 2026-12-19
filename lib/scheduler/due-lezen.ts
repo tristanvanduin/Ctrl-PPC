@@ -7,6 +7,13 @@
 // (section full), en per kanaal het venster (analyseVensterBesluit voor Google, kanaalVensterBesluit voor de andere). Wat
 // verandert: de laatste afrondingen komen in één vraag (sop_laatste_afrondingen, migratie 145) in plaats van één per
 // klant, kanaal en cadans; zonder 145 per item, zoals voorheen.
+//
+// GROOTTE (review 19 december 2026): PostgREST kapt elk antwoord stil af op max-rows (1000). De accounts en de laatste
+// afrondingen worden daarom gepagineerd op een unieke volgorde (accounts op client_id en id; de RPC op client_id en
+// sop_type, ORDER BY in de functie), de RPC per blok van AFRONDING_BLOK_KLANTEN klanten. Een afgekapte lezing liet een
+// klant "nooit gedraaid" lijken: een betaalde run van iets dat niet due was (het oude pad controleert due alleen hier).
+// Bij 2000 accounts: 2 pagina's accounts en 20 RPC-blokken van ~12-20 rijen per klant (1-2 pagina's elk). Boven
+// MAX_PAGINA_RIJEN faalt de lezing hard.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { magSopDraaien } from "@/lib/tenancy/sop-dekking";
@@ -20,6 +27,27 @@ import type { NachtKlantStand } from "@/lib/sync/nacht-tijdzone";
 import type { SyncKanaal } from "@/lib/sync/kanaal-runs";
 import { korteTechnischeRegel } from "@/lib/google-db/rustige-fout";
 import { wijstOpOntbrekend } from "./wachtrij-db";
+
+const PAGINA = 1000;
+/** Meer rijen dan dit in één lezing: hard falen in plaats van stil afkappen. */
+export const MAX_PAGINA_RIJEN = 200_000;
+/** Zoveel klanten per aanroep van sop_laatste_afrondingen. */
+export const AFRONDING_BLOK_KLANTEN = 100;
+
+/** Alle pagina's van een lezing op een unieke volgorde. `haal(van, tot)` maakt elke keer een verse vraag met .range(). */
+export async function allePaginas<T>(
+  haal: (van: number, tot: number) => PromiseLike<{ data: unknown; error: { message?: string; code?: string } | null }>,
+): Promise<{ rijen: T[]; fout: { message?: string; code?: string } | null }> {
+  const rijen: T[] = [];
+  for (let van = 0; ; van += PAGINA) {
+    if (van >= MAX_PAGINA_RIJEN) return { rijen, fout: { message: `meer dan ${MAX_PAGINA_RIJEN} rijen; niet stil afgekapt` } };
+    const { data, error } = await haal(van, van + PAGINA - 1);
+    if (error) return { rijen, fout: error };
+    const blok = (Array.isArray(data) ? data : []) as T[];
+    rijen.push(...blok);
+    if (blok.length < PAGINA) return { rijen, fout: null };
+  }
+}
 
 export const KANAAL_NAAR_SOPCHANNEL: Record<Kanaal, SopChannel> = {
   google: "google_ads",
@@ -113,7 +141,12 @@ export async function leesDue(lezers: DueLezers, o: DueOpties): Promise<DueLezin
       kanalen: ALLE_KANALEN.filter((k) => kanalen.includes(k)).map((k) => KANAAL_NAAR_SOPCHANNEL[k]).filter((c) => !o.channelFilter || c === o.channelFilter),
     });
   }
-  const laatste = await lezers.laatsteAfrondingen(actief.map((a) => a.clientId));
+  let laatste: Map<string, string>;
+  try {
+    laatste = await lezers.laatsteAfrondingen(actief.map((a) => a.clientId));
+  } catch (e) {
+    return { fout: e };
+  }
 
   for (const { clientId, kanalen } of actief) {
     for (const channel of kanalen) {
@@ -167,11 +200,13 @@ export async function leesDue(lezers: DueLezers, o: DueOpties): Promise<DueLezin
 export function dueLezers(supabase: SupabaseClient): DueLezers {
   return {
     async accounts(f) {
-      let vraag = supabase.from("accounts").select("client_id, agency_id");
-      if (f.clientId) vraag = vraag.eq("client_id", f.clientId);
-      if (f.agencyId) vraag = vraag.eq("agency_id", f.agencyId);
-      const { data, error } = await vraag;
-      return { rijen: (data ?? []) as Array<{ client_id: string; agency_id: string | null }>, fout: error };
+      const { rijen, fout } = await allePaginas<{ client_id: string; agency_id: string | null }>((van, tot) => {
+        let vraag = supabase.from("accounts").select("client_id, agency_id");
+        if (f.clientId) vraag = vraag.eq("client_id", f.clientId);
+        if (f.agencyId) vraag = vraag.eq("agency_id", f.agencyId);
+        return vraag.order("client_id", { ascending: true }).order("id", { ascending: true }).range(van, tot);
+      });
+      return { rijen, fout };
     },
     magSop: (clientId) => magSopDraaien(supabase, clientId),
     // "as never": zie de oude lus (laadBeschikbareKanalen's structurele type is te diep voor een volle client).
@@ -181,14 +216,20 @@ export function dueLezers(supabase: SupabaseClient): DueLezers {
     async laatsteAfrondingen(klanten) {
       const uit = new Map<string, string>();
       if (klanten.length === 0) return uit;
-      const { data, error } = await supabase.rpc("sop_laatste_afrondingen", { p_client_ids: klanten });
-      if (!error) {
-        for (const r of (data ?? []) as Array<{ client_id: string; sop_type: string; laatste: string | null }>) {
-          if (r.laatste) uit.set(`${r.client_id}|${r.sop_type}`, String(r.laatste).slice(0, 10));
-        }
-        return uit;
+      let error: { message?: string; code?: string } | null = null;
+      for (let i = 0; i < klanten.length && !error; i += AFRONDING_BLOK_KLANTEN) {
+        const blok = klanten.slice(i, i + AFRONDING_BLOK_KLANTEN);
+        const r = await allePaginas<{ client_id: string; sop_type: string; laatste: string | null }>(
+          (van, tot) => supabase.rpc("sop_laatste_afrondingen", { p_client_ids: blok }).range(van, tot),
+        );
+        error = r.fout;
+        for (const rij of r.rijen) if (rij.laatste) uit.set(`${rij.client_id}|${rij.sop_type}`, String(rij.laatste).slice(0, 10));
       }
-      if (!wijstOpOntbrekend(error)) console.warn(`[due-lezen] sop_laatste_afrondingen faalde, per item: ${error.message}`);
+      if (!error) return uit;
+      // Zonder 145: per item, zoals de oude lus. Een andere fout: NIET met een halve kaart doorgaan (een klant zou
+      // "nooit gedraaid" lijken), maar gooien; leesDue en de verdeler melden hem.
+      if (!wijstOpOntbrekend(error)) throw new Error(`sop_laatste_afrondingen faalde: ${error.message ?? "onbekend"}`);
+      uit.clear();
       // Zonder 145: per klant en sop_type, precies de vraag van de oude lus.
       for (const clientId of klanten) {
         for (const channel of Object.keys(CHANNEL_CONFIG) as SopChannel[]) {

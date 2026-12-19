@@ -10,6 +10,13 @@
 //   effective_budget.remaining_usd als die er zijn (de laatste is NIET nagekeken; zie open punt 1 in de kop van
 //   app/api/cron/trigger-sops/route.ts). Tussendoor de vorige waarde uit de momentopname.
 // - Elke leesfout: null, dus geen verversing (dicht bij twijfel: na 35 minuten claimt niemand meer).
+// - Een rij ZONDER bureau ("geen") krijgt de ruimte van het hele platform, zoals controleerPlafond(null) in de route hem
+//   rekent: met alleen de rijen zonder bureau zag de wachtrij ruimte die de route niet zag, en kwam zo'n rij elke vulling
+//   terug (review 19 december 2026).
+// - Zonder enige grens (geen LLM_MAAND_PLAFOND_EUR en geen limiet op de sleutel) claimt niemand, tenzij
+//   ANALYSE_WACHTRIJ_ZONDER_BUDGETGRENS=bewust (zonder_grens in de momentopname): AGENTS.md, "elke externe grens heeft een
+//   eigen rem in onze code". Let op: het plafond geldt PER BUREAU; een europlafond voor het hele platform is er alleen via
+//   de limiet op de sleutel.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { leesPlafond, maandStart } from "@/lib/analysis/uitgavenplafond";
@@ -30,6 +37,12 @@ export function sleutelOverUsd(a: SleutelAntwoord): number | null {
   const eb = a.effective_budget?.remaining_usd;
   if (typeof eb === "number" && Number.isFinite(eb)) waarden.push(Math.max(0, eb));
   return waarden.length > 0 ? Math.min(...waarden) : null;
+}
+
+/** Alleen precies "bewust" laat de wachtrij claimen zonder plafond en zonder sleutellimiet. */
+export const ZONDER_GRENS_ENV = "ANALYSE_WACHTRIJ_ZONDER_BUDGETGRENS";
+export function zonderGrensBewust(env: Record<string, string | undefined> = process.env): boolean {
+  return env[ZONDER_GRENS_ENV] === "bewust";
 }
 
 export interface BudgetBronnen {
@@ -54,9 +67,12 @@ export async function maakBudgetMomentopname(
     const plafond = leesPlafond(env);
     const som = plafond === null ? new Map<string, { besteed: number; onbekend: number }>() : await bronnen.maandsom();
     const uit: Record<string, number | null> = {};
+    let platform = { besteed: 0, onbekend: 0 };
+    for (const v of som.values()) platform = { besteed: platform.besteed + v.besteed, onbekend: platform.onbekend + v.onbekend };
     for (const b of bureaus) {
       const sleutel = b ?? GEEN_BUREAU;
-      const s = b ? som.get(b) : som.get(GEEN_BUREAU);
+      // Zonder bureau: platformbreed, zoals controleerPlafond(null) (de som komt per bureau binnen, "geen" erbij).
+      const s = b ? som.get(b) : platform;
       uit[sleutel] = ruimteVoorBureau(plafond, s?.besteed ?? 0, s?.onbekend ?? 0);
     }
     let sleutelOver: number | null;
@@ -68,7 +84,10 @@ export async function maakBudgetMomentopname(
       sleutelOver = sleutelOverUsd(await bronnen.sleutel());
       gelezenOp = nuMs;
     }
-    return { gelezen_op: nuMs, bureaus: uit, sleutel_over_usd: sleutelOver, sleutel_gelezen_op: gelezenOp };
+    return {
+      gelezen_op: nuMs, bureaus: uit, sleutel_over_usd: sleutelOver, sleutel_gelezen_op: gelezenOp,
+      ...(zonderGrensBewust(env) ? { zonder_grens: true } : {}),
+    };
   } catch {
     return null;
   }

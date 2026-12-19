@@ -19,10 +19,12 @@
 //    verliest, eerlijk tussen bureaus, en alleen als hij met zijn volle maxDuration plus marge (START_MARGE_S) nog in
 //    zijn venster past, er geen andere rij van dezelfde klant loopt en het budget van zijn bureau en de sleutel hem
 //    dekken (ruimte min wat er al gereserveerd is).
-// 2. De uitkomst van een run (beslisUitkomst): afgerond; uitgesteld op data (409, geen poging); budget (wacht, geen
-//    poging); overbelasting (opnieuw over 10 minuten, de rem halveert, geen poging, na 3 storingen per nacht
-//    uitgesteld); een gewone fout (één herkansing na 15 minuten, dan uitgesteld naar de volgende nacht, na 3 mislukte
-//    nachten opgegeven voor deze cyclus).
+// 2. De uitkomst van een run (beslisUitkomst): afgerond; uitgesteld op data (409 met `uitgesteld`, geen poging); budget
+//    (wacht, geen poging); overbelasting, alleen 429/rate_limit, een 503 zonder budget- of quotumcode en een overbelaste
+//    database (opnieuw over 10 minuten, de rem halveert, geen poging; na 3 storingen per nacht uitgesteld, en die nacht
+//    telt als mislukt); een gewone fout, ook 502 (opslag), 504 en time_out, en een 409 zonder `uitgesteld` van een
+//    analyse (één herkansing na 15 minuten, dan uitgesteld naar de volgende nacht); na 3 mislukte nachten opgegeven voor
+//    deze cyclus (bij weekly en biweekly schuift de cyclus na een interval door, cyclusVoor).
 // 3. De rem (AIMD): bij overbelasting halveert `effectief` (hoogstens eens per 2 minuten), met 15 minuten afkoelen; na
 //    elke afronding daarna +1, hoogstens eens per 10 minuten, tot het plafond.
 // 4. Een verlopen claim (lease van 900 s, langer dan de 800 s van de werker): heeft de analyse zijn afrondingsteken
@@ -85,8 +87,13 @@ export interface BudgetMomentopname {
   bureaus: Record<string, number | null>;
   /** Wat er volgens OpenRouter nog op de sleutel staat, of null = geen limiet bekend. */
   sleutel_over_usd: number | null;
-  /** Wanneer de sleutel het laatst gelezen is (hij wordt hoogstens eens per SLEUTEL_INTERVAL_MS gelezen). */
+  /** Wanneer de sleutel het laatst gelezen is (hij wordt hoogstens eens per SLEUTEL_INTERVAL_MS gelezen). De
+   *  reserveringen tegen de sleutel tellen vanaf DIT moment (review 19 december 2026), niet vanaf gelezen_op: wat tussen
+   *  de lezing van de sleutel en de momentopname geclaimd en al afgerond werd, staat anders in geen van beide. */
   sleutel_gelezen_op?: number;
+  /** Zonder enige grens (geen plafond voor het bureau en geen limiet op de sleutel) claimt niemand, tenzij dit true is:
+   *  ANALYSE_WACHTRIJ_ZONDER_BUDGETGRENS=bewust (review 19 december 2026, "elke externe grens heeft een eigen rem"). */
+  zonder_grens?: boolean;
 }
 
 export const GEEN_BUREAU = "geen";
@@ -155,14 +162,22 @@ export interface WachtrijItem {
 // ── Cyclus en venster ───────────────────────────────────────────────────────
 
 /**
- * De sleutel van een cyclus. Maand, synthese en portfolio: de maand ("2027-01"). Weekly en biweekly: de dag waarop hij
- * due werd (de laatste run plus het interval), of "eerste" als hij nooit draaide. Zo is de sleutel elke nacht dezelfde
- * tot de run er is, en vult de verdeler hem idempotent.
+ * De sleutel van een cyclus. Maand, synthese en portfolio: de maand ("2027-01"). Weekly en biweekly: de LAATSTE dag op of
+ * vóór vandaag waarop hij due werd (de laatste run plus k keer het interval, k >= 1), of "eerste-<blok>" als hij nooit
+ * draaide (blokken van één interval sinds 1970). Zo is de sleutel binnen een interval elke nacht dezelfde (de verdeler
+ * vult idempotent), en schuift hij na een interval door: een rij die "opgegeven" is, geldt dan voor die ene cyclus en niet
+ * voor altijd (review 19 december 2026: met alleen "laatste run plus interval" draaide een opgegeven weekly nooit meer
+ * automatisch).
  */
 export function cyclusVoor(soort: WachtrijSoort, o: { vandaag: string; lastRunDate: string | null }): string {
   if (soort === "weekly" || soort === "biweekly") {
-    if (!o.lastRunDate) return "eerste";
-    return addDays(o.lastRunDate, soort === "weekly" ? WEEKLY_INTERVAL_DAYS : BIWEEKLY_INTERVAL_DAYS);
+    const interval = soort === "weekly" ? WEEKLY_INTERVAL_DAYS : BIWEEKLY_INTERVAL_DAYS;
+    const dag = (d: string) => Math.floor(Date.parse(`${d.slice(0, 10)}T00:00:00Z`) / 86_400_000);
+    const vandaag = dag(o.vandaag);
+    if (!o.lastRunDate) return `eerste-${Math.floor(vandaag / interval)}`;
+    const verstreken = vandaag - dag(o.lastRunDate);
+    const k = Number.isFinite(verstreken) ? Math.max(1, Math.floor(verstreken / interval)) : 1;
+    return addDays(o.lastRunDate, k * interval);
   }
   return o.vandaag.slice(0, 7);
 }
@@ -246,18 +261,28 @@ export function ruimteVoorBureau(plafond: number | null, besteed: number, onbeke
 
 export type ClaimWeigering = "pauze" | "budget_dicht" | "budget_onbekend" | "plafond_vol" | "niets_klaar";
 
-/** Telt mee voor het plafond: de rijen die lopen plus de handmatige runs. */
+/** Telt mee voor het plafond: de rijen die lopen plus de runs buiten de wachtrij (de knop, het oude pad, ook met
+ *  triggered_by 'cron'; analyse_handmatig_lopend telt elke lopende generation_job die niet bij een lopende rij hoort). */
 export function lopendAantal(rijen: readonly WachtrijItem[], handmatigLopend: number): number {
   return rijen.filter((r) => r.status === "loopt").length + Math.max(0, handmatigLopend);
 }
 
-/** Wat er voor een bureau al gereserveerd is sinds de momentopname (lopend, of geclaimd na de momentopname). */
-function gereserveerd(rijen: readonly WachtrijItem[], budget: BudgetMomentopname, filter: (r: WachtrijItem) => boolean, veld: "reservering_eur" | "reservering_usd"): number {
+/**
+ * Wat er al gereserveerd is sinds `grens` (de momentopname, of voor de sleutel het moment waarop die gelezen is): wat
+ * loopt, wat na de grens geclaimd is, en wat na de grens AFGEROND is (review 19 december 2026: een run die vóór de
+ * grens geclaimd werd en erna klaar was, viel uit beide tellingen, en wat hij na de grens uitgaf stond nergens). Een
+ * rij die na de grens alleen door de verdeler gewijzigd werd, telt zo ook mee: te ruim, nooit te krap, en de verdeler
+ * vult vóór hij de momentopname zet.
+ */
+export function telGereserveerd(r: Pick<WachtrijItem, "status" | "geclaimd_op" | "updated_at">, grens: number): boolean {
+  if (r.status === "loopt") return true;
+  if (r.geclaimd_op === null) return false;
+  return r.geclaimd_op > grens || r.updated_at > grens;
+}
+
+function gereserveerd(rijen: readonly WachtrijItem[], grens: number, filter: (r: WachtrijItem) => boolean, veld: "reservering_eur" | "reservering_usd"): number {
   let som = 0;
-  for (const r of rijen) {
-    if (!filter(r)) continue;
-    if (r.status === "loopt" || (r.geclaimd_op !== null && r.geclaimd_op > budget.gelezen_op)) som += r[veld];
-  }
+  for (const r of rijen) if (filter(r) && telGereserveerd(r, grens)) som += r[veld];
   return som;
 }
 
@@ -268,12 +293,14 @@ export function budgetDekt(item: WachtrijItem, rijen: readonly WachtrijItem[], b
   const sleutel = bureauSleutel(item.agency_id);
   if (!Object.prototype.hasOwnProperty.call(budget.bureaus, sleutel)) return false; // onbekend bureau: dicht bij twijfel
   const ruimte = budget.bureaus[sleutel];
+  // Geen enkele grens bekend: dicht, behalve als dat bewust zo gezet is (zonder_grens).
+  if (ruimte === null && budget.sleutel_over_usd === null && budget.zonder_grens !== true) return false;
   if (ruimte !== null) {
-    const al = gereserveerd(rijen, budget, (r) => bureauSleutel(r.agency_id) === sleutel, "reservering_eur");
+    const al = gereserveerd(rijen, budget.gelezen_op, (r) => bureauSleutel(r.agency_id) === sleutel, "reservering_eur");
     if (ruimte - al < item.reservering_eur) return false;
   }
   if (budget.sleutel_over_usd !== null) {
-    const al = gereserveerd(rijen, budget, () => true, "reservering_usd");
+    const al = gereserveerd(rijen, budget.sleutel_gelezen_op ?? budget.gelezen_op, () => true, "reservering_usd");
     const duurste = rijen.filter((r) => r.status === "rij" || r.status === "loopt").reduce((m, r) => Math.max(m, r.reservering_usd), item.reservering_usd);
     if (budget.sleutel_over_usd - al - SLEUTEL_MARGE_KEER * duurste < item.reservering_usd) return false;
   }
@@ -289,6 +316,9 @@ export function kiesKandidaat(
   cap: Capaciteit,
   handmatigLopend: number,
   nuMs: number,
+  /** Klanten met een run BUITEN de wachtrij (de knop, het oude pad) die de laatste 15 minuten een update gaf: geen claim
+   *  voor die klant (review 19 december 2026: anders twee runs van dezelfde klant op dezelfde analysis_date). */
+  buitenWachtrijKlanten: ReadonlySet<string> = new Set(),
 ): { item: WachtrijItem; lopend: number } | { weigering: ClaimWeigering; lopend: number } {
   const lopend = lopendAantal(rijen, handmatigLopend);
   if (cap.plafond <= 0) return { weigering: "pauze", lopend };
@@ -299,7 +329,7 @@ export function kiesKandidaat(
   const lopendPerBureau = new Map<string, number>();
   for (const r of rijen) if (r.status === "loopt") lopendPerBureau.set(bureauSleutel(r.agency_id), (lopendPerBureau.get(bureauSleutel(r.agency_id)) ?? 0) + 1);
   const kandidaten = rijen
-    .filter((r) => r.status === "rij" && pastInVenster(r, nuMs) && !lopendeKlanten.has(r.client_id))
+    .filter((r) => r.status === "rij" && pastInVenster(r, nuMs) && !lopendeKlanten.has(r.client_id) && !buitenWachtrijKlanten.has(r.client_id))
     .filter((r) => budgetDekt(r, rijen, cap.budget!))
     .sort((a, b) =>
       (a.venster_tot! - b.venster_tot!)
@@ -405,27 +435,50 @@ export function beslisUitkomst(item: WachtrijItem, a: AnalyseAntwoord, nuMs: num
       const bureau = code === "ai_budget" && data.bron === "plafond";
       return { ...tel, status: "wacht", niet_voor: null, code: "ai_budget", fout: tekst, reden: bureau ? "budget_bureau" : "budget_platform", overbelast: false, budget: bureau ? "bureau" : "platform" };
     }
-    if (status === 409) {
+    if (status === 409 && (item.soort === "synthese" || item.soort === "portfolio")) {
       // Een synthese die (nog) niet klaar is: niets te doen deze cyclus.
       return { ...tel, status: "vervallen", niet_voor: null, code: "niet_klaar", fout: tekst, reden: "niet_klaar", overbelast: false, budget: null };
+    }
+    if (status === 409) {
+      // Een analyse die zelf weigert (een feitenblad met inconsistenties, een datastandblokkade): een mislukte poging,
+      // dus na drie nachten opgegeven. Als "vervallen" kwam hij elke vulling terug, met elke keer een melding in de bel
+      // (review 19 december 2026).
+      return mislukt(item, nuMs, "geblokkeerd", tekst);
     }
     if (status === 403) {
       return { ...tel, status: "vervallen", niet_voor: null, code: "dekking", fout: tekst, reden: "sops_uit", overbelast: false, budget: null };
     }
-    const overbelast = code === "rate_limit" || status === 429 || status === 502 || status === 503 || status === 504 || DATABASE_OVERBELAST.test(tekst);
-    if (overbelast) return storing(item, nuMs, code ?? `http_${status}`, tekst);
-    return mislukt(item, nuMs, code ?? `http_${status}`, tekst);
+    if (isOverbelast(status, code, tekst)) return storing(item, nuMs, code ?? `http_${status}`, tekst);
+    // 502 (de eigen opslagfout van een route, NA de betaalde stappen), 504 (de maxDuration gehaald), time_out en elke
+    // andere fout: een poging. Als storing kwamen ze elke nacht terug met tot drie betaalde runs, en halveerden ze elke
+    // keer de rem van het hele platform (review 19 december 2026).
+    return mislukt(item, nuMs, code ?? (status === 504 ? "time_out" : status === 502 ? "opslag" : `http_${status}`), tekst);
   }
   if (DATABASE_OVERBELAST.test(a.fout)) return storing(item, nuMs, "database", tekst);
   return mislukt(item, nuMs, a.timeout ? "time_out" : "verbinding", tekst);
 }
 
+/**
+ * Overbelasting, de enige uitkomst die de rem halveert: een 429 of code rate_limit (OpenRouter na het wachtbudget, of
+ * Vercel), een 503 die geen budget- of quotumstop is, en een overbelaste database (57014, PGRST003, verbindingen op).
+ * NIET: 502, 504, time_out (zie beslisUitkomst).
+ */
+export function isOverbelast(status: number, code: string | null, tekst: string): boolean {
+  if (code === "rate_limit" || status === 429) return true;
+  if (DATABASE_OVERBELAST.test(tekst)) return true;
+  return status === 503 && code !== "ai_budget" && code !== "google_quotum" && code !== "time_out";
+}
+
 function storing(item: WachtrijItem, nuMs: number, code: string, fout: string): Uitkomst {
   const storingen = item.storingen_nacht + 1;
   const nietVoor = nuMs + UITSTEL_STORING_MS;
-  const basis = { pogingen_nacht: item.pogingen_nacht, storingen_nacht: storingen, nachten_mislukt: item.nachten_mislukt, code, fout, overbelast: true, budget: null } as const;
-  if (storingen < MAX_STORINGEN_NACHT && pastHerkansing(item, nietVoor)) return { ...basis, status: "rij", niet_voor: nietVoor, reden: "overbelast" };
-  return { ...basis, status: "uitgesteld", niet_voor: null, reden: "overbelast_volgende_nacht" };
+  const basis = { pogingen_nacht: item.pogingen_nacht, storingen_nacht: storingen, code, fout, overbelast: true, budget: null } as const;
+  if (storingen < MAX_STORINGEN_NACHT && pastHerkansing(item, nietVoor)) return { ...basis, status: "rij", niet_voor: nietVoor, nachten_mislukt: item.nachten_mislukt, reden: "overbelast" };
+  // Een nacht zonder resultaat door storingen telt als een mislukte nacht: ook dan geldt "na 3 nachten opgegeven", anders
+  // kwam zo'n rij zonder einde terug (review 19 december 2026).
+  const nachten = item.nachten_mislukt + 1;
+  if (nachten >= MAX_NACHTEN_MISLUKT) return { ...basis, status: "opgegeven", niet_voor: null, nachten_mislukt: nachten, reden: "drie_nachten_mislukt" };
+  return { ...basis, status: "uitgesteld", niet_voor: null, nachten_mislukt: nachten, reden: "overbelast_volgende_nacht" };
 }
 
 /** Een verlopen claim (regel 4). `heeftAfronding`: het afrondingsteken staat er, geschreven na de claim. */
@@ -457,7 +510,7 @@ export interface VulKandidaat {
 
 export type VulActie =
   | { soort: "nieuw"; rij: Omit<WachtrijItem, "id" | "created_at" | "updated_at"> }
-  | { soort: "wijzig"; id: string; van_status: RijStatus; velden: Partial<WachtrijItem> };
+  | { soort: "wijzig"; id: string; van_status: RijStatus; van_geclaimd_op: number | null; velden: Partial<WachtrijItem> };
 
 const sleutelVan = (r: { client_id: string; channel: string; soort: string; cyclus: string }) => `${r.client_id}|${r.channel}|${r.soort}|${r.cyclus}`;
 const reeksVan = (r: { client_id: string; channel: string; soort: string }) => `${r.client_id}|${r.channel}|${r.soort}`;
@@ -468,7 +521,8 @@ const reeksVan = (r: { client_id: string; channel: string; soort: string }) => `
  * nieuwe venster als de nacht verschoof; niet gereed wordt `wacht` met de reden. Loopt, afgerond en opgegeven raakt hij
  * niet. Een open rij van een (klant, kanaal, soort) die niet meer due is of een andere cyclus heeft (de knop draaide hem
  * al), wordt vervallen. Elke wijziging noemt de status die hij verwacht: de database schrijft alleen als die nog klopt,
- * zodat een claim tussendoor niet overschreven wordt.
+ * en noemt geclaimd_op zoals de verdeler hem zag: de database schrijft alleen als beide nog kloppen, zodat een claim
+ * tussendoor (ook rij -> loopt -> rij bij een herkansing, waarna de status weer gelijk is) niet overschreven wordt.
  */
 export function planVulling(bestaande: readonly WachtrijItem[], kandidaten: readonly VulKandidaat[], nuMs: number, beoordeeldeReeksen?: ReadonlySet<string>): VulActie[] {
   const acties: VulActie[] = [];
@@ -492,15 +546,17 @@ export function planVulling(bestaande: readonly WachtrijItem[], kandidaten: read
     if (k.gereed && venster) {
       const nieuweNacht = oud.venster_tot === null || venster.van >= oud.venster_tot;
       if (oud.status === "rij" && !nieuweNacht) continue;
-      if (oud.status === "uitgesteld" && !nieuweNacht) continue; // deze nacht is hij klaar: wacht op de volgende
-      acties.push({ soort: "wijzig", id: oud.id, van_status: oud.status, velden: {
+      // Deze nacht is hij klaar: wacht op de volgende. Ook vervallen (een synthese die 409 gaf, een 403): anders werd hij
+      // elke vulling opnieuw geclaimd (review 19 december 2026).
+      if ((oud.status === "uitgesteld" || oud.status === "vervallen") && !nieuweNacht) continue;
+      acties.push({ soort: "wijzig", id: oud.id, van_status: oud.status, van_geclaimd_op: oud.geclaimd_op, velden: {
         status: "rij", reden: null, venster_van: venster.van, venster_tot: venster.tot, reservering_eur: k.reservering.eur, reservering_usd: k.reservering.usd,
         ...(nieuweNacht ? { pogingen_nacht: 0, storingen_nacht: 0, niet_voor: null } : {}),
       } });
     } else if (oud.status === "rij" || oud.status === "wacht" || oud.status === "vervallen") {
       if (oud.status === "wacht" && oud.reden === k.reden) continue;
       if (oud.status === "rij" && oud.niet_voor !== null && oud.venster_tot !== null && nuMs < oud.venster_tot) continue; // herkansing loopt deze nacht nog
-      acties.push({ soort: "wijzig", id: oud.id, van_status: oud.status, velden: { status: "wacht", reden: k.reden } });
+      acties.push({ soort: "wijzig", id: oud.id, van_status: oud.status, van_geclaimd_op: oud.geclaimd_op, velden: { status: "wacht", reden: k.reden } });
     }
   }
   // Open rijen die niet meer gewenst zijn (alleen voor reeksen die deze ronde beoordeeld zijn).
@@ -509,7 +565,7 @@ export function planVulling(bestaande: readonly WachtrijItem[], kandidaten: read
     // Zonder lijst van beoordeelde reeksen (de vervolgrijen) vervalt er niets: alleen wat deze ronde beoordeeld is.
     if (!beoordeeldeReeksen || !beoordeeldeReeksen.has(reeksVan(r))) continue;
     if (r.status === "rij" || r.status === "wacht" || r.status === "uitgesteld") {
-      acties.push({ soort: "wijzig", id: r.id, van_status: r.status, velden: { status: "vervallen", reden: "niet_meer_due" } });
+      acties.push({ soort: "wijzig", id: r.id, van_status: r.status, van_geclaimd_op: r.geclaimd_op, velden: { status: "vervallen", reden: "niet_meer_due" } });
     }
   }
   return acties;
@@ -522,15 +578,40 @@ export const reeksSleutel = reeksVan;
 // De cross-channel-synthese en de portfoliosynthese zijn modelaanroepen. In de wachtrijmodus starten de maandroutes
 // ze niet meer in hun after() (dat viel buiten elk plafond, en de portfolio was check-then-act per bureau): het worden
 // rijen onder hetzelfde plafond. Een synthese-rij komt er pas als alle maandrijen van die klant in die cyclus klaar zijn
-// (afgerond, opgegeven of vervallen, en minstens één afgerond); een portfolio-rij pas als dat voor alle maandrijen van
-// het bureau zo is. De unieke sleutel (klant, kanaal, soort, cyclus) maakt dat één keer per klant of bureau en cyclus.
+// (afgerond, opgegeven of vervallen, en minstens één afgerond). Een portfolio-rij pas als (a) alle maandrijen van het
+// bureau in die cyclus klaar zijn, of het in Amsterdam dag PORTFOLIO_UITERLIJK_DAG van de maand of later is (of de cyclus
+// een eerdere maand) en minstens twee klanten klaar zijn: één klant die dagen op `wacht` staat, hield anders het
+// portfolio van zijn hele bureau de hele maand tegen; en (b) de synthese-rij van elke klaar klant met meer kanalen er
+// staat en ook klaar is: runPortfolioSynthesis leest het cross-channel-eindverhaal eerst, en een portfolio vóór die
+// synthese las een ouder verhaal en kreeg dan een eindstatus voor de hele cyclus (review 19 december 2026). Een klant die
+// na het portfolio nog klaar komt, staat er deze cyclus niet in (bewust: één portfolio per bureau en maand). De unieke
+// sleutel (klant, kanaal, soort, cyclus) maakt dat één keer per klant of bureau en cyclus.
 
 export const SYNTHESE_SOP_TYPE = "cross_channel";
 export const SYNTHESE_SECTIE = "cross_channel_synthesis_v1";
 export const PORTFOLIO_SOP_TYPE = "portfolio";
+/** De sectie in agency_analysis_output die zegt dat de portfolio af is (SECTION in lib/analysis/portfolio-synthesis.ts;
+ *  de kerntest legt ze naast elkaar). Een verlopen claim kijkt daar (claim_analyse, sectie b). */
+export const PORTFOLIO_SECTIE = "portfolio_synthesis_v1";
+/** Vanaf deze dag van de maand (Amsterdam) wacht het portfolio niet meer op klanten die nog niet klaar zijn. */
+export const PORTFOLIO_UITERLIJK_DAG = 5;
 export const portfolioKlant = (agencyId: string): string => `bureau:${agencyId}`;
 
 const KLAAR: readonly RijStatus[] = ["afgerond", "opgegeven", "vervallen"];
+
+function groepeer(rijen: readonly WachtrijItem[], sleutel: (r: WachtrijItem) => string | null): Map<string, WachtrijItem[]> {
+  const uit = new Map<string, WachtrijItem[]>();
+  for (const r of rijen) {
+    const k = sleutel(r);
+    if (k === null) continue;
+    const lijst = uit.get(k);
+    if (lijst) lijst.push(r);
+    else uit.set(k, [r]);
+  }
+  return uit;
+}
+
+const allesKlaar = (groep: readonly WachtrijItem[]) => groep.every((r) => KLAAR.includes(r.status)) && groep.some((r) => r.status === "afgerond");
 
 export function vervolgKandidaten(
   rijen: readonly WachtrijItem[],
@@ -539,15 +620,14 @@ export function vervolgKandidaten(
 ): VulKandidaat[] {
   const maand = rijen.filter((r) => r.soort === "monthly");
   const uit: VulKandidaat[] = [];
-  const perKlant = new Map<string, WachtrijItem[]>();
-  for (const r of maand) {
-    const k = `${r.client_id}|${r.cyclus}`;
-    perKlant.set(k, [...(perKlant.get(k) ?? []), r]);
-  }
+  const perKlant = groepeer(maand, (r) => `${r.client_id}|${r.cyclus}`);
+  /** klant|cyclus waarvan de maandrijen klaar zijn, en of er een synthese bij hoort (meer kanalen). */
+  const klaarKlant = new Map<string, boolean>();
   for (const [k, groep] of perKlant) {
+    if (!allesKlaar(groep)) continue;
     const kanalen = new Set(groep.map((r) => r.channel));
+    klaarKlant.set(k, kanalen.size >= 2);
     if (kanalen.size < 2) continue;
-    if (!groep.every((r) => KLAAR.includes(r.status)) || !groep.some((r) => r.status === "afgerond")) continue;
     const [clientId, cyclus] = k.split("|");
     const alleenGoogle = [...kanalen].every((c) => c === "google_ads");
     const venster = alleenGoogle ? googleVenster(nuMs, o.tijdzoneVan(clientId)) : kanaalVenster(nuMs);
@@ -557,24 +637,38 @@ export function vervolgKandidaten(
       venster, reservering: reserveringVoor("synthese", o.p95("synthese")),
     });
   }
-  const perBureau = new Map<string, WachtrijItem[]>();
-  for (const r of maand) {
-    if (!r.agency_id) continue;
-    const k = `${r.agency_id}|${r.cyclus}`;
-    perBureau.set(k, [...(perBureau.get(k) ?? []), r]);
-  }
+  const syntheseStatus = new Map(rijen.filter((r) => r.soort === "synthese").map((r) => [`${r.client_id}|${r.cyclus}`, r.status]));
+  const amsterdam = lokaal(nuMs, "Europe/Amsterdam").datum;
+  const perBureau = groepeer(maand, (r) => (r.agency_id ? `${r.agency_id}|${r.cyclus}` : null));
   for (const [k, groep] of perBureau) {
-    if (new Set(groep.map((r) => r.client_id)).size < 2) continue;
-    if (!groep.every((r) => KLAAR.includes(r.status)) || !groep.some((r) => r.status === "afgerond")) continue;
+    const klanten = [...new Set(groep.map((r) => r.client_id))];
+    if (klanten.length < 2) continue;
     const [agencyId, cyclus] = k.split("|");
+    const klaar = klanten.filter((c) => klaarKlant.has(`${c}|${cyclus}`));
+    const uiterlijk = cyclus < amsterdam.slice(0, 7) || Number(amsterdam.slice(8, 10)) >= PORTFOLIO_UITERLIJK_DAG;
+    if (!(allesKlaar(groep) || (uiterlijk && klaar.length >= 2))) continue;
+    // Elke klaar klant met meer kanalen: eerst zijn synthese (die er moet staan en klaar moet zijn).
+    const syntheseOpen = klaar.some((c) => klaarKlant.get(`${c}|${cyclus}`) && !KLAAR.includes(syntheseStatus.get(`${c}|${cyclus}`) ?? "wacht"));
+    if (syntheseOpen) continue;
     // Het eerstvolgende venster van vandaag: de nacht van het bureau, anders dat van de kanalen.
     const nacht = googleVenster(nuMs, o.tijdzoneVan(groep[0].client_id));
     const v = nuMs < nacht.tot ? nacht : kanaalVenster(nuMs);
     uit.push({
       client_id: portfolioKlant(agencyId), agency_id: agencyId, soort: "portfolio", channel: "alle", sop_type: PORTFOLIO_SOP_TYPE,
-      afrond_sectie: null, cyclus, gereed: nuMs < v.tot, reden: nuMs < v.tot ? null : "buiten_venster",
+      afrond_sectie: PORTFOLIO_SECTIE, cyclus, gereed: nuMs < v.tot, reden: nuMs < v.tot ? null : "buiten_venster",
       venster: v, reservering: reserveringVoor("portfolio", o.p95("portfolio")),
     });
   }
   return uit;
+}
+
+/**
+ * Het nieuwe `effectief` als de platformbeheerder het plafond zet (PATCH /api/admin/analyse-wachtrij). Tijdens het
+ * afkoelen hoogstens wat de rem nu toelaat (de rem mag niet via het plafond omzeild worden, review 19 december 2026);
+ * daarbuiten het nieuwe plafond. Nooit onder 1 (0 = pauze zit in het plafond zelf).
+ */
+export function effectiefNaNieuwPlafond(cap: Pick<Capaciteit, "effectief" | "afkoelen_tot">, nieuwPlafond: number, nuMs: number): number {
+  const doel = Math.max(1, nieuwPlafond);
+  if (cap.afkoelen_tot !== null && nuMs < cap.afkoelen_tot) return Math.max(1, Math.min(cap.effectief, doel));
+  return doel;
 }

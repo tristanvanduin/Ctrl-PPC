@@ -12,8 +12,8 @@
 // alleen na zijn kwaliteitspoort, zoals bij de knop.
 
 import { analyseTimeoutMs, maakTijdbudget } from "./sop-tijdbudget";
-import { beslisUitkomst, type AnalyseAntwoord, type Meting, type Uitkomst, type WachtrijItem } from "./wachtrij-kern";
-import type { WachtrijDb } from "./wachtrij-db";
+import { beslisUitkomst, bureauSleutel, type AnalyseAntwoord, type Meting, type Uitkomst, type WachtrijItem } from "./wachtrij-kern";
+import { wachtrijVlagAan, type WachtrijDb } from "./wachtrij-db";
 
 /** De maxDuration van de werkerroute (letterlijk in app/api/cron/sop-werker/route.ts). */
 export const WERKER_MAX_DUUR_S = 800;
@@ -22,6 +22,8 @@ export const WERKER_START_TIMEOUT_MS = 15_000;
 
 export interface WerkerDeps {
   db: WachtrijDb;
+  /** ANALYSE_WACHTRIJ=aan (standaard uit de omgeving). Uit: geen claim, 204 "vlag_uit". */
+  vlagAan?: () => boolean;
   nu: () => number;
   /** Een naam voor de log en de claim (bijvoorbeeld het id van de invocatie). */
   werker: string;
@@ -47,9 +49,15 @@ export interface WerkerResultaat {
   opvolger: boolean;
 }
 
-/** Het synchrone deel van een werkeraanroep: beschikbaar, claimen, en wat er daarna (in after()) moet gebeuren. */
+/**
+ * Het synchrone deel van een werkeraanroep: de vlag, beschikbaar, claimen, en wat er daarna (in after()) moet gebeuren.
+ * Eerst de vlag: na "vlag uit" claimt geen werker meer, ook geen opvolger uit een keten die nog liep (review 19 december
+ * 2026: de keten van opvolgers liep door terwijl trigger-sops al het oude pad draaide). Een werker die al geclaimd had,
+ * maakt zijn run af (hoogstens 800 s); het oude pad slaat die klant over (de analyse-route geeft 409 draait_al).
+ */
 export async function werkerAanvraag(deps: WerkerDeps): Promise<WerkerAntwoord> {
-  if (!(await deps.db.beschikbaar())) return { status: 503, body: { error: "wachtrij_niet_beschikbaar" } };
+  if (!(deps.vlagAan ?? wachtrijVlagAan)()) return { status: 204, reden: "vlag_uit" };
+  if ((await deps.db.beschikbaarheid()) !== "ja") return { status: 503, body: { error: "wachtrij_niet_beschikbaar" } };
   const startMs = deps.nu();
   const item = await deps.db.claim(deps.werker, startMs);
   if (!item) return { status: 204, reden: "niets_te_claimen" };
@@ -111,7 +119,8 @@ export async function verwerkItem(item: WachtrijItem, startMs: number, deps: Wer
   try {
     if (u.overbelast) await deps.db.meldOverbelasting(u.code ?? "onbekend", deps.nu());
     if (u.budget === "platform") await deps.db.meldBudget(volgendeDag(deps.nu()), u.reden ?? "budget", null);
-    if (u.budget === "bureau") await deps.db.meldBudget(deps.nu(), u.reden ?? "budget", item.agency_id);
+    // Altijd een sleutel (ook "geen" voor een rij zonder bureau): null is de platformstop (review 19 december 2026).
+    if (u.budget === "bureau") await deps.db.meldBudget(deps.nu(), u.reden ?? "budget", bureauSleutel(item.agency_id));
   } catch (e) {
     log(`[sop-werker] rem of budget niet gemeld: ${e instanceof Error ? e.message : String(e)}`);
   }

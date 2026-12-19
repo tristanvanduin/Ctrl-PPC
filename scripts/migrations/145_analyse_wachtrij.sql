@@ -26,7 +26,14 @@
 -- van de sleutel of van een ander bureau; de stand leest alleen de platformbeheerder via /api/admin/analyse-wachtrij.
 --
 -- ZONDER 145 (of zonder ANALYSE_WACHTRIJ=aan) doet de code precies wat hij deed: trigger-sops synchroon met limit 1, de
--- werker antwoordt 503, sop_laatste_afrondingen valt terug op één vraag per item.
+-- werker antwoordt 503 (zonder 145) of 204 (vlag uit), sop_laatste_afrondingen valt terug op één vraag per item.
+--
+-- REVIEW 19 DECEMBER 2026 (twee adversariële reviews; proef.sql heeft per punt een eis): elke lopende analyse buiten de
+-- wachtrij telt mee (ook het oude cronpad) en blokkeert een claim van dezelfde klant; gereserveerd telt ook wat na de
+-- momentopname afrondde, tegen de sleutel vanaf het moment waarop die gelezen is; zonder enige budgetgrens claimt niemand
+-- (behalve zonder_grens); een platformstop wordt nooit verkort; afronden is idempotent per token en verhoogt de rem niet
+-- na "niet_meer_due"; een verlopen portfolioclaim kijkt in agency_analysis_output; sop_laatste_afrondingen heeft een
+-- volgorde (de lezer pagineert).
 --
 -- TERUGWEG (eerst de vlag uit, dan):
 --   drop function if exists claim_analyse(text, timestamptz);
@@ -67,6 +74,9 @@ create table if not exists analyse_wachtrij (
   storingen_nacht smallint not null default 0,
   nachten_mislukt smallint not null default 0,
   claim_token uuid,
+  -- Het token van de laatste geslaagde afronding: een tweede afronding met hetzelfde token (het antwoord van de eerste
+  -- ging verloren) geeft true zonder iets te veranderen (rond_analyse_af).
+  afgerond_token uuid,
   geclaimd_op timestamptz,
   lease_tot timestamptz,
   job_id uuid,
@@ -107,37 +117,49 @@ grant all on analyse_capaciteit to service_role;
 
 create index if not exists llm_usage_created_agency on llm_usage (created_at, agency_id);
 
--- ── handmatige runs die meetellen ────────────────────────────────────────────────────────────────────────────────────
--- De knop (triggered_by niet 'cron') die de laatste 15 minuten een update gaf: telt mee voor het plafond.
+-- ── runs buiten de wachtrij die meetellen ─────────────────────────────────────────────────────────────────────────────
+-- Elke lopende analyse (een update in de laatste 15 minuten) die NIET bij een lopende rij hoort: de knop, maar ook het
+-- oude cronpad (triggered_by 'cron'). Review 19 december 2026: met alleen "triggered_by niet cron" viel een run van het
+-- oude pad buiten het plafond. De naam blijft (het contract in lib/scheduler/wachtrij-db.ts, handmatigLopend).
 create or replace function analyse_handmatig_lopend(p_nu timestamptz default now())
 returns integer language sql stable security invoker set search_path = public as $$
-  select count(*)::integer from generation_jobs
-  where job_type in ('monthly_sop', 'weekly_sop', 'biweekly_sop')
-    and coalesce(triggered_by, '') <> 'cron'
-    and status = 'running'
-    and updated_at > p_nu - interval '15 minutes'
+  select count(*)::integer from generation_jobs g
+  where g.job_type in ('monthly_sop', 'weekly_sop', 'biweekly_sop')
+    and g.status = 'running'
+    and g.updated_at > p_nu - interval '15 minutes'
+    and not exists (select 1 from analyse_wachtrij w where w.status = 'loopt' and w.job_id::text = g.job_id::text)
 $$;
 
 -- ── dekt het budget deze rij? (lib/scheduler/wachtrij-kern.ts, budgetDekt) ─────────────────────────────────────────────
+-- Gereserveerd sinds een grens (telGereserveerd): wat loopt, wat na de grens geclaimd is, en wat na de grens afgerond is
+-- (een run die vóór de grens geclaimd werd en erna klaar was, viel anders uit beide tellingen). De grens is de
+-- momentopname voor het bureau en het moment waarop de sleutel gelezen is voor de sleutel (review 19 december 2026).
 create or replace function analyse_budget_dekt(w analyse_wachtrij, b jsonb)
 returns boolean language plpgsql stable security invoker set search_path = public as $$
 declare
   k text := coalesce(w.agency_id, 'geen');
   gelezen timestamptz := (b ->> 'gelezen_op')::timestamptz;
+  sleutel_gelezen timestamptz := coalesce((b ->> 'sleutel_gelezen_op')::timestamptz, (b ->> 'gelezen_op')::timestamptz);
   ruimte numeric;
   al numeric;
   duurste numeric;
 begin
   if b is null or not ((b -> 'bureaus') ? k) then return false; end if; -- onbekend bureau: dicht bij twijfel
+  -- Geen enkele grens (geen plafond voor het bureau en geen limiet op de sleutel): dicht, tenzij bewust (zonder_grens).
+  if jsonb_typeof(b -> 'bureaus' -> k) <> 'number' and coalesce(jsonb_typeof(b -> 'sleutel_over_usd'), 'null') <> 'number'
+     and coalesce((b ->> 'zonder_grens')::boolean, false) is not true then
+    return false;
+  end if;
   if jsonb_typeof(b -> 'bureaus' -> k) = 'number' then
     ruimte := (b -> 'bureaus' ->> k)::numeric;
     select coalesce(sum(x.reservering_eur), 0) into al from analyse_wachtrij x
-      where coalesce(x.agency_id, 'geen') = k and (x.status = 'loopt' or (x.geclaimd_op is not null and x.geclaimd_op > gelezen));
+      where coalesce(x.agency_id, 'geen') = k
+        and (x.status = 'loopt' or (x.geclaimd_op is not null and (x.geclaimd_op > gelezen or x.updated_at > gelezen)));
     if ruimte - al < w.reservering_eur then return false; end if;
   end if;
   if jsonb_typeof(b -> 'sleutel_over_usd') = 'number' then
     select coalesce(sum(x.reservering_usd), 0) into al from analyse_wachtrij x
-      where x.status = 'loopt' or (x.geclaimd_op is not null and x.geclaimd_op > gelezen);
+      where x.status = 'loopt' or (x.geclaimd_op is not null and (x.geclaimd_op > sleutel_gelezen or x.updated_at > sleutel_gelezen));
     select greatest(coalesce(max(x.reservering_usd), 0), w.reservering_usd) into duurste from analyse_wachtrij x where x.status in ('rij', 'loopt');
     if (b ->> 'sleutel_over_usd')::numeric - al - 2 * duurste < w.reservering_usd then return false; end if;
   end if;
@@ -153,6 +175,7 @@ declare
   r analyse_wachtrij;
   v analyse_wachtrij;
   v_lopend integer;
+  v_buiten text[];
   v_heeft boolean;
   v_pogingen integer;
   v_nachten integer;
@@ -163,9 +186,18 @@ begin
 
   -- (b) Verlopen claims afsluiten: met het afrondingsteken (geschreven na de claim) afgerond, anders een poging.
   for r in select * from analyse_wachtrij where status = 'loopt' and lease_tot < p_nu for update loop
-    v_heeft := r.afrond_sectie is not null and exists (
-      select 1 from sop_analysis_output o
-      where o.client_id = r.client_id and o.sop_type = r.sop_type and o.section = r.afrond_sectie and o.created_at >= r.geclaimd_op);
+    if r.soort = 'portfolio' then
+      -- De portfolio schrijft in agency_analysis_output (per bureau en dag; een upsert houdt created_at, dus ook de
+      -- datum van de claim in Amsterdam telt, zoals today() in de trigger).
+      v_heeft := r.afrond_sectie is not null and r.agency_id is not null and exists (
+        select 1 from agency_analysis_output o
+        where o.agency_id::text = r.agency_id and o.section = r.afrond_sectie
+          and (o.created_at >= r.geclaimd_op or o.analysis_date >= (r.geclaimd_op at time zone 'Europe/Amsterdam')::date));
+    else
+      v_heeft := r.afrond_sectie is not null and exists (
+        select 1 from sop_analysis_output o
+        where o.client_id = r.client_id and o.sop_type = r.sop_type and o.section = r.afrond_sectie and o.created_at >= r.geclaimd_op);
+    end if;
     if v_heeft then
       update analyse_wachtrij set status = 'afgerond', reden = 'afgerond_na_lease', laatste_code = 'lease_verlopen',
         claim_token = null, lease_tot = null, updated_at = p_nu where id = r.id;
@@ -197,13 +229,19 @@ begin
   -- PROEF-VERTRAGING
   if v_lopend >= least(c.plafond, c.effectief) then return; end if;
 
-  -- (e) De rij die het eerst zijn venster verliest, eerlijk tussen bureaus, één klant tegelijk, binnen het budget.
+  -- (e) De rij die het eerst zijn venster verliest, eerlijk tussen bureaus, één klant tegelijk (ook tegen een run van de
+  -- knop of het oude pad van dezelfde klant: review 19 december 2026), binnen het budget.
+  v_buiten := array(
+    select distinct g.client_id::text from generation_jobs g
+    where g.job_type in ('monthly_sop', 'weekly_sop', 'biweekly_sop') and g.status = 'running'
+      and g.updated_at > p_nu - interval '15 minutes' and g.client_id is not null);
   select w.* into v from analyse_wachtrij w
   where w.status = 'rij'
     and w.venster_van is not null and w.venster_tot is not null
-    and w.venster_van <= p_nu and p_nu + interval '630 seconds' <= w.venster_tot
+    and w.venster_van <= p_nu and p_nu + interval '630 seconds' <= w.venster_tot -- START_MARGE_S (de kerntest leest dit getal)
     and (w.niet_voor is null or w.niet_voor <= p_nu)
     and not exists (select 1 from analyse_wachtrij x where x.status = 'loopt' and x.client_id = w.client_id)
+    and not (w.client_id = any (v_buiten))
     and analyse_budget_dekt(w, c.budget)
   order by w.venster_tot,
     (select count(*) from analyse_wachtrij y where y.status = 'loopt' and coalesce(y.agency_id, 'geen') = coalesce(w.agency_id, 'geen')),
@@ -213,7 +251,7 @@ begin
   if v.id is null then return; end if;
 
   update analyse_wachtrij set status = 'loopt', claim_token = gen_random_uuid(), job_id = gen_random_uuid(), geclaimd_op = p_nu,
-    lease_tot = p_nu + interval '900 seconds', updated_at = p_nu,
+    lease_tot = p_nu + interval '900 seconds', updated_at = p_nu, -- LEASE_S (de kerntest leest dit getal)
     meting = coalesce(meting, '{}'::jsonb) || jsonb_build_object('gelijktijdig_bij_start', v_lopend + 1, 'werker', p_werker)
   where id = v.id
   returning * into v;
@@ -233,12 +271,18 @@ begin
   if p_status not in ('wacht', 'rij', 'afgerond', 'uitgesteld', 'vervallen', 'opgegeven') then return false; end if;
   update analyse_wachtrij set status = p_status, niet_voor = p_niet_voor, laatste_code = p_code, laatste_fout = left(p_fout, 300),
     reden = p_reden, pogingen_nacht = p_pogingen_nacht, storingen_nacht = p_storingen_nacht, nachten_mislukt = p_nachten_mislukt,
-    meting = coalesce(meting, '{}'::jsonb) || coalesce(p_meting, '{}'::jsonb), claim_token = null, lease_tot = null, updated_at = p_nu
+    meting = coalesce(meting, '{}'::jsonb) || coalesce(p_meting, '{}'::jsonb), claim_token = null, afgerond_token = p_token,
+    lease_tot = null, updated_at = p_nu
   where id = p_id and claim_token = p_token and status = 'loopt';
   get diagnostics n = row_count;
-  if n = 0 then return false; end if;
-  -- De rem: na een afronding +1, alleen na het afkoelen en hoogstens eens per 10 minuten (verhoogNaAfronding).
-  if p_status = 'afgerond' then
+  -- Idempotent: dezelfde afronding nog eens (het antwoord op de eerste ging verloren) geeft true en verandert niets, zodat
+  -- de werker de rem, het budget, de vervolgstap en de opvolger alsnog meldt (review 19 december 2026).
+  if n = 0 then
+    return exists (select 1 from analyse_wachtrij where id = p_id and afgerond_token = p_token and status <> 'loopt');
+  end if;
+  -- De rem: na een afronding +1, alleen na het afkoelen en hoogstens eens per 10 minuten (verhoogNaAfronding). Niet na
+  -- "niet_meer_due": daar draaide niets.
+  if p_status = 'afgerond' and coalesce(p_code, '') <> 'niet_meer_due' then
     update analyse_capaciteit set effectief = least(plafond, effectief + 1), laatste_verhoging_op = p_nu, updated_at = p_nu
     where id = 1 and effectief < plafond and (afkoelen_tot is null or afkoelen_tot <= p_nu)
       and (laatste_verhoging_op is null or laatste_verhoging_op <= p_nu - interval '10 minutes');
@@ -256,7 +300,9 @@ returns void language sql security invoker set search_path = public as $$
 $$;
 
 -- ── budget ───────────────────────────────────────────────────────────────────────────────────────────────────────────
--- Met een bureau: de ruimte van dat bureau op 0 tot de volgende momentopname; zonder: platformbreed dicht tot p_tot.
+-- Met een bureau (de sleutel in budget.bureaus, ook 'geen'): de ruimte van dat bureau op 0 tot de volgende momentopname;
+-- zonder: platformbreed dicht tot p_tot, en nooit korter dan een stop die er al staat (review 19 december 2026: een
+-- melding "tot nu" hief een stop "tot morgen" op).
 create or replace function meld_budget(p_tot timestamptz, p_reden text, p_agency text default null)
 returns void language plpgsql security invoker set search_path = public as $$
 begin
@@ -264,7 +310,8 @@ begin
     update analyse_capaciteit set budget = jsonb_set(budget, array['bureaus', p_agency], '0'::jsonb, true), updated_at = now()
     where id = 1 and budget is not null;
   else
-    update analyse_capaciteit set budget_dicht_tot = p_tot, budget_reden = p_reden, updated_at = now() where id = 1;
+    update analyse_capaciteit set budget_dicht_tot = greatest(coalesce(budget_dicht_tot, p_tot), p_tot), budget_reden = p_reden, updated_at = now()
+    where id = 1;
   end if;
 end
 $$;
@@ -309,6 +356,7 @@ language sql stable security invoker set search_path = public as $$
   from sop_analysis_output o
   where o.client_id = any (p_client_ids) and o.section = 'full'
   group by o.client_id, o.sop_type
+  order by o.client_id, o.sop_type -- een unieke volgorde: de lezer pagineert (PostgREST kapt af op max-rows)
 $$;
 
 -- ── rechten: alleen de service-rol ───────────────────────────────────────────────────────────────────────────────────

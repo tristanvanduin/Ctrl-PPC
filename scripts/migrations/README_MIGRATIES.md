@@ -249,6 +249,10 @@ registreert elke toegepaste migratie met checksum in schema_migrations.
   service_role); index llm_usage (created_at, agency_id). Zonder 145 werkt alles zoals vóór deze bouw (trigger-sops met limit 1,
   de werker 503). Proef: bash scripts/proef-145/proef.sh (wegwerp-Postgres, 40 parallelle claims, met zelftest zonder de lock).
   Terugweg in de kop. Volgorde van aanzetten: kop van app/api/cron/trigger-sops/route.ts (AANZETTEN MET DE WACHTRIJ).
+  Bijgewerkt na twee reviews (19 december 2026, nog steeds NIET GEDRAAID): elke lopende analyse buiten de wachtrij telt mee
+  en blokkeert een claim van dezelfde klant, gereserveerd telt ook wat na de momentopname afrondde, zonder budgetgrens
+  geen claim (behalve zonder_grens), een platformstop wordt nooit verkort, afronden idempotent (kolom afgerond_token), een
+  verlopen portfolio kijkt in agency_analysis_output, sop_laatste_afrondingen op volgorde. proef.sql eis 11-19.
 
 ## De volgorde bij de O1-deploy
 

@@ -41,6 +41,18 @@ const fout = (e: unknown): AnalyseAntwoord => {
   return { soort: "fout", fout: tekst, timeout: /geen antwoord|time-?out|timed out/i.test(tekst) };
 };
 
+/** true als `p` binnen `ms` klaar is, false bij de deadline (p loopt dan door; zijn fout wordt gelogd, niet gegooid). */
+export async function metDeadline(p: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<false>((r) => { timer = setTimeout(() => r(false), Math.max(0, ms)); });
+  try {
+    return await Promise.race([p.then(() => true as const), deadline]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    p.catch((e) => console.error("[sop-werker] na de deadline:", e instanceof Error ? e.message : String(e)));
+  }
+}
+
 export function werkerDeps(sb: SupabaseClient, origin: string, werker: string, db: WachtrijDb = maakWachtrijDb(sb)): WerkerDeps {
   const startMs = Date.now();
   return {
@@ -64,13 +76,18 @@ export function werkerDeps(sb: SupabaseClient, origin: string, werker: string, d
         }
         if (item.soort === "portfolio") {
           // In-process, binnen de wachtrijmodus: de trigger zelf logt een fout en gooit niet (een mislukte portfolio
-          // telt dus als afgerond; de volgende cyclus probeert opnieuw).
+          // telt dus als afgerond; de volgende cyclus probeert opnieuw). Met een eigen deadline (timeoutMs, zoals een
+          // analyse-route): zonder liep hij met de wachttijd van de modus mogelijk voorbij de 800 s van de werker, en dan
+          // verliep de claim (review 19 december 2026). Loopt hij uit, dan telt dat als een time-out (een poging); de
+          // aanroep zelf draait door, en een herkansing slaat hem over zodra hij opgeslagen is (runPortfolioSynthesis:
+          // "dekt het nieuwste klantverhaal al", vóór de modelaanroep), net als een verlopen claim (claim_analyse, sectie b).
           const agencyId = item.agency_id;
           const { data } = await sb.from("accounts").select("client_id").eq("agency_id", agencyId ?? "").limit(1);
           const clientId = (data as Array<{ client_id: string }> | null)?.[0]?.client_id;
           if (!clientId) return { soort: "antwoord", status: 409, data: { error: "geen klant van dit bureau" } };
           const modus = nieuweWachtrijModus();
-          await metWachtrijModus(modus, () => triggerPortfolioSynthesisIfReady(sb, clientId));
+          const klaar = await metDeadline(metWachtrijModus(modus, () => triggerPortfolioSynthesisIfReady(sb, clientId)), timeoutMs);
+          if (!klaar) return { soort: "fout", fout: `portfolio gaf binnen ${Math.round(timeoutMs / 1000)} s geen antwoord`, timeout: true };
           return { soort: "antwoord", status: 200, data: { meting: metingVan(modus) } };
         }
         const r = await roepAnalyseRouteAan(origin, item.client_id, item.channel as SopChannel, item.soort as SopType, timeoutMs, { jobId: item.job_id, wachtrij: true });

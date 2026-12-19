@@ -143,8 +143,11 @@ async function main(): Promise<void> {
   // De route: het oude pad blijft (limit 1, verwerkDueItem), de wachtrij alleen met vlag EN beschikbaar.
   const route = readFileSync("app/api/cron/trigger-sops/route.ts", "utf8");
   check("route: standaard limit 1", /const DEFAULT_LIMIT = 1;/.test(route));
-  check("route: wachtrij alleen met de vlag", /if \(wachtrijVlagAan\(\) &&/.test(route));
-  check("route: en alleen als 145 er is", /if \(await db\.beschikbaar\(\)\)/.test(route));
+  check("route: wachtrij alleen met de vlag", /if \(wachtrijVlagAan\(\)\) \{/.test(route));
+  check("route: en alleen als 145 er is", /const stand = await db\.beschikbaarheid\(\);/.test(route) && /stand === "ja" && !metFilter/.test(route));
+  // Review 19 december 2026: met de vlag aan geen terugval op het oude pad bij een leesfout of een filter.
+  check("route: 145 niet te lezen met de vlag aan: 503, geen oude pad", /if \(stand === "fout"\) return Response\.json\(\{ error: "wachtrij_niet_te_lezen"[^\n]*status: 503 \}\);/.test(route));
+  check("route: met de vlag aan een filter of negeer_venster zonder dry_run: 409 wachtrij_aan", /stand === "ja" && metFilter && !dryRun/.test(route) && /error: "wachtrij_aan"/.test(route) && /negeerVenster\)/.test(route));
   check("route: het oude pad draait verwerkDueItem", /await verwerkDueItem\(/.test(route));
   check("route: het nieuwe schema is een constante, niet in vercel.json", !readFileSync("vercel.json", "utf8").includes("trigger-sops") && !readFileSync("vercel.json", "utf8").includes("sop-werker"));
   const venster = readFileSync("lib/scheduler/sop-venster.ts", "utf8");

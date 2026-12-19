@@ -13,7 +13,9 @@
 //     in-flight-budget, met Retry-After (begrensd op MAX_RETRY_AFTER_MS) of anders 5, 15 en 30 s, binnen een wachtbudget
 //     per run van WACHTBUDGET_RUN_MS. Is dat op, dan een OverbelastFout ("OpenRouter 429: ...", code rate_limit): de
 //     route antwoordt met code rate_limit en de werker zet de rij terug, en de rem halveert.
-//   - loopKeten gaat bij zo'n fout NIET naar de terugval, maar gooit hem door.
+//   - loopKeten gaat bij zo'n fout NIET naar de terugval, maar gooit hem door; ook niet na een time-out of netwerkfout
+//     (WACHTRIJ_GEEN_TERUGVAL in lib/analysis/llm-router.ts, review 19 december 2026). De route antwoordt dan 504 of
+//     500, en de wachtrij telt dat als een mislukte poging (een herkansing, dan de volgende nacht).
 //   - De terugval blijft voor een privacyweigering, een 404 en een leeg of afgekapt antwoord (bestaand gedrag); elke
 //     overstap telt in `terugvallen` en gaat mee in de meting van de run (scripts/check-analyse-belasting.mjs).
 // BUITEN DE MODUS (de knoppen, de proefbank, de terugtest) verandert er niets.

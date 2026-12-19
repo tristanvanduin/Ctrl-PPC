@@ -55,7 +55,7 @@ parallel() { # $1 database: 150 rijen, plafond 8, 40 claims in 20 sessies; schri
     insert into analyse_wachtrij (client_id, agency_id, soort, channel, sop_type, afrond_sectie, cyclus, status, venster_van, venster_tot, prioriteit, reservering_eur, reservering_usd)
     select 'p' || g, case when g % 2 = 0 then 'A' else 'B' end, 'monthly', 'google_ads', 'monthly', 'full', '2027-02', 'rij', now() - interval '5 minutes', now() + interval '3 hours', 50, 0.85, 0.92
     from generate_series(1, 150) g;
-    select zet_budget(jsonb_build_object('gelezen_op', now(), 'bureaus', '{\"A\": null, \"B\": null}'::jsonb, 'sleutel_over_usd', null));" >/dev/null
+    select zet_budget(jsonb_build_object('gelezen_op', now(), 'bureaus', '{\"A\": null, \"B\": null}'::jsonb, 'sleutel_over_usd', null, 'zonder_grens', true));" >/dev/null
   seq 1 40 | xargs -P 20 -I{} "${PSQL[@]}" -d "$1" -c "select count(*) from claim_analyse('w{}', now())" >/dev/null
   "${PSQL[@]}" -d "$1" -t -A -c "select (select count(*) from analyse_wachtrij where status = 'loopt') || ' ' ||
     (select count(*) from (select client_id from analyse_wachtrij where status = 'loopt' group by client_id having count(*) > 1) d) || ' ' ||
