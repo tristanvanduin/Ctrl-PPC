@@ -224,12 +224,22 @@ async function main() {
   check("Tuinvuur #12: en wordt niet 'nog niet te beoordelen' genoemd maar stapsgewijs richting het aanbevolen budget", /stapsgewijs richting het aanbevolen budget[^:]*: [^.]*Poolster/.test(t12), t12);
   check("Tuinvuur #12: de campagne onder haar doel krijgt het doel als oorzaak, niet meer budget", t12.includes("haalt zijn doel-ROAS (480%) niet"), t12);
   const b12 = b.rij(12).comments;
-  check("Kookwinkel #12: boven het eigen doel en budget weegt zwaarder: kandidaat", /Rendabel genoeg voor meer budget: Pannen PMax 2\./.test(b12), b12);
+  check("Kookwinkel #12: boven het eigen doel en budget weegt zwaarder: kandidaat", /Rendabel genoeg voor meer budget: Pannen PMax 2[.,]/.test(b12), b12);
   // Sinds de derde ronde van 17 december 2026 met de hendel erbij: een doel-ROAS die gehaald wordt bij 57% verlies op ranking.
   // Sinds de review van 17 december 2026: een PMax waarvan Google nu budgetbeperking meldt (en de benutting onbekend is),
   // krijgt GEEN "verlaag het doel": het verlies op ranking dekt alleen het zoekdeel, en met het budget als rem geeft een
   // lager doel hetzelfde budget uit tegen een lagere ROAS.
-  check("Kookwinkel #12: ranking weegt zwaarder dan budget: geen meer budget", b12.includes(`De rem is ranking of het eigen doel, niet het budget; meer budget helpt daar weinig: ${VERKOOP} (budget 35%, ranking 57%)`) && !b12.includes("de doel-ROAS van nu (560%) remt") && !/Rendabel genoeg voor meer budget: [^.]*Verkoop PMax/.test(b12), b12);
+  //
+  // Bijgesteld na de jury van 18 december 2026 (punt 2: de PMax die haar budget opmaakte "krijgt geen 'verlaag het doel' maar
+  // 'eerst budget'")
+  // en de review die de 95%-regel werkend maakte: Verkoop PMax maakte in november 99% van haar budget op en Google meldt
+  // budgetbeperking. Dan is het budget de rem, niet ranking: geen "verlaag het doel" (dat blijft, zoals in de vorige ronde) en
+  // geen "De rem is ranking, meer budget helpt weinig". Het tegenvoorbeeld van de vorige ronde staat eronder: dezelfde
+  // campagne met 80% opgemaakt houdt "De rem is ranking" en krijgt geen meer budget.
+  check("Kookwinkel #12: budget op (99%) met budgetbeperking: geen 'verlaag het doel' en geen 'De rem is ranking'", !b12.includes("de doel-ROAS van nu (560%) remt") && !/De rem is ranking[^.]*Verkoop PMax/.test(b12), b12);
+  const k80 = await run({ ...kookwinkel, campagnes: kookwinkel.campagnes.map((c) => (c.naam === VERKOOP ? { ...c, kosten: Math.round(c.kosten * 0.8), waarde: Math.round(c.waarde * 0.8) } : c)) });
+  const k80t = k80.rij(12).comments;
+  check("Kookwinkel #12: met 80% opgemaakt weegt ranking zwaarder dan budget: geen meer budget", k80t.includes(`De rem is ranking of het eigen doel, niet het budget; meer budget helpt daar weinig: ${VERKOOP} (budget 35%, ranking 57%)`) && !k80t.includes("de doel-ROAS van nu (560%) remt") && !/Rendabel genoeg voor meer budget: [^.]*Verkoop PMax/.test(k80t), k80t);
   const l = await run(fauteuilhal);
   const l12 = l.rij(12).comments;
   check("Fauteuilhal #12: handmatige CPC onder het account: 'verlaag eerst de max. CPC'", l12.includes(`${MERK_TOF}: verlaag eerst de max. CPC`), l12);

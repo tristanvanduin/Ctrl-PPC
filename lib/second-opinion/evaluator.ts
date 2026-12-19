@@ -111,9 +111,10 @@ import { websitePuntOordeel, websiteRunContext } from "./website-punten";
 import { verseMetadata } from "@/lib/sync/campagne-metadata-stand";
 import { plausibeleBenutting } from "@/lib/sync/budget-stand";
 import {
-  type DagRij, type Levering, LEVERING_LEES_DAGEN, ZOEKTERM_LOPEND_MAX, benuttingOpLeverdagen, datumTekst, leveringZin, leveringsStand,
-  merkLek, merkLekTekst, seizoensZin,
+  type DagRij, type Levering, LEVERING_LEES_DAGEN, ZOEKTERM_LOPEND_MAX, benuttingOpLeverdagen, datumTekst, laatsteVolleDag, leveringZin,
+  leveringsStand, merkLek, merkLekTekst, seizoensZin,
 } from "./recente-stand";
+import { tijdzoneUitRun } from "@/lib/sync/nacht-tijdzone";
 import { AANKOOP_TE_VEEL_FACTOR, dubbeleMatchParen, inDubbelPaar, zeldenVertoond, rsaKwaliteit, campagneLopen, herstarts, korteProeven, catchCampagnes, zonderMerk, feedDuplicaten, verdachteAankoopacties, zoektermOverlap, HERSTART_MAX_MAANDEN, PROEF_MAX_MAANDEN, CATCH_MAX_KOSTENAANDEEL, CATCH_MIN_RANKVERLIES } from "./echte-toetsen";
 import type { CampagneLoop } from "./echte-toetsen";
 import {
@@ -202,6 +203,12 @@ interface AccountContext {
   campagneLopend?: Array<{ campaign_name: string; month: string; cost: number | string | null; conversions: number | string | null; conversions_value: number | string | null }> | null;
   campagneVorigJaar?: Array<{ campaign_name: string; month: string; cost: number | string | null; conversions: number | string | null; conversions_value: number | string | null }> | null;
   zoektermenLopend?: Array<{ campaign_name: string; search_term: string; cost: number | string | null; conversions_value: number | string | null }> | null;
+  /**
+   * De campagnes waarvan zoektermenLopend gelezen is (de lezer herkent een merkcampagne op de accountnaam). Een merkcampagne
+   * die #12 herkent maar die hier niet in staat, is NIET gelezen (review 18 december 2026: die kreeg een lege lijst, "geen lek").
+   * Ontbreekt het veld (een oudere aanroep of een test), dan geldt elke campagne als gelezen zodra zoektermenLopend er is.
+   */
+  zoektermenLopendCampagnes?: string[] | null;
   kpiTargets: Record<string, unknown> | null;
   /** Heeft de klant een rij in client_settings met conversieacties? Alleen dan is die rij een bron van #9 en #10. */
   instellingenMetActies?: boolean;
@@ -944,7 +951,7 @@ async function loadFromSupabase(
     inventarisRes, feedRes, historieRes, doelgroepRes, plaatsingRes,
     regioRes, apparaatRes, pmaxTermRes, budgetNuRes, wijzigingRes,
     sterkteRes, rsaAssetRes,
-    dagStandRes, accountDagRes, campagneDagRes, actieLopendRes, campagneTweeRes,
+    dagStandRes, accountDagRes, campagneDagRes, actieLopendRes, campagneTweeRes, tijdzoneRes,
   ] = await Promise.all([
     supabase.from("ads_campaign_metadata").select("*").eq("client_id", clientId),
     // Gepagineerd (11 december 2026): .limit(1000) gaf bij 1.092 zoekwoordrijen "1000 keywords", een afkapping
@@ -1013,13 +1020,19 @@ async function loadFromSupabase(
     alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_rsa_assets").select("ad_id, field_type, pinned_field").eq("client_id", clientId).eq("month", maand).order("ad_id").order("asset_id").order("field_type").range(van, tot), "google_ads_rsa_assets", { max: 50_000 })
       .then((r) => ({ data: r.rijen, error: null }), (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) } })),
     // De recente stand (recente-stand.ts, jury 18 december 2026): vaste kleine lezingen per audit, zie de kop daar.
-    supabase.from("google_dag_stand").select("tabel, tot").eq("client_id", clientId).in("tabel", ["ads_account_daily", "ads_campaign_daily"]).limit(10),
+    supabase.from("google_dag_stand").select("tabel, tot, bijgewerkt_at").eq("client_id", clientId).in("tabel", ["ads_account_daily", "ads_campaign_daily"]).limit(10),
     supabase.from("ads_account_daily").select("date, cost, impressions").eq("client_id", clientId).gte("date", dagenTerug(basis.vandaag, LEVERING_LEES_DAGEN + 3)).lte("date", basis.vandaag).order("date").limit(LEVERING_LEES_DAGEN + 10),
     alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_campaign_daily").select("date, campaign_name, cost").eq("client_id", clientId).gte("date", lopendeMaand(basis.vandaag)).lte("date", basis.vandaag).order("date").order("campaign_id").range(van, tot), "ads_campaign_daily", { max: 20_000 })
       .then((r) => ({ data: r.rijen, error: null, afgekapt: r.afgekapt }), (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) }, afgekapt: false })),
     alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_conversion_action_monthly").select("month, campaign_name, conversion_action_id, conversion_action_name, conversions, conversions_value, all_conversions").eq("client_id", clientId).eq("month", lopendeMaand(basis.vandaag)).order("campaign_id").order("conversion_action_id").range(van, tot), "ads_conversion_action_monthly", { max: 20_000 })
       .then((r) => ({ data: r.rijen, error: null, afgekapt: r.afgekapt }), (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) }, afgekapt: false })),
-    supabase.from("ads_campaign_monthly").select("campaign_name, month, cost, conversions, conversions_value").eq("client_id", clientId).in("month", [lopendeMaand(basis.vandaag), maandenTerug(maand, 12)]).order("month").limit(5000),
+    // Gepagineerd op een unieke volgorde; een afgekapte lezing telt als niet gelezen (review 18 december 2026: .limit(5000) gaf
+    // er stil hoogstens 1.000, en de lopende maand viel dan als eerste weg).
+    alleRijen<Record<string, unknown>>((van, tot) => supabase.from("ads_campaign_monthly").select("campaign_name, month, cost, conversions, conversions_value").eq("client_id", clientId).in("month", [lopendeMaand(basis.vandaag), maandenTerug(maand, 12)]).order("month").order("campaign_id").range(van, tot), "ads_campaign_monthly", { max: 20_000 })
+      .then((r) => ({ data: r.rijen, error: null, afgekapt: r.afgekapt }), (e: unknown) => ({ data: null, error: { message: e instanceof Error ? e.message : String(e) }, afgekapt: false })),
+    // De tijdzone van het account (de rij van de maandlaag in sync_runs, `laag.tijdzone`) voor de laatste VOLLE dag: de vijf
+    // nieuwste runs, ~1,3 kB elk.
+    supabase.from("sync_runs").select("started_at, dataset_results").eq("client_id", clientId).order("started_at", { ascending: false }).limit(5),
   ]);
   zetStatus(bronnen, "campagnes", campaignsRes);
   zetStatus(bronnen, "zoekwoorden", keywordsRes);
@@ -1112,13 +1125,21 @@ async function loadFromSupabase(
     regio: regioRes.error ? null : (regioRes.data ?? []) as unknown as NonNullable<AccountContext["regio"]>,
     apparaat: apparaatRes.error ? null : (apparaatRes.data ?? []) as unknown as NonNullable<AccountContext["apparaat"]>,
     pmaxZoektermen: pmaxTermRes.error || pmaxTermRes.afgekapt ? null : (pmaxTermRes.data ?? []) as unknown as NonNullable<AccountContext["pmaxZoektermen"]>,
-    leveringTot: dagStandRes.error ? null : String(((dagStandRes.data ?? []) as Array<{ tabel?: string; tot?: string | null }>).find((r) => r.tabel === "ads_account_daily")?.tot ?? "").slice(0, 10) || null,
+    // De laatste VOLLE dag, niet google_dag_stand.tot zelf (de einddatum van de sync: een halve dag, of de dag na de
+    // Amsterdamse datum; review 18 december 2026).
+    leveringTot: (() => {
+      if (dagStandRes.error) return null;
+      const st = ((dagStandRes.data ?? []) as Array<{ tabel?: string; tot?: string | null; bijgewerkt_at?: string | null }>).find((r) => r.tabel === "ads_account_daily");
+      const tz = tijdzoneRes.error ? null : ((tijdzoneRes.data ?? []) as Array<{ dataset_results?: unknown }>).map((r) => tijdzoneUitRun(r.dataset_results)).find((x) => !!x) ?? null;
+      return laatsteVolleDag(st?.tot ?? null, st?.bijgewerkt_at ?? null, tz, basis.vandaag);
+    })(),
     leveringDagen: accountDagRes.error ? null : (accountDagRes.data ?? []) as unknown as DagRij[],
     campagneDagenLopend: campagneDagRes.error || campagneDagRes.afgekapt ? null : (campagneDagRes.data ?? []) as unknown as NonNullable<AccountContext["campagneDagenLopend"]>,
     actieMaandLopend: actieLopendRes.error || actieLopendRes.afgekapt ? null : (actieLopendRes.data ?? []) as unknown as ActieMaandRij[],
-    campagneLopend: campagneTweeRes.error ? null : ((campagneTweeRes.data ?? []) as NonNullable<AccountContext["campagneLopend"]>).filter((r) => String(r.month).slice(0, 10) === lopendeMaand(basis.vandaag)),
-    campagneVorigJaar: campagneTweeRes.error ? null : ((campagneTweeRes.data ?? []) as NonNullable<AccountContext["campagneVorigJaar"]>).filter((r) => String(r.month).slice(0, 10) === maandenTerug(maand, 12)),
+    campagneLopend: campagneTweeRes.error || campagneTweeRes.afgekapt ? null : ((campagneTweeRes.data ?? []) as NonNullable<AccountContext["campagneLopend"]>).filter((r) => String(r.month).slice(0, 10) === lopendeMaand(basis.vandaag)),
+    campagneVorigJaar: campagneTweeRes.error || campagneTweeRes.afgekapt ? null : ((campagneTweeRes.data ?? []) as NonNullable<AccountContext["campagneVorigJaar"]>).filter((r) => String(r.month).slice(0, 10) === maandenTerug(maand, 12)),
     zoektermenLopend: zoektermenLopend as unknown as AccountContext["zoektermenLopend"],
+    zoektermenLopendCampagnes: zoektermenLopend == null ? null : merkNamen,
     budgetNu: budgetNuRes.error ? null : ((budgetNuRes.data ?? []) as Array<Record<string, unknown>>).map((r) => ({
       campaign_name: String(r.campaign_name ?? ""), month: String(r.month ?? ""),
       budget_utilization: plausibeleBenutting(r.budget_utilization == null ? null : Number(r.budget_utilization)),
@@ -2104,7 +2125,7 @@ function budgetOordeel(ctx: AccountContext): Oordeel {
     delen.push(MARGE_VRAAG);
     if (seizoen) delen.push(seizoen);
   } else {
-    if (rendabel.length > 0) delen.push(`Rendabel genoeg voor meer budget: ${namenLijst(rendabel.map((r) => r.naam), 3)}. (${roasTelt ? "ROAS op of boven die van het account" : "CPA op of onder die van het account"} of het eigen doel, en meer verlies door budget dan door ranking.)${handmatigZin(rendabel)}`);
+    if (rendabel.length > 0) delen.push(`Rendabel genoeg voor meer budget: ${namenLijst(rendabel.map((r) => r.naam), 3)}. (${roasTelt ? "ROAS op of boven die van het account" : "CPA op of onder die van het account"} of het eigen doel, en meer verlies door budget dan door ranking${rendabel.some((r) => r.stand.budgetVol) ? ", of het budget was in het venster op terwijl Google budgetbeperking meldt" : ""}.)${handmatigZin(rendabel)}`);
     if (belovend.length > 0) delen.push(`Rendement op of boven het account (of het eigen doel), maar te weinig volume voor een hard oordeel: verhoog stapsgewijs richting het aanbevolen budget en volg het rendement: ${namenLijst(belovend.map((r) => r.naam), 3)}.${handmatigZin(belovend)}`);
     if (verlies.length > 0) delen.push(`Niet meer budget, bewezen verlies (${lat}): ${namenLijst(verlies.map((r) => r.naam), 3)}. Meer budget vergroot het verlies: eerst bod, zoekwoorden en landingspagina.`);
     if (onderRendement.length > 0) delen.push(`Niet meer budget, onder het accountrendement (ROAS onder ${eenDecimaal(DREMPELS.verliesRoasFactor)}x de account-ROAS van ${formatRoas(accRoas!)}): ${namenLijst(onderRendement.map((r) => r.naam), 3)}. Of dat verlies is, hangt van de marge af; meer budget verlaagt het rendement verder.`);
@@ -2186,7 +2207,11 @@ function budgetStand(ctx: AccountContext, k: BudgetKandidaat, kosten: number | n
   // en Google meldt budgetbeperking: dan is het budget de rem, niet het doel of de ranking (jury 18 december 2026: een PMax
   // die in november haar budget helemaal opmaakte, kreeg "verlaag het doel" op het verlies door ranking van het zoekdeel).
   const wijzVenster = ctx.venster.van && ctx.doelWijzigingen ? doelInVenster(ctx.doelWijzigingen, k.naam, "budget", ctx.venster.van, ctx.venster.tot ?? ctx.vandaag) : null;
-  const budgetVol = !!m && perDag && budgetBeperkt(m) && besteed != null && !!wijzVenster && wijzVenster.binnen.length + wijzVenster.erna.length === 0 && besteed >= budget * BUDGET_VOL_VENSTER;
+  // "Zonder bekende wijziging": de wijzigingen zijn gelezen (doelWijzigingen niet null) en geen ervan raakt het budget van deze
+  // campagne vanaf het venster. doelInVenster geeft null als er GEEN wijziging is (review 18 december 2026: de oude voorwaarde
+  // eiste een niet-null resultaat ÉN nul wijzigingen, en kon zo nooit waar worden).
+  const zonderWijziging = !!ctx.venster.van && ctx.doelWijzigingen != null && (wijzVenster == null || wijzVenster.binnen.length + wijzVenster.erna.length === 0);
+  const budgetVol = !!m && perDag && budgetBeperkt(m) && besteed != null && zonderWijziging && besteed >= budget * BUDGET_VOL_VENSTER;
   const rankZwaarder = !budgetVol && k.rankLost != null && k.budgetLost != null && k.rankLost > k.budgetLost && (!k.viaStatus || (!!m && m.campaign_type !== "PERFORMANCE_MAX"));
   const nuUit = !m && (ctx.nietMeerIngeschakeld ?? []).some((c) => c.campaign_name === k.naam);
   const aanbevolen = m ? Number(m.budget_recommended) : NaN;
@@ -2341,7 +2366,9 @@ function merkLekVan(ctx: AccountContext, k: BudgetKandidaat): { tekst: string } 
   const merken = merkenVan(ctx);
   if (!isMerkcampagneNaam(k.naam, merken)) return null;
   const maandLopend = `${ctx.vandaag.slice(0, 7)}-01`;
-  const termen = ctx.zoektermenLopend == null ? null : ctx.zoektermenLopend.filter((t) => t.campaign_name === k.naam);
+  // Niet gelezen (mislukt, afgekapt, of de lezer zag deze campagne niet als merkcampagne): null, nooit een lege lijst.
+  const gelezen = ctx.zoektermenLopend != null && (ctx.zoektermenLopendCampagnes === undefined || (ctx.zoektermenLopendCampagnes ?? []).includes(k.naam));
+  const termen = gelezen ? ctx.zoektermenLopend!.filter((t) => t.campaign_name === k.naam) : null;
   const verwijderd = (ctx.autoApply?.geschiedenis?.toegestaanDetail ?? [])
     .filter((d) => d.campagne === k.naam && /uitsluiting/.test(d.soort) && /verwijderd/.test(d.soort))
     .map((d) => ({ datum: d.datum, aantal: d.aantal, voorbeelden: d.voorbeelden }));
@@ -2356,8 +2383,10 @@ function merkLekVan(ctx: AccountContext, k: BudgetKandidaat): { tekst: string } 
     dagen: tot.slice(0, 7) === maandLopend.slice(0, 7) ? Number(tot.slice(8, 10)) : 0,
     maand: maandLopend,
   } : null;
+  const dagbudget = Number(m.budget_amount);
   const invoer = {
     campagne: k.naam, merken, termenLopend: termen, verwijderd, bredeMerk, roasVenster,
+    dagbudget: Number.isFinite(dagbudget) && dagbudget > 0 && (!m.budget_period || String(m.budget_period).toUpperCase() === "DAILY") ? dagbudget : null,
     roasLopend: lopend && lopend.kosten > 0 ? lopend.waarde / lopend.kosten : null, lopend, vensterKort: ctx.venster.kort,
   };
   const lek = merkLek(invoer);

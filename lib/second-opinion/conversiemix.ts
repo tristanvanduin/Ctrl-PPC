@@ -851,10 +851,15 @@ export function campagneDoelBreuken(rijen: readonly ActieMaandRij[], acties: rea
     if (campagnes.length === 0) continue;
     const alleMaanden = campagnes.flatMap((c) => c.maanden).sort();
     const tot = alleMaanden[alleMaanden.length - 1];
-    // Hersteld: na `tot` telt minstens één van die campagnes de actie weer (bijna) volledig, en geen ervan nog niet.
+    // Hersteld: in een maand na `tot` telt minstens één van die campagnes de actie weer (bijna) volledig, en geen van die
+    // campagnes met conversies van de actie in die maand telt hem daar nog niet (review 18 december 2026: het commentaar zei
+    // dat al, de code toetste alleen "minstens één").
     const namen = new Set(campagnes.map((c) => c.campagne));
     const na = [...maanden.entries()].filter(([m]) => m > tot).sort((a, b) => a[0].localeCompare(b[0]));
-    const hersteld = na.find(([, cs]) => cs.some((c) => namen.has(c.campagne) && c.alle >= 1 && c.conv >= c.alle * DOEL_CAMPAGNE_ELDERS_AANDEEL))?.[0] ?? null;
+    const hersteld = na.find(([, cs]) => {
+      const eigen = cs.filter((c) => namen.has(c.campagne) && c.alle >= 1);
+      return eigen.length > 0 && eigen.every((c) => c.conv >= c.alle * DOEL_CAMPAGNE_ELDERS_AANDEEL);
+    })?.[0] ?? null;
     uit.push({
       actieId: id, naam: inKolom.get(id)?.name ?? id, van: alleMaanden[0], tot, hersteld, campagnes,
       conversies: campagnes.reduce((s, c) => s + c.conversies, 0), alle: campagnes.reduce((s, c) => s + c.alle, 0),

@@ -16,10 +16,11 @@
  * SCHAAL (AGENTS.md: 2000 accounts, 500 gebruikers)
  *
  * Per audit, per account, vaste kleine lezingen, nooit per campagne in een lus: ads_account_daily over LEVERING_LEES_DAGEN
- * (86 rijen), google_dag_stand (2 rijen), ads_campaign_daily van de lopende maand (campagnes x hoogstens 31 dagen,
- * gepagineerd met een plafond), ads_conversion_action_monthly van de lopende maand (gepagineerd), ads_campaign_monthly van
- * twee maanden, en de zoektermen van de lopende maand alleen voor merkcampagnes (gepagineerd, plafond). Bij 2000 accounts
- * met elk een audit per nacht zijn dat ~12.000 kleine lezingen extra over de nacht, verspreid over de wachtrij van de
+ * (86 rijen), google_dag_stand (2 rijen), sync_runs (de 5 nieuwste, ~1,3 kB elk, voor de tijdzone), ads_campaign_daily van
+ * de lopende maand (campagnes x hoogstens 31 dagen, gepagineerd met een plafond), ads_conversion_action_monthly van de
+ * lopende maand (gepagineerd), ads_campaign_monthly van twee maanden (gepagineerd op maand en campagne-id, afgekapt = niet
+ * gelezen), en de zoektermen van de lopende maand alleen voor merkcampagnes (gepagineerd, plafond). Bij 2000 accounts
+ * met elk een audit per nacht zijn dat ~14.000 kleine lezingen extra over de nacht, verspreid over de wachtrij van de
  * analyses; de eerste grens die dat raakt is de statement time-out van een gepagineerde lezing bij een account met tienduizenden
  * zoektermen in de lopende maand, en die is begrensd op ZOEKTERM_LOPEND_MAX rijen (een afgekapte lezing telt als niet gelezen,
  * niet als "geen lek"). Geen modelaanroep, geen Google-aanroep.
@@ -29,6 +30,7 @@ import { median } from "../util/stats";
 import { formatRoas } from "../forecast-format";
 import { maandNaam } from "./venster";
 import { isMerkterm } from "./kansen";
+import { lokaal } from "../sync/nacht-tijdzone";
 
 // ── Levering ────────────────────────────────────────────────────────────────
 
@@ -42,6 +44,51 @@ export const UITVAL_VENSTER_DAGEN = 30;
 export const NORM_WEKEN = 8;
 /** Zoveel dagen terug leest de evaluator ads_account_daily. */
 export const LEVERING_LEES_DAGEN = UITVAL_VENSTER_DAGEN + NORM_WEKEN * 7;
+
+/** Zonder (geldige) tijdzone van het account rekent de laatste volle dag met de westelijkste: UTC−12 (de vroegste lokale datum). */
+export const ONBEKENDE_TIJDZONE = "Etc/GMT+12";
+
+/**
+ * De laatste VOLLE dag in de dagtabellen van een account (review 18 december 2026). google_dag_stand.tot is de einddatum van
+ * de sync: "vandaag" in de tijdzone van het account op het moment van de sync, een dag met een paar uur verkeer, en bij een
+ * account ten oosten van Amsterdam zelfs de dag na de Amsterdamse datum. Die dag (en een dag erna zonder rijen) las de
+ * leveringscontrole als een dag zonder levering: een valse stilval op een gezond account (een account met een normale dag aan
+ * kosten op zijn laatste volle dag "leverde niet meer"), en #12 verloor zijn hele budgetadvies. Daarom de kleinste van:
+ *   - `tot`;
+ *   - de lokale datum van `bijgewerktAt` (google_dag_stand.bijgewerkt_at) in de tijdzone van het account, min één dag: de dag
+ *     vóór de sync is de laatste die de sync helemaal zag (zonder tijdzone UTC−12, de vroegste lokale datum);
+ *   - `vandaag` (de datum van de audit) min één dag.
+ * null zonder `tot`. Puur.
+ */
+export function laatsteVolleDag(tot: string | null | undefined, bijgewerktAt: string | null | undefined, tijdzone: string | null | undefined, vandaag: string): string | null {
+  if (!tot || !/^\d{4}-\d{2}-\d{2}/.test(tot)) return null;
+  const kandidaten = [tot.slice(0, 10), plusDagen(vandaag, -1)];
+  const ms = tijdstipMs(bijgewerktAt);
+  if (Number.isFinite(ms)) kandidaten.push(plusDagen(lokaal(ms, geldigOfWest(tijdzone)).datum, -1));
+  return kandidaten.sort()[0];
+}
+
+/** Een tijdstempel van Postgres ("2026-12-19 07:08:25.173+00") of ISO als ms; zonder zone UTC. NaN als onleesbaar. */
+function tijdstipMs(t: string | null | undefined): number {
+  if (!t) return NaN;
+  let x = String(t).trim().replace(" ", "T");
+  if (!x.includes("T")) x += "T00:00:00Z";
+  else if (/T.*[+-]\d{2}$/.test(x)) x += ":00";
+  else if (!/(Z|[+-]\d{2}:?\d{2})$/.test(x)) x += "Z";
+  return Date.parse(x);
+}
+
+/** Een geldige IANA-tijdzone, anders ONBEKENDE_TIJDZONE (niet Amsterdam: een te late datum zou een lege dag meetellen). */
+function geldigOfWest(tz: string | null | undefined): string {
+  const t = typeof tz === "string" ? tz.trim() : "";
+  if (!t) return ONBEKENDE_TIJDZONE;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: t });
+    return t;
+  } catch {
+    return ONBEKENDE_TIJDZONE;
+  }
+}
 
 export interface DagRij {
   date: string;
@@ -58,7 +105,7 @@ export interface Leverdag {
 }
 
 export interface Levering {
-  /** De laatste gesynchroniseerde dag (google_dag_stand.tot). */
+  /** De laatste volle gesynchroniseerde dag (laatsteVolleDag, niet google_dag_stand.tot zelf). */
   tot: string;
   /** Stilval: minstens STIL_MIN_DAGEN dagen tot en met `tot` zonder levering. null als het account levert. */
   stil: { sinds: string; dagen: number; laatste: Leverdag | null } | null;
@@ -174,7 +221,7 @@ export function leveringZin(l: Levering, geld: (n: number) => string): string | 
   const laatste = s.laatste
     ? `De laatste dag met kosten was ${datumTekst(s.laatste.datum)} (${geld(s.laatste.kosten)}${s.laatste.norm > 0 ? `, ${Math.round((s.laatste.kosten / s.laatste.norm) * 100)}% van een normale ${weekdag(s.laatste.datum)}` : ""}); `
     : "";
-  return `Levering: het account levert niet meer. ${laatste}van ${datumTekst(s.sinds)} tot en met ${datumTekst(l.tot)} (de laatste gesynchroniseerde dag) geen kosten en geen vertoningen, tegen normaal ${geld(l.normDag)} per dag. ${uitvalTekst}${uitvalTekst ? " " : ""}Controleer vandaag de betaling (facturering), de accountstatus en of de campagnes gepauzeerd zijn: zolang niets levert, zegt geen ander punt iets over het budget of het doel.`;
+  return `Levering: het account levert niet meer. ${laatste}van ${datumTekst(s.sinds)} tot en met ${datumTekst(l.tot)} (de laatste volle dag in de sync) geen kosten en geen vertoningen, tegen normaal ${geld(l.normDag)} per dag. ${uitvalTekst}${uitvalTekst ? " " : ""}Controleer vandaag de betaling (facturering), de accountstatus en of de campagnes gepauzeerd zijn: zolang niets levert, zegt geen ander punt iets over het budget of het doel.`;
 }
 
 /**
@@ -228,7 +275,8 @@ export interface MaandVergelijking {
   venster: { maand: string; c: MaandCijfers };
   vorigJaar: { maand: string; c: MaandCijfers } | null;
   vorigeMaand: { maand: string; c: MaandCijfers } | null;
-  lopend: { maand: string; c: MaandCijfers; tot: string; dagen: number; stilSinds: string | null } | null;
+  /** `dagen`: de verstreken dagen t/m `tot`; `leverDagen`: daarvan de dagen met levering (kosten boven 0), of null als onbekend. */
+  lopend: { maand: string; c: MaandCijfers; tot: string; dagen: number; stilSinds: string | null; leverDagen?: number | null } | null;
   lopendVorigJaar: { maand: string; c: MaandCijfers } | null;
   ecommerce: boolean;
   /** "per aankoop", "per conversie zonder micro-acties" of "per conversie". */
@@ -281,8 +329,11 @@ export function maandVergelijking(v: MaandVergelijking, geld: (n: number) => str
     const l = v.lopend;
     const tot = datumTekst(l.tot);
     const stil = l.stilSinds ? ` (sinds ${datumTekst(l.stilSinds)} geen levering, zie #51)` : "";
-    const perDag = l.c.kosten / l.dagen;
-    let lopend = `${hoofdletter(maandNaam(l.maand))} tot en met ${tot}: kosten ${geld(l.c.kosten)} (${geld(perDag)} per dag)${stil}`;
+    // Met een stilval of losse dagen zonder levering: per dag MET levering (review 18 december 2026: gedeeld door alle dagen
+    // kwam het bedrag per dag ruim een derde onder dat van de dagen dat het account leverde).
+    const metLevering = l.leverDagen != null && l.leverDagen > 0 && l.leverDagen < l.dagen;
+    const perDag = l.c.kosten / (metLevering ? l.leverDagen! : l.dagen);
+    let lopend = `${hoofdletter(maandNaam(l.maand))} tot en met ${tot}: kosten ${geld(l.c.kosten)} (${geld(perDag)} per dag${metLevering ? ` met levering, ${l.leverDagen} van de ${l.dagen} dagen` : ""})${stil}`;
     if (v.ecommerce && !v.waardeAchteraf && roasVan(l.c) != null) {
       const norm = v.lopendVorigJaar && !v.nietVergelijkbaar ? roasVan(v.lopendVorigJaar.c) : null;
       lopend += `, ROAS ${formatRoas(roasVan(l.c)!)}${norm != null ? ` tegen ${formatRoas(norm)} in heel ${maandNaam(v.lopendVorigJaar!.maand)} (de seizoensnorm)` : ""}; de laatste dagen missen nog conversies door de conversievertraging`;
@@ -369,14 +420,23 @@ export const LEK_ROAS_FACTOR = 0.3;
 /** Hoogstens zoveel zoektermrijen van de lopende maand voor de merkcampagnes. */
 export const ZOEKTERM_LOPEND_MAX = 20_000;
 
-/** Woorden die van een merkterm een couponterm maken ("merk kortingscode"). */
-const COUPON_WOORDEN = ["coupon", "promo", "discount", "code", "voucher", "korting", "actiecode", "kortingscode", "deal"];
+/**
+ * Woorden die van een merkterm een couponterm maken ("merk kortingscode"), als HEEL woord (review 18 december 2026: op een
+ * voorvoegsel ving "deal" ook "<merk> dealer").
+ */
+const COUPON_WOORDEN: ReadonlySet<string> = new Set([
+  "coupon", "coupons", "promo", "promos", "promotion", "promotions", "promocode", "promocodes", "discount", "discounts",
+  "code", "codes", "voucher", "vouchers", "korting", "kortingen", "actiecode", "actiecodes", "kortingscode", "kortingscodes",
+  "deal", "deals",
+]);
+
+const woordenVan = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 export interface MerkLekInvoer {
   campagne: string;
   merken: readonly string[];
   beschrijvend?: ReadonlySet<string>;
-  /** De zoektermen van de campagne in de lopende maand; null als niet gelezen. */
+  /** De zoektermen van de campagne in de lopende maand; null als niet gelezen (mislukt, afgekapt of niet als merkcampagne gelezen). */
   termenLopend: ReadonlyArray<{ search_term: string; cost: number | string | null }> | null;
   /** Uitsluitingen die (door Auto-Apply) uit deze campagne verwijderd zijn, met datum en voorbeelden. */
   verwijderd: ReadonlyArray<{ datum: string; aantal: number; voorbeelden: readonly string[] }>;
@@ -386,6 +446,8 @@ export interface MerkLekInvoer {
   roasLopend: number | null;
   /** Kosten en waarde in de lopende maand, en hoeveel dagen daarvan gesynchroniseerd zijn. */
   lopend: { kosten: number; waarde: number; dagen: number; maand: string } | null;
+  /** Het dagbudget van de campagne nu (voor de ondergrens van een lek), of null als onbekend. */
+  dagbudget?: number | null;
   vensterKort: string;
 }
 
@@ -393,24 +455,49 @@ export interface MerkLek {
   campagne: string;
   generiek: Array<{ term: string; kosten: number }>;
   coupon: Array<{ term: string; kosten: number }>;
+  /** Merktermen die een verwijderde uitsluiting weer binnenlaat (alle woorden van die uitsluiting zitten erin). */
+  heropend: Array<{ term: string; kosten: number }>;
   aandeel: number;
   verwijderd: MerkLekInvoer["verwijderd"];
   bredeMerk: number;
   roasVal: boolean;
+  /** De zoektermen van de lopende maand zijn niet gelezen, terwijl de deur open staat: geen doeladvies. */
+  nietGelezen: boolean;
 }
+
+/** Het lek via het aandeel telt pas vanaf zoveel keer het dagbudget aan lekkosten (anders een paar dollar op de 2e van de maand). */
+export const LEK_MIN_DAGBUDGETTEN = 2;
 
 /**
  * Lekt deze merkcampagne? (jury 18 december 2026): (a) verwijderde uitsluitingen of brede merkzoekwoorden, EN (b) generieke
- * termen of couponterm-kosten in de lopende maand boven LEK_GENERIEK_AANDEEL van haar zoektermkosten; of een ROAS in de
- * lopende maand onder LEK_ROAS_FACTOR keer het venster (na minstens LOPEND_MIN_DAGEN dagen). Zolang het lek open is, is
- * "verlaag het doel" (ruimer bieden) precies verkeerd: dat haalt nog meer generiek verkeer binnen. null zonder lek. Puur.
+ * termen, coupontermen of termen die een verwijderde uitsluiting weer binnenlaat in de lopende maand boven
+ * LEK_GENERIEK_AANDEEL van haar zoektermkosten, na minstens LOPEND_MIN_DAGEN dagen en met minstens LEK_MIN_DAGBUDGETTEN
+ * dagbudgetten aan lekkosten (review 18 december 2026: zonder ondergrens was US$3 generiek op US$20 op de 2e van de maand
+ * al "eerst het lek dichten"); of een ROAS in de lopende maand onder LEK_ROAS_FACTOR keer het venster (na minstens
+ * LOPEND_MIN_DAGEN dagen). Zolang het lek open is, is "verlaag het doel" (ruimer bieden) precies verkeerd: dat haalt nog meer
+ * generiek verkeer binnen.
+ *
+ * Zijn de zoektermen NIET gelezen (`termenLopend` null) terwijl (a) open staat, dan `nietGelezen`: geen doeladvies, want een
+ * lek is dan niet uit te sluiten (review 18 december 2026: niet gelezen telde als "geen lek"). null zonder lek. Puur.
  */
 export function merkLek(i: MerkLekInvoer): MerkLek | null {
-  const termen = i.termenLopend ?? [];
+  const deur = i.verwijderd.length > 0 || i.bredeMerk > 0;
+  const dagenGenoeg = !!i.lopend && i.lopend.dagen >= LOPEND_MIN_DAGEN;
+  const roasVal = dagenGenoeg && i.roasLopend != null && i.roasVenster != null && i.roasVenster > 0 && i.roasLopend < i.roasVenster * LEK_ROAS_FACTOR;
+  if (i.termenLopend == null) {
+    if (!deur && !roasVal) return null;
+    return { campagne: i.campagne, generiek: [], coupon: [], heropend: [], aandeel: 0, verwijderd: i.verwijderd, bredeMerk: i.bredeMerk, roasVal, nietGelezen: deur };
+  }
+  const termen = i.termenLopend;
   const totaal = termen.reduce((s, t) => s + getal(t.cost), 0);
   const generiek: MerkLek["generiek"] = [];
   const coupon: MerkLek["coupon"] = [];
-  const extra = new Set(i.verwijderd.flatMap((v) => v.voorbeelden.flatMap((x) => x.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4))));
+  const heropend: MerkLek["heropend"] = [];
+  // Hele verwijderde uitsluitingen, niet hun losse woorden (review 18 december 2026: een verwijderde 'vuurtafel hoes' maakte
+  // van '<merk> vuurtafel' een couponterm). Een uitsluiting die alleen uit het merk bestaat, laat elke merkterm binnen: weg.
+  const frasen = [...new Set(i.verwijderd.flatMap((v) => v.voorbeelden.map((x) => woordenVan(x).join(" "))))]
+    .filter((f) => f.length > 0 && !i.merken.some((m) => m.includes(f.replace(/ /g, ""))))
+    .map((f) => f.split(" "));
   for (const t of termen) {
     const k = getal(t.cost);
     if (!(k > 0)) continue;
@@ -419,16 +506,18 @@ export function merkLek(i: MerkLekInvoer): MerkLek | null {
     const compactTerm = term.toLowerCase().replace(/[^a-z0-9]/g, "");
     const deelVanMerk = compactTerm.length >= 6 && i.merken.some((m) => m.includes(compactTerm));
     if (i.merken.length > 0 && !deelVanMerk && !isMerkterm(term, i.merken, i.beschrijvend ?? new Set())) { generiek.push({ term, kosten: k }); continue; }
-    const w = term.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-    if (w.some((x) => COUPON_WOORDEN.some((c) => x.startsWith(c)) || [...extra].some((e) => x.startsWith(e)))) coupon.push({ term, kosten: k });
+    const w = woordenVan(term);
+    if (w.some((x) => COUPON_WOORDEN.has(x))) { coupon.push({ term, kosten: k }); continue; }
+    // De woorden van een verwijderde uitsluiting allemaal in de term (zoals een brede uitsluiting hem tegenhield).
+    if (frasen.some((f) => f.every((x) => w.includes(x)))) heropend.push({ term, kosten: k });
   }
-  generiek.sort((a, b) => b.kosten - a.kosten);
-  coupon.sort((a, b) => b.kosten - a.kosten);
-  const aandeel = totaal > 0 ? (generiek.reduce((s, x) => s + x.kosten, 0) + coupon.reduce((s, x) => s + x.kosten, 0)) / totaal : 0;
-  const deur = i.verwijderd.length > 0 || i.bredeMerk > 0;
-  const roasVal = !!i.lopend && i.lopend.dagen >= LOPEND_MIN_DAGEN && i.roasLopend != null && i.roasVenster != null && i.roasVenster > 0 && i.roasLopend < i.roasVenster * LEK_ROAS_FACTOR;
-  if (!((deur && aandeel >= LEK_GENERIEK_AANDEEL) || roasVal)) return null;
-  return { campagne: i.campagne, generiek, coupon, aandeel, verwijderd: i.verwijderd, bredeMerk: i.bredeMerk, roasVal };
+  for (const xs of [generiek, coupon, heropend]) xs.sort((a, b) => b.kosten - a.kosten);
+  const lekKosten = [...generiek, ...coupon, ...heropend].reduce((s, x) => s + x.kosten, 0);
+  const aandeel = totaal > 0 ? lekKosten / totaal : 0;
+  const genoegKosten = i.dagbudget != null && i.dagbudget > 0 ? lekKosten >= i.dagbudget * LEK_MIN_DAGBUDGETTEN : true;
+  const viaAandeel = deur && aandeel >= LEK_GENERIEK_AANDEEL && dagenGenoeg && genoegKosten;
+  if (!(viaAandeel || roasVal)) return null;
+  return { campagne: i.campagne, generiek, coupon, heropend, aandeel, verwijderd: i.verwijderd, bredeMerk: i.bredeMerk, roasVal, nietGelezen: false };
 }
 
 /**
@@ -438,9 +527,10 @@ export function merkLek(i: MerkLekInvoer): MerkLek | null {
 export function merkLekTekst(l: MerkLek, i: Pick<MerkLekInvoer, "roasVenster" | "roasLopend" | "lopend" | "vensterKort">, geld: (n: number) => string, budgetTerug: { van: number; naar: number; datum: string } | null): string {
   const lijst = (xs: ReadonlyArray<{ term: string; kosten: number }>) => xs.slice(0, 4).map((x) => `'${x.term}' (${geld(x.kosten)})`).join(", ");
   const delen: string[] = [];
-  if (i.lopend && i.roasLopend != null && i.roasVenster != null) {
-    delen.push(`in ${maandNaam(i.lopend.maand)} tot nu ROAS ${formatRoas(i.roasLopend)} (${geld(i.lopend.kosten)} kosten, ${geld(i.lopend.waarde)} waarde) tegen ${formatRoas(i.roasVenster)} in ${i.vensterKort}`);
-  }
+  const roasZin = i.lopend && i.roasLopend != null && i.roasVenster != null
+    ? `in ${maandNaam(i.lopend.maand)} tot nu ROAS ${formatRoas(i.roasLopend)} (${geld(i.lopend.kosten)} kosten, ${geld(i.lopend.waarde)} waarde) tegen ${formatRoas(i.roasVenster)} in ${i.vensterKort}`
+    : null;
+  if (roasZin && (!l.nietGelezen || l.roasVal)) delen.push(roasZin);
   if (l.verwijderd.length > 0) {
     const n = l.verwijderd.reduce((s, v) => s + v.aantal, 0);
     const voorbeelden = [...new Set(l.verwijderd.flatMap((v) => v.voorbeelden))].slice(0, 3).map((x) => `'${x}'`).join(", ");
@@ -449,6 +539,17 @@ export function merkLekTekst(l: MerkLek, i: Pick<MerkLekInvoer, "roasVenster" | 
   if (l.bredeMerk > 0) delen.push(`${l.bredeMerk} brede merkzoekwoorden laten generieke termen toe`);
   if (l.generiek.length > 0) delen.push(`duurste termen zonder merk: ${lijst(l.generiek)}`);
   if (l.coupon.length > 0) delen.push(`couponterm${l.coupon.length === 1 ? "" : "en"}: ${lijst(l.coupon)}`);
+  if (l.heropend.length > 0) delen.push(`termen die de verwijderde uitsluitingen weer binnenlaten: ${lijst(l.heropend)}`);
+  // Niet gelezen: geen lek te zien, maar ook niet uit te sluiten. Geen doeladvies (review 18 december 2026).
+  if (l.nietGelezen) {
+    const maand = i.lopend ? maandNaam(i.lopend.maand) : "deze maand";
+    const n = l.verwijderd.reduce((s, v) => s + v.aantal, 0);
+    const deur = [
+      l.verwijderd.length > 0 ? `de ${n} uitsluitingen die Auto-Apply op ${l.verwijderd.map((v) => datumTekst(v.datum).replace(/ \d{4}$/, "")).join(" en ")} verwijderde` : null,
+      l.bredeMerk > 0 ? `${l.bredeMerk} ${l.bredeMerk === 1 ? "breed merkzoekwoord" : "brede merkzoekwoorden"}` : null,
+    ].filter(Boolean).join(" en ");
+    return `${l.campagne}: geen doeladvies: de zoektermen van ${maand} zijn niet gelezen, terwijl ${deur} een lek ${l.verwijderd.length > 0 || l.bredeMerk > 1 ? "kunnen" : "kan"} openhouden${l.roasVal && roasZin ? ` (${roasZin})` : ""}. Kijk eerst de zoektermen van ${maand} na (generieke termen en coupontermen in de merkcampagne)${l.verwijderd.length > 0 ? " en zet de verwijderde uitsluitingen terug" : ""}; het doel pas als het verkeer merkverkeer blijkt.`;
+  }
   const stappen = [
     l.verwijderd.length > 0 ? "zet de verwijderde uitsluitingen terug" : null,
     l.generiek.length > 0 ? "sluit de generieke termen uit" : null,

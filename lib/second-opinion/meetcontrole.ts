@@ -405,7 +405,10 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     const bereik = lopend.leverVan && lopend.leverTot
       ? `${Number(lopend.leverVan.slice(8, 10))} t/m ${datumTekst(lopend.leverTot).replace(/ \d{4}$/, "")}${lopend.leverDagen != null ? `, ${lopend.leverDagen} dagen met levering` : ""}`
       : lopend.tot ? `t/m ${datumTekst(lopend.tot).replace(/ \d{4}$/, "")}` : "tot nu";
-    return ` Aankopen per dag: ${een(venster / dagenVenster)} in ${maandNaam(eindMaandKort)} tegen ${een(nu / dagenNu)} in ${maandNaam(volgendeMaand)} (${bereik}).`;
+    // De vensterdag is een kalenderdag, de lopende dag een dag met levering; en de lopende maand mist nog conversies
+    // (review 18 december 2026: dat stond er niet bij).
+    const kalender = lopend.leverDagen != null ? `; ${maandNaam(eindMaandKort)} per kalenderdag, ${maandNaam(volgendeMaand)} per dag met levering` : "";
+    return ` Aankopen per dag: ${een(venster / dagenVenster)} in ${maandNaam(eindMaandKort)} tegen ${een(nu / dagenNu)} in ${maandNaam(volgendeMaand)} (${bereik}${kalender}); de laatste dagen van ${maandNaam(volgendeMaand)} missen nog aankopen door de conversievertraging: het getal van ${maandNaam(volgendeMaand)} komt nog wat hoger uit.`;
   })();
   const breukNaVenster = (ks: readonly KolomUit[], namen: boolean) => {
     const aandeel = ks.reduce((s2, k) => s2 + k.aandeel, 0);
@@ -444,17 +447,25 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
     const alle = st.alleVoor != null && st.alleNa != null ? `; alle conversies van die actie, ook buiten de kolom: ${eenDecimaal(st.alleVoor)} naar ${eenDecimaal(st.alleNa)}` : "";
     // Volledig door de meting als alle conversies binnen 10% bleven (jury 17 december 2026, derde ronde).
     const volledig = st.alleVoor != null && st.alleNa != null && st.alleVoor > 0 && Math.abs(st.alleNa / st.alleVoor - 1) <= STAP_ALLE_VLAK;
-    // Over de sprong zelf, niet over de trend van nu: "deels door de meting" staat alleen bij de CPA-trend (jury 18 december 2026).
-    const mate = volledig ? "volledig door de meting, niet door de vraag" : "voor een deel door wat de kolom telde, niet alleen door de vraag";
+    // Over de sprong zelf, niet over de trend van nu: "deels door de meting" staat alleen bij de CPA-trend (jury 18 december
+    // 2026). Niet volledig: met de getallen, de kolom naast alle conversies van die actie, zodat de lezer ziet welk deel de
+    // meting is en welk deel de vraag (review 18 december 2026: een woordwissel alleen zei niets nieuws).
+    const kolomPct = st.voor > 0 ? st.na / st.voor - 1 : null;
+    const allePct = st.alleVoor != null && st.alleNa != null && st.alleVoor > 0 ? st.alleNa / st.alleVoor - 1 : null;
+    const mate = (tijd: "is" | "was") => volledig
+      ? `die sprong ${tijd} volledig door de meting, niet door de vraag`
+      : kolomPct != null && allePct != null
+        ? `die sprong ${tijd} in de kolom ${procent(kolomPct)} en in alle conversies van die actie ${procent(allePct)}: het verschil daartussen ${tijd === "is" ? "komt" : "kwam"} door wat de kolom telt, de rest door de vraag`
+        : `die sprong ${tijd} niet te scheiden in meting en vraag (alle conversies van die actie zijn niet bekend)`;
     const d = doelBijStap(st);
     if (d && d.hersteld) {
       // Hersteld (jury 18 december 2026): het patroon hield op vóór het eind van het venster en die campagnes tellen de actie
       // weer. Dan geen advies om iets terug te zetten, wel de grens voor vergelijkingen.
-      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand in de kolom (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag)${alle}. De oorzaak: van ${maandNaam(d.van)} t/m ${maandNaam(d.tot)} telde hij in ${d.campagnes.length} campagne(s) niet als conversie, terwijl hij daar wel doortelde en in andere campagnes gewoon meetelde: ${doelTekst(d)}. Dat waren conversiedoelen op campagneniveau (de campagne bepaalt zelf welke doelen tellen), niet een wissel in de kolom van het account: die sprong was ${mate}. Sinds ${maandNaam(d.hersteld)} telt hij in die campagnes weer mee: hersteld, geen actie nodig. Vergelijk geen maanden over ${maandNaam(d.van)} en ${maandNaam(d.hersteld)} heen.`);
+      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand in de kolom (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag)${alle}. De oorzaak: van ${maandNaam(d.van)} t/m ${maandNaam(d.tot)} telde hij in ${d.campagnes.length} campagne(s) niet als conversie, terwijl hij daar wel doortelde en in andere campagnes gewoon meetelde: ${doelTekst(d)}. Dat waren conversiedoelen op campagneniveau (de campagne bepaalt zelf welke doelen tellen), niet een wissel in de kolom van het account: ${mate("was")}. Sinds ${maandNaam(d.hersteld)} telt hij in die campagnes weer mee: hersteld, geen actie nodig. Vergelijk geen maanden over ${maandNaam(d.van)} en ${maandNaam(d.hersteld)} heen.`);
     } else if (d) {
-      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand in de kolom (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag)${alle}. De oorzaak: vanaf ${maandNaam(d.van)} telt hij in ${d.campagnes.length} campagne(s) niet meer als conversie, terwijl hij daar wel doortelt en in andere campagnes gewoon meetelt: ${doelTekst(d)}. Dat zijn conversiedoelen op campagneniveau (de campagne bepaalt zelf welke doelen tellen), niet een wissel in de kolom van het account${st.oorzaak.length > 0 ? ` (in dezelfde maand wisselde ook ${st.oorzaak.map((x) => `'${x}'`).join(" en ")})` : ""}: die sprong is ${mate}. Controleer bij die campagnes onder Instellingen > Doelen of dat bewust is; zo niet, zet de campagne terug op de accountdoelen.`);
+      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand in de kolom (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag)${alle}. De oorzaak: vanaf ${maandNaam(d.van)} telt hij in ${d.campagnes.length} campagne(s) niet meer als conversie, terwijl hij daar wel doortelt en in andere campagnes gewoon meetelt: ${doelTekst(d)}. Dat zijn conversiedoelen op campagneniveau (de campagne bepaalt zelf welke doelen tellen), niet een wissel in de kolom van het account${st.oorzaak.length > 0 ? ` (in dezelfde maand wisselde ook ${st.oorzaak.map((x) => `'${x}'`).join(" en ")})` : ""}: ${mate("is")}. Controleer bij die campagnes onder Instellingen > Doelen of dat bewust is; zo niet, zet de campagne terug op de accountdoelen.`);
     } else {
-      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag), in de maand waarin ${st.oorzaak.map((x) => `'${x}'`).join(" en ")} van de conversiekolom ${st.oorzaak.length === 1 ? "wisselde" : "wisselden"}${alle}: die sprong is ${mate}.`);
+      meetSignalen.push(`'${st.naam}' telde rond ${maandNaam(st.maand)} van gemiddeld ${eenDecimaal(st.voor)} naar ${eenDecimaal(st.na)} per maand (${procent(st.verandering)}, de twee maanden ervoor tegen de twee erna, ook per uitgegeven bedrag), in de maand waarin ${st.oorzaak.map((x) => `'${x}'`).join(" en ")} van de conversiekolom ${st.oorzaak.length === 1 ? "wisselde" : "wisselden"}${alle}: ${mate("is")}.`);
     }
   }
   // Doelbreuken zonder niveausprong in het account: apart, ze verklaren de telling van die campagnes.
@@ -469,8 +480,12 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
   for (const b of imports) {
     const voorM = maandBereik(plusMaanden(b.maand, -2), plusMaanden(b.maand, -1));
     const naM = maandBereik(b.maand, plusMaanden(b.maand, 1));
-    const zStabiel = b.zuster.voor > 0 && Math.abs(b.zuster.na / b.zuster.voor - 1) <= 0.15;
-    meetSignalen.push(`'${b.naam}' (offline import) ${b.na / b.voor <= 0.6 ? "halveerde ongeveer" : "zakte sterk"} rond ${maandNaam(b.maand)}: alle conversies (ook buiten de kolom) van ${eenDecimaal(b.voor)} in ${voorM} naar ${eenDecimaal(b.na)} in ${naM} (${procent(b.na / b.voor - 1)}; per uitgegeven bedrag ${procent(b.perBedrag)}), en ${eenDecimaal(b.laatste)} in ${maandNaam(eindMaandKort)}. '${b.zuster.naam}' (dezelfde soort, zonder import) bleef in die maanden ${zStabiel ? "stabiel" : "veel minder gedaald"}: ${eenDecimaal(b.zuster.voor)} naar ${eenDecimaal(b.zuster.na)} (${procent(b.zuster.perBedrag)} per uitgegeven bedrag). Dat wijst op een haperende of gewijzigde import, niet op minder vraag: controleer de upload (de koppeling met het CRM of de belregistratie).`);
+    // "Stabiel" alleen als het aantal EN het aantal per uitgegeven bedrag binnen 15% bleven (review 18 december 2026: "bleef
+    // stabiel" stond naast -20% per uitgegeven bedrag).
+    const zAantal = b.zuster.voor > 0 ? b.zuster.na / b.zuster.voor - 1 : null;
+    const zStabiel = zAantal != null && Math.abs(zAantal) <= 0.15 && Math.abs(b.zuster.perBedrag) <= 0.15;
+    const zTekst = zStabiel ? "bleef in die maanden stabiel" : zAantal != null && Math.abs(zAantal) <= 0.15 ? "bleef in die maanden stabiel in aantal" : "daalde in die maanden veel minder";
+    meetSignalen.push(`'${b.naam}' (offline import) ${b.na / b.voor <= 0.6 ? "halveerde ongeveer" : "zakte sterk"} rond ${maandNaam(b.maand)}: alle conversies (ook buiten de kolom) van ${eenDecimaal(b.voor)} in ${voorM} naar ${eenDecimaal(b.na)} in ${naM} (${procent(b.na / b.voor - 1)}; per uitgegeven bedrag ${procent(b.perBedrag)}), en ${eenDecimaal(b.laatste)} in ${maandNaam(eindMaandKort)}. '${b.zuster.naam}' (dezelfde soort, zonder import) ${zTekst}: ${eenDecimaal(b.zuster.voor)} naar ${eenDecimaal(b.zuster.na)} (${zAantal != null ? `${procent(zAantal)}; ` : ""}${procent(b.zuster.perBedrag)} per uitgegeven bedrag). Dat wijst op een haperende of gewijzigde import, niet op minder vraag: controleer de upload (de koppeling met het CRM of de belregistratie).`);
   }
   // Geen fout op zich, wel nodig om de cijfers te lezen: een notitie, geen bevinding.
   const notities: string[] = [];
@@ -586,10 +601,17 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
       const stapNamen = [...new Set(stappen.map((st) => `'${st.naam}'`))].join(", ");
       const deel = kolomDeel(eersteM, laatsteM);
       const pctTekst = (x: number) => `${Math.round(x * 100)}%`;
+      // De richting van de CPA op alle conversies getoetst, niet aangenomen (review 18 december 2026).
+      const importZin = imports.length > 0 ? `; de importbreuk van ${imports.map((b) => `'${b.naam}'`).join(", ")}, zie hierboven, kan daar een deel van verklaren` : "";
+      const opAlleTekst = (van: number, naar: number) => {
+        const r = naar / van - 1;
+        const richting = r > KOLOM_DEEL_MARGE ? "steeg de CPA ook" : r < -KOLOM_DEEL_MARGE ? "daalde de CPA juist" : "bleef de CPA ongeveer gelijk";
+        return `op alle conversies (ook buiten de kolom) ${richting}, van ${geld(van)} naar ${geld(naar)} (${procent(r)}${importZin})`;
+      };
       const meting = deel
         ? deel.laatste < deel.eerste - KOLOM_DEEL_MARGE
           ? `deels door de meting: de kolom telde in ${maandBereik(laatste[0].month, laatste[2].month)} ${pctTekst(deel.laatste)} van alle conversies van dezelfde acties, tegen ${pctTekst(deel.eerste)} in ${maandBereik(eerste[0].month, eerste[2].month)}${stappen.length > 0 ? ` (${stapNamen} sprong mee door een wijziging in wat de kolom telt, zie hierboven)` : ""}`
-          : `niet door wat de kolom telt: de kolom telde in ${maandBereik(laatste[0].month, laatste[2].month)} ${deel.laatste > deel.eerste + KOLOM_DEEL_MARGE ? "juist " : ""}${pctTekst(deel.laatste)} van alle conversies van dezelfde acties, tegen ${pctTekst(deel.eerste)} in ${maandBereik(eerste[0].month, eerste[2].month)}; ook op alle conversies (ook buiten de kolom) steeg de CPA, van ${geld(se.kosten / deel.alleEerste)} naar ${geld(sl.kosten / deel.alleLaatste)}${imports.length > 0 ? ` (de importbreuk van ${imports.map((b) => `'${b.naam}'`).join(", ")}, zie hierboven, kan daar een deel van verklaren)` : ""}`
+          : `niet door wat de kolom telt: de kolom telde in ${maandBereik(laatste[0].month, laatste[2].month)} ${deel.laatste > deel.eerste + KOLOM_DEEL_MARGE ? "juist " : ""}${pctTekst(deel.laatste)} van alle conversies van dezelfde acties, tegen ${pctTekst(deel.eerste)} in ${maandBereik(eerste[0].month, eerste[2].month)}; ${opAlleTekst(se.kosten / deel.alleEerste, sl.kosten / deel.alleLaatste)}`
         : stappen.length > 0
           ? `deels door de meting (${stapNamen} sprong mee door een wijziging in wat de kolom telt, zie hierboven)`
           : "in de conversieacties is daarvoor geen meetbreuk gevonden";
@@ -630,7 +652,7 @@ export function meetcontrole(rijen: readonly MaandRij[], eindMaand: string | nul
         venster: { maand: eindMaandKort, c: vensterC },
         vorigJaar: cijfersIn(vj) ? { maand: vj, c: cijfersIn(vj)! } : null,
         vorigeMaand: cijfersIn(vorige) ? { maand: vorige, c: cijfersIn(vorige)! } : null,
-        lopend: lopendeRij && lopendTot ? { maand: volgendeMaand, c: lopendeRij, tot: lopendTot, dagen: lopendDagen, stilSinds: opties.lopend?.stilSinds ?? null } : null,
+        lopend: lopendeRij && lopendTot ? { maand: volgendeMaand, c: lopendeRij, tot: lopendTot, dagen: lopendDagen, stilSinds: opties.lopend?.stilSinds ?? null, leverDagen: opties.lopend?.leverDagen ?? null } : null,
         lopendVorigJaar: cijfersIn(lopendVJ) ? { maand: lopendVJ, c: cijfersIn(lopendVJ)! } : null,
         ecommerce,
         cpaLabel: microVoorCpa ? (alleenAankoop ? "per aankoop" : "per conversie zonder micro-acties") : (soort === "gemengd" || soort === "lead") && nietAankoop ? `per conversie (vooral ${nietAankoop})` : "per conversie",
