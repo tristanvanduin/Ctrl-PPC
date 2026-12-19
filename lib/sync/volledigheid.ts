@@ -699,9 +699,17 @@ export function noemtWoord(zin: string, woord: string): boolean {
   return plekken(zin, woord).length > 0;
 }
 
+/**
+ * De zinnen van een tekst. Ook na een vet label dat op een punt eindigt ("**Stap 12, Checkout.** Werkwijze A: ...", jury
+ * maandrun 19 december 2026, punt 3): zonder die grens was het label deel van de eerste zin, noemde die zin via de
+ * stapnaam datasets die er wel zijn, en verving de poort de hele zin met de kop erbij.
+ */
 function zinnenVan(tekst: string): string[] {
-  return tekst.split(/(?<=[.!?])\s+|\n+/).map((z) => z.trim()).filter(Boolean);
+  return tekst.split(/(?<=[.!?](?:\*\*)?)\s+|\n+/).map((z) => z.trim()).filter(Boolean);
 }
+
+/** Een vet label vooraan ("**Dekking:** ", "> **Stap 8, Advertenties.** "): dat blijft altijd staan. */
+const LABEL_VOORAAN = /^(?:>\s*)?\*\*[^*\n]{1,120}\*\*\s*/;
 
 /**
  * De zinnen die "data ontbreekt" zeggen terwijl dat niet (precies) waar is. Een zin die een dataset noemt (als heel
@@ -711,13 +719,18 @@ function zinnenVan(tekst: string): string[] {
  * is geen data voor een volledig beeld") is nooit precies genoeg en wordt altijd vervangen door wat er echt niet is.
  * Zuiver.
  */
-export function onterechteOntbreekt(tekst: string, oordelen: readonly DatasetOordeel[], cadans: Cadans): OntbreektBevinding[] {
+export function onterechteOntbreekt(tekst: string, oordelen: readonly DatasetOordeel[], cadans: Cadans, opties: PoortOpties = {}): OntbreektBevinding[] {
   const nodig = new Set(BENODIGD[cadans]);
   const relevant = oordelen.filter((o) => nodig.has(o.tabel));
   const vorigJaar = relevant.find((o) => o.tabel === ZOEKTERMEN_VORIG_JAAR);
   const uit: OntbreektBevinding[] = [];
-  for (const zin of zinnenVan(tekst)) {
-    if (!ONTBREEKT_PATROON.test(zin) || zin.startsWith("[Databasis:")) continue;
+  for (const heleZin of zinnenVan(tekst)) {
+    // Het label vooraan hoort niet bij de bewering (en noemt via een stapnaam soms datasets die er wel zijn).
+    const zin = heleZin.replace(LABEL_VOORAAN, "");
+    if (!zin || !ONTBREEKT_PATROON.test(zin) || zin.startsWith("[Databasis:")) continue;
+    // Tekst die de code zelf schrijft over wat DEZE analyse niet bekeek ("Niet bekeken: geen data voor deze stap."): een
+    // feit over de run, geen bewering van het model over de data (jury 19 december 2026, punt 3).
+    if (opties.vrij?.(zin)) continue;
     // De bewaarregel met rijen (de zoektermen van de laatste twee maanden staan er): alleen "ouder is er niet" is waar,
     // niet "zoektermen ontbreken" (review 11 december 2026). Gaat de zin over VORIG JAAR en las de maandanalyse die
     // zoektermen live (ZOEKTERMEN_VORIG_JAAR), dan beslist die lezing: opgehaald is "ontbreekt" onwaar, niet gelukt waar.
@@ -749,11 +762,18 @@ export function onterechteOntbreekt(tekst: string, oordelen: readonly DatasetOor
 /**
  * Vervangt elke onterechte "data ontbreekt"-zin door de regel uit het Databasis-blok. Zuiver.
  */
-export function poortOntbreekt(tekst: string, oordelen: readonly DatasetOordeel[], cadans: Cadans): { tekst: string; vervangen: OntbreektBevinding[] } {
-  const vervangen = onterechteOntbreekt(tekst, oordelen, cadans);
+export function poortOntbreekt(tekst: string, oordelen: readonly DatasetOordeel[], cadans: Cadans, opties: PoortOpties = {}): { tekst: string; vervangen: OntbreektBevinding[] } {
+  const vervangen = onterechteOntbreekt(tekst, oordelen, cadans, opties);
   let uit = tekst;
+  // Alleen de bewering zelf: een vet label ervoor ("**Stap 12, ...**", "**Dekking:**") blijft staan (zie zinnenVan).
   for (const b of vervangen) uit = uit.replace(b.zin, `[Databasis: ${b.reden}.]`);
   return { tekst: uit, vervangen };
+}
+
+/** Opties van de tekstpoort. */
+export interface PoortOpties {
+  /** Zinnen die de code zelf schrijft (een feit over de run): die blijven, wat ze ook zeggen. */
+  vrij?: (zin: string) => boolean;
 }
 
 /**

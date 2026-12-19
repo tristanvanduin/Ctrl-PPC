@@ -18,6 +18,7 @@
 // Zuiver en zonder IO. Getest in lib/analysis/maand-v3/__actieregels_test.ts.
 
 import type { ActieLaag } from "./actielagen";
+import { heleZinnenTot } from "@/lib/util/tekst";
 import { MEETOBJECT } from "@/lib/analysis/maand-aanbevelingen";
 import type { Diagnose, PoortRegelId } from "./diagnose-types";
 
@@ -56,7 +57,8 @@ export interface RegelUitkomst<T extends RegelRij> {
   notities: string[];
 }
 
-const kortNaam = (t: string) => (t.length > 80 ? `${t.slice(0, 79).trimEnd()}…` : t);
+// Jury 19 december 2026, punt 3: geen "…" midden in een woord in "Keuze van de acties"; hele zinnen (heleZinnenTot).
+const kortNaam = (t: string) => heleZinnenTot(t, 80);
 
 // ── Uitsluiten van een product ───────────────────────────────────────────────
 

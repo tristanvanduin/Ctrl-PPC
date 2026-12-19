@@ -151,6 +151,11 @@ export interface KandidaatActie {
   /** Wie het doet; leeg is het bureau. */
   wie?: string;
   /**
+   * De actie in één klantzin (hooguit 160 tekens) voor "Wat we gaan doen", als de ingreep zelf te lang is (opsommingen van
+   * acties en campagnes). Jury maandrun 19 december 2026, punt 3. Weggelaten: het format maakt hem uit de ingreep.
+   */
+  klantKort?: string;
+  /**
    * Een vastgesteld mechanisme dat vóór de rest komt (jury maandrun 17 december 2026, verbeterpunt 5: de Catch-opzet):
    * het format neemt hem altijd op en zet hem direct na de meting, in de top drie.
    */

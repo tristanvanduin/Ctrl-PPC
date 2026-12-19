@@ -97,6 +97,20 @@ export function kapAfOpWoord(t: string, max: number): string {
 }
 
 /**
+ * Hooguit ongeveer `max` tekens, maar nooit midden in een zin en nooit met "…": hele zinnen zolang ze passen, en past de
+ * eerste zin niet, dan de hele eerste zin (een lange zin is beter dan een halve). Voor tekst die de klant leest (de
+ * maandanalyse: jury 19 december 2026, punt 3, vijf tot zeven keer "…" per document, ook midden in een woord). Zuiver.
+ */
+export function heleZinnenTot(t: string, max: number): string {
+  const z = t.replace(/\s+/g, " ").trim();
+  if (z.length <= max) return z;
+  const zinnen = z.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/);
+  let uit = "";
+  for (const x of zinnen) { const n = uit ? `${uit} ${x}` : x; if (n.length > max) break; uit = n; }
+  return uit || (zinnen[0] ?? z);
+}
+
+/**
  * De lengte van een taaktitel uit de maandroute (strategie: actie). Eén onder de 80 van de oude pijplijn
  * (PIJPLIJN_TITEL_MAX in lib/weergave/analysetekst.ts) met opzet: een nieuwe titel is dan nooit precies 80
  * tekens, en de heuristiek van schoneTitel (precies 80 zonder slotteken = door de pijplijn afgekapt) raakt

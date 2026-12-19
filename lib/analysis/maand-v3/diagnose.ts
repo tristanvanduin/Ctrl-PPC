@@ -585,8 +585,19 @@ export function diagnoseMeting(blad: FeitenBlad, type: AccounttypeUitslag | null
     : waardeBruikbaar
     ? `De leads (${opsomming(verdeling!.leadActies.slice(0, 4).map((n) => `"${n}"`))}) secundair zetten voor de campagnes die op conversies bieden${opConversies.length > 0 ? ` (${opsomming(opConversies.slice(0, 3).map((n) => `"${n}"`))}${opConversies.length > 3 ? " en meer" : ""})` : ""}, of ze een waarde geven naar hun sluitkans${verkeerd.length > 0 ? `, en de status "verkeerd ingesteld" van ${opsomming(verkeerd.map((x) => `"${x.actie}"`))} oplossen` : ""}. Klaar als de kolom Conversies alleen verkopen telt (of leads met een waarde naar sluitkans)${verkeerd.length > 0 ? ` en geen actie meer op "verkeerd ingesteld" staat` : ""}`
     : null;
+  // Jury maandrun 19 december 2026, punt 3: de ingreep hierboven noemt acties en campagnes bij naam en past niet in één
+  // klantzin; bovenaan stond dan "de ingreep staat volledig in de actietabel". Dit is dezelfde ingreep in één zin.
+  const kortKern = waardeSchoon && lijktAangepast ? "Nagaan of het conversiedoel van de campagnes al is aangepast, zodat de kolom Conversies alleen aankopen telt."
+    : waardeSchoon && tellingGemengd ? "De acties die geen aankoop zijn uit de kolom Conversies halen, zodat daar alleen aankopen tellen."
+    : uitAankopen && !waardeSchoon ? "De waarde die de aankoopactie meegeeft nalopen, zodat de waarde per aankoop weer klopt."
+    : waardeBruikbaar ? `De leads secundair zetten of een waarde naar hun sluitkans geven${verkeerd.length > 0 ? ", en de melding \"verkeerd ingesteld\" oplossen" : ""}, zodat de kolom Conversies verkopen telt.`
+    : verkeerd.length > 0 ? "De conversieacties op \"verkeerd ingesteld\" herstellen en daarna de primaire acties nalopen."
+    : leads ? "De primaire conversieacties nalopen: leads en verkopen scheiden, en een leadwaarde die niet 0 is."
+    : "De primaire conversieacties nalopen: één aankoopactie met de echte orderwaarde.";
+  const klantKort = verdwenen.length > 0 ? `Eerst de ontbrekende conversies over ${maandTekst(blad.focusMaand)} binnenhalen; daarna de rest van de meting nalopen.` : kortKern;
   const herstel: KandidaatActie = {
     object: "Conversiemeting (account)",
+    klantKort,
     ingreep: eerstImport + (concreet ?? (verkeerd.length > 0
       ? `De conversieacties op "verkeerd ingesteld" herstellen (${opsomming(verkeerd.map((x) => `"${x.actie}"`))}), dan de primaire acties${namen} nalopen: één leidende aankoopactie met de echte orderwaarde${leads ? ", leads en verkopen gescheiden" : ""}${buitenWebsite ? `, en verkopen buiten de website (${buitenWebsite}) terugzetten als die er zijn` : ""}`
       // Jury maandrun 18 december 2026 (webshop): leadteksten alleen als het account leads heeft.
