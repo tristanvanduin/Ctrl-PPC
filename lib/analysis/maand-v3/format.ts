@@ -188,6 +188,30 @@ const DRIE_MAANDEN = /\b(?:drie|vier|vijf|zes|twaalf|[3-9]|1[0-2])\s+(?:volle\s+
 // vraag 3, 4 en 13). De herkenning van de handeling staat daar (één huis).
 // Opschalen (A-13): budget omhoog, meer budget, opschalen.
 const OPSCHALEN = /\b(?:verhoog|verhogen|ophogen|verdubbel\w*)\s+(?:\w+\s+){0,3}(?:dag)?budget|\b(?:dag)?budget\s+(?:\w+\s+){0,2}(?:verhogen|verhoogd|ophogen|omhoog|verdubbelen)|\bopschal\w*|\bschaal\s+\w*\s*op\b|\bmeer\s+budget\b|\bincrease\s+(?:the\s+)?budget|\bscale\s+up\b/i;
+/** Een opschaling (budget omhoog, meer budget, opschalen): ook voor de kansen (kansen.ts, kansVervalt). */
+export const isOpschaling = (t: string): boolean => OPSCHALEN.test(t);
+
+/**
+ * De campagnes (kleine letters) waarop geen budgetkans mag staan door de actiekeuze zelf (jury maandrun 19 december 2026,
+ * punt 5): een actie op de campagne bevriest haar twee weken (de meetregel: niets anders wijzigen, anders is het effect niet
+ * te scheiden; een meetactie die de campagne alleen noemt niet), en een opschaling die de keuze schrapte, komt niet als kans
+ * terug. Met de reden. Zuiver.
+ */
+export function budgetKansBlokkades(keuze: Pick<ActieKeuze, "rijen" | "geschrapt">): Map<string, string> {
+  const uit = new Map<string, string>();
+  keuze.rijen.forEach((r, i) => {
+    if (r.laag === "meting") return;
+    for (const c of r.campagne.split(/\s+\+\s+/)) {
+      const k = c.trim().toLowerCase();
+      if (k && !uit.has(k)) uit.set(k, `actie ${i + 1} wijzigt deze campagne; daarna twee weken niets anders, anders is het effect niet te meten`);
+    }
+  });
+  for (const g of keuze.geschrapt ?? []) {
+    const k = g.object.trim().toLowerCase();
+    if (k && isOpschaling(g.handeling) && !uit.has(k)) uit.set(k, `de actiekeuze schrapte de opschaling van deze campagne (${g.reden})`);
+  }
+  return uit;
+}
 
 /** De datum na de piek ("30 december 2026") als de focusmaand een piek is; "de piek" zonder datum; null zonder piek. */
 export function naPiekUitDiagnoses(diagnoses: readonly Diagnose[]): string | null {
@@ -203,6 +227,11 @@ export interface ActieKeuze {
   geweigerd: GeweigerdeActie[];
   /** Vragen die een geweigerde biedoverstap oproept (vraag 4: haalt het account dertig per maand op dezelfde acties?). */
   vragen?: string[];
+  /**
+   * De aanbevelingen die de keuze schrapte ("weg" in het lot), met object en handeling (jury 19 december 2026, punt 5): een
+   * kans mag niet terugbrengen wat de keuze schrapte (een budgetkans op een campagne waarvan de opschaling weg moest).
+   */
+  geschrapt?: Array<{ object: string; handeling: string; reden: string }>;
 }
 
 // Wat een remarketingactie tot OPBOUW maakt (C3, T05): breder, dynamisch, RLSA, lijsten met productkijkers of
@@ -293,6 +322,7 @@ export function kiesActies(opts: {
 }): ActieKeuze {
   const lot: string[] = [];
   const geweigerd: GeweigerdeActie[] = [];
+  const geschrapt: NonNullable<ActieKeuze["geschrapt"]> = [];
   const metingRood = opts.diagnoses.some((d) => d.detector === "meting" && d.uitkomst === "rood");
   const verboden = new Set(opts.diagnoses.flatMap((d) => d.gevolgen.verboden));
   // Klantfeiten: de afspraken met de klant (diagnose "afspraken"). Een verboden ingreep gaat weg, een uitgestelde
@@ -315,14 +345,14 @@ export function kiesActies(opts: {
   // Review r11, punt 3: wat net nieuw is of weer aan is gezet (de wijzigingsdiagnose), heeft nog geen kosten in de focusmaand.
   const recentAan = recentAangezet(opts.diagnoses);
   for (const a0 of opts.aanbevelingen) {
-    const weg0 = (reden: string) => lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): weg, ${reden}`);
+    const weg0 = (reden: string) => { lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): weg, ${reden}`); geschrapt.push({ object: a0.object, handeling: a0.handeling, reden }); };
     // Jury maandrun 18 december 2026, verbeterpunt 1: eerst de stand van het account.
     const stand = toetsActieOpStand({ campagne: a0.object, ingreep: a0.handeling }, opts.stand, { recentAan });
     if (stand.soort === "weg") { weg0(`de stand van het account (${stand.regel}): ${stand.reden}`); continue; }
     if (stand.soort === "door" && stand.notitie) lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): blijft, ${stand.notitie}`);
     if (stand.soort === "herschreven") lot.push(`"${kort(a0.handeling, 80)}" (${a0.object}): herschreven (${stand.regel}): ${stand.reden}`);
     const a: Aanbeveling = stand.soort === "herschreven" ? { ...a0, handeling: stand.ingreep } : a0;
-    const weg = (reden: string) => lot.push(`"${kort(a.handeling, 80)}" (${a.object}): weg, ${reden}`);
+    const weg = (reden: string) => { lot.push(`"${kort(a.handeling, 80)}" (${a.object}): weg, ${reden}`); geschrapt.push({ object: a.object, handeling: a.handeling, reden }); };
     // C10: een verboden actie, ook als ze niet door de actiepoort van de stapacties ging (oude opbouw).
     const verbod = verbodenActie(a.handeling, { metingRood, afspraken, object: a.object, lageRoasGeenBewijs: verboden.has("geen_budget_weg_op_lage_roas"), campagneNamen });
     if (verbod) { weg(`verboden actie (${verbod.regel})`); geweigerd.push({ actie: a.handeling, object: a.object, regel: verbod.regel, reden: verbod.reden }); continue; }
@@ -698,7 +728,7 @@ export function kiesActies(opts: {
     const wanneer = na && !/\bna actie\b/i.test(r.wanneer) ? `${na}; ${r.wanneer}` : r.wanneer;
     return { ...r, wanneer: catchWacht ? `${catchWacht.wanneer}; ${wanneer}` : wanneer, conflicten: [...new Set(conflicten)] };
   });
-  return { rijen: uit, lot, geweigerd, vragen: [...new Set(biedVragen)] };
+  return { rijen: uit, lot, geweigerd, vragen: [...new Set(biedVragen)], geschrapt };
 }
 
 // ── De consistentiepoort van de acties (jury maandrun 17 december 2026, verbeterpunt 10) ─────────────────

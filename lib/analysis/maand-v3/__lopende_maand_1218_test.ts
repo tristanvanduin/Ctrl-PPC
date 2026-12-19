@@ -1,4 +1,6 @@
-// Test: het blok "Sinds de focusmaand" (jury maandrun 18 december 2026, verbeterpunt 10).
+// Test: het blok over de lopende maand (jury maandrun 18 december 2026, verbeterpunt 10). Sinds de jury van 19 december
+// heet de sectie naar de lopende maand ("## December t/m 18 (de lopende maand)"), niet meer "## Sinds november": zie
+// __jury_1219_lopende_maand_kansen_test.ts.
 // Draaien: tsx --tsconfig ./tsconfig.json lib/analysis/maand-v3/__lopende_maand_1218_test.ts
 //
 // De runs van 18 december analyseerden november en zeiden niets over december, terwijl dat er op alle drie toe deed:
@@ -74,12 +76,12 @@ const doc = renderKlantFormat({
   cijferregels: ["- Kosten US$ 28.758,10."], diagnoses: [], acties: { rijen: [], lot: [], geweigerd: [], vragen: [] } as never,
   onbesprokenVerliesposten: [], blad, lopendeMaand: w,
 });
-const iKop = doc.indexOf(w.kop ?? "§"), iSectie = doc.indexOf("## Sinds"), iSamenvatting = doc.indexOf("## Samenvatting");
+const iKop = doc.indexOf(w.kop ?? "§"), iSectie = doc.search(/\n## \S.* \(de lopende maand\)/) + 1, iSamenvatting = doc.indexOf("## Samenvatting");
 check("klantdocument: de kop staat in de klantversie bovenaan", iKop >= 0 && iKop < iSamenvatting, doc.slice(0, 600));
 // K11 (maandrapport.ts) eist de samenvatting als eerste kop; de sectie staat er direct onder, vóór de acties.
 check("klantdocument: de sectie staat direct na de samenvatting", iSectie > iSamenvatting && doc.indexOf("\n## ", iSamenvatting + 3) === iSectie - 1, doc.slice(0, 1200));
 const zonder = renderKlantFormat({ cijferregels: ["- Kosten US$ 28.758,10."], diagnoses: [], acties: { rijen: [], lot: [], geweigerd: [], vragen: [] } as never, onbesprokenVerliesposten: [], blad });
-check("tegenvoorbeeld: zonder lopende maand geen sectie", !zonder.includes("## Sinds"));
+check("tegenvoorbeeld: zonder lopende maand geen sectie", !zonder.includes("(de lopende maand)"));
 
 console.log(`lopende maand 18 december: ${passed} geslaagd, ${failed} gefaald`);
 if (failed > 0) process.exit(1);

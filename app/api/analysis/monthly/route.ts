@@ -34,13 +34,13 @@ import { campagneStandRegel } from "@/lib/analysis/maand-v3/detectoren-sync-stan
 import { bronStandenVoorLezer, leesLaagStand } from "@/lib/sync/wekelijkse-laag";
 import { accounttypeUitDiagnose, bewijsIds, isAutoApply, breukBevestigd, diagnoseRegels, koppelDiagnoses, sectorbenchmarkToegestaan, stelDiagnoses, verliestabelRegels } from "@/lib/analysis/maand-v3/diagnose";
 import { breukZinGedragen, onbesprokenVerliesposten, pasDiagnosepoortToe, poortOordeel, type DiagnosePoortRapport } from "@/lib/analysis/maand-v3/diagnosepoort";
-import { kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAP_NAAM_NL, STAPPEN_KOP, stapAlineas, waardeVerborgen, zonderDatabasis } from "@/lib/analysis/maand-v3/format";
+import { budgetKansBlokkades, kiesActies, modelveldenKlantFormat, naPiekUitDiagnoses, renderKlantFormat, STAP_NAAM_NL, STAPPEN_KOP, stapAlineas, waardeVerborgen, zonderDatabasis } from "@/lib/analysis/maand-v3/format";
 import { isCodezinGeenData, klantlaagSchoon } from "@/lib/analysis/maand-v3/klantlaag";
 import { opslagUitActietabel } from "@/lib/analysis/maand-v3/actie-opslag";
 import { accountStandUit } from "@/lib/analysis/maand-v3/accountstand";
 import { stapTekstVoorReden } from "@/lib/analysis/maand-v3/actieregels";
 import { meetLichtenUit } from "@/lib/analysis/maand-v3/meting-lichten";
-import { accountDagenUitCampagnes, lopendeMaandBlok } from "@/lib/analysis/maand-v3/lopende-maand";
+import { accountDagenUitCampagnes, lopendeMaandBlok, metStilstand, syncGroei, verkopenUit } from "@/lib/analysis/maand-v3/lopende-maand";
 import { feitregelsVoorStap, vulVerwijzingenInUitvoer } from "@/lib/analysis/maand-v3/feit-render";
 import { weekenInMaand, weekverdelingSectie } from "@/lib/analysis/maand-v3/weekverdeling";
 import { weekCampagnes, weekCampagneSectie, WEEK_JAAR_DAGEN } from "@/lib/analysis/maand-v3/weekcampagnes";
@@ -48,7 +48,7 @@ import { breakEven, campagneMaandenUitRijen, herstructureringen, isOmgebouwd } f
 import { budgetRendementUit } from "@/lib/analysis/maand-v3/budgetlat";
 import { eigenWijzigingen, evaluatiepuntOpDatum, negatievenNaFocus, RECENT_DAGEN } from "@/lib/analysis/maand-v3/recente-wijzigingen";
 import { productKostenUit } from "@/lib/analysis/maand-aanbevelingen";
-import { geenSchaalkansUit, margeVoorKansen } from "@/lib/analysis/maand-v3/kansen";
+import { dagKostenUit, geenSchaalkansUit, margeVoorKansen } from "@/lib/analysis/maand-v3/kansen";
 import { bouwKansen, kansenSectie } from "@/lib/analysis/maand-v3/kansen";
 import { DREMPELS } from "@/lib/analysis/maand-v3/drempels";
 import { addDays } from "@/lib/reporting-date";
@@ -169,6 +169,7 @@ import { poortVoorAnalyse, bewaakUitvoer, bewaakOpgeslagen, metExtraOordeel } fr
 import { zoektermenVorigJaarOordeel } from "@/lib/sync/volledigheid";
 import { zoektermenJaarOpJaar } from "@/lib/analysis/maand-v3/zoektermen-vorig-jaar";
 import { leesUitsluitingenInCampagnes } from "@/lib/sync/uitsluitingen-opslag";
+import { leesGoogleDagStand } from "@/lib/sync/google-dagen";
 import { bouwSamenvatting, berekendBovenaan, nabewerkMaandrapport, keurMaandrapport, runTotalen, haalBreuktaalWeg, breuktaalWegMelding, breukInModelvelden, breukModelveldenMelding, geblokkeerdeTekst } from "@/lib/analysis/maandrapport";
 import { momPerCampagne, kostenPerCampagneInMaand } from "@/lib/analysis/maand-logtoets";
 import { alleRijen } from "@/lib/analysis/db-veilig";
@@ -2552,6 +2553,12 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       laadCampagneDagen(supabase, clientId, addDays(dagVan, -WEEK_JAAR_DAGEN), addDays(periodEnd, -WEEK_JAAR_DAGEN)),
     ]).then(([nu, vj]) => [...nu.data, ...vj.data], (e: unknown) => { logger.warn("[monthly] dagcijfers per campagne niet geladen; geen weektabel", e); return [] as Record<string, unknown>[]; });
     const weekPerCampagne = weekCampagnes(dagRijen, analysisMonth);
+    // Jury 19 december 2026, punt 4: kwam er na de oudste dagrij van de focusmaand nog waarde bij (de maandtabel tegen de
+    // dagrijen; een import die later binnenkomt), dan is de hele focusmaand voorlopig. Uit rijen die al geladen zijn.
+    const focusGroei = syncGroei({
+      focusMaand: analysisMonth, dagRijen,
+      maandWaarde: (campaignData as Record<string, unknown>[]).filter((r) => String(r.month ?? "").slice(0, 7) === analysisMonth).reduce((a, r) => a + (Number(r.conversions_value) || 0), 0),
+    });
     // De productrijen van de lopende maand (na de focusmaand): het verwachte effect van een productactie noemt ook wat die
     // producten sindsdien al kostten (jury 12 december, verbeterpunt 2).
     const lopendeProductRijen = await alleRijen<Record<string, unknown>>((van, tot) => supabase.from("google_ads_product_performance").select("id,date,product_item_id,product_title,campaign_name,cost").eq("client_id", clientId).gt("date", periodEnd).order("date").order("id").range(van, tot), "google_ads_product_performance", { max: MAX_PRODUCTRIJEN_ALLE })
@@ -2662,6 +2669,7 @@ ${verwachtDezeMaandRegel(targetResult.monthlyExpected[lastCompleteMonth - 1])}` 
       // Jury 17 december: de categorie per actie (verkoop of lead) en het terugkijkvenster; de weken voor de batchimport.
       conversieactieCategorieen: conversieRes.acties ?? null,
       accountWeken: batchWeken.data as Record<string, unknown>[],
+      syncGroei: focusGroei,
       productdata: productDimensiesRes.error ? null : productStand,
       // Pakket 1 (migratie 135): de meetinstellingen (auto-tagging, conversiemeting) en de doelgroeplijsten; null = niet gemeten.
       accountInstellingen: syncStand.accountInstellingen,
@@ -4214,14 +4222,39 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
     // Verbeterpunt 1: een naam tussen aanhalingstekens is alleen een product als hij in de productrijen staat.
     const breakEvenRoas = breakEven(feitenblad)?.feit.waarde ?? null;
     const budgetRendement = budgetRendementUit({ focusMaand: analysisMonth, campagneMaanden: campaignData as Record<string, unknown>[], dagRijen: lopendeDagRijen });
-    const actieKeuze = kiesActies({ aanbevelingen: aanbevelingenMetBronstap(structured.final_sop.recommendations, structured.bronstap_per_aanbeveling), diagnoses, onbesprokenVerliesposten: onbesproken, stand: accountStand, stapteksten,
+    const actieKeuzeModel = kiesActies({ aanbevelingen: aanbevelingenMetBronstap(structured.final_sop.recommendations, structured.bronstap_per_aanbeveling), diagnoses, onbesprokenVerliesposten: onbesproken, stand: accountStand, stapteksten,
       rendement: { breakEven: breakEvenRoas, ...budgetRendement },
       productBekend: (sleutel) => productKostenMaand.focus.has(sleutel) || !!productKostenMaand.lopend?.has(sleutel),
     });
+    // Jury 19 december 2026, punt 4: elke kalenderdag tot min(gisteren, google_dag_stand.tot) (een dag zonder rij is 0), de
+    // focusmaand uit de maandtabel, dezelfde dagen van vorig jaar en de verkopen per dag. Twee extra lezingen per analyse:
+    // de stand van de dagopslag (leesGoogleDagStand, de lezer van de sync) en de dagrijen van dezelfde dagen een jaar eerder
+    // (begrensd op MAX_CAMPAGNE_DAGRIJEN). In een terugtest geen dagstand: die is van vandaag, niet van de peildatum; dan
+    // loopt de lopende maand tot de laatste dag met een rij (en is een stilstand niet te zien), zoals zonder dagstand.
+    const dagStandTot = lopendeDagRijen.length > 0 && !peildatum
+      ? await leesGoogleDagStand(supabase, clientId)
+        .then((r) => (r.ontbreekt || r.fout ? null : r.stand.get("ads_campaign_daily")?.tot ?? null), () => null)
+      : null;
+    const lopendEind = (() => { const g = addDays(vandaagRapport, -1); return dagStandTot && dagStandTot < g ? dagStandTot : g; })();
+    const lopendVan = addDays(periodEnd, 1);
+    const dagenVorigJaar = lopendeDagRijen.length > 0 && lopendEind >= lopendVan
+      ? await laadCampagneDagen(supabase, clientId, `${Number(lopendVan.slice(0, 4)) - 1}${lopendVan.slice(4)}`, `${Number(lopendEind.slice(0, 4)) - 1}${lopendEind.slice(4)}`)
+        .then((r) => (r.afgekapt ? null : accountDagenUitCampagnes(r.data)), () => null)
+      : null;
+    const focusRijen = (campaignData as Record<string, unknown>[]).filter((r) => String(r.month ?? "").slice(0, 7) === analysisMonth);
+    const conversiesPerCampagne = new Map<string, number>();
+    for (const r of focusRijen) { const c = String(r.campaign_name ?? "").trim().toLowerCase(); if (c) conversiesPerCampagne.set(c, (conversiesPerCampagne.get(c) ?? 0) + (Number(r.conversions) || 0)); }
     const lopendeMaand = lopendeMaandBlok({
       focusMaand: analysisMonth, vandaag: vandaagRapport, dagen: accountDagenUitCampagnes(lopendeDagRijen), wijzigingen: eigenRecent, valuta,
       toonWaarde: !waardeVerborgen(metingRoodVoorPoort, meetLichtenUit(diagnoses)),
+      dagStandTot, dagenVorigJaar,
+      focusMaandTotaal: focusRijen.length > 0 ? focusRijen.reduce<{ kosten: number; conversies: number; waarde: number }>((a, r) => ({ kosten: a.kosten + (Number(r.cost) || 0), conversies: a.conversies + (Number(r.conversions) || 0), waarde: a.waarde + (Number(r.conversions_value) || 0) }), { kosten: 0, conversies: 0, waarde: 0 }) : null,
+      verkopen: verkopenUit({ focusMaand: analysisMonth, acties: conversieRes.acties, actieMaanden: conversieRes.maanden }),
+      verkopenVoorlopig: !!focusGroei || diagnoses.some((d) => d.detector === "meting" && d.waardeVoorlopig),
+      conversiesPerCampagne, syncGroei: focusGroei,
     });
+    // De stilstand wordt actie 1 en zet budget en bod op "niet nu" (metStilstand); zonder stilstand dezelfde keuze als het model.
+    const actieKeuze = metStilstand(actieKeuzeModel, lopendeMaand, { valuta });
     const geweigerdeActies = stapactieLijst.flatMap((a) => {
       const p = keurActie({ handeling: a.actie, campagne: a.campagne, impact: a.verwachte_impact }, { campagnes: strategieen, gewijzigdNaPeriode: campagnesGewijzigdNa, afspraken: afsprakenVoorPoort, metingRood: metingRoodVoorPoort, eigenWijzigingen: eigenRecent });
       return p.uitkomst === "weg" && p.regel && VERBODEN_ACTIEREGELS.has(p.regel) ? [{ actie: a.actie, object: a.campagne, regel: p.regel, reden: p.reden ?? "" }] : [];
@@ -4244,6 +4277,10 @@ ${metEditieFeiten(`${conclusions.join("\n\n---\n\n")}${crossChannelGoogleText ? 
       // Jury 12 december, verbeterpunten 5 en 6: break-even uit de marge van het blad (D19), en één oordeel per campagne.
       marge: margeVoorKansen(feitenblad),
       geenSchaalkans: geenSchaalkansUit(diagnoses),
+      // Jury 19 december 2026, punt 5: kansen die bij de stand en de actiekeuze passen.
+      budgetGeblokkeerd: budgetKansBlokkades(actieKeuze), afspraken: afsprakenVoorPoort,
+      dagKosten: dagKostenUit(lopendeDagRijen, analysisMonth, lopendeDagRijen.length > 0 ? lopendEind : null),
+      stilstandSinds: lopendeMaand.stilstand?.sinds ?? null,
     });
     const samenvatting = renderKlantFormat({ cijferregels, diagnoses, acties: actieKeuze, onbesprokenVerliesposten: onbesproken, blad: feitenblad, vasteVragen: diagnoseUitslag.klantvragen ?? [], geweigerdeActies, kansen: kansenSectie(kansen), evaluatiepunten, lopendeMaand });
     // De MoM-claims in de logregels worden nagerekend op ads_campaign_monthly (label en richting).
