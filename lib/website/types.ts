@@ -255,6 +255,12 @@ export interface KlantKenmerken {
    * kosten mobiel was).
    */
   mobielAandeel?: number | null;
+  /**
+   * Het aandeel van desktop ALLEEN (DESKTOP, zonder tablet en tv) in dezelfde kosten, of null als onbekend. Het scherm met
+   * het grootste aandeel van mobiel en desktop weegt (review 19 december 2026: desktop als 1 - mobiel gaf "desktop draagt
+   * 52%" bij 49% desktop en 4% tablet).
+   */
+  desktopAandeel?: number | null;
   /** De markt van het account (land, valuta, locale) waarin de renderer de site opent (signalen.ts, marktVan). */
   markt?: { land: string | null; valuta: string | null; locale: string } | null;
   /**

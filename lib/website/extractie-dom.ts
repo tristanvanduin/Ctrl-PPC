@@ -222,17 +222,21 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   var menuItems = [];
   if (hoofdnav) {
     // Het hoofdmenu is de lijst met de meeste items, submenu's en categorielinks, niet de eerste lijst in de header (jury 18
-    // december 2026: de servicebalk erboven, met "Live Chat" en een telefoonnummer, gold als menu). Een lijst met een
-    // tel:-, mailto-, account- of loginlink is een service- of accountbalk; een lijst binnen een menu-item is een submenu.
+    // december 2026: de servicebalk erboven, met "Live Chat" en een telefoonnummer, gold als menu). Een tel:-, mailto-,
+    // account- of loginlink in een item van de lijst zelf (niet in een submenu) kost punten: zo'n lijst is eerder een
+    // service- of accountbalk, maar een hoofdmenu met "My account" erin valt niet weg (review 19 december 2026: elke lijst
+    // met zo'n link ergens erin scoorde 0, en zonder lijst boven 0 bleef het menu leeg). Elke lijst met items scoort boven
+    // 0; bij gelijke score wint de eerste. Een lijst binnen een menu-item is een submenu.
     var lijstItems = function (ul) { return Array.prototype.filter.call(ul.children, function (li) { return li.tagName === "LI" && li.querySelector("a,button,summary"); }); };
+    var SERVICE_HREF = /^(tel|mailto):|\/(account|login|inloggen)(\/|$|\?)/i;
     var lijstScore = function (ul) {
       var lis = lijstItems(ul);
       if (lis.length === 0) return -1;
       var hrefs = Array.prototype.map.call(ul.querySelectorAll("a[href]"), function (a) { return a.getAttribute("href") || ""; });
-      if (hrefs.some(function (h) { return /^(tel|mailto):/i.test(h) || /\/(account|login|inloggen)(\/|$|\?)/i.test(h); })) return 0;
+      var service = lis.filter(function (li) { var a = li.querySelector("a[href]"); return !!a && SERVICE_HREF.test(a.getAttribute("href") || ""); }).length;
       var categorie = hrefs.filter(function (h) { return /collect|categor|shop|product/i.test(h); }).length;
       var sub = lis.filter(function (li) { return li.querySelector("ul, details, [class*='submenu' i], [class*='mega' i], [class*='dropdown' i]"); }).length;
-      return lis.length + 2 * sub + Math.min(categorie, 40);
+      return Math.max(0.1, lis.length + 2 * sub + Math.min(categorie, 40) - 5 * service);
     };
     var lijst = Array.prototype.filter.call(hoofdnav.querySelectorAll("ul"), function (ul) {
       var li = ul.parentElement ? ul.parentElement.closest("li") : null;
@@ -357,7 +361,7 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   // een style of svg (jury 17 december 2026, derde ronde: de sitebrede wrapper van een widget, met de hele saleregel als
   // tekst, gold als review boven de vouw). Zonder zo'n element staat de widget alleen in reviewMarkup.
   var reviewMarkup = [];
-  var RATING = /(\d[.,]\d|\d+ ?\/ ?(5|10)|\d[\d.,]* (reviews|beoordelingen|ervaringen|ratings)|out of 5|uit 5|sterren|stars)/i;
+  var RATING = /(\b[1-9][.,]\d|\b[1-9]\d* ?\/ ?(5|10)|\b[1-9][\d.,]* (reviews|beoordelingen|ervaringen|ratings)|out of 5|uit 5|sterren|stars)/i;
   var reviewKandidaten = [];
   Array.prototype.forEach.call(document.querySelectorAll("[class], [id]"), function (n) {
     var k = klassen(n);
@@ -553,6 +557,20 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
     if (elementen.some(function (e) { return e.soorten.indexOf("kiezer") >= 0 && gezien.get(n) === e.id; })) return;
     var ouder = n.parentElement && n.parentElement.closest('fieldset, variant-selects, variant-radios, [class*="variant-picker" i], [class*="product-form__input" i]');
     if (ouder && gezien.has(ouder)) return;
+    // Een houder met meer keuzes (Shopify: variant-radios met een fieldset per optie): elke keuze apart (review 19 december
+    // 2026: "Choose size" en "Choose fuel type" in één houder werd "1 keuze").
+    var velden = n.tagName === "FIELDSET" ? [] : Array.prototype.filter.call(n.querySelectorAll("fieldset"), zichtbaar);
+    if (velden.length >= 2) {
+      velden.forEach(function (v) {
+        if (kiezers >= 6 || elementen.some(function (e) { return e.soorten.indexOf("kiezer") >= 0 && gezien.get(v) === e.id; })) return;
+        var vl = v.querySelector("legend, label");
+        var vt = kort((vl && vl.innerText) || v.getAttribute("aria-label") || (v.innerText || "").split("\n")[0], 40);
+        if (!vt) return;
+        kiezers += 1;
+        registreer(v, "kiezer", { tekst: vt });
+      });
+      return;
+    }
     var leg = n.querySelector && n.querySelector("legend, label");
     var t = kort((leg && leg.innerText) || n.getAttribute("aria-label") || n.getAttribute("name") || (n.innerText || "").split("\n")[0], 40);
     if (!t) return;
@@ -606,7 +624,8 @@ export const EXTRACTIE_BRON = String.raw`(function (cfg) {
   // hero werd niet gezien).
   var telAlle = Array.prototype.slice.call(document.querySelectorAll('a[href^="tel:"]'));
   var telZichtbaar = telAlle.filter(zichtbaar);
-  var telA = telZichtbaar[0] || telAlle[0] || null;
+  // telLink is de eerste ZICHTBARE tel-link, of null: een verborgen link is geen contactbewijs (review 19 december 2026).
+  var telA = telZichtbaar[0] || null;
   var telLinks = telZichtbaar.concat(telAlle.filter(function (a) { return telZichtbaar.indexOf(a) < 0; }))
     .map(function (a) { return a.getAttribute("href"); }).filter(function (h, i, l) { return h && l.indexOf(h) === i; }).slice(0, 10);
   var contactA = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) { return /contact|klantenservice|customer-?service/i.test(a.getAttribute("href") + " " + a.innerText); });

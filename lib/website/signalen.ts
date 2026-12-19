@@ -14,14 +14,16 @@ export const REVIEW_HOSTS = [
 export const REVIEW_KLASSE_BRON = "trustpilot|kiyoh|feedback-?company|webwinkelkeur|thuiswinkel|trusted-?shops|ekomi|yotpo|jdgm|judge-?me|reviews-?io|trustindex|elfsight|feefo|klantenvertellen|ti-widget";
 
 /** Keurmerken op een afbeelding (alt of bestandsnaam). */
-export const KEURMERK_BRON = "thuiswinkel|webwinkelkeur|trusted-?shops|keurmerk|waarborg|ideal|kiyoh|trustpilot|sgs|tuv|iso-?9001|guarantee|certified|gecertificeerd|garantie|bbb|better-?business|accredited|b-?corp|australian-?made";
+// "bbb" alleen als los woord (review 19 december 2026: in een hexhash van een bestandsnaam, "a3bbb9f.png", telde hij als keurmerk).
+export const KEURMERK_BRON = "thuiswinkel|webwinkelkeur|trusted-?shops|keurmerk|waarborg|ideal|kiyoh|trustpilot|sgs|tuv|iso-?9001|guarantee|certified|gecertificeerd|garantie|(?:^|[^a-z0-9])bbb(?:[^a-z0-9]|$)|better-?business|accredited|b-?corp|australian-?made";
 
 /**
  * Een keurmerk in TEKST (een regel in de hero, geen afbeelding): BBB en "accredited" (Verenigde Staten), Australian Made,
  * B Corp, de Nederlandse keurmerken. Jury 18 december 2026: "BBB A+ accredited" stond vier keer op een homepage en de
- * meting zag geen keurmerk, omdat alleen afbeeldingen (alt of bestandsnaam) gelezen werden.
+ * meting zag geen keurmerk, omdat alleen afbeeldingen (alt of bestandsnaam) gelezen werden. "A+ rated" of "A+ rating" alleen
+ * telt niet: dat is ook een energielabel (review 19 december 2026); met BBB erbij telt het via "bbb".
  */
-export const KEURMERK_TEKST_BRON = "\\b(bbb\\b|better business bureau|accredited business|a\\+ (rating|rated|accredited)|certified (australian|b ?corp|organic)|australian made|b ?corp certified|certified b ?corp|thuiswinkel waarborg|webwinkelkeur|trusted shops)";
+export const KEURMERK_TEKST_BRON = "\\b(bbb\\b|better business bureau|accredited business|a\\+ accredited|certified (australian|b ?corp|organic)|australian made|b ?corp certified|certified b ?corp|thuiswinkel waarborg|webwinkelkeur|trusted shops)";
 export const KEURMERK_TEKST = new RegExp(KEURMERK_TEKST_BRON, "i");
 
 /** Cookiebanners (CMP): naam en patroon op host, id of klasse. */
@@ -214,7 +216,7 @@ export const USP_CATEGORIEEN: readonly UspCategorie[] = [
   { sleutel: "duurzaamheid", label: "duurzaamheid", patroon: /(duurzaam|co2[- ]neutraal|klimaatneutraal|gerecycled|recycled|sustainab|eco)/i },
   { sleutel: "lokaal", label: "herkomst", patroon: new RegExp(`(nederlands (bedrijf|product)|made in (the )?${LANDEN}\\b|(australian|american|british|dutch|italian) (made|owned)|hand ?made in|designed and made in|gemaakt in|uit nederland|lokaal|eigen (werkplaats|showroom|magazijn))`, "i") },
   { sleutel: "vertrouwen", label: "klantvertrouwen", patroon: /(trusted by (over |more than |ruim )?\d|\d[\d,.]*\+? (happy|satisfied|tevreden) (customers|klanten)|(over|ruim|meer dan) \d[\d,.]* (customers|klanten))/i },
-  { sleutel: "beoordeling", label: "klantwaardering", patroon: /(\d[.,]\d ?(\/ ?(5|10)|sterren|stars)|\d[\d.]* (reviews|beoordelingen)|klanten geven|rated)/i },
+  { sleutel: "beoordeling", label: "klantwaardering", patroon: /(\b[1-9][.,]\d ?(\/ ?(5|10)|sterren|stars)|\b[1-9][\d.]* (reviews|beoordelingen)|klanten geven|rated)/i },
 ];
 
 /**
@@ -243,7 +245,7 @@ export function isConcreet(tekst: string): boolean {
 const HERKOMST_OF_KEURMERK = new RegExp(`${KEURMERK_TEKST_BRON}|\\bmade in (the )?${LANDEN}\\b|(australian|american|british|dutch|italian) (made|owned)|designed and made in|hand ?made in|gemaakt in nederland`, "i");
 
 /**
- * Een PROMOTIE, geen USP: een tekst met een kortingscode of een einddatum ("Save 10% until January 31st! Code: WIN10",
+ * Een PROMOTIE, geen USP: een tekst met een kortingscode of een einddatum ("Save 12% until March 15th! Code: SPRING12",
  * "Sale ends Sunday", "10% korting t/m 31 januari"). Jury 18 december 2026: zo'n actie telde als concrete USP; een
  * belofte is iets wat de winkel altijd biedt. Een sale zonder code of einddatum ("SAVE UP TO 30%") blijft een korting.
  */
@@ -252,10 +254,22 @@ export function isPromotie(tekst: string): boolean {
   if (/\b(kortings?code|promo ?code|coupon ?code|discount code|use code|met (de )?code|gebruik (de )?code)\b/i.test(t)) return true;
   if (/\bcode:? ?(?=[a-z]*\d)[a-z0-9]{4,}\b/i.test(t)) return true;
   const maand = "(jan(uari|uary)?|feb(ruari|ruary)?|m(aa)?r(t|ch)?|apr(il)?|m(ei|ay)|jun[ie]?|jul[iy]?|aug(ustus|ust)?|sep(t(ember)?)?|o[ck]t(ober)?|nov(ember)?|dec(ember)?)";
+  const datum = `(\\d{1,2}(st|nd|rd|th)?\\s+${maand}|${maand}\\s+\\d{1,2}(st|nd|rd|th)?|\\d{1,2}[/-]\\d{1,2})`;
+  const tot = "\\b(until|till|ends?|ending|expires?|t\\/m|tot en met|geldig tot|alleen tot|only until|tot)\\s+(on\\s+)?";
+  if (new RegExp(`${tot}${datum}\\b`, "i").test(t)) return true;
+  // Een weekdag, "middernacht" of "dit weekend" is alleen een einddatum in een ACTIE (sale, korting, deal, een percentage):
+  // "Vandaag besteld, morgen in huis (ma t/m vrijdag)", "klantenservice maandag t/m zaterdag" en "Order until midnight for
+  // next day delivery" zijn vaste beloften (review 19 december 2026: die heetten promotie, en #8 vond geen enkele USP).
+  // Een reeks ("ma t/m vr", "Monday to Saturday") is nooit een einddatum.
   const dag = "(sunday|monday|tuesday|wednesday|thursday|friday|saturday|zondag|maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|midnight|tonight|middernacht|vanavond|this weekend|dit weekend)";
-  const datum = `(\\d{1,2}(st|nd|rd|th)?\\s+${maand}|${maand}\\s+\\d{1,2}(st|nd|rd|th)?|\\d{1,2}[/-]\\d{1,2}|${dag})`;
-  return new RegExp(`\\b(until|till|ends?|ending|expires?|t\\/m|tot en met|geldig tot|alleen tot|only until|tot)\\s+(on\\s+)?${datum}\\b`, "i").test(t);
+  if (!PROMOTIEWOORD.test(t)) return false;
+  const kortDag = "(monday|tuesday|wednesday|thursday|friday|saturday|sunday|maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|mon|tues?|wed|thu(rs?)?|fri|sat|sun|ma|di|wo|do|vr|za|zo)\\b\\.?";
+  const zonderReeksen = t.replace(new RegExp(`\\b${kortDag}\\s*(t\\/m|tot( en met)?|to|until|till|through|thru|-|–)\\s*${kortDag}`, "gi"), " ");
+  return new RegExp(`${tot}${dag}\\b`, "i").test(zonderReeksen);
 }
+
+/** Een woord dat een tijdelijke actie aankondigt: alleen dan is een weekdag of "middernacht" een einddatum. */
+const PROMOTIEWOORD = /(\bsale\b|\bdeal\b|\bactie\b|aanbieding|korting|\bsave\b|bespaar|discount|\boffer\b|\d ?%|\bcode\b|uitverkoop|black friday|cyber monday)/i;
 
 /** De categorieën die in een tekst voorkomen. */
 export function uspCategorieenIn(tekst: string): UspCategorie[] {
@@ -273,19 +287,25 @@ export const GENERIEKE_USP = /(beste (service|kwaliteit)|hoge kwaliteit|top ?kwa
 export const GEEN_INFO = /(calculated (at|during) checkout|berekend (bij|tijdens|in) (het |de )?(afrekenen|checkout|kassa)|(confirm|bevestig)\w*\b.{0,50}\b(when|once|after|bij|na)\b.{0,25}\b(order|ordering|bestel\w*|aankoop)|to be confirmed|\btbc\b|wordt (later |nog )?bevestigd|op aanvraag|on request|upon request|contact us for|neem contact op voor)/i;
 
 /** Een beoordeling in tekst, Nederlands en Engels; ook als bron voor de extractie in de browser. */
-export const RATING_TEKST_BRON = "(\\d[.,]\\d ?\\/ ?(5|10)|\\d[.,]\\d ?(sterren|stars|★|uit 5|out of 5)|\\d[.,]\\d (from|based on|average|avg|op basis van|uit)\\b[^\\n]{0,40}\\d[\\d.,]* ?(google |verified |customer |product |klant)?(reviews|ratings|beoordelingen|ervaringen)|rated \\d[.,]\\d|\\d[\\d.,]* (google |verified |customer |product |echte )?(reviews|beoordelingen|ervaringen))";
+// Een score van minstens 1 en een aantal van minstens 1: "0 reviews" en "0.0 stars" (een lege widget) zijn geen beoordeling
+// (review 19 december 2026: "0 reviews" boven de vouw gaf #2 Goed).
+export const RATING_TEKST_BRON = "(\\b[1-9][.,]\\d ?\\/ ?(5|10)|\\b[1-9][.,]\\d ?(sterren|stars|★|uit 5|out of 5)|\\b[1-9][.,]\\d (from|based on|average|avg|op basis van|uit)\\b[^\\n]{0,40}\\b[1-9][\\d.,]* ?(google |verified |customer |product |klant)?(reviews|ratings|beoordelingen|ervaringen)|rated [1-9][.,]\\d|\\b[1-9][\\d.,]* (google |verified |customer |product |echte )?(reviews|beoordelingen|ervaringen))";
 
 /**
  * Telefoonnummers per land (jury 18 december 2026: alleen Nederlandse nummers werden herkend, een Amerikaans nummer in de
  * hero van een webshop niet). Nederland, Noord-Amerika (NANP, ook 1-800), Australië (ook 1300/1800), het Verenigd
- * Koninkrijk en een internationaal nummer met +landcode. Altijd met scheidingstekens of haakjes: tien cijfers aan elkaar
- * zijn eerder een artikelnummer.
+ * Koninkrijk en een internationaal nummer met +landcode. Een nationaal nummer (met een 0 of 1300/1800 vooraan) telt alleen
+ * met een scheidingsteken IN het nummer, of direct na "bel", "tel", "telefoon", "phone" of "call": tien cijfers aan elkaar
+ * zijn anders eerder een artikel- of ordernummer (review 19 december 2026: "Artikelnummer 0612345678" en "Order
+ * #0298765432" werden een telefoonnummer). Met +landcode mag het aan elkaar.
  */
 export const TELEFOON_BRON = [
-  "(?:\\+31|0031|\\b0)[\\s-]?[1-9](?:[\\s-]?\\d){8}\\b",
+  "(?:\\+31|0031)[\\s-]?[1-9](?:[\\s-]?\\d){8}\\b",
+  "\\b0(?=\\d{1,8}[\\s-]\\d)[1-9](?:[\\s-]?\\d){8}\\b",
   "(?:\\+?1[\\s.-]?)?(?:\\(\\d{3}\\)\\s?|\\b[2-9]\\d{2}[\\s.-])\\d{3}[\\s.-]\\d{4}\\b",
-  "(?:\\+61[\\s-]?\\(?0?\\)?[2-478]|\\b0[2-478])(?:[\\s-]?\\d){8}\\b",
-  "\\b1[38]00[\\s-]?\\d{3}[\\s-]?\\d{3}\\b",
+  "\\+61[\\s-]?\\(?0?\\)?[2-478](?:[\\s-]?\\d){8}\\b",
+  "\\b1[38]00(?:[\\s-]\\d{3}[\\s-]?\\d{3}|\\d{3}[\\s-]\\d{3})\\b",
+  "(?<=\\b(?:[Bb]el|BEL|[Tt]el|TEL|[Tt]elefoon|TELEFOON|[Pp]hone|PHONE|[Cc]all(?: us)?|CALL(?: US)?)[:.]?\\s{0,3})0[1-9]\\d{8}\\b",
   "\\+44[\\s-]?\\(?0?\\)?\\d{2,4}[\\s-]?\\d{3,4}[\\s-]?\\d{3,4}\\b",
   "\\+\\d{2,3}[\\s.-]\\(?\\d{1,4}\\)?(?:[\\s.-]\\d{2,4}){2,4}\\b",
 ].join("|");

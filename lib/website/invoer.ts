@@ -107,7 +107,9 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
   }).filter((p) => p.titel);
   const apparaatRijen = (apparaten.error ? [] : apparaten.data ?? []) as Array<{ device: string | null; cost: number | null }>;
   const kostenTotaal = apparaatRijen.reduce((t, r) => t + Math.max(0, Number(r.cost) || 0), 0);
-  const kostenMobiel = apparaatRijen.filter((r) => String(r.device ?? "").toUpperCase() === "MOBILE").reduce((t, r) => t + Math.max(0, Number(r.cost) || 0), 0);
+  const kostenVan = (device: string) => apparaatRijen.filter((r) => String(r.device ?? "").toUpperCase() === device).reduce((t, r) => t + Math.max(0, Number(r.cost) || 0), 0);
+  const kostenMobiel = kostenVan("MOBILE");
+  const kostenDesktop = kostenVan("DESKTOP");
   const valuta = ((account.error ? [] : account.data ?? []) as Array<{ currency: string | null }>).map((r) => r.currency).find((c) => !!c) ?? feedItem?.currency_code ?? null;
 
   const categorieen = ((acties.error ? [] : acties.data ?? []) as Array<{ category: string | null; status: string | null }>)
@@ -128,6 +130,7 @@ export async function laadWebsiteInvoer(supabase: SupabaseClient, clientId: stri
       feedId: feedItem?.item_id ?? null,
       feedPrijsProbleem: /price/i.test(String(feedItem?.issues ?? "")),
       mobielAandeel: kostenTotaal > 0 ? Math.round((kostenMobiel / kostenTotaal) * 1000) / 1000 : null,
+      desktopAandeel: kostenTotaal > 0 ? Math.round((kostenDesktop / kostenTotaal) * 1000) / 1000 : null,
       markt: marktVan({ valuta, domein: start.hoofddomein }),
       ...(topProducten.length > 0 ? { topProducten } : {}),
     },
