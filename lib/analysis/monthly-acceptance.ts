@@ -60,7 +60,7 @@ export function validateMonthlyAcceptance(opts: {
   recommendations: ThreadRecommendation[];
   tasks: ThreadTask[];
   coverage: SopCoverage[];
-  findings: Array<{ canonical_entity_name: string; canonical_metric: string }>;
+  findings: Array<{ canonical_entity_name: string; canonical_metric: string; entity_scope?: string }>;
   checkpointsRun: number;
   stepValidations?: StepValidationResult[];
   finalSop?: {
@@ -147,7 +147,11 @@ export function validateMonthlyAcceptance(opts: {
   const findingKeys = new Set<string>();
   let duplicateFindings = 0;
   for (const finding of findings) {
-    const key = dedupKey(finding.canonical_entity_name, finding.canonical_metric);
+    // Met de scope, net als deduplicateFindings (canonicalize.ts): "Belgie" het land en "Belgie" de campagne, of een
+    // advertentiegroep met de naam van zijn campagne, zijn twee entiteiten en mogen elk een bevinding op dezelfde metric
+    // hebben. Zonder scope blokkeerde AC-14 zo een hele maandrun (belastingsproeven 19 december 2026: 2 van de 24 runs).
+    // Het mislabel ("account" naast een specifiek type met dezelfde waarde) voegt canonicalize al samen.
+    const key = `${finding.entity_scope ?? ""}::${dedupKey(finding.canonical_entity_name, finding.canonical_metric)}`;
     if (findingKeys.has(key)) duplicateFindings += 1;
     findingKeys.add(key);
   }
